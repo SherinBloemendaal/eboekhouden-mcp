@@ -97,6 +97,12 @@ pub struct AppState {
     /// How long a tool call waits for the user's approval, in seconds; 0 when it answers at once with status
     /// wacht (Instellingen, Wacht op akkoord in de aanroep). Set by lib.rs from the settings.
     approval_wait_secs: AtomicU64,
+    /// Akkoord in de chat (`eb-mcp-server`): there is no window to approve in, so the AI client approves a
+    /// waiting change with `akkoord_geven`, and only after the user said yes in the chat. Off in the app.
+    chat_approval: AtomicBool,
+    /// `eb-mcp-server`: there is no window, so nobody can approve there. A change that needs approval is then
+    /// refused, unless it is one the chat may approve (`chat_approval`, adding and changing only).
+    headless: AtomicBool,
     /// When EB MCP last signed an account in again by itself after its session expired (`revive`).
     revived: Mutex<HashMap<Uuid, Instant>>,
 }
@@ -131,8 +137,48 @@ impl AppState {
             signins: Arc::default(),
             sign_in: OnceLock::new(),
             approval_wait_secs: AtomicU64::new(0),
+            chat_approval: AtomicBool::new(false),
+            headless: AtomicBool::new(false),
             revived: Mutex::default(),
         }
+    }
+
+    /// Whether a waiting change is approved through the chat (`akkoord_geven`) instead of in a window.
+    pub fn chat_approval(&self) -> bool {
+        self.chat_approval.load(Ordering::Relaxed)
+    }
+
+    /// Turns approval through the chat on; set once at the start, before the server takes calls.
+    pub fn set_chat_approval(&self, on: bool) {
+        self.chat_approval.store(on, Ordering::Relaxed);
+    }
+
+    /// Whether EB MCP runs without a window (`eb-mcp-server`).
+    pub fn headless(&self) -> bool {
+        self.headless.load(Ordering::Relaxed)
+    }
+
+    /// Says EB MCP runs without a window; set once at the start, before the server takes calls.
+    pub fn set_headless(&self) {
+        self.headless.store(true, Ordering::Relaxed);
+    }
+
+    /// Why nobody can approve a change of this kind here, when that is so: on a server there is no window, and
+    /// the chat approves adding and changing only (`danger`: deleting, sending, far-reaching), and only when
+    /// Akkoord in de chat is on. A yes in the chat is words the AI client passes on, which a server cannot
+    /// check; that is too little for a change that cannot be taken back.
+    pub fn cannot_approve(&self, danger: bool) -> Option<&'static str> {
+        if !self.headless() {
+            return None;
+        }
+        if !self.chat_approval() {
+            return Some(
+                "Deze wijziging vraagt akkoord en op deze server kan niemand akkoord geven: er is geen venster en akkoord in de chat staat uit. Er is niets gewijzigd. Probeer het niet opnieuw; de gebruiker doet dit in e-Boekhouden zelf of met de EB MCP-app.",
+            );
+        }
+        danger.then_some(
+            "Verwijderen, versturen en ingrijpende wijzigingen vragen akkoord in een venster van EB MCP, en dat heeft deze server niet: akkoord in de chat geldt alleen voor boeken en wijzigen. Er is niets gewijzigd. Probeer het niet opnieuw; de gebruiker doet dit in e-Boekhouden zelf of met de EB MCP-app.",
+        )
     }
 
     /// How long a tool call waits for the user's approval; `None`: it does not wait.
@@ -306,7 +352,7 @@ impl AppState {
                 self.note_use(account_id);
                 Ok((cookies, label))
             }
-            None => Err(Box::new((not_signed_in(path, &[], &label), label))),
+            None => Err(Box::new((self.not_signed_in(path, &[], &label), label))),
         }
     }
 
@@ -480,7 +526,7 @@ impl AppState {
             .filter(|s| !s.expired)
             .and_then(|s| self.jar.cookies(&s.key).ok());
         let (call, had_session) = match cookies {
-            None => (not_signed_in(&path, &[], &label), false),
+            None => (self.not_signed_in(&path, &[], &label), false),
             Some(cookies) => {
                 self.note_use(account_id);
                 let call = crate::ebapi::in_lane(
@@ -599,10 +645,10 @@ impl AppState {
             .map(|s| s.label.clone())
             .unwrap_or_else(|| self.label_of(account_id));
         let (call, had_session) = match session.filter(|s| !s.expired) {
-            None => (not_signed_in(path, query, &label), false),
+            None => (self.not_signed_in(path, query, &label), false),
             Some(session) => match self.jar.cookies(&session.key) {
                 Err(e) => {
-                    let mut call = not_signed_in(path, query, &session.label);
+                    let mut call = self.not_signed_in(path, query, &session.label);
                     call.error = Some(format!(
                         "De sessie van {} is niet te lezen: {e}",
                         session.label
@@ -651,10 +697,10 @@ impl AppState {
             .map(|s| s.label.clone())
             .unwrap_or_else(|| self.label_of(account_id));
         let (mut call, had_session) = match session.filter(|s| !s.expired) {
-            None => (not_signed_in("auth", &[], &label), false),
+            None => (self.not_signed_in("auth", &[], &label), false),
             Some(session) => match self.jar.cookies(&session.key) {
                 Err(e) => {
-                    let mut call = not_signed_in("auth", &[], &session.label);
+                    let mut call = self.not_signed_in("auth", &[], &session.label);
                     call.error = Some(format!(
                         "De sessie van {} is niet te lezen: {e}",
                         session.label
@@ -810,6 +856,10 @@ impl AppState {
         let _ = self.events.send(AppEvent::SessionsChanged);
     }
 
+    fn not_signed_in(&self, path: &str, query: &[(String, String)], label: &str) -> ApiCall {
+        not_signed_in(path, query, label, self.headless())
+    }
+
     fn label_of(&self, account_id: Uuid) -> String {
         self.accounts
             .get(account_id)
@@ -823,7 +873,7 @@ pub fn classic_key(key: &str) -> String {
     format!("{key}#classic")
 }
 
-fn not_signed_in(path: &str, query: &[(String, String)], label: &str) -> ApiCall {
+fn not_signed_in(path: &str, query: &[(String, String)], label: &str, headless: bool) -> ApiCall {
     ApiCall {
         method: "GET",
         path: path.to_owned(),
@@ -833,9 +883,14 @@ fn not_signed_in(path: &str, query: &[(String, String)], label: &str) -> ApiCall
         bytes: 0,
         rows: None,
         json: None,
-        error: Some(format!(
-            "Niet ingelogd bij {label}. Log in met de tool inloggen, of via EB MCP in de menubalk."
-        )),
+        // On a server there is no menu-bar app to point at.
+        error: Some(if headless {
+            format!("Niet ingelogd bij {label}. Log in met de tool inloggen.")
+        } else {
+            format!(
+                "Niet ingelogd bij {label}. Log in met de tool inloggen, of via EB MCP in de menubalk."
+            )
+        }),
     }
 }
 
@@ -888,8 +943,23 @@ mod tests {
         let call = state
             .api_get(Uuid::new_v4(), "relatie/gridtable", &[], None, "test")
             .await;
-        assert!(call.error.unwrap().starts_with("Niet ingelogd bij"));
+        let error = call.error.unwrap();
+        assert!(error.starts_with("Niet ingelogd bij"));
+        assert!(error.contains("menubalk"));
         assert_eq!(call.status, 0);
+    }
+
+    #[tokio::test]
+    async fn on_the_gateway_the_sign_in_hint_names_no_menu_bar() {
+        let state = state_with(Arc::new(FakeJar::default()), "http://127.0.0.1:9/v1/api/");
+        // With or without Akkoord in de chat: a server has no menu bar.
+        state.set_headless();
+        let call = state
+            .api_get(Uuid::new_v4(), "relatie/gridtable", &[], None, "test")
+            .await;
+        let error = call.error.unwrap();
+        assert!(error.starts_with("Niet ingelogd bij"));
+        assert!(!error.contains("menubalk"));
     }
 
     #[test]
