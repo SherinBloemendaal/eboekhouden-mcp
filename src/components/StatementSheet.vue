@@ -214,8 +214,9 @@ const period = computed(() => {
                       <span class="rule-text">
                         <strong>{{ rule.label }}</strong>
                         <small>{{ rule.on ? lines(rule.count) : 'Staat uit' }}<template v-if="rule.why"> · {{ rule.why }}</template></small>
+                        <!-- Under the label, not beside it: a client's name can be as long as the column is wide. -->
+                        <span class="chip by" :class="rule.by === 'client' ? 'back' : 'run'" :title="rule.by === 'client' ? client : undefined">{{ rule.by === 'client' ? client : 'Jij' }}</span>
                       </span>
-                      <span class="chip" :class="rule.by === 'client' ? 'back' : 'run'">{{ rule.by === 'client' ? client : 'Jij' }}</span>
                       <button type="button" class="icon-btn remove" :aria-label="`Regel verwijderen: ${rule.label}`" title="Verwijderen" :disabled="saving" @click="edit({ kind: 'removeRule', index: i })"><Icon name="x" :size="12" /></button>
                     </div>
                   </div>
@@ -383,6 +384,8 @@ h2 { margin: 0; font-size: 15px; font-weight: 700; }
 .select:disabled { opacity: 0.6; }
 .number { font-variant-numeric: tabular-nums; }
 .toggle, .rule { display: flex; align-items: center; gap: 8px; }
+.rule { align-items: flex-start; }
+.rule .switch { margin-top: 1px; }
 .toggle-text, .rule-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; font-size: 12px; }
 .toggle-text strong, .rule-text strong { font-weight: 500; overflow-wrap: anywhere; }
 .toggle-text small, .rule-text small { font-size: 11px; color: var(--muted); }
@@ -405,6 +408,8 @@ h2 { margin: 0; font-size: 15px; font-weight: 700; }
 .add { align-self: flex-start; gap: 5px; }
 .foot-note { margin: auto 0 0; padding-top: 10px; font-size: 11px; line-height: 15px; color: var(--muted); }
 .chip { flex: none; display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: 999px; background: var(--subtle); color: var(--muted); font-size: 11px; font-weight: 500; white-space: nowrap; }
+/* Who made a rule: never wider than the text it stands under, a longer name ends in an ellipsis. */
+.chip.by { display: block; align-self: flex-start; max-width: 100%; margin-top: 3px; line-height: 18px; overflow: hidden; text-overflow: ellipsis; }
 .chip.back { background: var(--back-soft); color: var(--back); }
 .chip.run { background: var(--info-soft); color: var(--info); }
 .chip.warn { background: var(--warn-soft); color: var(--warn); }
