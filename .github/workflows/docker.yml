@@ -1,0 +1,164 @@
+name: Docker
+
+# A tag v1.2.3 builds the server without windows (src-tauri/server.Dockerfile) for linux/amd64 and linux/arm64
+# and pushes it to Docker Hub as <image>:1.2.3, and as <image>:latest when the tag is no prerelease. The app's own
+# release (release.yml) never holds the server; this image is the only place it is published.
+#
+# A pull request that changes the server's build, and a run by hand, build the same image without pushing it.
+#
+# Repository variable: DOCKERHUB_IMAGE, the image's name on Docker Hub (for example "owner/eb-mcp-server").
+# Repository secrets: DOCKERHUB_USERNAME and DOCKERHUB_TOKEN, an access token that may read and write that
+# repository. A tag that finds one of the three missing fails: a release must not skip its image unnoticed.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  pull_request:
+    paths:
+      - .github/workflows/docker.yml
+      - src-tauri/server.Dockerfile
+      - src-tauri/server.Dockerfile.dockerignore
+      - src-tauri/Cargo.toml
+      - src-tauri/Cargo.lock
+      - src-tauri/src/server.rs
+      - src-tauri/src/bin/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Each platform on a runner of its own kind: compiling Rust under emulation takes an hour.
+          - platform: linux/amd64
+            arch: amd64
+            os: ubuntu-24.04
+          - platform: linux/arm64
+            arch: arm64
+            os: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Check the Docker Hub settings
+        id: hub
+        shell: bash
+        env:
+          IMAGE: ${{ vars.DOCKERHUB_IMAGE }}
+          USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          TAG: ${{ github.ref_type == 'tag' }}
+        run: |
+          set -euo pipefail
+          push=false
+          if [ "${TAG}" = "true" ]; then
+            if [ -z "${IMAGE}" ] || [ -z "${USERNAME}" ] || [ -z "${TOKEN}" ]; then
+              echo "A release needs the variable DOCKERHUB_IMAGE and the secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN." >&2
+              exit 1
+            fi
+            push=true
+          fi
+          echo "push=${push}" >> "${GITHUB_OUTPUT}"
+
+      - uses: docker/login-action@v3
+        if: steps.hub.outputs.push == 'true'
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build the image
+        shell: bash
+        env:
+          IMAGE: ${{ vars.DOCKERHUB_IMAGE }}
+          PUSH: ${{ steps.hub.outputs.push }}
+          PLATFORM: ${{ matrix.platform }}
+          ARCH: ${{ matrix.arch }}
+          VERSION: ${{ github.ref_name }}
+          REVISION: ${{ github.sha }}
+          SOURCE: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # Pushed by digest, without a tag: the tags go on the list of both platforms (the job below).
+          if [ "${PUSH}" = "true" ]; then
+            output="type=image,name=${IMAGE},push-by-digest=true,name-canonical=true,push=true"
+          else
+            output="type=cacheonly"
+          fi
+          docker buildx build \
+            --file src-tauri/server.Dockerfile \
+            --platform "${PLATFORM}" \
+            --label "org.opencontainers.image.title=eb-mcp-server" \
+            --label "org.opencontainers.image.source=${SOURCE}" \
+            --label "org.opencontainers.image.version=${VERSION#v}" \
+            --label "org.opencontainers.image.revision=${REVISION}" \
+            --cache-from "type=gha,scope=server-${ARCH}" \
+            --cache-to "type=gha,scope=server-${ARCH},mode=max" \
+            --output "${output}" \
+            --metadata-file metadata.json \
+            src-tauri
+          mkdir -p digests
+          if [ "${PUSH}" = "true" ]; then
+            digest="$(jq -r '."containerimage.digest"' metadata.json)"
+            case "${digest}" in
+              sha256:*) printf '%s' "${digest}" > "digests/${ARCH}" ;;
+              *) echo "The build gave no digest: ${digest}" >&2; exit 1 ;;
+            esac
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: steps.hub.outputs.push == 'true'
+        with:
+          name: digest-${{ matrix.arch }}
+          path: digests/${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish image
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: digest-*
+          path: digests
+          merge-multiple: true
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Tag the image of both platforms
+        shell: bash
+        env:
+          IMAGE: ${{ vars.DOCKERHUB_IMAGE }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="${TAG_NAME#v}"
+          tags=(--tag "${IMAGE}:${version}")
+          # A prerelease (1.2.3-beta.1) is not what "latest" should give.
+          if [[ "${version}" != *-* ]]; then tags+=(--tag "${IMAGE}:latest"); fi
+          sources=()
+          for arch in amd64 arm64; do
+            test -s "digests/${arch}" || { echo "No image for ${arch}" >&2; exit 1; }
+            sources+=("${IMAGE}@$(cat "digests/${arch}")")
+          done
+          docker buildx imagetools create "${tags[@]}" "${sources[@]}"
+          docker buildx imagetools inspect "${IMAGE}:${version}"
