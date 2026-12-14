@@ -1,0 +1,36 @@
+<!doctype html>
+<!-- Development only: the app's screens on invented sample data (src/demo), for screenshots.
+     vite build takes index.html alone, so this page is not part of the app. -->
+<html lang="nl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>EB MCP demo</title>
+    <style>
+      /* A screenshot is one frame: nothing may be caught halfway through an animation. */
+      *, *::before, *::after { transition: none !important; animation: none !important; }
+      /* The panel's page is transparent over the window's popover material; a browser has none, so the demo paints
+         the solid colours the app itself uses when transparency is off (--glass-pop in tokens.css). */
+      [data-demo-window='panel'] body { background: #f5f5f7; }
+      /* The panel's window is 336 wide and cannot be resized (PANEL_WIDTH in app.rs); a browser window can be wider,
+         and headless Chrome lays a page out at 500 at least. */
+      [data-demo-window='panel'] body { width: 336px; }
+      @media (prefers-color-scheme: dark) {
+        [data-demo-window='panel'] body { background: #2c2c30; }
+      }
+      /* The main window's three buttons, which macOS draws and a browser does not (trafficLightPosition in
+         tauri.conf.json). Leave them out with ?lights=0. */
+      .demo-lights { display: none; position: fixed; z-index: 10; left: 22px; top: 20px; gap: 8px; pointer-events: none; }
+      [data-demo-window='main']:not([data-demo-lights='0']) .demo-lights { display: flex; }
+      .demo-lights span { width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.14); }
+      .demo-lights span:nth-child(1) { background: #ff5f57; }
+      .demo-lights span:nth-child(2) { background: #febc2e; }
+      .demo-lights span:nth-child(3) { background: #28c840; }
+    </style>
+  </head>
+  <body>
+    <div class="demo-lights" aria-hidden="true"><span></span><span></span><span></span></div>
+    <div id="app"></div>
+    <script type="module" src="/src/demo/main.ts"></script>
+  </body>
+</html>
