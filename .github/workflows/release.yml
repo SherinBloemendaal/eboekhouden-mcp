@@ -1,7 +1,3 @@
-              # The bundle must start the app itself. 0.7.5 started the server without windows, which stops at once.
-              main="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "${app}/Contents/Info.plist")"
-              [ "${main}" = "eb-mcp" ] || { echo "The bundle starts ${main}, not eb-mcp" >&2; exit 1; }
-              test -x "${app}/Contents/MacOS/eb-mcp" || { echo "No eb-mcp in the bundle" >&2; exit 1; }
 name: Release
 
 # A tag v1.2.3 builds EB MCP for macOS (universal) and Windows (x64) and publishes it as a GitHub release with the update
@@ -319,6 +315,10 @@ jobs:
               # Sparkle updates the app and the bridge links Claude Desktop: a bundle without either is broken.
               test -x "${app}/Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate" || { echo "No Sparkle.framework" >&2; exit 1; }
               test -x "${app}/Contents/MacOS/eb-mcp-bridge" || { echo "No eb-mcp-bridge" >&2; exit 1; }
+              # The bundle must start the app itself. 0.7.5 started the server without windows, which stops at once.
+              main="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "${app}/Contents/Info.plist")"
+              [ "${main}" = "eb-mcp" ] || { echo "The bundle starts ${main}, not eb-mcp" >&2; exit 1; }
+              test -x "${app}/Contents/MacOS/eb-mcp" || { echo "No eb-mcp in the bundle" >&2; exit 1; }
               codesign --verify --deep --strict "${app}"
               export COPYFILE_DISABLE=1
               tar -czf "dist/eb-mcp-${NAME}.app.tar.gz" -C "${bundle}/macos" "EB MCP.app"
