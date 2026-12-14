@@ -1,7 +1,8 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "EB MCP",
-  "version": "0.7.5",
+  "mainBinaryName": "eb-mcp",
+  "version": "0.7.6",
   "identifier": "dev.sherin.ebmcp",
   "build": {
     "frontendDist": "../dist",

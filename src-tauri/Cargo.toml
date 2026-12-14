@@ -1,10 +1,12 @@
 [package]
 name = "eb-mcp"
-version = "0.7.5"
+version = "0.7.6"
 description = "e-Boekhouden as a local, read-only MCP server"
 edition = "2024"
 rust-version = "1.90"
 publish = false
+# Two binaries: without this Tauri bundles the last one, the server, as the app (0.7.5 did not start).
+default-run = "eb-mcp"
 
 [workspace]
 members = [".", "bridge"]
