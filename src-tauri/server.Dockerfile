@@ -8,7 +8,7 @@
 FROM rust:1-slim-bookworm AS build
 WORKDIR /src
 COPY . .
-RUN cargo build --release --locked --no-default-features --bin eb-mcp-server \
+RUN cargo build --release --locked --no-default-features --features server --bin eb-mcp-server \
     && strip target/release/eb-mcp-server
 
 FROM debian:bookworm-slim

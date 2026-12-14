@@ -319,6 +319,8 @@ jobs:
               main="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "${app}/Contents/Info.plist")"
               [ "${main}" = "eb-mcp" ] || { echo "The bundle starts ${main}, not eb-mcp" >&2; exit 1; }
               test -x "${app}/Contents/MacOS/eb-mcp" || { echo "No eb-mcp in the bundle" >&2; exit 1; }
+              # The server without windows is no part of the app: it is built apart (server.Dockerfile).
+              if [ -e "${app}/Contents/MacOS/eb-mcp-server" ]; then echo "eb-mcp-server is in the bundle" >&2; exit 1; fi
               codesign --verify --deep --strict "${app}"
               export COPYFILE_DISABLE=1
               tar -czf "dist/eb-mcp-${NAME}.app.tar.gz" -C "${bundle}/macos" "EB MCP.app"

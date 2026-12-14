@@ -21,14 +21,18 @@ name = "eb-mcp"
 path = "src/main.rs"
 required-features = ["app"]
 
-# The same core without windows, for a server behind an MCP gateway (src/server.rs). Build it with
-# `cargo build --release --no-default-features --bin eb-mcp-server`: no Tauri, no WebKit.
+# The same core without windows, for a server behind an MCP gateway (src/server.rs). Not part of the app:
+# only a build that asks for the `server` feature makes it, so the app's bundle never holds it. Build it with
+# `cargo build --release --no-default-features --features server --bin eb-mcp-server`: no Tauri, no WebKit.
 [[bin]]
 name = "eb-mcp-server"
 path = "src/bin/eb-mcp-server.rs"
+required-features = ["server"]
 
 [features]
 default = ["app"]
+# The server without windows (the eb-mcp-server binary). Off by default, and never together with the app.
+server = []
 # Tauri and its plugins: the windows, the menu-bar icon, notifications, updates and autostart.
 app = [
     "dep:tauri",
