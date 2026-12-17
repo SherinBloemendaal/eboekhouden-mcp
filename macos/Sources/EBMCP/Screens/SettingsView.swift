@@ -32,10 +32,15 @@ struct SettingsView: View {
             }
 
             Section {
-                Picker("Weergave", selection: binding(\.appearance, card: .view)) {
+                Picker(selection: binding(\.appearance, card: .view)) {
                     Text("Systeem").tag(Appearance.system)
                     Text("Licht").tag(Appearance.light)
                     Text("Donker").tag(Appearance.dark)
+                } label: {
+                    HStack(spacing: 6) {
+                        Text("Weergave")
+                        HelpTip(text: "Systeem volgt de instelling van je Mac.")
+                    }
                 }
                 .pickerStyle(.segmented)
                 Toggle(isOn: binding(\.keepSignedIn, card: .view)) {
@@ -50,19 +55,16 @@ struct SettingsView: View {
                 } label: {
                     HStack(spacing: 6) {
                         Text("Uitloggen na stilte")
-                        HelpTip(text: settings.keepSignedIn
+                        HelpTip(text: (settings.keepSignedIn
                             ? "Staat uit zolang Blijf ingelogd aan staat."
                             : "Stilte: geen aanroep van een AI-client voor dat account.")
+                            + " Afsluiten vergeet altijd alle sessies; EB MCP bewaart ze nergens. Na een update log je zelf opnieuw in\(settings.keepSignedIn ? ", en ook als e-Boekhouden een sessie toch beëindigt" : "").")
                     }
                 }
                 .disabled(settings.keepSignedIn)
                 error(.view)
             } header: {
                 Text("Weergave en sessies")
-            } footer: {
-                Text("Afsluiten vergeet altijd alle sessies; EB MCP bewaart ze nergens. Na een update log je zelf opnieuw in\(settings.keepSignedIn ? ", en ook als e-Boekhouden een sessie toch beëindigt" : "").")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
 
             Section("Akkoord") {
@@ -166,7 +168,11 @@ struct SettingsView: View {
             }
         } catch {
             autostart = LoginItem.isEnabled
-            errors[.general] = error.localizedDescription
+            // The system's own text can be English; the reason goes to the log.
+            FileHandle.standardError.write(Data("Opstarten bij inloggen: \(error)\n".utf8))
+            errors[.general] = enabled
+                ? "EB MCP kon zich niet aanmelden als inlogonderdeel. Probeer het opnieuw, of voeg het toe in Systeeminstellingen > Algemeen > Inlogonderdelen."
+                : "EB MCP kon zich niet afmelden als inlogonderdeel. Haal het weg in Systeeminstellingen > Algemeen > Inlogonderdelen."
         }
     }
 

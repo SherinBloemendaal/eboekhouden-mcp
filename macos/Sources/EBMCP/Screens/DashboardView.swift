@@ -16,11 +16,12 @@ struct DashboardView: View {
     @State private var loadedAt = nowMilliseconds()
 
     private var total: UInt32 { stats.map { $0.mcp + $0.eb } ?? 0 }
+    private var isEmpty: Bool { stats != nil && period == .all && total == 0 }
 
     var body: some View {
         ZStack {
             if let stats {
-                if period == .all && total == 0 {
+                if isEmpty {
                     ContentUnavailableView {
                         Label("Nog geen aanroepen", systemImage: "chart.bar")
                     } description: {
@@ -33,12 +34,15 @@ struct DashboardView: View {
         }
         .navigationTitle("Dashboard")
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                Picker("Periode", selection: $period) {
-                    ForEach(Period.allCases, id: \.self) { Text($0.label).tag($0) }
+            // Nothing to switch between before the first call, as in the Vue app.
+            if !isEmpty {
+                ToolbarItem(placement: .principal) {
+                    Picker("Periode", selection: $period) {
+                        ForEach(Period.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .fixedSize()
                 }
-                .pickerStyle(.segmented)
-                .fixedSize()
             }
         }
         .onChange(of: period, initial: true) {
@@ -187,6 +191,7 @@ struct DashboardView: View {
                                 .font(.caption)
                                 .padding(8)
                                 .background(.regularMaterial, in: .rect(cornerRadius: 8))
+                                .transition(.opacity)
                             }
                     }
                 }
@@ -199,30 +204,39 @@ struct DashboardView: View {
                 .chartYScale(domain: 0...Int(top))
                 .chartXScale(domain: -0.5...(Double(bars.count) - 0.5))
                 .chartXAxis {
-                    AxisMarks(values: axisIndices(bars)) { value in
-                        AxisValueLabel {
-                            if let index = value.as(Int.self) { Text(axisLabel(index, bars: bars)) }
-                        }
+                    let values = axisValues(bars)
+                    AxisMarks(values: values) { value in
+                        let at = value.as(Double.self) ?? 0
+                        // The labels on the chart's edges lean inward, so 24:00 is not dropped at the right edge.
+                        let anchor: UnitPoint = at == values.first && period == .today && !live ? .topLeading
+                            : at == values.last && period == .today && !live ? .topTrailing : .top
+                        AxisValueLabel(anchor: anchor) { Text(axisLabel(at, bars: bars)) }
                     }
                 }
                 .chartXSelection(value: $hover)
                 .frame(height: 220)
                 .animation(.easeOut(duration: 0.25), value: bars.map(\.total))
+                // The dimming of the other bars and the tooltip fade, as every hover does.
+                .animation(.easeOut(duration: 0.15), value: hover)
                 .accessibilityLabel("\(title), \(live ? "het laatste uur" : period.words)")
             }
             .padding(6)
         }
     }
 
-    private func axisIndices(_ bars: [Bar]) -> [Int] {
-        if live { return [0, bars.count - 1] }
-        if period == .today { return [0, 6, 12, 18] }
-        return Array(bars.indices)
+    /// Where the axis has a label. Today's hours are labelled at their edges, so the day runs from 00:00 to 24:00
+    /// as in the Vue app; the other views label their bars.
+    private func axisValues(_ bars: [Bar]) -> [Double] {
+        if live { return [0, Double(bars.count - 1)] }
+        if period == .today { return [0, 6, 12, 18, 24].map { Double($0) - 0.5 } }
+        return bars.indices.map(Double.init)
     }
 
-    private func axisLabel(_ index: Int, bars: [Bar]) -> String {
+    private func axisLabel(_ at: Double, bars: [Bar]) -> String {
+        if period == .today, !live { return String(format: "%02d:00", Int((at + 0.5).rounded())) }
+        let index = Int(at.rounded())
+        guard bars.indices.contains(index) else { return "" }
         if live { return index == 0 ? bars[0].label : "nu" }
-        if period == .today { return String(format: "%02d:00", index) }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "nl_NL")
         formatter.setLocalizedDateFormatFromTemplate("EEE d")
@@ -264,7 +278,9 @@ private struct Tile<Value: View>: View {
                     .font(.system(size: 24, weight: .semibold).monospacedDigit())
                     .foregroundStyle(bad ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
                     .contentTransition(.numericText())
-                Text(sub).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                // A non-breaking hyphen, so "e-Boekhouden" never wraps after its "e-".
+                Text(sub.replacingOccurrences(of: "e-Boekhouden", with: "e\u{2011}Boekhouden"))
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, minHeight: 76, alignment: .topLeading)
@@ -323,10 +339,12 @@ private struct BarList: View {
                 ForEach(items, id: \.name) { item in
                     HStack(spacing: 8) {
                         VStack(alignment: .leading, spacing: 0) {
-                            Text(item.name).font(mono ? .callout.monospaced() : .callout).lineLimit(1).truncationMode(.middle)
-                            if let sub = item.sub { Text(sub).font(.caption2).foregroundStyle(.secondary) }
+                            Text(item.name).font(mono ? .callout.monospaced() : .callout).lineLimit(1).truncationMode(.tail)
+                            if let sub = item.sub { Text(sub).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
                         }
-                        .frame(width: 120, alignment: .leading)
+                        // The name gets the room it needs, up to half the card; it shortens at its end only when longer.
+                        .frame(minWidth: 120, maxWidth: 200, alignment: .leading)
+                        .layoutPriority(1)
                         .help(item.name)
                         GeometryReader { geometry in
                             Capsule().fill(.fill.tertiary)
@@ -373,7 +391,7 @@ private struct EndpointsCard: View {
                     Divider().gridCellUnsizedAxes(.horizontal)
                     ForEach(stats.endpoints, id: \.path) { endpoint in
                         GridRow {
-                            Text(endpoint.path).font(.callout.monospaced()).lineLimit(1).truncationMode(.middle).help(endpoint.path)
+                            Text(endpoint.path).font(.callout.monospaced()).lineLimit(1).truncationMode(.tail).help(endpoint.path)
                                 .foregroundStyle(failing == endpoint.path ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
                             Text("\(endpoint.count)").monospacedDigit()
                             Text(LogTexts.duration(endpoint.avgMs)).monospacedDigit()
