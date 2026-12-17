@@ -14,6 +14,7 @@ struct SettingsView: View {
     @State private var traces: [SigninTrace] = []
     @State private var open: String?
     @State private var firstLoad = true
+    @State private var notifications: Notifier.Permission = .unknown
 
     private var settings: EbMcpKit.Settings { app.settings }
 
@@ -72,6 +73,16 @@ struct SettingsView: View {
                     Text("Melding bij een nieuw voorstel")
                     Text("Een melding van macOS met de wijziging en het account, als EB MCP niet voorop staat. Klik erop om het voorstel te openen.")
                 }
+                .onChange(of: settings.notifyApprovals) { _, on in
+                    guard on else { return }
+                    Task { notifications = await Notifier.shared.requestPermission() }
+                }
+                if settings.notifyApprovals, notifications == .denied {
+                    Note(text: "macOS laat geen meldingen van EB MCP door. Wat wacht, zie je in de menubalk en op Akkoord.", tone: .warn) {
+                        Button("Meldingen openen") { NSWorkspace.shared.open(Notifier.settingsURL) }
+                    }
+                    .transition(.opacity)
+                }
                 Toggle(isOn: binding(\.waitForApproval, card: .approval)) {
                     Text("Wacht op akkoord in de aanroep")
                     Text("De AI-client wacht op je antwoord en gaat daarna zelf verder. Uit: hij hoort meteen dat de wijziging wacht en vraagt de uitkomst later op.")
@@ -120,6 +131,12 @@ struct SettingsView: View {
         .navigationTitle("Instellingen")
         .animation(.easeOut(duration: 0.2), value: errors)
         .animation(.easeOut(duration: 0.2), value: traces.map(\.key))
+        .animation(.easeOut(duration: 0.2), value: notifications)
+        // Back from Systeeminstellingen, the note follows what was changed there.
+        .task { notifications = await Notifier.shared.permission() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { notifications = await Notifier.shared.permission() }
+        }
         .onAppear {
             autostart = LoginItem.isEnabled
             loadTraces()

@@ -112,6 +112,7 @@ final class AppModel {
         settings = core.settingsGet()
         approvals = core.approvalsList()
         toasts.update(waiting: approvals.map(\.id), onApprovals: screen == .approvals)
+        Notifier.shared.forget(except: approvals.map(\.id))
         history = core.approvalsHistory(limit: nil)
         log = core.logList()
         now = nowMilliseconds()
