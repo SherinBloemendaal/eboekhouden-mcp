@@ -79,6 +79,8 @@ struct ScreenView: View {
             ApprovalsView(app: app)
         case .requests:
             RequestsView(app: app)
+        case .connect:
+            ConnectView(app: app)
         default:
             Color.clear
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
