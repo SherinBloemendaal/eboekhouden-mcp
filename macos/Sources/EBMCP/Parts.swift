@@ -108,9 +108,26 @@ struct HelpTip: View {
 
 /// A small coloured word beside a name: grey, the accent colour, or orange when it warns.
 struct Chip: View {
-    enum Tone { case plain, info, warn }
+    enum Tone { case plain, info, warn, ok, bad }
     let text: String
     var tone: Tone = .plain
+
+    /// The chip of a status: running and sent back on the accent colour, set aside plain.
+    init(_ text: String, status: StatusTone) {
+        self.text = text
+        switch status {
+        case .running, .back: tone = .info
+        case .ok: tone = .ok
+        case .bad: tone = .bad
+        case .warn: tone = .warn
+        case .off: tone = .plain
+        }
+    }
+
+    init(text: String, tone: Tone = .plain) {
+        self.text = text
+        self.tone = tone
+    }
 
     var body: some View {
         Text(text)
@@ -126,6 +143,8 @@ struct Chip: View {
         case .plain: AnyShapeStyle(.secondary)
         case .info: AnyShapeStyle(.tint)
         case .warn: AnyShapeStyle(.orange)
+        case .ok: AnyShapeStyle(.green)
+        case .bad: AnyShapeStyle(.red)
         }
     }
 
@@ -134,6 +153,8 @@ struct Chip: View {
         case .plain: AnyShapeStyle(.fill.tertiary)
         case .info: AnyShapeStyle(.tint.opacity(0.12))
         case .warn: AnyShapeStyle(.orange.opacity(0.14))
+        case .ok: AnyShapeStyle(.green.opacity(0.14))
+        case .bad: AnyShapeStyle(.red.opacity(0.12))
         }
     }
 }
@@ -162,30 +183,64 @@ struct StatusDot: View {
 }
 
 /// A coloured note block: what went wrong, what went well, or a warning.
-struct Note: View {
-    enum Tone { case bad, ok, warn }
+enum NoteTone { case bad, ok, warn, info, off }
+
+struct Note<Actions: View>: View {
+    typealias Tone = NoteTone
     let text: String
     var tone: Tone = .bad
+    @ViewBuilder var actions: Actions
 
     var body: some View {
-        Label {
-            Text(text).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-        } icon: {
-            Image(systemName: tone == .ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                .foregroundStyle(color)
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Label {
+                Text(text).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            } icon: {
+                Image(systemName: symbol).foregroundStyle(color)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            actions.controlSize(.small)
         }
         .font(.callout)
         .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
         .background(color.opacity(0.1), in: .rect(cornerRadius: 8))
-        .accessibilityAddTraits(tone == .ok ? [] : .isStaticText)
     }
 
-    private var color: Color {
+    private var symbol: String {
         switch tone {
-        case .bad: .red
-        case .ok: .green
-        case .warn: .orange
+        case .ok: "checkmark.circle.fill"
+        case .info: "info.circle.fill"
+        case .off: "minus.circle.fill"
+        case .bad, .warn: "exclamationmark.triangle.fill"
+        }
+    }
+
+    private var color: AnyShapeStyle {
+        switch tone {
+        case .bad: AnyShapeStyle(.red)
+        case .ok: AnyShapeStyle(.green)
+        case .warn: AnyShapeStyle(.orange)
+        case .info: AnyShapeStyle(.tint)
+        case .off: AnyShapeStyle(.secondary)
+        }
+    }
+}
+
+extension Note where Actions == EmptyView {
+    init(text: String, tone: Tone = .bad) {
+        self.init(text: text, tone: tone) { EmptyView() }
+    }
+}
+
+extension NoteTone {
+    /// The note of a status: sent back reads as information, as on the accent colour.
+    init(_ status: StatusTone) {
+        switch status {
+        case .running, .back: self = .info
+        case .ok: self = .ok
+        case .bad: self = .bad
+        case .warn: self = .warn
+        case .off: self = .off
         }
     }
 }

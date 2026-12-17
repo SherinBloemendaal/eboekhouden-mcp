@@ -1,0 +1,704 @@
+import AppKit
+import EbMcpKit
+import SwiftUI
+
+extension Proposal: Identifiable {}
+
+extension ApprovalRecord: Identifiable {
+    public var id: UInt64 { proposal.id }
+}
+
+/// Akkoord: what waits for the user's answer, and what came of every change an AI client asked for.
+struct ApprovalsView: View {
+    enum Pane: Hashable { case queue, history }
+
+    let app: AppModel
+    @State private var pane: Pane = Launch.firstPane == "history" ? .history : .queue
+    @State private var exporter = Exporter()
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ExportNote(exporter: exporter, warning: "Het bestand bevat elk voorstel met wat EB MCP naar e-Boekhouden stuurde en terugkreeg, dus ook boekhoudgegevens: deel het alleen met wie dat mag zien.")
+            ZStack {
+                switch pane {
+                case .queue: QueuePane(app: app).transition(.opacity)
+                case .history: HistoryPane(app: app).transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.18), value: pane)
+        }
+        .navigationTitle("Akkoord")
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Picker("Weergave", selection: $pane) {
+                    Text("Wachtrij (\(app.approvals.count))").tag(Pane.queue)
+                    Text("Geschiedenis").tag(Pane.history)
+                }
+                .pickerStyle(.segmented)
+                .fixedSize()
+            }
+            ToolbarItem {
+                Button {
+                    exporter.run { try await app.core.approvalsExport() }
+                } label: {
+                    BusyLabel(title: "Exporteer", busy: exporter.exporting)
+                }
+                .disabled(exporter.exporting)
+                .help("Bewaar de geschiedenis van alle voorstellen als bestand")
+            }
+        }
+        .onChange(of: app.openApproval, initial: true) { _, id in
+            guard let id else { return }
+            pane = app.approvals.contains { $0.id == id } ? .queue : .history
+        }
+    }
+}
+
+// MARK: - The queue
+
+private struct QueuePane: View {
+    let app: AppModel
+    @State private var current: UInt64?
+    @State private var busy: [UInt64: Busy] = [:]
+    @State private var bulk: Busy?
+    @State private var feedback: (tone: NoteTone, text: String)?
+    @State private var confirming: Pending?
+    @State private var returning: UInt64?
+
+    enum Busy { case approve, refuse, giveBack }
+
+    /// What Alles goedkeuren asks about: the proposals on screen when it was clicked, and only those.
+    struct Pending {
+        let proposals: [Proposal]
+        let signedOut: [String]
+        var ids: [UInt64] { proposals.map(\.id) }
+        var danger: Int { proposals.filter(\.danger).count }
+    }
+
+    private var queue: [Proposal] { app.approvals }
+    private var chosen: Proposal? { queue.first { $0.id == current } }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let feedback {
+                Note(text: feedback.text, tone: feedback.tone) {
+                    Button("Sluiten") { withAnimation { self.feedback = nil } }
+                }
+                .padding([.horizontal, .top], 16)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+            if queue.isEmpty {
+                ContentUnavailableView {
+                    Label("Niets wacht op je akkoord", systemImage: "checklist.checked")
+                } description: {
+                    Text("Vraagt een AI-client een wijziging in een account met akkoord, dan staat die hier. De client wacht er niet op: zodra je hem goedkeurt, voert EB MCP de wijziging uit.")
+                }
+                .transition(.opacity)
+            } else {
+                HStack(spacing: 0) {
+                    list.frame(width: 320)
+                    Divider()
+                    ZStack {
+                        if let chosen {
+                            ProposalDetail(
+                                app: app, proposal: chosen, position: (queue.firstIndex { $0.id == chosen.id } ?? 0) + 1,
+                                busy: busy[chosen.id], locked: bulk != nil, returning: $returning,
+                                decide: { decide(chosen, approve: $0) }, giveBack: { giveBack(chosen, remark: $0) }
+                            )
+                            .id(chosen.id)
+                            .transition(.opacity)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .animation(.easeOut(duration: 0.15), value: current)
+                }
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: queue.isEmpty)
+        .animation(.easeOut(duration: 0.2), value: feedback?.text)
+        .toolbar {
+            if !queue.isEmpty {
+                ToolbarItemGroup {
+                    Button(role: .destructive) { refuseAll() } label: { BusyLabel(title: "Alles weigeren", busy: bulk == .refuse) }
+                        .disabled(bulk != nil)
+                    Button { askApproveAll() } label: { BusyLabel(title: "Alles goedkeuren (\(queue.count))", busy: bulk == .approve) }
+                        .disabled(bulk != nil)
+                }
+            }
+        }
+        .onChange(of: queue.map(\.id), initial: true) { before, next in
+            current = ApprovalTexts.follow(before: before, next: next, current: current)
+        }
+        .onChange(of: current) { returning = nil }
+        .onChange(of: app.openApproval, initial: true) { _, id in
+            guard let id, queue.contains(where: { $0.id == id }) else { return }
+            current = id
+            app.openApproval = nil
+        }
+        .alert(
+            confirming.map { "\(ApprovalTexts.changes($0.proposals.count)) goedkeuren?" } ?? "",
+            isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
+            presenting: confirming
+        ) { pending in
+            Button("Annuleren", role: .cancel) { confirming = nil }
+            Button("Goedkeuren", role: pending.danger > 0 ? .destructive : nil) { approveAll(pending) }
+        } message: { pending in
+            Text(confirmText(pending))
+        }
+    }
+
+    private var list: some View {
+        List(selection: $current) {
+            ForEach(queue) { proposal in
+                QueueRow(proposal: proposal, signedOut: app.signedOut.contains(proposal.accountId), now: app.now)
+                    .tag(proposal.id)
+                    .transition(.opacity.combined(with: .move(edge: .leading)))
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: queue.map(\.id))
+        .accessibilityLabel("Wachtrij")
+    }
+
+    private func decide(_ proposal: Proposal, approve: Bool) {
+        guard busy[proposal.id] == nil, bulk == nil else { return }
+        busy[proposal.id] = approve ? .approve : .refuse
+        feedback = nil
+        Task {
+            do {
+                try await app.decide(proposal.id, approve: approve)
+            } catch {
+                feedback = (.bad, "\(proposal.title): \(message(of: error))")
+            }
+            busy[proposal.id] = nil
+        }
+    }
+
+    private func giveBack(_ proposal: Proposal, remark: String) {
+        guard busy[proposal.id] == nil, bulk == nil else { return }
+        busy[proposal.id] = .giveBack
+        feedback = nil
+        Task {
+            do {
+                try await app.giveBack(proposal.id, remark: remark)
+                returning = nil
+                feedback = (.ok, "Voorstel \(proposal.id) is teruggestuurd naar \(proposal.client) met je opmerking. Er is niets gewijzigd in e-Boekhouden.")
+            } catch {
+                feedback = (.bad, "\(proposal.title): \(message(of: error))")
+            }
+            busy[proposal.id] = nil
+        }
+    }
+
+    private func askApproveAll() {
+        guard !queue.isEmpty, bulk == nil else { return }
+        confirming = Pending(proposals: queue, signedOut: queue.filter { app.signedOut.contains($0.accountId) }.map(\.account))
+    }
+
+    private func confirmText(_ pending: Pending) -> String {
+        let named = 8
+        var parts = ["Voor \(ApprovalTexts.names(pending.proposals.map(\.account))). EB MCP voert ze daarna een voor een uit in e-Boekhouden."]
+        var list = pending.proposals.prefix(named).map { "\($0.id) · \($0.title) · \($0.account)" }
+        if pending.proposals.count > named { list.append("en nog \(pending.proposals.count - named)") }
+        parts.append(list.joined(separator: "\n"))
+        let danger = pending.danger
+        if danger > 0 {
+            let who = danger == pending.proposals.count
+                ? (danger == 1 ? "Deze is" : "Ze zijn allemaal")
+                : "\(danger) daarvan \(danger == 1 ? "is" : "zijn")"
+            parts.append("\(who) niet terug te draaien.")
+        }
+        if !pending.signedOut.isEmpty {
+            let one = Set(pending.signedOut).count == 1
+            parts.append("\(ApprovalTexts.names(pending.signedOut)) \(one ? "is" : "zijn") niet ingelogd in EB MCP: die wijzigingen mislukken tot je daar weer inlogt.")
+        }
+        let arrived = queue.filter { !pending.ids.contains($0.id) }.count
+        if arrived > 0 {
+            parts.append("Intussen \(arrived == 1 ? "kwam er 1 wijziging" : "kwamen er \(arrived) wijzigingen") bij; die \(arrived == 1 ? "blijft" : "blijven") wachten.")
+        }
+        return parts.joined(separator: "\n\n")
+    }
+
+    private func approveAll(_ pending: Pending) {
+        guard bulk == nil else { return }
+        confirming = nil
+        bulk = .approve
+        feedback = nil
+        Task {
+            let result = await app.decideAll(pending.ids, approve: true)
+            let report = ApprovalTexts.report(result, approve: true)
+            feedback = (report.warns ? .warn : .ok, report.text)
+            bulk = nil
+        }
+    }
+
+    private func refuseAll() {
+        let ids = queue.map(\.id)
+        guard !ids.isEmpty, bulk == nil else { return }
+        bulk = .refuse
+        feedback = nil
+        Task {
+            let result = await app.decideAll(ids, approve: false)
+            let report = ApprovalTexts.report(result, approve: false)
+            feedback = (report.warns ? .warn : .ok, report.text)
+            bulk = nil
+        }
+    }
+}
+
+/// One proposal in the queue: what it does, to what, for which account and since when.
+private struct QueueRow: View {
+    let proposal: Proposal
+    let signedOut: Bool
+    let now: UInt64
+
+    var body: some View {
+        let parts = ApprovalTexts.split(proposal.title)
+        HStack(alignment: .top, spacing: 10) {
+            KindMark(tool: proposal.tool, danger: proposal.danger)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(parts.what).fontWeight(.medium).lineLimit(2)
+                if let subject = parts.subject {
+                    Text(subject).lineLimit(1)
+                }
+                Text("\(proposal.account) · \(ApprovalTexts.ago(proposal.askedAt, now: now))")
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                if proposal.danger || signedOut {
+                    HStack(spacing: 4) {
+                        if proposal.danger { Chip(text: "Niet terug te draaien", tone: .bad) }
+                        if signedOut { Chip(text: "Niet ingelogd", tone: .warn) }
+                    }
+                    .padding(.top, 2)
+                }
+            }
+            Spacer(minLength: 4)
+            Text("#\(proposal.id)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+/// The kind of change as a small symbol: something new on the accent colour, one that cannot be undone in red.
+struct KindMark: View {
+    let tool: String
+    let danger: Bool
+
+    var body: some View {
+        let kind = ApprovalTexts.symbol(tool: tool)
+        Image(systemName: kind.name)
+            .font(.system(size: 13, weight: .medium))
+            .frame(width: 28, height: 28)
+            .foregroundStyle(danger ? AnyShapeStyle(.red) : kind.adds ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+            .background(
+                danger ? AnyShapeStyle(.red.opacity(0.12)) : kind.adds ? AnyShapeStyle(.tint.opacity(0.12)) : AnyShapeStyle(.fill.tertiary),
+                in: .rect(cornerRadius: 7)
+            )
+            .accessibilityHidden(true)
+    }
+}
+
+/// The proposal beside the queue, with its answer buttons.
+private struct ProposalDetail: View {
+    let app: AppModel
+    let proposal: Proposal
+    let position: Int
+    let busy: QueuePane.Busy?
+    let locked: Bool
+    @Binding var returning: UInt64?
+    let decide: (Bool) -> Void
+    let giveBack: (String) -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    header
+                    if proposal.danger {
+                        Note(text: "Dit is niet terug te draaien vanuit EB MCP.", tone: .bad)
+                    }
+                    if app.signedOut.contains(proposal.accountId) {
+                        Note(text: "\(proposal.account) is niet ingelogd in EB MCP. Log eerst in bij Accounts, anders mislukt deze wijziging.", tone: .warn)
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        SectionLabel("Wat er verandert")
+                        ProposalLines(lines: proposal.lines)
+                    }
+                    if proposal.statement != nil {
+                        Note(text: "Er is nog niets ingelezen. Wat meegaat kies jij, niet de AI-client: \(proposal.client) deed alleen een voorstel voor wat eruit kan.", tone: .info)
+                    }
+                    if let file = proposal.file {
+                        VStack(alignment: .leading, spacing: 8) {
+                            SectionLabel("Bestand")
+                            FilePreviewView(app: app, id: proposal.id, file: file)
+                        }
+                    }
+                }
+                .padding(20)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Divider()
+            footer
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Voorstel \(proposal.id) van \(proposal.client)")
+                .font(.subheadline).foregroundStyle(.secondary)
+            Text(proposal.title)
+                .font(.title2.weight(.semibold))
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("\(proposal.account) · gevraagd door \(proposal.client) · \(ApprovalTexts.ago(proposal.askedAt, now: app.now))")
+                .font(.callout).foregroundStyle(.secondary)
+        }
+    }
+
+    private var footer: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if returning == proposal.id {
+                ReturnBox(client: proposal.client, busy: busy == .giveBack, send: giveBack) { returning = nil }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            HStack(spacing: 8) {
+                Text("Voorstel #\(proposal.id), \(position) van \(app.approvals.count) in de wachtrij")
+                    .font(.callout).foregroundStyle(.secondary)
+                Spacer()
+                Button(role: .destructive) { decide(false) } label: { BusyLabel(title: "Weigeren", busy: busy == .refuse) }
+                    .disabled(busy != nil || locked)
+                Button { withAnimation(.easeOut(duration: 0.2)) { returning = proposal.id } } label: {
+                    Label("Terug naar \(proposal.client)", systemImage: "arrowshape.turn.up.left")
+                }
+                .disabled(busy != nil || locked || returning == proposal.id)
+                Button { decide(true) } label: {
+                    BusyLabel(title: proposal.statement.map { "Inlezen (\($0.included))" } ?? "Goedkeuren", busy: busy == .approve)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(proposal.danger && proposal.statement == nil ? .red : nil)
+                .keyboardShortcut(.defaultAction)
+                .disabled(busy != nil || locked)
+            }
+            .controlSize(.large)
+        }
+        .padding(16)
+        .animation(.easeOut(duration: 0.2), value: returning)
+    }
+}
+
+/// What a proposal changes, as label and value.
+struct ProposalLines: View {
+    let lines: [ProposalLine]
+
+    var body: some View {
+        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 16, verticalSpacing: 6) {
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                GridRow {
+                    Text(line.label).foregroundStyle(.secondary).gridColumnAlignment(.trailing)
+                    Text(line.value).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+}
+
+struct SectionLabel: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+    }
+}
+
+/// Sends a proposal back to the AI client with what it should do differently.
+struct ReturnBox: View {
+    let client: String
+    let busy: Bool
+    let send: (String) -> Void
+    let cancel: () -> Void
+    @State private var remark = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text("Wat moet \(client) anders doen?").fontWeight(.medium)
+                HelpTip(text: "\(client) krijgt je tekst als antwoord op zijn aanroep. Dit voorstel gaat uit de wachtrij en staat in Geschiedenis als Teruggestuurd; \(client) kan een nieuw voorstel doen.")
+                Spacer()
+                Chip(text: "Er wordt niets gewijzigd")
+            }
+            TextField("Bijvoorbeeld: deze regels horen op een andere rekening", text: $remark, axis: .vertical)
+                .lineLimit(3...6)
+                .textFieldStyle(.roundedBorder)
+                .focused($focused)
+                .disabled(busy)
+                .onChange(of: remark) { _, text in if text.count > 2000 { remark = String(text.prefix(2000)) } }
+                .onKeyPress(.escape) { cancel(); return .handled }
+            HStack {
+                Spacer()
+                Button("Annuleren", action: cancel).disabled(busy)
+                Button { send(remark.trimmingCharacters(in: .whitespacesAndNewlines)) } label: {
+                    BusyLabel(title: "Stuur naar \(client)", busy: busy)
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.return, modifiers: .command)
+                .disabled(busy || remark.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(12)
+        .background(.fill.quinary, in: .rect(cornerRadius: 10))
+        .onAppear { focused = true }
+    }
+}
+
+// MARK: - The history
+
+private struct HistoryPane: View {
+    let app: AppModel
+    @State private var status: ApprovalStatus?
+    @State private var search = ""
+    @State private var selected: UInt64? = Launch.firstPane == "history" ? 33 : nil
+
+    private var records: [ApprovalRecord] { ApprovalTexts.filter(app.history, status: status, query: search) }
+    private var chosen: ApprovalRecord? { app.history.first { $0.id == selected } }
+
+    var body: some View {
+        ZStack {
+            if app.history.isEmpty {
+                ContentUnavailableView {
+                    Label("Nog geen geschiedenis", systemImage: "checklist")
+                } description: {
+                    Text("Elke wijziging die een AI-client vraagt, met of zonder akkoord, komt hier te staan met wat ervan kwam.")
+                }
+            } else if records.isEmpty {
+                ContentUnavailableView {
+                    Label("Geen wijzigingen voor deze filters", systemImage: "magnifyingglass")
+                } description: {
+                    Text("Pas de zoekterm of de status aan.")
+                } actions: {
+                    Button("Filters wissen") { status = nil; search = "" }
+                }
+            } else {
+                table
+            }
+        }
+        .animation(.easeOut(duration: 0.18), value: records.isEmpty)
+        .searchable(text: $search, placement: .toolbar, prompt: "Zoek op titel, account of nummer")
+        .toolbar {
+            ToolbarItem {
+                Picker("Status", selection: $status) {
+                    Text("Alle statussen").tag(ApprovalStatus?.none)
+                    Divider()
+                    ForEach(ApprovalTexts.statuses, id: \.label) { item in
+                        Text(item.label).tag(Optional(item.status))
+                    }
+                }
+                .fixedSize()
+            }
+        }
+        .inspector(isPresented: Binding(get: { chosen != nil }, set: { if !$0 { selected = nil } })) {
+            ZStack {
+                if let chosen {
+                    RecordDetail(app: app, record: chosen) { selected = nil }
+                        .id(chosen.id)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.15), value: selected)
+            .inspectorColumnWidth(min: 340, ideal: 400, max: 560)
+        }
+        .onChange(of: app.openApproval, initial: true) { _, id in
+            guard let id, app.history.contains(where: { $0.id == id }) else { return }
+            status = nil
+            search = ""
+            selected = id
+            app.openApproval = nil
+        }
+    }
+
+    private var table: some View {
+        Table(records, selection: $selected) {
+            TableColumn("Gevraagd") { record in
+                Text(ApprovalTexts.stamp(record.proposal.askedAt)).monospacedDigit().foregroundStyle(.secondary)
+            }
+            .width(min: 90, ideal: 110, max: 130)
+            TableColumn("Wijziging") { record in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(record.proposal.title).lineLimit(1)
+                    Text("Voorstel \(record.proposal.id) · \(record.proposal.account) · \(record.proposal.client)")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                .padding(.vertical, 3)
+            }
+            TableColumn("Status") { record in
+                let state = ApprovalTexts.status(record)
+                HStack(spacing: 4) {
+                    if record.decision == .auto { Chip(text: "Zonder akkoord") }
+                    Chip(state.label, status: state.tone)
+                }
+            }
+            .width(min: 120, ideal: 190, max: 220)
+        }
+    }
+}
+
+/// One record of the history: what came of it in words, or what went over the wire.
+private struct RecordDetail: View {
+    enum Kind: Hashable { case human, tech }
+
+    let app: AppModel
+    let record: ApprovalRecord
+    let close: () -> Void
+    @State private var kind: Kind = .human
+    @State private var detail: ApprovalDetail?
+    @State private var error: String?
+    @State private var copied = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(record.proposal.title).font(.headline).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 4) {
+                    let state = ApprovalTexts.status(record)
+                    Chip(state.label, status: state.tone)
+                    if record.decision == .auto { Chip(text: "Zonder akkoord") }
+                    if record.proposal.danger { Chip(text: "Niet terug te draaien", tone: .bad) }
+                }
+                Picker("Soort details", selection: $kind) {
+                    Text("Overzicht").tag(Kind.human)
+                    Text("Technisch").tag(Kind.tech)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+            .padding(16)
+            Divider()
+            ScrollView {
+                ZStack(alignment: .topLeading) {
+                    switch kind {
+                    case .human: human.transition(.opacity)
+                    case .tech: tech.transition(.opacity)
+                    }
+                }
+                .animation(.easeOut(duration: 0.15), value: kind)
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .task(id: record.status) { load() }
+    }
+
+    private var human: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            let outcome = ApprovalTexts.outcome(record)
+            Note(text: outcome.text, tone: NoteTone(outcome.tone)) {
+                if record.status == .waiting {
+                    Button("Naar de wachtrij") { app.openApproval = record.id }
+                }
+            }
+            if let remark = record.remark {
+                VStack(alignment: .leading, spacing: 6) {
+                    SectionLabel("Je opmerking")
+                    Text(remark).textSelection(.enabled)
+                }
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                SectionLabel("Wat")
+                ProposalLines(lines: record.proposal.lines)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                SectionLabel("Wie en wanneer")
+                ProposalLines(lines: [
+                    ProposalLine(label: "Voorstel", value: "\(record.proposal.id)"),
+                    ProposalLine(label: "Gevraagd door", value: record.proposal.client),
+                    ProposalLine(label: "Account", value: record.proposal.account),
+                    ProposalLine(label: "Gevraagd", value: ApprovalTexts.stamp(record.proposal.askedAt, full: true)),
+                    ProposalLine(label: "Beantwoord", value: record.decidedAt.map { ApprovalTexts.stamp($0, full: true) } ?? "Nog niet"),
+                    ProposalLine(label: "Antwoord", value: ApprovalTexts.decision(record.decision, bulk: record.bulk)),
+                    ProposalLine(label: "App-versie", value: record.version.isEmpty ? "Onbekend" : record.version),
+                ])
+            }
+        }
+    }
+
+    @ViewBuilder private var tech: some View {
+        if let error {
+            Note(text: error, tone: .bad)
+        } else if let detail {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    Text(record.proposal.tool).font(.callout.monospaced())
+                    Spacer()
+                    Button { copy(detail) } label: {
+                        Label(copied ? "Gekopieerd" : "Kopieer JSON", systemImage: copied ? "checkmark" : "doc.on.doc")
+                            .contentTransition(.opacity)
+                    }
+                    .controlSize(.small)
+                }
+                JsonBlock(title: "Argumenten van de client", json: detail.argsJson)
+                if !Json.isEmpty(detail.bodyJson) { JsonBlock(title: "Naar e-Boekhouden", json: detail.bodyJson) }
+                if let result = detail.resultJson, !Json.isEmpty(result) { JsonBlock(title: "Uitkomst", json: result) }
+            }
+        } else {
+            ProgressView("Technische gegevens laden…").frame(maxWidth: .infinity)
+        }
+    }
+
+    private func load() {
+        do {
+            detail = try app.core.approvalGet(id: record.id)
+            error = nil
+        } catch {
+            self.error = message(of: error)
+        }
+    }
+
+    private func copy(_ detail: ApprovalDetail) {
+        let text = "{\n  \"args\": \(Json.pretty(detail.argsJson, indent: 2)),\n  \"body\": \(Json.pretty(detail.bodyJson, indent: 2)),\n  \"result\": \(Json.pretty(detail.resultJson ?? "null", indent: 2))\n}"
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        withAnimation { copied = true }
+        Task {
+            try? await Task.sleep(for: .seconds(1.6))
+            withAnimation { copied = false }
+        }
+    }
+}
+
+/// JSON as the core gave it, laid out to read.
+enum Json {
+    static func pretty(_ text: String, indent: Int = 0) -> String {
+        guard let data = text.data(using: .utf8),
+              let value = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]),
+              let out = try? JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys, .fragmentsAllowed, .withoutEscapingSlashes]),
+              let pretty = String(data: out, encoding: .utf8)
+        else { return text }
+        guard indent > 0 else { return pretty }
+        return pretty.replacingOccurrences(of: "\n", with: "\n" + String(repeating: " ", count: indent))
+    }
+
+    static func isEmpty(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty || trimmed == "null"
+    }
+}
+
+struct JsonBlock: View {
+    let title: String
+    let json: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            SectionLabel(title)
+            ScrollView([.vertical, .horizontal]) {
+                Text(Json.pretty(json))
+                    .font(.system(size: 11, design: .monospaced))
+                    .textSelection(.enabled)
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: 260)
+            .background(.fill.quinary, in: .rect(cornerRadius: 8))
+        }
+    }
+}

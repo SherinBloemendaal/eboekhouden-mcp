@@ -153,3 +153,28 @@ import Testing
         #expect(found.other.isEmpty)
     }
 }
+
+/// The texts of Akkoord behave as in the Vue app.
+@Suite struct ApprovalTextsTests {
+    @Test func theSelectionFollowsTheQueue() {
+        #expect(ApprovalTexts.follow(before: [41, 42, 43], next: [41, 43], current: 42) == 43)
+        #expect(ApprovalTexts.follow(before: [41, 42], next: [41], current: 42) == 41)
+        #expect(ApprovalTexts.follow(before: [41], next: [], current: 41) == nil)
+        #expect(ApprovalTexts.follow(before: [41, 42], next: [41, 42, 44], current: 42) == 42)
+    }
+
+    @Test func titlesNamesAndSizesRead() {
+        #expect(ApprovalTexts.split("Relatie verwijderen: Papierwerk").what == "Relatie verwijderen")
+        #expect(ApprovalTexts.split("Geen dubbele punt").subject == nil)
+        #expect(ApprovalTexts.names(["A", "B", "A", "C"]) == "A, B en C")
+        #expect(ApprovalTexts.size(3_482) == "3,4 kB")
+        #expect(ApprovalTexts.report(DecideAll(decided: [41, 42], gone: [43]), approve: false).text
+            == "2 wijzigingen geweigerd. 1 wijziging was al beantwoord of vervallen en is overgeslagen.")
+    }
+
+    @Test func theDemoHistoryFiltersAndReads() {
+        let history = EbMcp.demo().approvalsHistory(limit: nil)
+        #expect(ApprovalTexts.filter(history, status: .waiting, query: "").count == 4)
+        #expect(history.allSatisfy { !ApprovalTexts.outcome($0).text.isEmpty })
+    }
+}

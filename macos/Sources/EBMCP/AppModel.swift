@@ -36,6 +36,10 @@ final class AppModel {
     private(set) var server: ServerInfo
     private(set) var accounts: [AccountView] = []
     private(set) var approvals: [Proposal] = []
+    /// Every change an AI client asked for, newest first.
+    private(set) var history: [ApprovalRecord] = []
+    /// A proposal to show on Akkoord: in the queue while it waits, else in Geschiedenis.
+    var openApproval: UInt64?
     private(set) var look: MenubarLook
     private(set) var settings: Settings
     /// The frame of the dots while an AI client is at work.
@@ -78,6 +82,7 @@ final class AppModel {
         accounts = core.accountsList()
         settings = core.settingsGet()
         approvals = core.approvalsList()
+        history = core.approvalsHistory(limit: nil)
         now = nowMilliseconds()
         refreshLook()
     }
@@ -122,6 +127,33 @@ final class AppModel {
 
     func signOutAll() {
         core.signOutAll()
+        reload()
+    }
+
+    /// Accounts that are not signed in now: a change approved for one of them fails.
+    var signedOut: Set<String> {
+        Set(accounts.filter { $0.session.map(\.expired) ?? true }.map(\.account.id))
+    }
+
+    /// Approves or refuses one proposal; EB MCP then runs it in e-Boekhouden by itself.
+    func decide(_ id: UInt64, approve: Bool) async throws {
+        let core = core
+        try await Task.detached { try core.approvalDecide(id: id, approve: approve) }.value
+        reload()
+    }
+
+    /// Answers the proposals that were on screen, and only those.
+    func decideAll(_ ids: [UInt64], approve: Bool) async -> DecideAll {
+        let core = core
+        let result = await Task.detached { core.approvalsDecideAll(ids: ids, approve: approve) }.value
+        reload()
+        return result
+    }
+
+    /// Sends a proposal back to its AI client with a remark: nothing goes to e-Boekhouden.
+    func giveBack(_ id: UInt64, remark: String) async throws {
+        let core = core
+        try await Task.detached { try core.approvalReturn(id: id, remark: remark) }.value
         reload()
     }
 

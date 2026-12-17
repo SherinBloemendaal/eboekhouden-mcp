@@ -75,6 +75,8 @@ struct ScreenView: View {
         switch screen {
         case .accounts:
             AccountsView(app: app)
+        case .approvals:
+            ApprovalsView(app: app)
         default:
             Color.clear
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
