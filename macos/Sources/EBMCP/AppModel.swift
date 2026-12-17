@@ -88,6 +88,9 @@ final class AppModel {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(30))
                 self?.now = nowMilliseconds()
+                // When a session was last used, and so how long it still stands, moves with every call of an AI
+                // client: the accounts are read again too.
+                self?.accounts = self?.core.accountsList() ?? []
             }
         }
     }
@@ -171,8 +174,9 @@ final class AppModel {
         reload()
     }
 
-    func signInAll() {
-        _ = core.signInAll()
+    func signInAll() async {
+        let core = core
+        _ = await Task.detached { core.signInAll() }.value
         reload()
     }
 
@@ -237,18 +241,21 @@ final class AppModel {
     }
 
     /// Saves a new account and signs it in once to check it; the password goes straight to the Keychain.
-    func addAccount(_ input: AccountInput, password: String?) throws {
-        _ = try core.accountAdd(input: input, password: password)
+    func addAccount(_ input: AccountInput, password: String?) async throws {
+        let core = core
+        _ = try await Task.detached { try core.accountAdd(input: input, password: password) }.value
         reload()
     }
 
-    func updateAccount(_ id: String, _ input: AccountInput, password: String?) throws {
-        _ = try core.accountUpdate(id: id, input: input, password: password)
+    func updateAccount(_ id: String, _ input: AccountInput, password: String?) async throws {
+        let core = core
+        _ = try await Task.detached { try core.accountUpdate(id: id, input: input, password: password) }.value
         reload()
     }
 
-    func removeAccount(_ id: String) throws {
-        try core.accountRemove(id: id)
+    func removeAccount(_ id: String) async throws {
+        let core = core
+        try await Task.detached { try core.accountRemove(id: id) }.value
         reload()
     }
 

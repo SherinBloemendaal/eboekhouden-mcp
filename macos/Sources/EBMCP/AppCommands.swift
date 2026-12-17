@@ -17,7 +17,7 @@ struct AppCommands: Commands {
             Divider()
             Button("Alles inloggen") {
                 show(.accounts)
-                app.signInAll()
+                Task { await app.signInAll() }
             }
             .keyboardShortcut("i", modifiers: [.command, .shift])
             Button("Alles uitloggen") { app.signOutAll() }

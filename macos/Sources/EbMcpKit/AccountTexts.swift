@@ -92,6 +92,14 @@ public enum AccountTexts {
         return ![.done, .failed, .unknown, .cancelled].contains(step)
     }
 
+    /// What removing an account does, as its confirmation says it (AccountsView.vue).
+    public static func removeText(store: CredentialStore) -> String {
+        var text = "EB MCP vergeet de sessie van dit account"
+        text += store == .system ? " en haalt het wachtwoord uit je sleutelhanger." : "."
+        if store == .onePassword { text += " Je 1Password-item blijft staan." }
+        return text + " Je account bij e-Boekhouden zelf blijft bestaan."
+    }
+
     /// Whether a sign-in ended in a state worth a diagnosis: done, failed or unknown, not cancelled.
     public static func hasEnded(_ step: SigninStep?) -> Bool {
         guard let step else { return false }
@@ -194,5 +202,39 @@ public struct SigninProgress: Sendable {
             if step == .cancelled && i >= at { state = .waiting }
             return SigninRow(label: label, state: state)
         }
+    }
+}
+
+/// The confirmation of removing an account: it stays open with the error when removing fails, and a new
+/// confirmation starts without the error of an earlier one.
+public struct RemoveConfirm: Equatable, Sendable {
+    public private(set) var id: String?
+    public private(set) var error: String?
+    public private(set) var busy = false
+
+    public init() {}
+
+    public mutating func ask(_ id: String) {
+        self.id = id
+        error = nil
+        busy = false
+    }
+
+    public mutating func start() -> String? {
+        guard let id, !busy else { return nil }
+        busy = true
+        error = nil
+        return id
+    }
+
+    public mutating func failed(_ message: String) {
+        busy = false
+        error = message
+    }
+
+    public mutating func close() {
+        id = nil
+        error = nil
+        busy = false
     }
 }

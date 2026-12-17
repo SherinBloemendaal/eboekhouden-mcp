@@ -69,7 +69,12 @@ struct AccountForm: View {
         HStack(spacing: 12) {
             Avatar(label: label.isEmpty ? "Nieuw account" : label, size: 40, muted: label.trimmingCharacters(in: .whitespaces).isEmpty)
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.title3.weight(.semibold)).lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(title).font(.title3.weight(.semibold)).lineLimit(1)
+                    if account != nil, account?.account.administration == nil {
+                        HelpTip(text: "De administratienaam volgt na de eerste keer inloggen.")
+                    }
+                }
                 // Which account this is: its administration, once known.
                 if let administration = account?.account.administration {
                     Text("Administratie \(administration)").foregroundStyle(.secondary).lineLimit(1)
@@ -311,18 +316,21 @@ struct AccountForm: View {
             rights: rights
         )
         let secret = store == .system && !password.isEmpty ? password : nil
-        do {
-            if let account {
-                try app.updateAccount(account.account.id, input, password: secret)
-            } else {
-                try app.addAccount(input, password: secret)
+        let id = account?.account.id
+        Task {
+            do {
+                if let id {
+                    try await app.updateAccount(id, input, password: secret)
+                } else {
+                    try await app.addAccount(input, password: secret)
+                }
+                password = ""
+                busy = false
+                close()
+            } catch {
+                busy = false
+                self.error = message(of: error)
             }
-            password = ""
-            busy = false
-            close()
-        } catch {
-            busy = false
-            self.error = message(of: error)
         }
     }
 }

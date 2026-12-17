@@ -378,3 +378,20 @@ import Testing
         #expect(AccountTexts.hasEnded(.failed))
     }
 }
+
+/// Removing an account: a failure keeps the confirmation open with its error, and the next one starts clean.
+@Suite struct RemoveConfirmTests {
+    @Test func aFailedRemoveStaysOpenAndDoesNotLeak() {
+        var confirm = RemoveConfirm()
+        confirm.ask("a")
+        #expect(confirm.start() == "a")
+        #expect(confirm.start() == nil, "no second remove while one runs")
+        confirm.failed("Kon niet verwijderen")
+        #expect(confirm.id == "a" && confirm.error == "Kon niet verwijderen" && !confirm.busy)
+        confirm.close()
+        confirm.ask("b")
+        #expect(confirm.id == "b" && confirm.error == nil)
+        #expect(AccountTexts.removeText(store: .system) == "EB MCP vergeet de sessie van dit account en haalt het wachtwoord uit je sleutelhanger. Je account bij e-Boekhouden zelf blijft bestaan.")
+        #expect(AccountTexts.removeText(store: .onePassword) == "EB MCP vergeet de sessie van dit account. Je 1Password-item blijft staan. Je account bij e-Boekhouden zelf blijft bestaan.")
+    }
+}

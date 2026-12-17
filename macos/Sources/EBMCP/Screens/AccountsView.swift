@@ -8,8 +8,7 @@ struct AccountsView: View {
     @State private var selection: String?
     @State private var editing: AccountView?
     @State private var adding = false
-    @State private var removing: AccountView?
-    @State private var removeError: String?
+    @State private var removing = RemoveConfirm()
     @State private var watching: String?
     @State private var startingAll = false
 
@@ -27,6 +26,7 @@ struct AccountsView: View {
                 .transition(.opacity)
             } else {
                 table
+                    .safeAreaInset(edge: .top, spacing: 0) { failures }
                     .safeAreaInset(edge: .bottom, spacing: 0) { cards }
                 .transition(.opacity)
             }
@@ -54,7 +54,7 @@ struct AccountsView: View {
         .sheet(item: editingBinding) { view in
             AccountForm(app: app, account: view) { editing = nil } remove: {
                 editing = nil
-                removing = view
+                removing.ask(view.account.id)
             }
         }
         .sheet(item: watchingBinding) { view in
@@ -65,11 +65,15 @@ struct AccountsView: View {
                 editing = app.account(view.account.id)
             }
         }
-        .alert(removing.map { "\($0.account.label) verwijderen?" } ?? "", isPresented: removingShown, presenting: removing) { view in
-            Button("Annuleren", role: .cancel) { removing = nil }
-            Button("Verwijderen", role: .destructive) { remove(view) }
-        } message: { view in
-            Text(removeText(view))
+        // A sheet, not an alert: an alert closes on its button, and a failed remove must stay open with its error.
+        .sheet(isPresented: removingShown) {
+            if let id = removing.id, let view = app.account(id) {
+                RemoveDialog(view: view, error: removing.error, busy: removing.busy) {
+                    removing.close()
+                } remove: {
+                    remove()
+                }
+            }
         }
         .onChange(of: app.addRequest) { _, asked in
             guard asked else { return }
@@ -135,7 +139,7 @@ struct AccountsView: View {
                 RowActions(app: app, view: view) {
                     editing = view
                 } remove: {
-                    removing = view
+                    removing.ask(view.account.id)
                 }
             }
             .width(160)
@@ -143,7 +147,7 @@ struct AccountsView: View {
         .contextMenu(forSelectionType: String.self) { ids in
             if let id = ids.first, let view = app.account(id) {
                 Button("Bewerken…") { editing = view }
-                Button("Verwijderen…", role: .destructive) { removing = view }
+                Button("Verwijderen…", role: .destructive) { removing.ask(view.account.id) }
             }
         } primaryAction: { ids in
             if let id = ids.first { editing = app.account(id) }
@@ -203,28 +207,38 @@ struct AccountsView: View {
         app.accounts.first { $0.signin?.step == .code }?.account.id
     }
 
-    private func startAll() {
-        startingAll = true
-        app.signInAll()
-        startingAll = false
+    /// A sign-in or sign-out that did not start, by account, until the next try.
+    private var failures: some View {
+        VStack(spacing: 8) {
+            ForEach(app.accounts.filter { app.accountErrors[$0.account.id] != nil }, id: \.account.id) { view in
+                Note(text: "\(view.account.label): \(app.accountErrors[view.account.id] ?? "")", tone: .bad)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, app.accountErrors.isEmpty ? 0 : 8)
+        .animation(.easeOut(duration: 0.2), value: app.accountErrors)
     }
 
-    private func remove(_ view: AccountView) {
-        do {
-            try app.removeAccount(view.account.id)
-            removing = nil
-        } catch {
-            removeError = message(of: error)
+    private func startAll() {
+        guard !startingAll else { return }
+        startingAll = true
+        Task {
+            await app.signInAll()
+            startingAll = false
         }
     }
 
-    private func removeText(_ view: AccountView) -> String {
-        var text = "EB MCP vergeet de sessie van dit account"
-        text += view.account.store == .system ? " en haalt het wachtwoord uit je sleutelhanger." : "."
-        if view.account.store == .onePassword { text += " Je 1Password-item blijft staan." }
-        text += " Je account bij e-Boekhouden zelf blijft bestaan."
-        if let removeError { text += "\n\n\(removeError)" }
-        return text
+    private func remove() {
+        guard let id = removing.start() else { return }
+        Task {
+            do {
+                try await app.removeAccount(id)
+                removing.close()
+            } catch {
+                removing.failed(message(of: error))
+            }
+        }
     }
 
     private var editingBinding: Binding<AccountView?> {
@@ -236,7 +250,7 @@ struct AccountsView: View {
     }
 
     private var removingShown: Binding<Bool> {
-        Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })
+        Binding(get: { removing.id != nil }, set: { if !$0 { removing.close() } })
     }
 }
 
@@ -356,4 +370,45 @@ private struct RowActions: View {
 
 extension AccountView: Identifiable {
     public var id: String { account.id }
+}
+
+/// "X verwijderen?": what removing does, the error when it failed, and the two buttons.
+private struct RemoveDialog: View {
+    let view: AccountView
+    let error: String?
+    let busy: Bool
+    let cancel: () -> Void
+    let remove: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.title2)
+                    .foregroundStyle(.red)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("\(view.account.label) verwijderen?").font(.headline)
+                    Text(AccountTexts.removeText(store: view.account.store))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if let error {
+                Note(text: error, tone: .bad).transition(.opacity)
+            }
+            HStack {
+                Spacer()
+                Button("Annuleren", action: cancel)
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(busy)
+                Button(role: .destructive, action: remove) { BusyLabel(title: "Verwijderen", busy: busy) }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                    .disabled(busy)
+            }
+        }
+        .padding(20)
+        .frame(width: 420)
+        .animation(.easeOut(duration: 0.2), value: error)
+    }
 }
