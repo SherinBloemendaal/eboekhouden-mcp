@@ -43,7 +43,8 @@ public enum StatementTexts {
     public struct Draft: Equatable, Sendable {
         public var kind: RuleKind = .contains
         public var text = ""
-        public var date = Date()
+        /// Typed as "31-10-2026" (or "2026-10-31"); empty at first, so a date rule is not complete until filled in.
+        public var date = ""
         public var column: UInt64 = 0
         public var value = ""
         public var amount = ""
@@ -143,9 +144,7 @@ public enum StatementTexts {
             let text = draft.text.trimmingCharacters(in: .whitespaces)
             return text.isEmpty ? nil : .contains(text: text)
         case .until, .from:
-            let parts = calendar.dateComponents([.year, .month, .day], from: draft.date)
-            guard let year = parts.year, let month = parts.month, let day = parts.day else { return nil }
-            let date = Day(year: Int32(year), month: UInt32(month), day: UInt32(day))
+            guard let date = day(draft.date, calendar: calendar) else { return nil }
             return draft.kind == .until ? .until(date: date) : .from(date: date)
         case .column:
             let value = draft.value.trimmingCharacters(in: .whitespaces)
@@ -156,6 +155,37 @@ public enum StatementTexts {
         case .outgoing: return .outgoing
         case .cancelling: return .cancelling
         }
+    }
+
+    /// "31-10-2026", "31-10-26" or "2026-10-31" as a day, or nil when it is not a date that exists.
+    public static func day(_ text: String, calendar: Calendar = .current) -> Day? {
+        let parts = text.trimmingCharacters(in: .whitespaces).split(whereSeparator: { $0 == "-" || $0 == "/" || $0 == "." }).compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        var (year, month, dayOfMonth) = parts[0] > 31 ? (parts[0], parts[1], parts[2]) : (parts[2], parts[1], parts[0])
+        if year < 100 { year += 2000 }
+        let components = DateComponents(year: year, month: month, day: dayOfMonth)
+        guard (1...9999).contains(year), let date = calendar.date(from: components),
+              calendar.dateComponents([.year, .month, .day], from: date) == DateComponents(year: year, month: month, day: dayOfMonth)
+        else { return nil }
+        return Day(year: Int32(year), month: UInt32(month), day: UInt32(dayOfMonth))
+    }
+
+    /// How many lines the sheet draws at a time; a long statement grows by a click.
+    public static let page = 300
+
+    /// "Toon nog 300 van 1.204": the button under a list that is not drawn whole.
+    public static func more(shown: Int, of total: Int) -> String? {
+        guard total > shown else { return nil }
+        return "Toon nog \(min(page, total - shown)) van \(total - shown)"
+    }
+
+    /// The select-all box over the tickable lines: on, off, or mixed.
+    public enum AllState: Equatable, Sendable { case on, off, mixed }
+
+    public static func allState(_ rows: [StatementRow]) -> AllState {
+        let tickable = rows.filter { !isUnreadable($0) }
+        let on = tickable.filter(\.included).count
+        return on == 0 ? .off : on == tickable.count ? .on : .mixed
     }
 
     /// Whether a line would be left out by this test: what the sheet highlights while a rule is being made.

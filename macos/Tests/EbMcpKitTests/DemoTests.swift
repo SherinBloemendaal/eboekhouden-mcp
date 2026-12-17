@@ -395,3 +395,35 @@ import Testing
         #expect(AccountTexts.removeText(store: .onePassword) == "EB MCP vergeet de sessie van dit account. Je 1Password-item blijft staan. Je account bij e-Boekhouden zelf blijft bestaan.")
     }
 }
+
+/// The date of a new rule starts empty, and the long list and the select-all box behave as in the Vue app.
+@Suite struct StatementSheetLogicTests {
+    @Test func aDateRuleNeedsADate() {
+        var draft = StatementTexts.Draft()
+        draft.kind = .until
+        #expect(StatementTexts.test(draft) == nil, "empty at first, so not complete")
+        draft.date = "31-02-2026"
+        #expect(StatementTexts.test(draft) == nil, "a day that does not exist")
+        draft.date = "31-10-2026"
+        #expect(StatementTexts.test(draft) == .until(date: Day(year: 2026, month: 10, day: 31)))
+        draft.date = "2026-11-06"
+        draft.kind = .from
+        #expect(StatementTexts.test(draft) == .from(date: Day(year: 2026, month: 11, day: 6)))
+    }
+
+    @Test func longListsGrowByAPage() {
+        #expect(StatementTexts.more(shown: 300, of: 300) == nil)
+        #expect(StatementTexts.more(shown: 300, of: 1204) == "Toon nog 300 van 904")
+        #expect(StatementTexts.more(shown: 900, of: 1204) == "Toon nog 300 van 304")
+        #expect(StatementTexts.more(shown: 1200, of: 1204) == "Toon nog 4 van 4")
+    }
+
+    @Test func theSelectAllBoxCanBeMixed() {
+        func row(_ line: UInt64, _ on: Bool) -> StatementRow {
+            StatementRow(line: line, cells: [], date: nil, description: "", cents: 1, included: on, out: nil, overruled: nil)
+        }
+        #expect(StatementTexts.allState([row(1, true), row(2, true)]) == .on)
+        #expect(StatementTexts.allState([row(1, true), row(2, false)]) == .mixed)
+        #expect(StatementTexts.allState([row(1, false)]) == .off)
+    }
+}

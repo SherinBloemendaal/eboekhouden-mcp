@@ -1,3 +1,4 @@
+import AppKit
 import EbMcpKit
 import SwiftUI
 
@@ -26,6 +27,9 @@ struct StatementSheet: View {
     @State private var draft = StatementTexts.Draft()
     @State private var returning = false
     @State private var start: Int = 1
+    @FocusState private var startFocused: Bool
+    /// How many lines are drawn; a long statement grows by a click instead of drawing thousands at once.
+    @State private var shown = StatementTexts.page
 
     private var client: String { proposal.client }
 
@@ -53,6 +57,18 @@ struct StatementSheet: View {
             footer
         }
         .frame(width: 1060, height: 680)
+        // Escape closes the innermost first: the rule adder, then the remark box, then the sheet.
+        .onExitCommand {
+            if adding {
+                adding = false
+            } else if returning {
+                withAnimation(.easeOut(duration: 0.2)) { returning = false }
+            } else {
+                close()
+            }
+        }
+        .onChange(of: tab) { shown = StatementTexts.page }
+        .onChange(of: query) { shown = StatementTexts.page }
         .task {
             do {
                 let loaded = try await app.statement(proposal.id)
@@ -78,7 +94,6 @@ struct StatementSheet: View {
             Button("Sluiten", systemImage: "xmark", action: close)
                 .labelStyle(.iconOnly)
                 .buttonStyle(.borderless)
-                .keyboardShortcut(.cancelAction)
                 .help("Sluiten")
         }
         .padding(.horizontal, 20)
@@ -88,7 +103,7 @@ struct StatementSheet: View {
     private var footer: some View {
         VStack(alignment: .leading, spacing: 12) {
             if returning {
-                ReturnBox(client: client, busy: busy == .giveBack, send: giveBack) {
+                ReturnBox(client: client, busy: busy == .giveBack, statement: true, send: giveBack) {
                     withAnimation(.easeOut(duration: 0.2)) { returning = false }
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -153,7 +168,10 @@ struct StatementSheet: View {
                                 .labelsHidden()
                                 .textFieldStyle(.roundedBorder)
                                 .frame(width: 64)
+                                .focused($startFocused)
                                 .onSubmit { setStart(view) }
+                                // As on a web form: the start line counts once the field is left, not only on Return.
+                                .onChange(of: startFocused) { _, focused in if !focused { setStart(view) } }
                         }
                     }
                 }
@@ -243,9 +261,15 @@ struct StatementSheet: View {
         let rows = StatementTexts.filter(view.rows, tab: tab, query: query)
         let lit = Set(hits(view).map(\.line))
         let tickable = rows.filter { !StatementTexts.isUnreadable($0) }
-        let allOn = !tickable.isEmpty && tickable.allSatisfy(\.included)
+        let all = StatementTexts.allState(rows)
+        let visible = Array(rows.prefix(shown))
         return VStack(spacing: 0) {
             HStack(spacing: 10) {
+                MixedCheckbox(state: all, label: "Alle regels in deze lijst") {
+                    edit(.tick(lines: tickable.map(\.line), included: all != .on))
+                }
+                .disabled(saving || tickable.isEmpty)
+                .help("Alle regels in deze lijst")
                 Picker("Welke regels", selection: $tab) {
                     ForEach(StatementTexts.Tab.allCases, id: \.self) { tab in
                         Text("\(tab.label) \(StatementTexts.count(view.totals, tab: tab))").tag(tab)
@@ -254,10 +278,6 @@ struct StatementSheet: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .fixedSize()
-                Button(allOn ? "Alles uitvinken" : "Alles aanvinken") {
-                    edit(.tick(lines: tickable.map(\.line), included: !allOn))
-                }
-                .disabled(saving || tickable.isEmpty)
                 Spacer()
                 TextField("Zoek in de regels", text: $query)
                     .textFieldStyle(.roundedBorder)
@@ -273,7 +293,7 @@ struct StatementSheet: View {
                 ContentUnavailableView("Geen regels voor deze keuze", systemImage: "line.3.horizontal.decrease")
                     .transition(.opacity)
             } else {
-                Table(rows) {
+                Table(visible) {
                     TableColumn("") { row in
                         Toggle("Regel \(row.line): \(row.description)", isOn: Binding(
                             get: { row.included },
@@ -320,6 +340,17 @@ struct StatementSheet: View {
                 }
                 .opacity(saving ? 0.7 : 1)
                 .animation(.easeOut(duration: 0.15), value: saving)
+                // Under the table, not beside it in a stack: a Table with a sibling in a VStack draws nothing.
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if let more = StatementTexts.more(shown: shown, of: rows.count) {
+                        Button(more) { shown += StatementTexts.page }
+                            .controlSize(.small)
+                            .padding(8)
+                            .frame(maxWidth: .infinity)
+                            .background(.bar)
+                            .transition(.opacity)
+                    }
+                }
                 .transition(.opacity)
             }
         }
@@ -415,10 +446,10 @@ private struct RuleAdder: View {
                 case .until, .from:
                     GridRow {
                         Text("Datum").foregroundStyle(.secondary)
-                        DatePicker("Datum", selection: $draft.date, displayedComponents: .date)
+                        TextField("Datum", text: $draft.date, prompt: Text("dd-mm-jjjj"))
                             .labelsHidden()
-                            .datePickerStyle(.field)
-                            .environment(\.locale, Locale(identifier: "nl_NL"))
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 120)
                     }
                 case .column:
                     GridRow {
@@ -464,5 +495,36 @@ private struct RuleAdder: View {
         .padding(16)
         .frame(width: 360)
         .animation(.easeOut(duration: 0.2), value: draft.kind)
+    }
+}
+
+/// A checkbox that can be on, off or mixed: the select-all over the lines in the list.
+private struct MixedCheckbox: NSViewRepresentable {
+    let state: StatementTexts.AllState
+    let label: String
+    let toggle: () -> Void
+
+    func makeNSView(context: Context) -> NSButton {
+        let box = NSButton(checkboxWithTitle: "", target: context.coordinator, action: #selector(Coordinator.clicked))
+        box.allowsMixedState = true
+        box.setAccessibilityLabel(label)
+        return box
+    }
+
+    func updateNSView(_ box: NSButton, context: Context) {
+        context.coordinator.toggle = toggle
+        box.state = switch state {
+        case .on: .on
+        case .off: .off
+        case .mixed: .mixed
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(toggle: toggle) }
+
+    final class Coordinator: NSObject {
+        var toggle: () -> Void
+        init(toggle: @escaping () -> Void) { self.toggle = toggle }
+        @objc func clicked() { toggle() }
     }
 }

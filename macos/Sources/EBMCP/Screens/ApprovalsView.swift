@@ -445,6 +445,8 @@ struct SectionLabel: View {
 struct ReturnBox: View {
     let client: String
     let busy: Bool
+    /// Sent back from the statement sheet: what was changed there goes along.
+    var statement = false
     let send: (String) -> Void
     let cancel: () -> Void
     @State private var remark = ""
@@ -454,7 +456,7 @@ struct ReturnBox: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Text("Wat moet \(client) anders doen?").fontWeight(.medium)
-                HelpTip(text: "\(client) krijgt je tekst als antwoord op zijn aanroep. Dit voorstel gaat uit de wachtrij en staat in Geschiedenis als Teruggestuurd; \(client) kan een nieuw voorstel doen.")
+                HelpTip(text: "\(client) krijgt je tekst als antwoord op zijn aanroep\(statement ? ", samen met wat je in dit scherm hebt aangepast: de regels, de vinkjes en de kolommen" : ""). Dit voorstel gaat uit de wachtrij en staat in Geschiedenis als Teruggestuurd; \(client) kan een nieuw voorstel doen.")
                 Spacer()
                 Chip(text: "Er wordt niets gewijzigd")
             }
