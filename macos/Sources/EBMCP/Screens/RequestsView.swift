@@ -81,6 +81,7 @@ struct RequestsView: View {
             .animation(.easeOut(duration: 0.18), value: rows.isEmpty)
         }
         .animation(.easeOut(duration: 0.2), value: hasWait)
+        .animation(.easeOut(duration: 0.2), value: Banners.key(app))
         .navigationTitle("Verzoeken")
         .searchable(text: $search, placement: .toolbar, prompt: "Zoek op tool of pad")
         .toolbar {
@@ -221,11 +222,13 @@ struct RequestsView: View {
             TableColumn("Tool of pad") { row in
                 ToolCell(entry: row.entry, showCalls: source == .all)
             }
-            .width(min: 140, ideal: 260)
+            // Room for the longest tool name with its count: a narrow table scrolls sideways instead of cutting names.
+            .width(min: 230, ideal: 280)
             TableColumn("Status") { row in
                 StatusCell(entry: row.entry)
             }
-            .width(min: 84, ideal: 132, max: 160)
+            // "Wacht op akkoord" whole.
+            .width(min: 132, ideal: 136, max: 160)
             TableColumn("Duur") { row in
                 DurationCell(entry: row.entry, scale: scale, now: now)
             }
@@ -293,10 +296,12 @@ private struct ToolCell: View {
         switch entry {
         case .mcp(let call):
             HStack(spacing: 8) {
-                Text(call.tool).font(.callout.monospaced().weight(.semibold)).lineLimit(1).layoutPriority(1).help(call.tool)
-                Text(Json.isEmpty(call.argsJson) ? "" : call.argsJson)
+                Text(call.tool).font(.callout.monospaced().weight(.semibold)).lineLimit(1).layoutPriority(2).help(call.tool)
+                // The arguments give way first.
+                Text(Json.isEmpty(call.argsJson) ? "" : Json.line(call.argsJson))
                     .font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
-                Spacer(minLength: 0)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .layoutPriority(-1)
                 if showCalls {
                     // Only the count: the tool name keeps the room, the tooltip says what it counts.
                     Text("\(call.calls.count)")
@@ -304,6 +309,9 @@ private struct ToolCell: View {
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 6).padding(.vertical, 1)
                         .background(.fill.tertiary, in: .capsule)
+                        // Its own size always: squeezed, the number vanished and left an empty capsule.
+                        .fixedSize()
+                        .layoutPriority(3)
                         .help(LogTexts.calls(call.calls.count))
                 }
             }
@@ -433,11 +441,15 @@ private struct EntryDetail: View {
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                // The result and the answer come with the full entry: they fade in instead of jumping in.
+                .animation(.easeOut(duration: 0.2), value: full)
             }
         }
         .task(id: "\(entry.id) \(entry.mcp?.waitEndedAt ?? 0)") { readAnswer() }
-        // Read again whenever the log moves, as a running call gets its result.
-        .task(id: "\(entry.id) \(app.log.first?.id ?? 0) \(entry.mcp?.outcome == .running)") { await readFull() }
+        // Read again when this entry changes and whenever the log moves (`RequestsView.vue` reads on every change), so a
+        // call that goes from waiting to refused or done shows its new result.
+        .task(id: entry) { await readFull() }
+        .onChange(of: app.log) { Task { await readFull() } }
     }
 
     private func readFull() async {
@@ -486,6 +498,7 @@ private struct EntryDetail: View {
         }
         if let result = full?.mcp?.resultJson ?? call.resultJson, !Json.isEmpty(result) {
             JsonBlock(title: "Resultaat, zoals de client het kreeg", json: result)
+                .transition(.opacity)
         }
     }
 
@@ -510,6 +523,7 @@ private struct EntryDetail: View {
                 }
                 JsonBlock(title: "", json: response)
             }
+            .transition(.opacity)
         }
     }
 
