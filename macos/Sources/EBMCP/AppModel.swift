@@ -212,6 +212,18 @@ final class AppModel {
         _ = try core.settingsSet(value: value)
         settings = core.settingsGet()
         reload()
+        applyLook()
+    }
+
+    /// Light, dark or the system's look, and whether EB MCP has a Dock icon or lives in the menu bar only.
+    func applyLook() {
+        NSApp.appearance = switch settings.appearance {
+        case .light: NSAppearance(named: .aqua)
+        case .dark: NSAppearance(named: .darkAqua)
+        case .system: nil
+        }
+        let policy: NSApplication.ActivationPolicy = settings.showInDock ? .regular : .accessory
+        if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
     }
 
     func cancelSignIn(_ id: String) {

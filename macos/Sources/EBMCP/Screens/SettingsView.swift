@@ -1,0 +1,225 @@
+import AppKit
+import EbMcpKit
+import ServiceManagement
+import SwiftUI
+
+/// Instellingen (Cmd+,): appearance, when sessions end, how a change that needs approval reaches the AI client,
+/// and the diagnosis of the last sign-ins. Changes save at once, as in macOS settings.
+struct SettingsView: View {
+    enum Card { case general, view, approval }
+
+    let app: AppModel
+    @State private var errors: [Card: String] = [:]
+    @State private var autostart = LoginItem.isEnabled
+    @State private var traces: [SigninTrace] = []
+    @State private var open: String?
+    @State private var firstLoad = true
+
+    private var settings: EbMcpKit.Settings { app.settings }
+
+    var body: some View {
+        Form {
+            Section("Algemeen") {
+                Toggle(isOn: Binding(get: { autostart }, set: setAutostart)) {
+                    Text("Openen bij inloggen")
+                    Text("EB MCP start dan op de achtergrond, alleen in de menubalk.")
+                }
+                Toggle(isOn: binding(\.showInDock, card: .general)) {
+                    Text("Toon in Dock")
+                    Text("Uit: alleen in de menubalk. Sluit je het venster, dan blijft EB MCP altijd draaien.")
+                }
+                error(.general)
+            }
+
+            Section {
+                Picker("Weergave", selection: binding(\.appearance, card: .view)) {
+                    Text("Systeem").tag(Appearance.system)
+                    Text("Licht").tag(Appearance.light)
+                    Text("Donker").tag(Appearance.dark)
+                }
+                .pickerStyle(.segmented)
+                Toggle(isOn: binding(\.keepSignedIn, card: .view)) {
+                    Text("Blijf ingelogd")
+                    Text("EB MCP houdt elke sessie op de achtergrond actief bij e-Boekhouden, ook als je lang niets doet. Uit: uitloggen na stilte.")
+                }
+                Picker(selection: binding(\.idleMinutes, card: .view)) {
+                    Text("15 minuten").tag(UInt32(15))
+                    Text("30 minuten").tag(UInt32(30))
+                    Text("1 uur").tag(UInt32(60))
+                    Text("4 uur").tag(UInt32(240))
+                } label: {
+                    HStack(spacing: 6) {
+                        Text("Uitloggen na stilte")
+                        HelpTip(text: settings.keepSignedIn
+                            ? "Staat uit zolang Blijf ingelogd aan staat."
+                            : "Stilte: geen aanroep van een AI-client voor dat account.")
+                    }
+                }
+                .disabled(settings.keepSignedIn)
+                error(.view)
+            } header: {
+                Text("Weergave en sessies")
+            } footer: {
+                Text("Afsluiten vergeet altijd alle sessies; EB MCP bewaart ze nergens. Na een update log je zelf opnieuw in\(settings.keepSignedIn ? ", en ook als e-Boekhouden een sessie toch beëindigt" : "").")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("Akkoord") {
+                Toggle(isOn: binding(\.notifyApprovals, card: .approval)) {
+                    Text("Melding bij een nieuw voorstel")
+                    Text("Een melding van macOS met de wijziging en het account, als EB MCP niet voorop staat. Klik erop om het voorstel te openen.")
+                }
+                Toggle(isOn: binding(\.waitForApproval, card: .approval)) {
+                    Text("Wacht op akkoord in de aanroep")
+                    Text("De AI-client wacht op je antwoord en gaat daarna zelf verder. Uit: hij hoort meteen dat de wijziging wacht en vraagt de uitkomst later op.")
+                }
+                Picker(selection: binding(\.waitMinutes, card: .approval)) {
+                    Text("1 minuut").tag(UInt32(1))
+                    Text("2 minuten").tag(UInt32(2))
+                    Text("5 minuten").tag(UInt32(5))
+                    Text("10 minuten").tag(UInt32(10))
+                } label: {
+                    HStack(spacing: 6) {
+                        Text("Hoogstens wachten")
+                        HelpTip(text: settings.waitForApproval
+                            ? "Daarna wacht de wijziging gewoon verder op Akkoord. Claude Desktop wacht hooguit 50 seconden."
+                            : "Staat uit zolang Wacht op akkoord in de aanroep uit staat.")
+                    }
+                }
+                .disabled(!settings.waitForApproval)
+                error(.approval)
+            }
+
+            Section {
+                if traces.isEmpty {
+                    Text("Nog geen aanmeldingen sinds EB MCP startte.").foregroundStyle(.secondary)
+                }
+                ForEach(traces, id: \.key) { trace in
+                    TraceRow(trace: trace, open: Binding(
+                        get: { open == trace.key },
+                        set: { open = $0 ? trace.key : nil }
+                    ))
+                }
+                HStack {
+                    Button { loadTraces() } label: { Label("Vernieuwen", systemImage: "arrow.clockwise") }
+                    Button { openLogFolder() } label: { Label("Open logmap", systemImage: "folder") }
+                }
+                .controlSize(.small)
+            } header: {
+                HStack(spacing: 6) {
+                    Text("Diagnose")
+                    HelpTip(text: "De laatste aanmeldingen, stap voor stap: wat EB MCP naar e-Boekhouden stuurde en terugkreeg. Zonder wachtwoorden, codes of tokens, dus veilig om te delen.")
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 600, height: 680)
+        .navigationTitle("Instellingen")
+        .animation(.easeOut(duration: 0.2), value: errors)
+        .animation(.easeOut(duration: 0.2), value: traces.map(\.key))
+        .onAppear {
+            autostart = LoginItem.isEnabled
+            loadTraces()
+        }
+        // A sign-in that starts or moves on, here or in the menu bar panel, shows up without Vernieuwen.
+        .onChange(of: app.accounts.map(\.signingIn)) { loadTraces() }
+        .task {
+            // While a shown sign-in has no outcome yet, the list reloads every 2 seconds.
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                if traces.contains(where: { $0.outcome == nil }) { loadTraces() }
+            }
+        }
+    }
+
+    @ViewBuilder private func error(_ card: Card) -> some View {
+        if let text = errors[card] {
+            Note(text: text, tone: .bad).transition(.opacity)
+        }
+    }
+
+    /// A setting that saves at once; a failure shows in its own card and the switch goes back.
+    private func binding<Value>(_ key: WritableKeyPath<EbMcpKit.Settings, Value>, card: Card) -> Binding<Value> {
+        Binding(
+            get: { app.settings[keyPath: key] },
+            set: { value in
+                var next = app.settings
+                next[keyPath: key] = value
+                errors[card] = nil
+                do {
+                    try app.saveSettings(next)
+                } catch {
+                    errors[card] = message(of: error)
+                }
+            }
+        )
+    }
+
+    private func setAutostart(_ enabled: Bool) {
+        errors[.general] = nil
+        do {
+            autostart = try LoginItem.set(enabled)
+            if enabled, LoginItem.needsApproval {
+                errors[.general] = "Sta EB MCP toe bij Inloggen in Systeeminstellingen > Algemeen > Inlogonderdelen."
+                SMAppServiceSettings.open()
+            }
+        } catch {
+            autostart = LoginItem.isEnabled
+            errors[.general] = error.localizedDescription
+        }
+    }
+
+    private func loadTraces() {
+        traces = app.core.signinTraces()
+        // The newest one opens the first time; after that the user's choice stays, also when new ones arrive.
+        if firstLoad, let first = traces.first { open = first.key }
+        firstLoad = false
+    }
+
+    private func openLogFolder() {
+        let folder = Launch.logFolder
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(folder)
+    }
+}
+
+/// Login Items in System Settings, where the user allows a login item macOS holds back.
+enum SMAppServiceSettings {
+    static func open() {
+        SMAppService.openSystemSettingsLoginItems()
+    }
+}
+
+extension SigninTrace {
+    var key: String { "\(startedAt):\(accountId)" }
+}
+
+/// One sign-in: its account, when, how it ended, and its lines when opened.
+private struct TraceRow: View {
+    let trace: SigninTrace
+    @Binding var open: Bool
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $open.animation(.easeOut(duration: 0.2))) {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(Array(trace.lines.enumerated()), id: \.offset) { _, line in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("\(line.ms) ms").foregroundStyle(.secondary).frame(width: 64, alignment: .trailing)
+                        Text(line.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            .font(.caption.monospaced())
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } label: {
+            HStack(spacing: 8) {
+                Text(trace.label).fontWeight(.medium)
+                Spacer()
+                Text(ApprovalTexts.stamp(trace.startedAt)).font(.callout).foregroundStyle(.secondary)
+                let outcome = AccountTexts.outcome(trace.outcome)
+                Chip(outcome.text, status: outcome.tone)
+            }
+        }
+    }
+}

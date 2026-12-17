@@ -12,13 +12,12 @@ struct EBMCPApp: App {
                 .frame(minWidth: 760, minHeight: 500)
         }
         .defaultSize(width: 1200, height: 760)
+        // Started at login: only the menu bar item, no window.
+        .defaultLaunchBehavior(Launch.isAutostart ? .suppressed : .automatic)
         .commands { AppCommands(app: delegate.app) }
 
         Settings {
-            // Instellingen comes with phase 4; the window exists so Cmd+, and the sidebar link work.
-            Color.clear
-                .frame(width: 520, height: 360)
-                .navigationTitle("Instellingen")
+            SettingsView(app: delegate.app)
         }
 
         MenuBarExtra {
@@ -34,11 +33,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let app: AppModel
 
     override init() {
+        // A second start hands over to the running copy before it starts a core of its own: two cores would fight
+        // over the port and the files.
+        if SingleInstance.handOverToRunningCopy() {
+            exit(0)
+        }
         let relay = Relay()
         let core: EbMcp
         if Launch.isDemo {
             core = EbMcp.demo()
         } else {
+            Launch.writeLogToFile()
             do {
                 core = try EbMcp.live(config: Launch.liveConfig(), listener: EventRelay { event in relay.handle?(event) })
             } catch {
@@ -56,14 +61,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
-        if SingleInstance.handOverToRunningCopy() {
-            exit(0)
-        }
+        app.applyLook()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         SingleInstance.listen { MainWindow.show() }
-        // EB MCP opens with its window, also when macOS restored it as closed the last time.
+        // Started at login, EB MCP stays in the menu bar; otherwise it opens with its window, also when macOS
+        // restored it as closed the last time.
+        guard !Launch.isAutostart else { return }
         Task {
             try? await Task.sleep(for: .milliseconds(300))
             MainWindow.show()

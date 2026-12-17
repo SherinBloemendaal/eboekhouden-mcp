@@ -154,6 +154,17 @@ import Testing
     }
 }
 
+/// How a sign-in ended reads as in the Vue app.
+@Suite struct TraceOutcomeTests {
+    @Test func outcomesRead() {
+        #expect(AccountTexts.outcome(nil).text == "Loopt")
+        #expect(AccountTexts.outcome("Done").text == "Gelukt")
+        #expect(AccountTexts.outcome("Failed: wachtwoord onjuist").text == "Mislukt")
+        #expect(AccountTexts.outcome("Cancelled").text == "Geannuleerd")
+        #expect(AccountTexts.outcome("Panic").text == "Onbekende fout")
+    }
+}
+
 /// The texts of Akkoord behave as in the Vue app.
 @Suite struct ApprovalTextsTests {
     @Test func theSelectionFollowsTheQueue() {

@@ -25,6 +25,31 @@ enum Launch {
         return arguments[index + 1]
     }
 
+    /// Started at login by the launch agent: EB MCP opens in the menu bar only.
+    static var isAutostart: Bool { arguments.contains("--autostart") }
+
+    /// Where EB MCP writes its log: ~/Library/Logs/<bundle identifier>.
+    static var logFolder: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appending(path: "Library/Logs", directoryHint: .isDirectory)
+            .appending(path: bundleIdentifier, directoryHint: .isDirectory)
+    }
+
+    /// Sends what the core logs (it writes to stderr) to a file in the log folder, as the Tauri app did with its
+    /// log plugin. A file over 5 MB moves aside to EB MCP.old.log first, so the log never grows without end.
+    static func writeLogToFile() {
+        let folder = logFolder
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appending(path: "EB MCP.log")
+        if let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 5_000_000 {
+            let old = folder.appending(path: "EB MCP.old.log")
+            try? FileManager.default.removeItem(at: old)
+            try? FileManager.default.moveItem(at: file, to: old)
+        }
+        _ = freopen(file.path, "a", stderr)
+        setvbuf(stderr, nil, _IOLBF, 0)
+    }
+
     /// The port of a debug build; a release keeps the core's own (47821).
     static let debugPort: UInt16 = 47_831
 

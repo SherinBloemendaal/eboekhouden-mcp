@@ -4,6 +4,7 @@ import SwiftUI
 /// The main window: the system's own sidebar with the screens, and the chosen screen beside it.
 struct ContentView: View {
     @Bindable var app: AppModel
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         NavigationSplitView {
@@ -14,6 +15,10 @@ struct ContentView: View {
                 .id(app.screen)
                 .transition(.opacity)
                 .animation(.easeOut(duration: 0.15), value: app.screen)
+        }
+        .onAppear {
+            // `--pane settings` opens Instellingen at launch, for screenshots of the demo.
+            if Launch.firstPane == "settings" { openSettings() }
         }
     }
 }

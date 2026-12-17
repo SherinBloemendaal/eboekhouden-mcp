@@ -29,6 +29,20 @@ cp "$repo/src-tauri/icons/icon.icns" "$app/Contents/Resources/AppIcon.icns"
 # The app speaks Dutch: with an nl.lproj AppKit names its own menu items in Dutch too.
 mkdir -p "$app/Contents/Resources/nl.lproj"
 
+# Openen bij inloggen: a launch agent inside the bundle that SMAppService registers. It starts the app with
+# --autostart, so the app opens in the menu bar only.
+identifier="$(plutil -extract CFBundleIdentifier raw Resources/Info.plist)"
+mkdir -p "$app/Contents/Library/LaunchAgents"
+agent="$app/Contents/Library/LaunchAgents/$identifier.autostart.plist"
+plutil -create xml1 "$agent"
+plutil -insert Label -string "$identifier.autostart" "$agent"
+plutil -insert BundleProgram -string "Contents/MacOS/EBMCP" "$agent"
+plutil -insert ProgramArguments -array "$agent"
+plutil -insert ProgramArguments.0 -string "Contents/MacOS/EBMCP" "$agent"
+plutil -insert ProgramArguments.1 -string "--autostart" "$agent"
+plutil -insert RunAtLoad -bool true "$agent"
+plutil -insert LimitLoadToSessionType -string "Aqua" "$agent"
+
 # One version for the whole app, the one in src-tauri/Cargo.toml.
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$repo/src-tauri/Cargo.toml" | head -1)"
 plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"

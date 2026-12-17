@@ -92,6 +92,18 @@ public enum AccountTexts {
         return ![.done, .failed, .unknown, .cancelled].contains(step)
     }
 
+    /// How a sign-in ended, from the trace's outcome: running, done, failed, cancelled or an unknown failure.
+    public static func outcome(_ outcome: String?) -> (text: String, tone: StatusTone) {
+        guard let outcome else { return ("Loopt", .running) }
+        let kind = outcome.split(separator: ":", maxSplits: 1).first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+        switch kind {
+        case "Done": return ("Gelukt", .ok)
+        case "Failed": return ("Mislukt", .bad)
+        case "Cancelled": return ("Geannuleerd", .off)
+        default: return ("Onbekende fout", .bad)
+        }
+    }
+
     /// "14:05", as the app writes a time of day.
     public static func clock(_ milliseconds: UInt64) -> String {
         let formatter = DateFormatter()
