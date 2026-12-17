@@ -6,6 +6,11 @@
 # is signed too, and with the notarization key (APPLE_API_KEY, APPLE_API_ISSUER, APPLE_API_KEY_PATH) Apple notarizes
 # it and its ticket is stapled to it. APPLE_TEAM_ID, when set, must be the team of every piece of code.
 #
+# EB_MCP_REQUIRE_RELEASE=true (a tag) refuses anything less than a release: a Developer ID of APPLE_TEAM_ID on every
+# piece of code, Apple's ticket on the app and on the disk image, and Sparkle with its feed in the app. With
+# SPARKLE_PRIVATE_KEY (given on stdin to sign_update, never written to disk) the archive gets Sparkle's EdDSA signature
+# next to it as <archive>.sparkle, checked right away; a release needs it.
+#
 #   scripts/package-app.sh <version>
 set -euo pipefail
 
@@ -29,6 +34,21 @@ for code in "$app/Contents/MacOS/EBMCP" "$app/Contents/MacOS/eb-mcp-bridge"; do
     [[ "$archs" == *arm64* && "$archs" == *x86_64* ]] || { echo "$code is not for Apple silicon and Intel: $archs" >&2; exit 1; }
 done
 codesign --verify --deep --strict --verbose=2 "$app"
+required="${EB_MCP_REQUIRE_RELEASE:-}"
+if [ "$required" = "true" ]; then
+    [ "$identity" != "-" ] || { echo "A release is never ad-hoc signed." >&2; exit 1; }
+    [ -n "${APPLE_TEAM_ID:-}" ] || { echo "A release needs APPLE_TEAM_ID to check the team of its code." >&2; exit 1; }
+    [ -n "${APPLE_API_KEY:-}" ] && [ -n "${APPLE_API_ISSUER:-}" ] && [ -n "${APPLE_API_KEY_PATH:-}" ] \
+        || { echo "A release is notarized: the notarization key is missing." >&2; exit 1; }
+    [ -n "${SPARKLE_PRIVATE_KEY:-}" ] || { echo "A release needs SPARKLE_PRIVATE_KEY to sign its update." >&2; exit 1; }
+    xcrun stapler validate "$app"
+    spctl --assess --type execute --verbose=2 "$app"
+    plutil -extract SUFeedURL raw "$plist" > /dev/null 2>&1 || { echo "A release updates itself: the app has no SUFeedURL." >&2; exit 1; }
+fi
+# An app with a feed must carry the framework that reads it.
+if plutil -extract SUFeedURL raw "$plist" > /dev/null 2>&1; then
+    test -x "$app/Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate" || { echo "The app has a feed but no Sparkle.framework" >&2; exit 1; }
+fi
 if [ -n "${APPLE_TEAM_ID:-}" ]; then
     while IFS= read -r -d '' code; do
         details="$(codesign --display --verbose=2 "$code" 2>&1)"
@@ -39,7 +59,16 @@ fi
 rm -rf "$dist"
 mkdir -p "$dist"
 export COPYFILE_DISABLE=1
-tar -czf "$dist/eb-mcp-native-macos.app.tar.gz" -C build "EB MCP.app"
+archive="$dist/eb-mcp-native-macos.app.tar.gz"
+tar -czf "$archive" -C build "EB MCP.app"
+if [ -n "${SPARKLE_PRIVATE_KEY:-}" ]; then
+    sign_update="$here/../.sparkle/bin/sign_update"
+    [ -x "$sign_update" ] || { echo "No $sign_update: run npm run sparkle first." >&2; exit 1; }
+    printf '%s' "$SPARKLE_PRIVATE_KEY" | "$sign_update" --ed-key-file - "$archive" > "$archive.sparkle"
+    signature="$(sed -nE 's/.*sparkle:edSignature="([^"]+)".*/\1/p' "$archive.sparkle")"
+    [ -n "$signature" ] || { echo "sign_update gave no signature." >&2; exit 1; }
+    printf '%s' "$SPARKLE_PRIVATE_KEY" | "$sign_update" --verify --ed-key-file - "$archive" "$signature"
+fi
 
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
@@ -61,5 +90,8 @@ if [ "$identity" != "-" ]; then
         xcrun stapler validate "$image"
         spctl --assess --type open --context context:primary-signature --verbose=2 "$image"
     fi
+fi
+if [ "$required" = "true" ]; then
+    xcrun stapler validate "$image" > /dev/null || { echo "A release's disk image carries Apple's ticket." >&2; exit 1; }
 fi
 ls -la "$dist"

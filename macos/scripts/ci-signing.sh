@@ -5,7 +5,8 @@
 #
 # Reads APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_TEAM_ID, APPLE_API_KEY, APPLE_API_ISSUER and
 # APPLE_API_KEY_P8, TAG ("true" for a release) and RUNNER_TEMP. Writes identity=<name or -> and notarize=<true|false>
-# to GITHUB_OUTPUT. With none of the six secrets the app gets an ad-hoc signature; a tag that finds only some fails.
+# to GITHUB_OUTPUT. Outside a release, with none of the six secrets, the app gets an ad-hoc signature; a tag fails
+# unless it finds all six, so a release is never ad-hoc signed or left without notarization.
 set -euo pipefail
 
 missing=()
@@ -13,11 +14,11 @@ for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_TEAM_ID APPLE_API
     [ -n "${!name:-}" ] || missing+=("${name}")
 done
 if [ "${#missing[@]}" -gt 0 ]; then
+    if [ "${TAG:-}" = "true" ]; then
+        echo "A release is signed with a Developer ID and notarized, or not made. Missing: ${missing[*]}." >&2
+        exit 1
+    fi
     if [ "${#missing[@]}" -lt 6 ]; then
-        if [ "${TAG:-}" = "true" ]; then
-            echo "A release is signed with a Developer ID or not at all. Missing: ${missing[*]}." >&2
-            exit 1
-        fi
         echo "::warning::Ad-hoc signature: these secrets are missing: ${missing[*]}."
     else
         echo "No Developer ID here: an ad-hoc signature."
