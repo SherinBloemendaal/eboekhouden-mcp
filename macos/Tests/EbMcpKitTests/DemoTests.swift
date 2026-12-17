@@ -50,6 +50,15 @@ import Testing
             return
         }
         #expect(full.resultJson?.contains("wacht") == true)
+        // An e-Boekhouden list call: no answer in the list, the answer with its rows from log_get.
+        guard case .eb(let listed) = log.first(where: { $0.eb?.rows ?? 0 > 50 }),
+              case .eb(let answered) = core.logGet(id: listed.id) else {
+            Issue.record("the demo log has no long list call")
+            return
+        }
+        #expect(listed.responseJson == nil)
+        #expect(answered.responseJson?.contains("totalCount") == true)
+        #expect(answered.truncated)
         #expect(core.stats(since: nil).mcp == 16)
     }
 
@@ -322,5 +331,15 @@ import Testing
         var queue = ToastQueue(primed: true)
         queue.update(waiting: [41, 42, 43], onApprovals: false)
         #expect(queue.ids == [43, 42, 41])
+    }
+}
+
+/// A proposal asked to be opened goes to the queue while it waits there ("Naar de wachtrij"), else to Geschiedenis.
+@Suite struct OpenPlaceTests {
+    @Test func aWaitingProposalOpensInTheQueue() {
+        // Proposal 45 waits, so it is in the queue and in the history at once: the queue wins.
+        #expect(ApprovalTexts.place(of: 45, queue: [41, 45], history: [45, 44, 33]) == .queue)
+        #expect(ApprovalTexts.place(of: 33, queue: [41, 45], history: [45, 44, 33]) == .history)
+        #expect(ApprovalTexts.place(of: 7, queue: [41], history: [33]) == nil)
     }
 }
