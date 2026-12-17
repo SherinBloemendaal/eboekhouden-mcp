@@ -130,11 +130,11 @@ pub fn watch(app: AppHandle, app_state: Arc<AppState>, facts: impl Fn() -> Facts
     });
 }
 
-#[cfg(test)]
+// The pictures are only read as images on macOS, so elsewhere this module would be an empty one with an unused import.
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn every_state_has_a_picture_that_reads_as_an_image() {
         let states = [
