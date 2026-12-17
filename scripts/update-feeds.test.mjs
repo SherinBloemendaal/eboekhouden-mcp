@@ -1,6 +1,8 @@
 import { Buffer } from 'node:buffer'
 import { describe, expect, it } from 'vitest'
-import { appcast, latestJson, parseSparkleSignature, signedVersionOf, versionOf } from './update-feeds.mjs'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { appcast, latestJson, MINIMUM_MACOS, parseSparkleSignature, signedVersionOf, versionOf } from './update-feeds.mjs'
 
 const sig = (version) => Buffer.from(`untrusted comment: x\nRW...\ntrusted comment: timestamp:1\tfile:eb-mcp-windows-x64-setup.exe\tversion:${version}\nabc\n`).toString('base64')
 
@@ -25,5 +27,12 @@ describe('update feeds', () => {
     expect(xml).toContain('<sparkle:shortVersionString>0.2.0</sparkle:shortVersionString>')
     expect(xml).toContain('sparkle:edSignature="AbC+/="')
     expect(xml).toContain(']]]]><![CDATA[>')
+    expect(xml).toContain('<sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>')
+  })
+
+  it('offers the update only to the macOS the native app runs on', () => {
+    const plist = readFileSync(join(process.cwd(), 'macos/Resources/Info.plist'), 'utf8')
+    const minimum = /<key>LSMinimumSystemVersion<\/key>\s*<string>([^<]+)<\/string>/.exec(plist)?.[1]
+    expect(minimum).toBe(MINIMUM_MACOS)
   })
 })

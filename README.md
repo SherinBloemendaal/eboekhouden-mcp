@@ -49,7 +49,7 @@ Agents never sign in to e-Boekhouden or enter passwords. Tests use mocked pages 
 
 ## Releases
 
-A tag `v1.2.3` builds macOS (universal) and Windows and publishes a GitHub release with `appcast.xml` and `latest.json`. The repository needs:
+A tag `v1.2.3` builds macOS (the native app in `macos/`, universal, macOS 26 and later) and Windows (the Tauri app) and publishes a GitHub release with `appcast.xml` and `latest.json`. The repository needs:
 
 - variables `SPARKLE_PUBLIC_KEY` and `TAURI_UPDATER_PUBKEY`;
 - secrets `SPARKLE_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.

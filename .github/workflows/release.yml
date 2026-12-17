@@ -1,8 +1,8 @@
 name: Release
 
-# A tag v1.2.3 builds EB MCP for macOS (universal) and Windows (x64) and publishes it as a GitHub release with the update
-# feeds the installed apps read. Ported from Tresso's release workflow. A pull request that changes the release, and a
-# run by hand, build the same files without publishing them.
+# A tag v1.2.3 builds EB MCP for macOS (the native app in macos/, universal) and Windows (x64, the Tauri app) and
+# publishes it as a GitHub release with the update feeds the installed apps read. Ported from Tresso's release
+# workflow. A pull request that changes the release, and a run by hand, build the same files without publishing them.
 #
 # A push to main builds them too, without publishing: a tag's build may only read caches saved on main, so this
 # is what keeps a release from compiling every dependency from nothing.
@@ -14,9 +14,9 @@ name: Release
 # The macOS app is signed with a Developer ID and notarized by Apple when all six of these secrets are set:
 # APPLE_CERTIFICATE (the Developer ID Application certificate with its key, a .p12 in base64),
 # APPLE_CERTIFICATE_PASSWORD, APPLE_TEAM_ID, and the team's App Store Connect API key that notarizes: APPLE_API_KEY
-# (its key ID), APPLE_API_ISSUER (the issuer ID) and APPLE_API_KEY_P8 (the contents of its .p8 file). With none of
-# them (a fork, a pull request from one) the app gets an ad-hoc signature, as it had before. A tag that finds only
-# some of them fails: a release must not fall back to an ad-hoc signature by accident.
+# (its key ID), APPLE_API_ISSUER (the issuer ID) and APPLE_API_KEY_P8 (the contents of its .p8 file). Outside a release
+# (a fork, a pull request from one) the app gets an ad-hoc signature without them. A tag that misses any of them fails:
+# a release is never ad-hoc signed or left without notarization (macos/scripts/ci-signing.sh, package-app.sh).
 
 on:
   push:
@@ -76,11 +76,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: macos-universal
-            os: macos-latest
-            target: universal-apple-darwin
-            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
-            bundles: app,dmg
+          # The Tauri app is built for Windows only: macOS is the native app (native-macos below). The steps marked
+          # macOS no longer run; they stay until the Windows steps that name them are tidied, so this job's Windows
+          # path is unchanged by the switch.
           - name: windows-x64
             os: windows-latest
             target: x86_64-pc-windows-msvc
@@ -371,9 +369,8 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  # The native macOS app (macos/, SwiftUI over the same Rust core), built beside the Tauri app until it takes its place.
-  # Its files are a workflow artifact only: the release, its update feeds and what installed apps download stay the
-  # Tauri app's. The build has no update feed yet, so a copy installed from this artifact never updates itself.
+  # The macOS app: the native app (macos/, SwiftUI over the same Rust core), in the place of the Tauri app. Same bundle
+  # identifier, feed, update key and file names as the Tauri app had, so an installed Tauri EB MCP updates to it.
   native-macos:
     name: Build native macOS app
     needs: version
@@ -399,6 +396,8 @@ jobs:
           workspaces: src-tauri
           key: native-universal-apple-darwin
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Sparkle (pinned, checked against its SHA-256): the framework the app bundles and sign_update for its archive.
+      - run: node scripts/fetch-sparkle.mjs
 
       - name: Prepare signing
         id: signing
@@ -424,10 +423,22 @@ jobs:
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_KEY_PATH: ${{ runner.temp }}/native-notarization-key.p8
+          SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
+          TAG: ${{ github.ref_type == 'tag' }}
         run: |
           set -euo pipefail
           # An ad-hoc signed app cannot be notarized: without a Developer ID the key must not be there at all.
           if [ "${NOTARIZE}" != "true" ]; then unset APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_PATH; fi
+          # The feed the Tauri app reads (scripts/release-config.mjs), so installed copies of either find this release.
+          if [ -n "${SPARKLE_PUBLIC_KEY}" ]; then
+            export SPARKLE_FEED_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/appcast.xml"
+          elif [ "${TAG}" = "true" ]; then
+            echo "A release needs the variable SPARKLE_PUBLIC_KEY." >&2
+            exit 1
+          else
+            echo "No update key here: this build does not update itself."
+            unset SPARKLE_PUBLIC_KEY
+          fi
           macos/scripts/build-app.sh
 
       - name: Package
@@ -440,10 +451,23 @@ jobs:
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_KEY_PATH: ${{ runner.temp }}/native-notarization-key.p8
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          # A tag accepts nothing less than a Developer ID, Apple's tickets, Sparkle and its signed archive.
+          EB_MCP_REQUIRE_RELEASE: ${{ github.ref_type == 'tag' }}
         run: |
           set -euo pipefail
           if [ "${NOTARIZE}" != "true" ]; then unset APPLE_TEAM_ID APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_PATH; fi
+          if [ -z "${SPARKLE_PRIVATE_KEY}" ]; then unset SPARKLE_PRIVATE_KEY; fi
           macos/scripts/package-app.sh "${VERSION}"
+          # The names the Tauri app's files had, so download links, sherin.dev and the feed keep working.
+          mkdir -p dist
+          cp macos/build/dist/eb-mcp-native-macos.app.tar.gz dist/eb-mcp-macos-universal.app.tar.gz
+          if [ -f macos/build/dist/eb-mcp-native-macos.app.tar.gz.sparkle ]; then
+            cp macos/build/dist/eb-mcp-native-macos.app.tar.gz.sparkle dist/eb-mcp-macos-universal.app.tar.gz.sparkle
+          fi
+          cp "macos/build/dist/EB-MCP-native-${VERSION}.dmg" dist/eb-mcp-macos-universal.dmg
+          cp dist/eb-mcp-macos-universal.dmg "dist/EB-MCP-${VERSION}.dmg"
+          ls -la dist
 
       - name: Remove the signing keychain and the notarization key
         if: always()
@@ -452,16 +476,16 @@ jobs:
           rm -f "${RUNNER_TEMP}/native-notarization-key.p8" "${RUNNER_TEMP}/native-certificate.p12"
           if [ -f "${RUNNER_TEMP}/native-signing.keychain-db" ]; then security delete-keychain "${RUNNER_TEMP}/native-signing.keychain-db"; fi
 
-      # Not named eb-mcp-*: the release job downloads those into the release.
+      # Named eb-mcp-*: the release job downloads it into the release.
       - uses: actions/upload-artifact@v4
         with:
-          name: native-macos
-          path: macos/build/dist/*
+          name: eb-mcp-macos-universal
+          path: dist/*
           if-no-files-found: error
 
   release:
     name: Publish release
-    needs: [version, build]
+    needs: [version, build, native-macos]
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:

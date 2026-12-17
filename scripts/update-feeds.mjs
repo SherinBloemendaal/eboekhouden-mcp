@@ -32,8 +32,11 @@ export const TAURI_PLATFORMS = [
 /** The Sparkle feed (SUFeedURL, scripts/release-config.mjs) and the archive it offers. */
 export const SPARKLE_FEED = ['appcast.xml', 'eb-mcp-macos-universal.app.tar.gz']
 
-/** The oldest macOS the app runs on (bundle.macOS.minimumSystemVersion in src-tauri/tauri.conf.json). */
-export const MINIMUM_MACOS = '13.0'
+/**
+ * The oldest macOS the app runs on: LSMinimumSystemVersion of the native app (macos/Resources/Info.plist). Sparkle on
+ * an older macOS does not offer the update, so those Macs stay on the last Tauri build.
+ */
+export const MINIMUM_MACOS = '26.0'
 
 /** `v1.2.3` or `v1.2.3-beta.1` to the version without the v; throws for anything else. */
 export function versionOf(tag) {

@@ -1,7 +1,7 @@
 # EB MCP for macOS (native)
 
-The SwiftUI app of EB MCP over the Rust core. Work in progress: the Tauri app in `src-tauri` stays the app that
-is released until this one takes over.
+The SwiftUI app of EB MCP over the Rust core: the macOS app that is released, for macOS 26 and later. The Tauri app in
+`src-tauri` is the Windows app.
 
 - `src-tauri/core`: everything without a window (sign-in, approvals, the MCP server, the request log).
 - `src-tauri/ffi`: the core as one typed interface for Swift, through [UniFFI](https://mozilla.github.io/uniffi-rs/),
@@ -46,7 +46,9 @@ macos/scripts/package-app.sh <version>
 and port: never start it next to an installed EB MCP. It is built for Apple silicon and Intel, with `eb-mcp-bridge`
 next to the executable where Koppelen points Claude Desktop. `build-app.sh` lists the settings it reads: the update
 feed and key (Sparkle is bundled only with both), the Developer ID that signs it and the key Apple notarizes with. The
-release workflow builds it in the job `native-macos` as a workflow artifact, beside the Tauri app that is released.
+release workflow builds it in the job `native-macos` and publishes it under the names the Tauri app's files had
+(`eb-mcp-macos-universal.dmg`, `EB-MCP-<version>.dmg`, `eb-mcp-macos-universal.app.tar.gz`), in the same appcast, so an
+installed Tauri EB MCP updates to it.
 
 ## From Tauri command to Swift
 
