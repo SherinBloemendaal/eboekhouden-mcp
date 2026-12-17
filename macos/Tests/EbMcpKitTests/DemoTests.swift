@@ -458,3 +458,32 @@ import Testing
         #expect(StatementTexts.allState([row(1, false)]) == .off)
     }
 }
+
+/// The Tauri app's login item is taken over only when it starts the program inside this very bundle.
+@Suite struct TauriLoginItemTests {
+    private let tauri: [String: Any] = [
+        "Label": "EB MCP",
+        "ProgramArguments": ["/Applications/EB MCP.app/Contents/MacOS/eb-mcp", "--autostart"],
+        "RunAtLoad": true,
+    ]
+
+    @Test func itsOwnItemIsTakenOver() {
+        #expect(TauriLoginItem.belongs(tauri, toBundleAt: "/Applications/EB MCP.app"))
+        #expect(TauriLoginItem.belongs(tauri, toBundleAt: "/Applications/EB MCP.app/"))
+        #expect(TauriLoginItem.url(home: URL(filePath: "/Users/x")).path == "/Users/x/Library/LaunchAgents/EB MCP.plist")
+    }
+
+    @Test func anythingElseIsLeftAlone() {
+        // Another copy of the app, a debug build, another label, nothing to start.
+        #expect(!TauriLoginItem.belongs(tauri, toBundleAt: "/Users/x/Applications/EB MCP.app"))
+        #expect(!TauriLoginItem.belongs(tauri, toBundleAt: "/repo/macos/build/EB MCP Debug.app"))
+        var other = tauri
+        other["Label"] = "Iets anders"
+        #expect(!TauriLoginItem.belongs(other, toBundleAt: "/Applications/EB MCP.app"))
+        other = tauri
+        other["ProgramArguments"] = ["/Applications/EB MCP.app/Contents/MacOS/EBMCP"]
+        #expect(!TauriLoginItem.belongs(other, toBundleAt: "/Applications/EB MCP.app"))
+        other["ProgramArguments"] = nil
+        #expect(!TauriLoginItem.belongs(other, toBundleAt: "/Applications/EB MCP.app"))
+    }
+}

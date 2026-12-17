@@ -80,6 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SingleInstance.listen { MainWindow.show() }
         Notifier.shared.start(app: app)
         Updater.shared.start(app: app)
+        if !Launch.isDemo { LoginItem.takeOverFromTauri() }
         // Started at login, EB MCP stays in the menu bar; otherwise it opens with its window, also when macOS
         // restored it as closed the last time.
         guard !Launch.isAutostart else { return }
