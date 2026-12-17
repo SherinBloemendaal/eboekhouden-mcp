@@ -10,6 +10,7 @@ use crate::{
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use eb_mcp_core::links;
 use eb_mcp_core::service::{self, AccountView, ServerInfo, Service};
 use serde::Serialize;
 use tauri::{
@@ -673,7 +674,7 @@ fn apply_appearance(app: &AppHandle, appearance: settings::Appearance) {
 fn open_eboekhouden(app: AppHandle) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
     app.opener()
-        .open_url(signin::LOGIN_URL, None::<&str>)
+        .open_url(links::LOGIN_URL, None::<&str>)
         .map_err(|e| e.to_string())
 }
 
@@ -682,10 +683,7 @@ fn open_eboekhouden(app: AppHandle) -> Result<(), String> {
 fn open_op_install(app: AppHandle) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
     app.opener()
-        .open_url(
-            "https://developer.1password.com/docs/cli/get-started/",
-            None::<&str>,
-        )
+        .open_url(links::OP_CLI_INSTALL, None::<&str>)
         .map_err(|e| e.to_string())
 }
 
@@ -934,7 +932,7 @@ fn menu_action(id: &str) -> MenuAction {
         MENU_SIGN_IN_ALL => MenuAction::SignInAll,
         MENU_SIGN_OUT_ALL => MenuAction::SignOutAll,
         MENU_SIDEBAR => MenuAction::ToggleSidebar,
-        MENU_OPEN_EB => MenuAction::Url(signin::LOGIN_URL),
+        MENU_OPEN_EB => MenuAction::Url(links::LOGIN_URL),
         MENU_HELP_SITE => MenuAction::Url(WEBSITE),
         MENU_HELP_SOURCE => MenuAction::Url(SOURCE),
         MENU_HELP_ISSUE => MenuAction::Url(ISSUES),
@@ -953,11 +951,7 @@ const MENU_PAGES: [(&str, &str, &str); 5] = [
     ("page-koppelen", "Koppelen", "/koppelen"),
 ];
 #[cfg(target_os = "macos")]
-const WEBSITE: &str = "https://sherin.dev/eb-mcp/";
-#[cfg(target_os = "macos")]
-const SOURCE: &str = "https://github.com/SherinBloemendaal/eboekhouden-mcp";
-#[cfg(target_os = "macos")]
-const ISSUES: &str = "https://github.com/SherinBloemendaal/eboekhouden-mcp/issues/new";
+use links::{ISSUES, SOURCE, WEBSITE};
 /// Sent to the main window for a menu item the page itself has to carry out; the payload is the item's id.
 #[cfg(target_os = "macos")]
 const MENU_EVENT: &str = "menu";

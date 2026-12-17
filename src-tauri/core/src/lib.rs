@@ -10,6 +10,7 @@ pub mod creds;
 pub mod ebapi;
 pub mod hub;
 pub mod lenient;
+pub mod links;
 pub mod logstore;
 pub mod mcp;
 pub mod menubar;
