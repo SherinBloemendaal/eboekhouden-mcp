@@ -1,14 +1,16 @@
-//! The menu-bar app: Tauri's windows, tray, menus, notifications and updates around the core in the
-//! other modules. Only in builds with the `app` feature (the default); `eb-mcp-server` runs the core without it.
+//! The menu-bar app: Tauri's windows, tray, menus, notifications and updates around the core's `Service`
+//! (eb-mcp-core), which does the work of every command. Only in builds with the `app` feature (the default);
+//! `eb-mcp-server` runs the core without it.
 
 use crate::{
-    accounts, approvals, connect, creds, glass, logstore, mcp, reqlog, secrets, settings, signin,
-    state, statement, tools, tray, updates,
+    approvals, connect, creds, glass, mcp, reqlog, settings, signin, state, statement, tray,
+    updates,
 };
 
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use eb_mcp_core::service::{self, AccountView, ServerInfo, Service};
 use serde::Serialize;
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, State, WindowEvent,
@@ -16,53 +18,12 @@ use tauri::{
 };
 use uuid::Uuid;
 
-use crate::accounts::{Account, AccountInput, AccountStore, Store};
-use crate::ebapi::EbClient;
-use crate::settings::{Settings, SettingsStore};
-use crate::signin::{SessionJar, Signins};
-use crate::state::{AppState, SessionView};
+use crate::accounts::{Account, AccountInput};
+use crate::settings::Settings;
+use crate::signin::Signins;
 
 const PANEL: &str = "panel";
 pub(crate) const MAIN: &str = "main";
-
-/// What the UI shows about the local server. The token itself never leaves Rust
-/// unless the user asks to copy it.
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ServerInfo {
-    url: String,
-    token_tail: String,
-    running: bool,
-    error: Option<String>,
-    sessions: usize,
-    log_count: usize,
-    /// How many tools the server offers.
-    tool_count: usize,
-}
-
-struct Server {
-    token: Arc<RwLock<String>>,
-    store: Box<dyn secrets::SecretStore>,
-    error: Mutex<Option<String>>,
-}
-
-impl Server {
-    fn token(&self) -> String {
-        self.token.read().unwrap().clone()
-    }
-}
-
-/// An account with what is happening to it right now.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct AccountView {
-    #[serde(flatten)]
-    account: Account,
-    session: Option<SessionView>,
-    signing_in: bool,
-    /// The newest step of this account's latest sign-in since EB MCP started, its end state included.
-    signin: Option<signin::SigninEvent>,
-}
 
 type Shared<'a, T> = State<'a, Arc<T>>;
 
@@ -74,64 +35,24 @@ pub(crate) fn to_our_windows<S: Serialize + Clone>(app: &AppHandle, event: &str,
 }
 
 #[tauri::command]
-fn server_info(server: Shared<'_, Server>, app_state: Shared<'_, AppState>) -> ServerInfo {
-    let error = server.error.lock().unwrap().clone();
-    ServerInfo {
-        url: mcp::url(),
-        token_tail: secrets::token_tail(&server.token()).to_owned(),
-        running: error.is_none(),
-        error,
-        sessions: app_state.session_count(),
-        log_count: app_state.log.len(),
-        tool_count: tools::tool_count(),
-    }
+fn server_info(service: Shared<'_, Service>) -> ServerInfo {
+    service.server_info()
 }
-
-/// Something the user should know from the start of this run (a damaged accounts.json that was kept aside).
-struct StartupNotice(Option<String>);
 
 /// The notice of this start, if any; the UI shows it once it has loaded.
 #[tauri::command]
-fn startup_notice(notice: State<'_, StartupNotice>) -> Option<String> {
-    notice.0.clone()
+fn startup_notice(service: Shared<'_, Service>) -> Option<String> {
+    service.startup_notice()
 }
 
 #[tauri::command]
-fn accounts_list(
-    app_state: Shared<'_, AppState>,
-    signins: Shared<'_, Signins>,
-) -> Vec<AccountView> {
-    let sessions = app_state.sessions();
-    app_state
-        .accounts
-        .list()
-        .into_iter()
-        .map(|account| {
-            let (signing_in, signin) = signins.state_of(account.id);
-            AccountView {
-                session: sessions
-                    .iter()
-                    .find(|s| s.account_id == account.id)
-                    .cloned(),
-                signing_in,
-                signin,
-                account,
-            }
-        })
-        .collect()
+fn accounts_list(service: Shared<'_, Service>) -> Vec<AccountView> {
+    service.accounts_list()
 }
 
-fn start_sign_in(app: &AppHandle, id: Uuid) {
-    let (state, signins) = (
-        app.state::<Arc<AppState>>().inner().clone(),
-        app.state::<Arc<Signins>>().inner().clone(),
-    );
-    let view: Arc<dyn signin::SigninView> = Arc::new(Windows(app.clone()));
-    tauri::async_runtime::spawn(signin::sign_in(view, state, signins, id));
-}
-
-/// A sign-in as the windows follow it: each step to every window, the focus back after 1Password's prompt or
-/// Touch ID, and the panel closed at the end when the user has moved on.
+/// What the service hears from the windows: a sign-in as they follow it (each step to every window, the focus
+/// back after 1Password's prompt or Touch ID, the panel closed at the end when the user has moved on), and
+/// proposals that came up.
 struct Windows(AppHandle);
 
 impl signin::SigninView for Windows {
@@ -149,10 +70,31 @@ impl signin::SigninView for Windows {
     }
 }
 
+impl service::Shell for Windows {
+    /// A notification, unless one of EB MCP's windows has the focus: then the user sees the proposal already. A
+    /// click opens the main window at Akkoord, on the proposal when there is one.
+    fn approvals_arrived(&self, fresh: &[approvals::Proposal]) {
+        if any_window_focused(&self.0) {
+            return;
+        }
+        let Some(routes) = self.0.try_state::<Arc<Mutex<NotificationRoutes>>>() else {
+            return;
+        };
+        let id = routes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .add(notification_route(fresh));
+        notify_waiting(&self.0, fresh, id);
+    }
+}
+
 /// The Login items in 1Password for the account picker; never a password.
 #[tauri::command]
-async fn op_items(app: AppHandle) -> Result<Vec<creds::OpItem>, creds::OpListError> {
-    let items = creds::op_items().await;
+async fn op_items(
+    app: AppHandle,
+    service: Shared<'_, Service>,
+) -> Result<Vec<creds::OpItem>, creds::OpListError> {
+    let items = service.op_items().await;
     refocus_after_prompt(&app);
     items
 }
@@ -299,357 +241,132 @@ mod outside_clicks {
 /// Saving checks the account right away by signing in once through e-Boekhouden's API (signin.rs).
 #[tauri::command]
 fn account_add(
-    app: AppHandle,
-    app_state: Shared<'_, AppState>,
+    service: Shared<'_, Service>,
     input: AccountInput,
     password: Option<String>,
 ) -> Result<Account, String> {
-    if input.store == Store::System && password.as_deref().unwrap_or_default().is_empty() {
-        return Err("Vul het wachtwoord in".into());
-    }
-    let account = app_state.accounts.add(input)?;
-    if account.store == Store::System
-        && let Err(e) = creds::save_password(account.id, password.as_deref().unwrap_or_default())
-    {
-        let _ = app_state.accounts.remove(account.id);
-        return Err(format!("Het wachtwoord kon niet in de sleutelhanger: {e}"));
-    }
-    start_sign_in(&app, account.id);
-    Ok(account)
+    service.account_add(input, password)
 }
 
 /// A new password is optional: empty keeps the one in the store.
 #[tauri::command]
 fn account_update(
-    app_state: Shared<'_, AppState>,
+    service: Shared<'_, Service>,
     id: Uuid,
     input: AccountInput,
     password: Option<String>,
 ) -> Result<Account, String> {
-    let before = app_state
-        .accounts
-        .get(id)
-        .ok_or("Dit account bestaat niet meer")?;
-    if input.store == Store::System
-        && before.store != Store::System
-        && password.as_deref().unwrap_or_default().is_empty()
-    {
-        return Err("Vul het wachtwoord in voor de sleutelhanger".into());
-    }
-    let account = app_state.accounts.update(id, input)?;
-    // A kind of change turned off: what this account still had waiting of that kind is refused. Other sign-in
-    // details: what waits was asked for the old ones, so it lapses. The store changed first (approve in
-    // tools.rs reads it again after it put a proposal up, so none slips through in between).
-    let now = state::now_ms();
-    let rights = account.rights;
-    let turned_off = app_state.approvals.end_account_where(
-        id,
-        |proposal| {
-            let kind = accounts::Kind::of(&proposal.tool, proposal.danger);
-            (rights.level(kind) == accounts::Level::Off)
-                .then(|| approvals::Answer::Refused(approvals::turned_off(rights, kind)))
-        },
-        now,
-    );
-    let ended = turned_off
-        + if account.username != before.username || account.op_ref != before.op_ref {
-            app_state.approvals.end_account(
-                id,
-                approvals::Answer::Lapsed(approvals::LAPSED_ACCOUNT_CHANGED.into()),
-                now,
-            )
-        } else {
-            0
-        };
-    if ended > 0 {
-        let _ = app_state.events.send(state::AppEvent::ApprovalsChanged);
-    }
-    match account.store {
-        Store::System => {
-            if let Some(password) = password.filter(|p| !p.is_empty()) {
-                creds::save_password(id, &password)?;
-            }
-        }
-        // Switching to 1Password takes the old password out of the system store.
-        Store::OnePassword => creds::delete_password(id)?,
-    }
-    Ok(account)
+    service.account_update(id, input, password)
 }
 
 #[tauri::command]
-fn account_remove(
-    app_state: Shared<'_, AppState>,
-    signins: Shared<'_, Signins>,
-    id: Uuid,
-) -> Result<(), String> {
-    signins.cancel(id);
-    app_state.sign_out(id, "account verwijderd");
-    creds::delete_password(id)?;
-    app_state.accounts.remove(id)?;
-    // After the store: approve (tools.rs) reads it again once its proposal is up.
-    if app_state.approvals.end_account(
-        id,
-        approvals::Answer::Refused(approvals::REFUSED_ACCOUNT_GONE.into()),
-        state::now_ms(),
-    ) > 0
-    {
-        let _ = app_state.events.send(state::AppEvent::ApprovalsChanged);
-    }
-    signins.forget(id);
-    let _ = app_state.events.send(state::AppEvent::SessionsChanged);
-    Ok(())
+fn account_remove(service: Shared<'_, Service>, id: Uuid) -> Result<(), String> {
+    service.account_remove(id)
 }
 
 /// The changes AI clients asked for that wait for the user's approval, oldest first.
 #[tauri::command]
-fn approvals_list(app_state: Shared<'_, AppState>) -> Vec<approvals::Proposal> {
-    app_state.approvals.list()
+fn approvals_list(service: Shared<'_, Service>) -> Vec<approvals::Proposal> {
+    service.approvals_list()
 }
 
-/// The user's answer to one of them. Only Goedkeuren (`approve`) lets the request go to e-Boekhouden; the change
-/// then runs in the background, in the task of the tool that asked (tools.rs, `write_tool`).
+/// The user's answer to one of them.
 #[tauri::command]
-fn approval_decide(app_state: Shared<'_, AppState>, id: u64, approve: bool) -> Result<(), String> {
-    let answered = app_state.approvals.decide(id, approve, state::now_ms());
-    let _ = app_state.events.send(state::AppEvent::ApprovalsChanged);
-    if answered {
-        Ok(())
-    } else {
-        Err("Dit voorstel wacht niet meer: het is al beantwoord of vervallen".into())
-    }
+fn approval_decide(service: Shared<'_, Service>, id: u64, approve: bool) -> Result<(), String> {
+    service.approval_decide(id, approve)
 }
 
-/// Akkoord, "Terug naar de AI-client": the user sends a waiting proposal back with a remark instead of approving
-/// or refusing it. Nothing goes to e-Boekhouden. The AI client gets the remark as the answer to its call (or
-/// through `akkoord_status`), with the sheet as the user left it when the proposal is a statement, so it can
-/// make a new proposal from there.
+/// Akkoord, "Terug naar de AI-client": a waiting proposal goes back with a remark.
 #[tauri::command]
-fn approval_return(app_state: Shared<'_, AppState>, id: u64, remark: String) -> Result<(), String> {
-    let remark = returned_remark(&remark)?;
-    let answered = app_state
-        .approvals
-        .give_back(id, &remark, returned_message, state::now_ms());
-    let _ = app_state.events.send(state::AppEvent::ApprovalsChanged);
-    match answered {
-        Some(true) => Ok(()),
-        _ => Err("Dit voorstel wacht niet meer: het is al beantwoord of vervallen".into()),
-    }
+fn approval_return(service: Shared<'_, Service>, id: u64, remark: String) -> Result<(), String> {
+    service.approval_return(id, &remark)
 }
 
-/// The remark of a proposal that goes back, as one tidy text. It has to say something: without a remark the
-/// AI client would not know what to change.
-fn returned_remark(remark: &str) -> Result<String, String> {
-    const MAX: usize = 2000;
-    let remark = remark
-        .lines()
-        .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
-        .filter(|l| !l.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n");
-    if remark.is_empty() {
-        return Err("Schrijf wat er anders moet: zonder opmerking weet de AI-client niet wat hij moet aanpassen".into());
-    }
-    if remark.chars().count() > MAX {
-        return Err(format!("De opmerking is langer dan {MAX} tekens"));
-    }
-    Ok(remark)
-}
-
-/// What the AI client hears of a proposal the user sent back.
-fn returned_message(remark: &str, statement: Option<&statement::Statement>) -> String {
-    let mut message = format!(
-        "De gebruiker heeft dit voorstel in EB MCP teruggestuurd met een opmerking; er is niets gewijzigd in \
-         e-Boekhouden. De opmerking van de gebruiker: {remark:?}. Pas het voorstel daarop aan en doe de aanroep \
-         opnieuw; vraag het de gebruiker als de opmerking niet duidelijk is."
-    );
-    if let Some(statement) = statement {
-        message.push_str(&format!(
-            " Zo stond het controlescherm toen de gebruiker het terugstuurde, in de parameters van \
-             afschrift_inlezen (neem over wat de gebruiker zelf heeft ingesteld): {}",
-            statement.as_args()
-        ));
-    }
-    message
-}
-
-/// Akkoord, the sheet "Afschrift controleren": the lines of the statement a waiting proposal reads in, with
-/// what goes along and why not.
+/// Akkoord, the sheet "Afschrift controleren".
 #[tauri::command]
-fn approval_statement(app_state: Shared<'_, AppState>, id: u64) -> Result<statement::View, String> {
-    app_state
-        .approvals
-        .statement(id)
-        .ok_or_else(|| "Dit voorstel wacht niet meer of heeft geen afschrift.".to_owned())
+fn approval_statement(service: Shared<'_, Service>, id: u64) -> Result<statement::View, String> {
+    service.approval_statement(id)
 }
 
-/// One change on that sheet: the columns, the start line, the account, a rule, a tick. The proposal follows, so
-/// what is approved is what the sheet shows.
+/// One change on that sheet.
 #[tauri::command]
 fn approval_statement_edit(
-    app_state: Shared<'_, AppState>,
+    service: Shared<'_, Service>,
     id: u64,
     edit: statement::Edit,
 ) -> Result<statement::View, String> {
-    let view = app_state
-        .approvals
-        .statement_edit(id, edit)
-        .ok_or_else(|| "Dit voorstel wacht niet meer of heeft geen afschrift.".to_owned())??;
-    let _ = app_state.events.send(state::AppEvent::ApprovalsChanged);
-    Ok(view)
+    service.approval_statement_edit(id, edit)
 }
 
-/// One answer for several proposals: exactly the ids the user saw, so one that came up meanwhile is never
-/// approved unseen. Says which were answered now and which were not waiting any more.
+/// One answer for several proposals: exactly the ids the user saw.
 #[tauri::command]
 fn approvals_decide_all(
-    app_state: Shared<'_, AppState>,
+    service: Shared<'_, Service>,
     ids: Vec<u64>,
     approve: bool,
 ) -> approvals::DecideAll {
-    let done = app_state
-        .approvals
-        .decide_all(&ids, approve, state::now_ms());
-    let _ = app_state.events.send(state::AppEvent::ApprovalsChanged);
-    done
+    service.approvals_decide_all(&ids, approve)
 }
 
 /// What AI clients changed or asked to change, newest first, without the technical data.
 #[tauri::command]
-fn approvals_history(
-    app_state: Shared<'_, AppState>,
-    limit: Option<usize>,
-) -> Vec<approvals::Record> {
-    app_state.approvals.history(limit)
+fn approvals_history(service: Shared<'_, Service>, limit: Option<usize>) -> Vec<approvals::Record> {
+    service.approvals_history(limit)
 }
 
-/// One proposal with its technical data: the tool's arguments, the request body and the result.
-/// Akkoord: the file a waiting proposal sends along, for its preview: the bytes the tool read, which are what
-/// goes out after Goedkeuren. Only the file of a proposal that still waits; any other id is refused.
+/// Akkoord: the file a waiting proposal sends along, for its preview.
 #[tauri::command]
-fn approval_file(
-    app_state: Shared<'_, AppState>,
-    id: u64,
-) -> Result<approvals::FilePreview, String> {
-    let (file, sent) = app_state
-        .approvals
-        .waiting_file(id)
-        .ok_or_else(|| "Dit voorstel wacht niet meer of heeft geen bestand.".to_owned())?;
-    Ok(file.preview(&sent))
+fn approval_file(service: Shared<'_, Service>, id: u64) -> Result<approvals::FilePreview, String> {
+    service.approval_file(id)
 }
 
 /// Akkoord: opens the file of a waiting proposal in its own app (Voorvertoning, the PDF reader), or shows it in
-/// Finder or Explorer with `reveal`. Only the file of a proposal that still waits, and opening only a PDF or
-/// an image: the AI client named the file, and opening anything else could run it.
+/// Finder or Explorer with `reveal`. Which files may be opened is the service's to say.
 #[tauri::command]
 fn approval_file_open(
     app: AppHandle,
-    app_state: Shared<'_, AppState>,
+    service: Shared<'_, Service>,
     id: u64,
     reveal: bool,
 ) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
-    let (file, _) = app_state
-        .approvals
-        .waiting_file(id)
-        .ok_or_else(|| "Dit voorstel wacht niet meer of heeft geen bestand.".to_owned())?;
-    if !std::path::Path::new(&file.path).is_file() {
-        return Err(format!("{} staat niet meer op {}.", file.name, file.path));
-    }
-    if !reveal && !file.openable {
-        return Err(format!(
-            "{} is geen pdf of afbeelding: zo'n bestand opent EB MCP niet zelf. Bekijk het in zijn map.",
-            file.name
-        ));
-    }
+    let path = service.approval_file_path(id, reveal)?;
     if reveal {
-        app.opener().reveal_item_in_dir(&file.path)
+        app.opener().reveal_item_in_dir(&path)
     } else {
-        app.opener().open_path(&file.path, None::<&str>)
+        app.opener().open_path(path.to_string_lossy(), None::<&str>)
     }
     .map_err(|e| e.to_string())
 }
 
+/// One proposal with its technical data: the tool's arguments, the request body and the result.
 #[tauri::command]
-fn approval_get(app_state: Shared<'_, AppState>, id: u64) -> Result<approvals::Detail, String> {
-    app_state
-        .approvals
-        .get(id)
-        .ok_or_else(|| "Dit voorstel staat niet meer in de geschiedenis".into())
+fn approval_get(service: Shared<'_, Service>, id: u64) -> Result<approvals::Detail, String> {
+    service.approval_get(id)
 }
 
-/// The usernames and 1Password references of the accounts: an export masks them wherever they show up.
-fn hidden_account_values(app_state: &AppState) -> Vec<String> {
-    let mut hidden = Vec::new();
-    for account in app_state.accounts.list() {
-        hidden.push(account.username);
-        hidden.extend(account.op_ref);
-    }
-    hidden
-}
-
-/// Where an export goes: Downloads, or the app's config folder when that fails.
-fn export_dirs(app: &AppHandle) -> Result<Vec<std::path::PathBuf>, String> {
-    let dirs: Vec<std::path::PathBuf> = [app.path().download_dir(), app.path().app_config_dir()]
-        .into_iter()
-        .filter_map(Result::ok)
-        .collect();
-    if dirs.is_empty() {
-        return Err("Er is geen map gevonden om de export in te bewaren.".into());
-    }
-    Ok(dirs)
-}
-
-/// The whole approval history with its technical data, as one gzip file in Downloads (or the app's config
-/// folder): a header line, then one record per line, oldest first. Returns its absolute path.
+/// The whole approval history with its technical data, as one gzip file. Returns its absolute path.
 #[tauri::command]
-async fn approvals_export(
-    app: AppHandle,
-    app_state: Shared<'_, AppState>,
-) -> Result<String, String> {
-    let hidden = hidden_account_values(&app_state);
-    let dirs = export_dirs(&app)?;
-    let state = app_state.inner().clone();
-    let written = tauri::async_runtime::spawn_blocking(move || {
-        let exported_at = chrono::Local::now();
-        let mut failures = Vec::new();
-        for dir in &dirs {
-            match state.approvals.export(dir, &hidden, &exported_at) {
-                Ok(path) => return Ok(path),
-                Err(e) => {
-                    log::warn!("approval history export not written: {e}");
-                    failures.push(e);
-                }
-            }
-        }
-        Err(failures.join("; "))
-    })
-    .await
-    .map_err(|e| format!("De export kon niet worden gemaakt: {e}"))?;
-    written
-        .map(|path| path.to_string_lossy().into_owned())
-        .map_err(|e| format!("De export kon niet worden bewaard: {e}"))
+async fn approvals_export(service: Shared<'_, Service>) -> Result<String, String> {
+    let path = service.approvals_export().await?;
+    Ok(path.to_string_lossy().into_owned())
 }
 
 #[tauri::command]
-fn signin_start(app: AppHandle, id: Uuid) {
-    start_sign_in(&app, id);
+fn signin_start(service: Shared<'_, Service>, id: Uuid) {
+    service.sign_in(id);
 }
 
-/// Alles inloggen: starts a sign-in for every account without a session that stands. They run side by side,
-/// a few at a time (signin.rs, `Signins`); the ids come back so the window can show each one as started.
+/// Alles inloggen: starts a sign-in for every account without a session that stands.
 #[tauri::command]
-fn signin_all(app: AppHandle, app_state: Shared<'_, AppState>) -> Vec<Uuid> {
-    let ids = app_state.signed_out_accounts();
-    for id in &ids {
-        start_sign_in(&app, *id);
-    }
-    ids
+fn signin_all(service: Shared<'_, Service>) -> Vec<Uuid> {
+    service.sign_in_all()
 }
 
 /// Instellingen › Diagnose: the last sign-ins, step by step, without passwords, codes or cookies.
 #[tauri::command]
-fn signin_traces(signins: Shared<'_, Signins>) -> Vec<signin::Trace> {
-    signins.traces()
+fn signin_traces(service: Shared<'_, Service>) -> Vec<signin::Trace> {
+    service.signin_traces()
 }
 
 /// Opens the folder with EB MCP's log files in Finder or Explorer.
@@ -663,127 +380,45 @@ fn open_log_dir(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn signin_cancel(signins: Shared<'_, Signins>, id: Uuid) {
-    signins.cancel(id);
+fn signin_cancel(service: Shared<'_, Service>, id: Uuid) {
+    service.signin_cancel(id);
 }
 
 #[tauri::command]
-fn signin_code(signins: Shared<'_, Signins>, id: Uuid, code: String) -> Result<(), String> {
-    signins.give_code(id, code)
+fn signin_code(service: Shared<'_, Service>, id: Uuid, code: String) -> Result<(), String> {
+    service.signin_code(id, code)
 }
 
 #[tauri::command]
-fn sign_out(app_state: Shared<'_, AppState>, id: Uuid) {
-    app_state.sign_out(id, "Uitloggen gekozen");
+fn sign_out(service: Shared<'_, Service>, id: Uuid) {
+    service.sign_out(id);
 }
 
 #[tauri::command]
-fn sign_out_all(app_state: Shared<'_, AppState>) {
-    app_state.sign_out_all("Alles uitloggen gekozen");
+fn sign_out_all(service: Shared<'_, Service>) {
+    service.sign_out_all();
 }
 
 /// The request log, newest first and without bodies.
 #[tauri::command]
-fn log_list(app_state: Shared<'_, AppState>) -> Vec<reqlog::Entry> {
-    app_state.log.list()
+fn log_list(service: Shared<'_, Service>) -> Vec<reqlog::Entry> {
+    service.log_list()
 }
 
 /// One entry with its request and response, already masked.
 #[tauri::command]
-fn log_get(app_state: Shared<'_, AppState>, id: u64) -> Option<reqlog::Entry> {
-    app_state.log.get(id)
+fn log_get(service: Shared<'_, Service>, id: u64) -> Option<reqlog::Entry> {
+    service.log_get(id)
 }
 
-/// Leegmaken empties the log on disk too, so it waits off the main thread for a save that may be running.
+/// Leegmaken empties the log on disk too.
 #[tauri::command]
-async fn log_clear(app_state: Shared<'_, AppState>) -> Result<(), String> {
-    let state = app_state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || state.log.clear())
-        .await
-        .map_err(|e| format!("Leegmaken lukte niet: {e}"))?;
-    let _ = app_state.events.send(state::AppEvent::LogChanged);
-    Ok(())
-}
-
-/// How often the request log is saved at most, when it changed.
-const LOG_SAVE_INTERVAL: Duration = Duration::from_secs(30);
-
-/// How often Blijf ingelogd asks e-Boekhouden whether each session still stands. How long e-Boekhouden keeps
-/// an unused session is not published; five minutes is well inside the half hour its sessions were seen to
-/// last, and costs one small request per account.
-const KEEP_ALIVE_EVERY: Duration = Duration::from_secs(5 * 60);
-
-/// Saves the request log and the approval history when they changed, compressing them off the async
-/// runtime's threads.
-async fn save_log(app_state: &Arc<AppState>) {
-    if app_state.log.dirty() {
-        let state = Arc::clone(app_state);
-        match tauri::async_runtime::spawn_blocking(move || state.log.save()).await {
-            Ok(Ok(_)) => {}
-            Ok(Err(e)) => log::warn!("request log not saved: {e}"),
-            Err(e) => log::warn!("request log not saved: {e}"),
-        }
-    }
-    save_approvals(app_state).await;
-}
-
-/// Saves the approval history when it changed: after every change of the queue or the history, and with the
-/// request log.
-async fn save_approvals(app_state: &Arc<AppState>) {
-    if !app_state.approvals.dirty() {
-        return;
-    }
-    let state = Arc::clone(app_state);
-    match tauri::async_runtime::spawn_blocking(move || state.approvals.save()).await {
-        Ok(Ok(_)) => {}
-        Ok(Err(e)) => log::warn!("approval history not saved: {e}"),
-        Err(e) => log::warn!("approval history not saved: {e}"),
-    }
+async fn log_clear(service: Shared<'_, Service>) -> Result<(), String> {
+    service.log_clear().await
 }
 
 /// The main window's page with the proposals (src/router.ts).
 const APPROVALS_ROUTE: &str = "/akkoord";
-
-/// How long proposals that come up close together are gathered into one notification.
-const NOTIFY_GATHER: Duration = Duration::from_secs(2);
-
-/// Remembers the highest proposal id that was considered for a notification, so each proposal is
-/// announced at most once.
-struct Arrivals {
-    seen: u64,
-}
-
-impl Arrivals {
-    /// The waiting proposals that came up since the last look; `last_id` is the highest id given out now.
-    fn fresh(&mut self, waiting: &[approvals::Proposal], last_id: u64) -> Vec<approvals::Proposal> {
-        let fresh = waiting
-            .iter()
-            .filter(|p| p.id > self.seen)
-            .cloned()
-            .collect();
-        self.seen = self.seen.max(last_id);
-        fresh
-    }
-}
-
-/// The notification for proposals that came up together: its title and its text, each change with its
-/// account.
-fn notification_text(fresh: &[approvals::Proposal]) -> (String, String) {
-    const SHOWN: usize = 3;
-    let title = match fresh.len() {
-        1 => "EB MCP: 1 wijziging wacht op je akkoord".to_owned(),
-        n => format!("EB MCP: {n} wijzigingen wachten op je akkoord"),
-    };
-    let mut lines: Vec<String> = fresh
-        .iter()
-        .take(SHOWN)
-        .map(|p| format!("{} ({})", p.title, p.account))
-        .collect();
-    if fresh.len() > SHOWN {
-        lines.push(format!("en nog {}", fresh.len() - SHOWN));
-    }
-    (title, lines.join("\n"))
-}
 
 /// Where each notification of this run leads, by the id it was shown with, so a click on an older one opens
 /// its own proposal and not that of the newest. Only the last few are kept; a click the system reports
@@ -849,218 +484,91 @@ fn notify_waiting(app: &AppHandle, fresh: &[approvals::Proposal], id: i32) {
         log::info!("no notification for a waiting change: notifications are not allowed");
         return;
     }
-    let (title, body) = notification_text(fresh);
+    let (title, body) = service::notification_text(fresh);
     if let Err(e) = notification.builder().id(id).title(title).body(body).show() {
         log::info!("no notification for a waiting change: {e}");
     }
 }
 
-/// A debug export of the request log for a bug report: one gzip file in Downloads (or, when that
-/// fails, the app's config folder) with the log, the statistics and the last sign-ins. Returns its
-/// absolute path. Accounts appear by label only.
+/// A debug export of the request log for a bug report. Returns its absolute path.
 #[tauri::command]
-async fn log_export(
-    app: AppHandle,
-    app_state: Shared<'_, AppState>,
-    signins: Shared<'_, Signins>,
-) -> Result<String, String> {
-    let sessions = app_state.sessions();
-    let hidden = hidden_account_values(&app_state);
-    let accounts: Vec<logstore::ExportAccount> = app_state
-        .accounts
-        .list()
-        .into_iter()
-        .map(|account| logstore::ExportAccount {
-            signed_in: sessions
-                .iter()
-                .any(|s| s.account_id == account.id && !s.expired),
-            label: account.label,
-            administration: account.administration,
-            store: account.store,
-            rights: account.rights,
-        })
-        .collect();
-    // Oldest first, like the entries.
-    let mut traces = signins.traces();
-    traces.reverse();
-    let dirs = export_dirs(&app)?;
-    let state = app_state.inner().clone();
-    let written = tauri::async_runtime::spawn_blocking(move || {
-        let input = logstore::ExportInput {
-            accounts: &accounts,
-            traces: &traces,
-            hidden: &hidden,
-            exported_at: chrono::Local::now(),
-        };
-        let mut failures = Vec::new();
-        for dir in &dirs {
-            match logstore::export(dir, &state.log, &input) {
-                Ok(path) => return Ok(path),
-                Err(e) => {
-                    log::warn!("debug export not written: {e}");
-                    failures.push(e);
-                }
-            }
-        }
-        Err(failures.join("; "))
-    })
-    .await
-    .map_err(|e| format!("De export kon niet worden gemaakt: {e}"))?;
-    written
-        .map(|path| path.to_string_lossy().into_owned())
-        .map_err(|e| format!("De export kon niet worden bewaard: {e}"))
+async fn log_export(service: Shared<'_, Service>) -> Result<String, String> {
+    let path = service.log_export().await?;
+    Ok(path.to_string_lossy().into_owned())
 }
 
 /// Shows an export from `log_export` or `approvals_export` in Finder or Explorer. Only those files: any other
 /// path is refused.
 #[tauri::command]
-fn log_export_reveal(app: AppHandle, path: String) -> Result<(), String> {
+fn log_export_reveal(
+    app: AppHandle,
+    service: Shared<'_, Service>,
+    path: String,
+) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
-    let path = std::path::PathBuf::from(path);
-    if !logstore::is_export(&path) {
-        return Err("Dit exportbestand bestaat niet meer.".into());
-    }
+    let path = service.export_path(&path)?;
     app.opener()
         .reveal_item_in_dir(&path)
         .map_err(|e| format!("Het exportbestand kon niet worden getoond: {e}"))
 }
 
 #[tauri::command]
-fn stats(app_state: Shared<'_, AppState>, since: Option<u64>) -> reqlog::StatsView {
-    app_state.log.stats(since)
+fn stats(service: Shared<'_, Service>, since: Option<u64>) -> reqlog::StatsView {
+    service.stats(since)
 }
 
 /// The full token, only when the user asks to see or copy it.
 #[tauri::command]
-fn token_reveal(server: Shared<'_, Server>) -> String {
-    server.token()
+fn token_reveal(service: Shared<'_, Service>) -> String {
+    service.token_reveal()
 }
 
 /// A new token; linked clients then need their file written again.
 #[tauri::command]
-fn token_renew(server: Shared<'_, Server>) -> Result<String, String> {
-    let token = secrets::renew_token(server.store.as_ref())?;
-    *server.token.write().unwrap() = token.clone();
-    Ok(secrets::token_tail(&token).to_owned())
-}
-
-/// Next to the app's own executable: inside the .app bundle, or target/<profile> in development.
-fn bridge_path() -> std::path::PathBuf {
-    let name = if cfg!(windows) {
-        "eb-mcp-bridge.exe"
-    } else {
-        "eb-mcp-bridge"
-    };
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join(name)))
-        .unwrap_or_else(|| name.into())
-}
-
-/// The bridge Claude Desktop starts. It finds the token file of the installed app by itself;
-/// development builds keep their own file (secrets::token_file) and pass it.
-fn bridge(app: &AppHandle) -> connect::Bridge {
-    let token_file = cfg!(debug_assertions)
-        .then(|| app.path().app_config_dir().ok())
-        .flatten()
-        .map(|dir| secrets::token_file(&dir));
-    connect::Bridge {
-        path: bridge_path(),
-        token_file,
-    }
+fn token_renew(service: Shared<'_, Service>) -> Result<String, String> {
+    service.token_renew()
 }
 
 #[tauri::command]
-fn clients_status(app: AppHandle, server: Shared<'_, Server>) -> Vec<connect::ClientStatus> {
-    let paths = connect::Paths::system();
-    let (token, bridge) = (server.token(), bridge(&app));
-    [
-        connect::Client::Claude,
-        connect::Client::Cursor,
-        connect::Client::ClaudeCode,
-        connect::Client::Codex,
-    ]
-    .into_iter()
-    .map(|c| connect::status(&paths, c, &mcp::url(), &token, &bridge))
-    .collect()
+fn clients_status(service: Shared<'_, Service>) -> Vec<connect::ClientStatus> {
+    service.clients_status()
 }
 
 #[tauri::command]
 fn connect_preview(
-    app: AppHandle,
-    server: Shared<'_, Server>,
+    service: Shared<'_, Service>,
     client: connect::Client,
 ) -> Result<connect::Preview, String> {
-    connect::preview(
-        &connect::Paths::system(),
-        client,
-        &mcp::url(),
-        &server.token(),
-        &bridge(&app),
-    )
+    service.connect_preview(client)
 }
 
 #[tauri::command]
-fn connect_link(
-    app: AppHandle,
-    server: Shared<'_, Server>,
-    client: connect::Client,
-) -> Result<(), String> {
-    let needs_bridge = matches!(client, connect::Client::Claude | connect::Client::Codex);
-    if needs_bridge && !bridge_path().is_file() {
-        return Err(
-            "De brug (eb-mcp-bridge) ontbreekt naast de app. Installeer EB MCP opnieuw.".into(),
-        );
-    }
-    connect::link(
-        &connect::Paths::system(),
-        client,
-        &mcp::url(),
-        &server.token(),
-        &bridge(&app),
-    )
+fn connect_link(service: Shared<'_, Service>, client: connect::Client) -> Result<(), String> {
+    service.connect_link(client)
 }
 
 #[tauri::command]
-fn connect_unlink(client: connect::Client) -> Result<(), String> {
-    connect::unlink(&connect::Paths::system(), client)
+fn connect_unlink(service: Shared<'_, Service>, client: connect::Client) -> Result<(), String> {
+    service.connect_unlink(client)
 }
 
 /// Settings to paste into any other MCP client that speaks HTTP. Contains the token: only on request.
 #[tauri::command]
-fn other_client_settings(server: Shared<'_, Server>) -> String {
-    let value = serde_json::json!({ "e-boekhouden": { "url": mcp::url(), "headers": { "Authorization": format!("Bearer {}", server.token()) } } });
-    serde_json::to_string_pretty(&value).unwrap_or_default()
+fn other_client_settings(service: Shared<'_, Service>) -> String {
+    service.other_client_settings()
 }
 
-/// Before restarting into an update: refuse new tool calls, wait (at most 30 s) for the running ones, then sign
-/// every session out at e-Boekhouden. `false` puts things back when the user chose to wait.
+/// Before restarting into an update: refuse new tool calls, wait for the running ones, then sign every session
+/// out. `false` puts things back when the user chose to wait.
 #[tauri::command]
-async fn prepare_update_restart(
-    app_state: Shared<'_, AppState>,
-    ready: bool,
-) -> Result<(), String> {
-    if !ready {
-        app_state.set_updating(false);
-        return Ok(());
-    }
-    app_state.set_updating(true);
-    for _ in 0..60 {
-        if app_state.log.running() == 0 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
-    // Sessions are only in memory, so forgetting them is immediate.
-    app_state.sign_out_all("herstart voor een update");
-    // The request log and its statistics carry over into the new version.
-    save_log(app_state.inner()).await;
+async fn prepare_update_restart(service: Shared<'_, Service>, ready: bool) -> Result<(), String> {
+    service.prepare_update_restart(ready).await;
     Ok(())
 }
 
 #[tauri::command]
-fn running_calls(app_state: Shared<'_, AppState>) -> usize {
-    app_state.log.running()
+fn running_calls(service: Shared<'_, Service>) -> usize {
+    service.running_calls()
 }
 
 /// The page knows whether an update waits for the user (updates.ts); the menu-bar icon shows it.
@@ -1068,31 +576,26 @@ fn running_calls(app_state: Shared<'_, AppState>) -> usize {
 fn tray_update_waiting(
     waiting: bool,
     state: Shared<'_, tray::UpdateWaiting>,
-    app_state: Shared<'_, AppState>,
+    service: Shared<'_, Service>,
 ) {
     state.set(waiting);
     // Any event makes the icon read the state again.
-    let _ = app_state.events.send(state::AppEvent::SessionsChanged);
+    service.poke();
 }
 
 #[tauri::command]
-fn settings_get(settings: Shared<'_, SettingsStore>) -> Settings {
-    settings.get()
+fn settings_get(service: Shared<'_, Service>) -> Settings {
+    service.settings_get()
 }
 
 #[tauri::command]
 fn settings_set(
     app: AppHandle,
-    settings: Shared<'_, SettingsStore>,
-    app_state: Shared<'_, AppState>,
+    service: Shared<'_, Service>,
     value: Settings,
 ) -> Result<(), String> {
-    let before = settings.get();
     let (appearance, dock) = (value.appearance, value.show_in_dock);
-    let wait = approval_wait(&value);
-    settings.set(value)?;
-    // Tool calls that start from now on wait this long; a call that waits already keeps its own limit.
-    app_state.set_approval_wait(wait);
+    let before = service.settings_set(value)?;
     // Only what changed: setting the Dock policy deactivates the app and brings the window back
     // (apply_dock), which should not happen when only the idle time changed.
     if appearance != before.appearance {
@@ -1102,13 +605,6 @@ fn settings_set(
         apply_dock(&app, dock);
     }
     Ok(())
-}
-
-/// How long a tool call waits for the user's approval under these settings (state.rs, tools.rs).
-fn approval_wait(settings: &Settings) -> Option<Duration> {
-    settings
-        .wait_for_approval
-        .then(|| Duration::from_secs(u64::from(settings.wait_minutes) * 60))
 }
 
 /// macOS: with the Dock icon EB MCP is a regular app (Dock, Cmd+Tab); without it only the menu-bar
@@ -1212,15 +708,14 @@ fn open_main(app: AppHandle, route: Option<String>) {
 
 /// Quitting signs every session out at e-Boekhouden first.
 #[tauri::command]
-async fn quit(app: AppHandle, app_state: Shared<'_, AppState>) -> Result<(), String> {
-    quit_now(&app, app_state.inner()).await;
+async fn quit(app: AppHandle, service: Shared<'_, Service>) -> Result<(), String> {
+    quit_now(&app, service.inner()).await;
     Ok(())
 }
 
 /// Signs every session out and saves the request log, then quits.
-async fn quit_now(app: &AppHandle, app_state: &Arc<AppState>) {
-    app_state.sign_out_all("EB MCP afgesloten");
-    save_log(app_state).await;
+async fn quit_now(app: &AppHandle, service: &Arc<Service>) {
+    service.shut_down().await;
     app.exit(0);
 }
 
@@ -1375,13 +870,11 @@ fn build_menu(app: &tauri::App) -> tauri::Result<()> {
             MenuAction::SignInAll => {
                 // On the Accounts page, where each sign-in shows how it goes.
                 open_main(app.clone(), Some("/accounts".into()));
-                let state = app.state::<Arc<AppState>>();
-                for id in state.signed_out_accounts() {
-                    start_sign_in(app, id);
-                }
+                app.state::<Arc<Service>>().sign_in_all();
             }
             MenuAction::SignOutAll => {
-                app.state::<Arc<AppState>>()
+                app.state::<Arc<Service>>()
+                    .state
                     .sign_out_all("Alles uitloggen gekozen (menu)");
             }
             MenuAction::ToggleSidebar => {
@@ -1390,14 +883,15 @@ fn build_menu(app: &tauri::App) -> tauri::Result<()> {
             }
             MenuAction::Url(url) => open_url(url),
             MenuAction::Quit => {
-                let state = app.state::<Arc<AppState>>();
+                let service = app.state::<Arc<Service>>();
+                let state = &service.state;
                 // Calls that still run would fail, and changes that wait for approval would lapse: ask first.
                 if state.log.running() > 0 || state.approvals.count() > 0 {
                     open_main(app.clone(), None);
                     let _ = app.emit_to(MAIN, QUIT_REQUESTED, state.log.running());
                 } else {
-                    let (app, state) = (app.clone(), Arc::clone(&state));
-                    tauri::async_runtime::spawn(async move { quit_now(&app, &state).await });
+                    let (app, service) = (app.clone(), Arc::clone(&service));
+                    tauri::async_runtime::spawn(async move { quit_now(&app, &service).await });
                 }
             }
             MenuAction::None => {}
@@ -1726,10 +1220,20 @@ pub fn run() {
             }
 
             let dir = app.path().app_config_dir()?;
-            let (accounts, notice) =
-                AccountStore::open_or_recover(&dir).map_err(std::io::Error::other)?;
-            app.manage(StartupNotice(notice));
-            let settings = Arc::new(SettingsStore::open(&dir));
+            app.manage(Arc::new(Mutex::new(NotificationRoutes::default())));
+            // The core opens the stores, starts the MCP server and the loops that save, keep sessions alive and
+            // gather new proposals (eb_mcp_core::service). What only windows do stays here.
+            let service = Service::start(
+                service::Config {
+                    dir,
+                    downloads: app.path().download_dir().ok(),
+                    port: mcp::PORT,
+                },
+                Arc::new(Windows(app.handle().clone())),
+                tauri::async_runtime::handle().inner().clone(),
+            )
+            .map_err(std::io::Error::other)?;
+            let settings = service.settings.clone();
             apply_appearance(app.handle(), settings.get().appearance);
             apply_dock(app.handle(), settings.get().show_in_dock);
             #[cfg(target_os = "macos")]
@@ -1744,52 +1248,18 @@ pub fn run() {
                 let _ = main.show();
                 let _ = main.set_focus();
             }
-            let app_state = Arc::new(AppState::new(
-                accounts,
-                EbClient::production(),
-                Arc::new(SessionJar::default()),
-            ));
-            // The request log and its statistics of earlier runs, and the approval history, before the
-            // server takes its first call. What still waited for an answer when EB MCP stopped lapses.
-            app_state.log.open(logstore::log_file(&dir));
-            app_state.approvals.open(approvals::history_file(&dir));
-            app_state.set_approval_wait(approval_wait(&settings.get()));
-            // Calls logged by 0.4.0 carry no wait yet: their proposals' records know when it began and ended.
-            for detail in app_state.approvals.since(0) {
-                let record = &detail.record;
-                if record.decision != Some(approvals::Decision::Auto) {
-                    app_state.log.backfill_wait(
-                        record.proposal.id,
-                        &record.proposal.tool,
-                        record.proposal.asked_at,
-                        record.decided_at,
-                    );
-                }
-            }
-            app.manage(app_state.clone());
-            app.manage(settings.clone());
+            let app_state = service.state.clone();
+            app.manage(service.clone());
             app.manage(app_state.signins.clone());
-            // The `inloggen` tool starts a sign-in exactly as the windows do.
-            let handle = app.handle().clone();
-            app_state.on_sign_in(move |id| start_sign_in(&handle, id));
-
-            // The request log is saved when it changed, at most every LOG_SAVE_INTERVAL, and at quit.
-            let saving = app_state.clone();
-            tauri::async_runtime::spawn(async move {
-                loop {
-                    tokio::time::sleep(LOG_SAVE_INTERVAL).await;
-                    save_log(&saving).await;
-                }
-            });
 
             // A click on a notification of a waiting change opens the main window at Akkoord, on the proposal
             // when that notification was about one. An older notification still leads to its own proposal.
-            let clicked = Arc::new(std::sync::Mutex::new(NotificationRoutes::default()));
             {
                 use tauri_plugin_notification::NotificationExt;
-                let (handle, clicked) = (app.handle().clone(), clicked.clone());
+                let handle = app.handle().clone();
                 let _ = app.notification().on_action(move |performed| {
-                    let route = clicked
+                    let route = handle
+                        .state::<Arc<Mutex<NotificationRoutes>>>()
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
                         .route(performed.notification().map(|n| n.id()));
@@ -1797,121 +1267,24 @@ pub fn run() {
                 });
             }
 
-            // Proposals that came up while no EB MCP window had the focus get a notification; those close
-            // together share one.
-            let (arrived, mut arrivals) = tokio::sync::mpsc::unbounded_channel::<()>();
-            let (handle, notifying, choices) =
-                (app.handle().clone(), app_state.clone(), settings.clone());
-            tauri::async_runtime::spawn(async move {
-                let mut seen = Arrivals {
-                    seen: notifying.approvals.last_id(),
-                };
-                while arrivals.recv().await.is_some() {
-                    tokio::time::sleep(NOTIFY_GATHER).await;
-                    while arrivals.try_recv().is_ok() {}
-                    let fresh =
-                        seen.fresh(&notifying.approvals.list(), notifying.approvals.last_id());
-                    // Off in Instellingen: what came up is still marked as seen, so turning it on again
-                    // does not announce old proposals.
-                    if !fresh.is_empty()
-                        && choices.get().notify_approvals
-                        && !any_window_focused(&handle)
-                    {
-                        let id = clicked
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .add(notification_route(&fresh));
-                        notify_waiting(&handle, &fresh, id);
-                    }
-                }
-            });
-
-            // Forward state changes to every window. A change of the queue or the history also updates the
-            // count in the menu bar, may lead to a notification and is saved. The app never takes the focus
-            // for it: the user answers when it suits them, also when an AI client waits in its call.
+            // Forward state changes to every window. The app never takes the focus for them: the user answers
+            // when it suits them, also when an AI client waits in its call.
             let mut events = app_state.events.subscribe();
             let handle = app.handle().clone();
-            let watching = app_state.clone();
             tauri::async_runtime::spawn(async move {
                 loop {
                     let event = match events.recv().await {
                         Ok(event) => event,
                         // Events were dropped while this loop was busy: one of them may have been about
-                        // the queue, so the count and the windows catch up as if it was.
+                        // the queue, so the windows catch up as if it was.
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
                             state::AppEvent::ApprovalsChanged
                         }
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                     };
-                    if matches!(event, state::AppEvent::ApprovalsChanged) {
-                        let _ = arrived.send(());
-                        let saving = watching.clone();
-                        tauri::async_runtime::spawn(async move { save_approvals(&saving).await });
-                    }
                     to_our_windows(&handle, "state", event);
                 }
             });
-
-            // Every minute: idle sign-out, or with Blijf ingelogd the check that keeps the sessions alive.
-            let idle_state = app_state.clone();
-            tauri::async_runtime::spawn(async move {
-                let mut kept_alive: Option<std::time::Instant> = None;
-                loop {
-                    tokio::time::sleep(Duration::from_secs(60)).await;
-                    let now = settings.get();
-                    if now.keep_signed_in {
-                        // Right after it is turned on, then every KEEP_ALIVE_EVERY.
-                        if kept_alive.is_none_or(|at| at.elapsed() >= KEEP_ALIVE_EVERY) {
-                            kept_alive = Some(std::time::Instant::now());
-                            idle_state.keep_alive_all().await;
-                        }
-                    } else {
-                        kept_alive = None;
-                        idle_state
-                            .sign_out_idle(Duration::from_secs(u64::from(now.idle_minutes) * 60));
-                    }
-                }
-            });
-
-            // The MCP token lives in a file only the user can read (secrets::token_store), where
-            // the bridge reads it too without a Keychain prompt. Release builds move the token of an
-            // older version out of the Keychain once, so clients linked with it keep working.
-            let token_store = secrets::token_store(&dir);
-            #[cfg(not(debug_assertions))]
-            secrets::migrate_token(token_store.as_ref(), &secrets::SystemStore);
-            let server = match secrets::load_or_create_token(token_store.as_ref()) {
-                Ok(token) => {
-                    let token = Arc::new(RwLock::new(token));
-                    let server = Arc::new(Server {
-                        token: token.clone(),
-                        store: token_store,
-                        error: Mutex::new(None),
-                    });
-                    let (serve_state, report, events) =
-                        (app_state.clone(), server.clone(), app_state.events.clone());
-                    tauri::async_runtime::spawn(async move {
-                        if let Err(e) = mcp::serve(serve_state, token).await {
-                            log::error!("MCP server stopped: {e}");
-                            *report.error.lock().unwrap() =
-                                Some(format!("Poort {} is niet vrij: {e}", mcp::PORT));
-                            // The windows read server_info again on a state event; without one they
-                            // keep showing the server as running.
-                            let _ = events.send(state::AppEvent::SessionsChanged);
-                        }
-                    });
-                    server
-                }
-                Err(e) => Arc::new(Server {
-                    token: Arc::new(RwLock::new(String::new())),
-                    store: token_store,
-                    error: Mutex::new(Some(format!(
-                        "Het MCP-token in {} kon niet worden gelezen of bewaard: {e}",
-                        secrets::token_file(&dir).display()
-                    ))),
-                }),
-            };
-            let tray_server = server.clone();
-            app.manage(server);
 
             // macOS: a template image the menu bar colours itself, one per state of the app (tray.rs).
             TrayIconBuilder::with_id(tray::TRAY_ID)
@@ -1936,17 +1309,9 @@ pub fn run() {
             // the user.
             let update_waiting = Arc::new(tray::UpdateWaiting::default());
             app.manage(update_waiting.clone());
-            let tray_state = app_state.clone();
+            let tray_service = service.clone();
             tray::watch(app.handle().clone(), app_state.clone(), move || {
-                let sessions = tray_state.sessions();
-                tray::Facts {
-                    server_stopped: tray_server.error.lock().unwrap().is_some(),
-                    session_expired: sessions.iter().any(|s| s.expired),
-                    signing_in: tray_state.signins.any_running(),
-                    running_calls: tray_state.log.running(),
-                    update_waiting: update_waiting.get(),
-                    signed_in: sessions.iter().filter(|s| !s.expired).count(),
-                }
+                tray_service.menubar_facts(update_waiting.get())
             });
 
             // The panel closes when it loses the focus, like a menu. Not during a sign-in: Touch ID
@@ -1997,13 +1362,8 @@ pub fn run() {
             // Any other way out (an updater's relaunch, the system ending the app): the request log
             // is saved once more when it changed since the last save.
             tauri::RunEvent::Exit => {
-                if let Some(state) = app.try_state::<Arc<AppState>>() {
-                    if let Err(e) = state.log.save() {
-                        log::warn!("request log not saved at exit: {e}");
-                    }
-                    if let Err(e) = state.approvals.save() {
-                        log::warn!("approval history not saved at exit: {e}");
-                    }
+                if let Some(service) = app.try_state::<Arc<Service>>() {
+                    service.save_at_exit();
                 }
             }
             // A click on the Dock icon (when it shows) opens the window again.
@@ -2034,43 +1394,6 @@ mod tests {
             file: None,
             statement: None,
         }
-    }
-
-    #[test]
-    fn a_remark_that_goes_back_is_tidied_and_has_to_say_something() {
-        assert_eq!(
-            returned_remark("  De bakker   is privé \n\n  doe die apart ").unwrap(),
-            "De bakker is privé\ndoe die apart"
-        );
-        assert!(
-            returned_remark(" \n ")
-                .unwrap_err()
-                .contains("zonder opmerking")
-        );
-        assert!(
-            returned_remark(&"a".repeat(2001))
-                .unwrap_err()
-                .contains("2000")
-        );
-        let plain = returned_message("Fout bedrag", None);
-        assert!(
-            plain.contains("\"Fout bedrag\"") && plain.contains("er is niets gewijzigd"),
-            "{plain}"
-        );
-        assert!(!plain.contains("afschrift_inlezen"));
-        let mut read =
-            statement::Statement::new("k.csv", b"Datum;Omschrijving;Bedrag\n01-02-2026;A;-1,50")
-                .unwrap();
-        read.ledgers = vec![statement::Ledger {
-            id: 1,
-            code: "1820".into(),
-            name: "Credit card".into(),
-        }];
-        let with = returned_message("Fout bedrag", Some(&read));
-        assert!(
-            with.contains("afschrift_inlezen") && with.contains("\"rekening\":\"1820\""),
-            "{with}"
-        );
     }
 
     #[cfg(target_os = "macos")]
@@ -2165,37 +1488,9 @@ mod tests {
     }
 
     #[test]
-    fn proposals_that_come_up_together_share_one_notification() {
-        let mut seen = Arrivals { seen: 4 };
-        // 3 was there before EB MCP started looking; 5 was answered before the look.
-        let waiting = [
-            proposal(3, "Oud"),
-            proposal(6, "Eerste"),
-            proposal(7, "Tweede"),
-        ];
-        let fresh = seen.fresh(&waiting, 7);
-        assert_eq!(fresh.iter().map(|p| p.id).collect::<Vec<_>>(), vec![6, 7]);
-        assert_eq!(
-            notification_text(&fresh),
-            (
-                "EB MCP: 2 wijzigingen wachten op je akkoord".to_owned(),
-                "Eerste (Studio Noord)\nTweede (Studio Noord)".to_owned()
-            )
-        );
-        assert!(seen.fresh(&waiting, 7).is_empty(), "announced once");
-        let one = seen.fresh(&[proposal(6, "Eerste"), proposal(8, "Derde")], 8);
-        assert_eq!(
-            notification_text(&one),
-            (
-                "EB MCP: 1 wijziging wacht op je akkoord".to_owned(),
-                "Derde (Studio Noord)".to_owned()
-            )
-        );
+    fn a_click_on_a_notification_opens_its_own_proposal() {
+        let one = [proposal(8, "Derde")];
         let many: Vec<_> = (10..15).map(|n| proposal(n, &format!("Nr {n}"))).collect();
-        assert_eq!(
-            notification_text(&many).1,
-            "Nr 10 (Studio Noord)\nNr 11 (Studio Noord)\nNr 12 (Studio Noord)\nen nog 2"
-        );
         // A click opens the one proposal, or the page with all of them.
         assert_eq!(notification_route(&one), "/akkoord?open=8");
         assert_eq!(notification_route(&many), "/akkoord");

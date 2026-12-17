@@ -5,8 +5,7 @@
 // The core's modules under their old paths, so `crate::state` and the like keep working in the shell.
 #[cfg(feature = "app")]
 pub(crate) use eb_mcp_core::{
-    accounts, approvals, connect, creds, ebapi, logstore, mcp, reqlog, secrets, settings, signin,
-    state, statement, tools,
+    accounts, approvals, connect, creds, mcp, reqlog, settings, signin, state, statement,
 };
 
 #[cfg(feature = "app")]

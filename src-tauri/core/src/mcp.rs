@@ -24,8 +24,9 @@ pub const PATH: &str = "/mcp";
 /// How long an MCP session may sit unused before EB MCP forgets it.
 const SESSION_IDLE: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 
-pub fn url() -> String {
-    format!("http://127.0.0.1:{PORT}{PATH}")
+/// The address of a server on `port` of this computer (`PORT` for the installed app).
+pub fn url_at(port: u16) -> String {
+    format!("http://127.0.0.1:{port}{PATH}")
 }
 
 /// The HTTP app: the MCP service behind the token check.
@@ -99,9 +100,14 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-/// Binds 127.0.0.1:PORT and serves until the app quits.
-pub async fn serve(state: Arc<AppState>, token: Arc<RwLock<String>>) -> std::io::Result<()> {
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", PORT)).await?;
+/// Binds 127.0.0.1 on `port` (`PORT` for the installed app) and serves until the app quits. A development build of
+/// another shell takes a port of its own, so it runs next to the installed app.
+pub async fn serve_on(
+    port: u16,
+    state: Arc<AppState>,
+    token: Arc<RwLock<String>>,
+) -> std::io::Result<()> {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     axum::serve(listener, router(state, token)).await
 }
 
