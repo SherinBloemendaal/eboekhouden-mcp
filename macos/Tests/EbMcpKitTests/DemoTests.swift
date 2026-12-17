@@ -178,3 +178,36 @@ import Testing
         #expect(history.allSatisfy { !ApprovalTexts.outcome($0).text.isEmpty })
     }
 }
+
+/// The sums of Verzoeken behave as in the Vue app.
+@Suite struct LogTextsTests {
+    @Test func durationsRead() {
+        #expect(LogTexts.duration(640) == "640 ms")
+        #expect(LogTexts.duration(4_200) == "4,20 s")
+        #expect(LogTexts.waited(47_300) == "47,3 s")
+        #expect(LogTexts.waited(252_000) == "4 min 12 s")
+        #expect(LogTexts.waitingFor(3_900_000) == "1 u 5 min")
+        #expect(LogTexts.initials("De Korenbloem") == "DK")
+        #expect(LogTexts.initials("Claude") == "CL")
+    }
+
+    @Test func theDemoLogHangsItsCallsUnderTheirParent() {
+        let log = EbMcp.demo().logList()
+        let rows = LogTexts.timeline(log)
+        #expect(rows.allSatisfy { $0.entry.mcp != nil || $0.entry.eb?.parent == nil })
+        let children = rows.flatMap { $0.children ?? [] }.count
+        #expect(children == log.filter { $0.eb?.parent != nil }.count)
+    }
+
+    @Test func aCallThatWaitedHasItsStepsAndParts() throws {
+        let log = EbMcp.demo().logList()
+        let call = try #require(log.compactMap(\.mcp).first { $0.waitEndedAt != nil && $0.outcome == .ok })
+        let now = nowMilliseconds()
+        let phases = try #require(LogTexts.phases(call, now: now))
+        #expect(phases.prepMs + phases.waitMs + phases.execMs == phases.totalMs)
+        let steps = LogTexts.steps(call, calls: log.compactMap(\.eb).filter { $0.parent == call.id }, answer: nil, now: now)
+        #expect(steps.map(\.key) == [.received, .prep, .answered, .wait, .approved, .exec, .done])
+        let parts = LogTexts.proportions(phases)
+        #expect(abs(parts.reduce(0) { $0 + $1.width } - 100) < 0.001)
+    }
+}

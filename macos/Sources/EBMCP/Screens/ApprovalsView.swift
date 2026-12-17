@@ -689,8 +689,8 @@ struct JsonBlock: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            SectionLabel(title)
-            ScrollView([.vertical, .horizontal]) {
+            if !title.isEmpty { SectionLabel(title) }
+            ScrollView {
                 Text(Json.pretty(json))
                     .font(.system(size: 11, design: .monospaced))
                     .textSelection(.enabled)

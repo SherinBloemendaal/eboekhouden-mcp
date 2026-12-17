@@ -38,6 +38,8 @@ final class AppModel {
     private(set) var approvals: [Proposal] = []
     /// Every change an AI client asked for, newest first.
     private(set) var history: [ApprovalRecord] = []
+    /// The request log, newest first; read again at most twice a second.
+    private(set) var log: [LogEntry] = []
     /// A proposal to show on Akkoord: in the queue while it waits, else in Geschiedenis.
     var openApproval: UInt64?
     private(set) var look: MenubarLook
@@ -53,6 +55,7 @@ final class AppModel {
     private(set) var now = nowMilliseconds()
 
     @ObservationIgnored private var recheck: Task<Void, Never>?
+    @ObservationIgnored private var logRead: Task<Void, Never>?
     @ObservationIgnored private var clock: Task<Void, Never>?
 
     init(core: EbMcp) {
@@ -83,6 +86,7 @@ final class AppModel {
         settings = core.settingsGet()
         approvals = core.approvalsList()
         history = core.approvalsHistory(limit: nil)
+        log = core.logList()
         now = nowMilliseconds()
         refreshLook()
     }
@@ -91,9 +95,28 @@ final class AppModel {
         switch event {
         case .logChanged:
             refreshLook()
+            readLogSoon()
         default:
             reload()
         }
+    }
+
+    /// Reads the log again in half a second, however busy the server is.
+    private func readLogSoon() {
+        guard logRead == nil else { return }
+        logRead = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard let self else { return }
+            log = core.logList()
+            history = core.approvalsHistory(limit: nil)
+            logRead = nil
+        }
+    }
+
+    /// Empties the request log; the dashboard keeps counting.
+    func clearLog() async throws {
+        try await core.logClear()
+        log = core.logList()
     }
 
     /// The menu bar icon's state; while busy the core asks to be asked again for the next frame of the dots.
