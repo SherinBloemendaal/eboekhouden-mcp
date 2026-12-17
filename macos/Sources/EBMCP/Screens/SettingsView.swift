@@ -208,16 +208,8 @@ private struct TraceRow: View {
 
     var body: some View {
         DisclosureGroup(isExpanded: $open.animation(.easeOut(duration: 0.2))) {
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(Array(trace.lines.enumerated()), id: \.offset) { _, line in
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("\(line.ms) ms").foregroundStyle(.secondary).frame(width: 64, alignment: .trailing)
-                        Text(line.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
-            .font(.caption.monospaced())
-            .frame(maxWidth: .infinity, alignment: .leading)
+            // The same lines as the sign-in sheet shows: seconds since the start, and Kopieer diagnose.
+            TraceLines(trace: trace, maxHeight: 240)
         } label: {
             HStack(spacing: 8) {
                 Text(trace.label).fontWeight(.medium)
