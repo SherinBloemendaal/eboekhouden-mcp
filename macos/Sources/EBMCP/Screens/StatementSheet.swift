@@ -57,15 +57,14 @@ struct StatementSheet: View {
             footer
         }
         .frame(width: 1060, height: 680)
-        // Escape closes the innermost first: the rule adder, then the remark box, then the sheet.
-        .onExitCommand {
-            if adding {
-                adding = false
-            } else if returning {
-                withAnimation(.easeOut(duration: 0.2)) { returning = false }
-            } else {
-                close()
-            }
+        // Escape closes the innermost first: the rule adder, then the remark box, then the sheet. The exit command
+        // only reaches the sheet while something in it has the focus; the hidden cancel button takes Escape always.
+        .onExitCommand(perform: escape)
+        .background {
+            Button("Sluiten", action: escape)
+                .keyboardShortcut(.cancelAction)
+                .hidden()
+                .accessibilityHidden(true)
         }
         .onChange(of: tab) { shown = StatementTexts.page }
         .onChange(of: query) { shown = StatementTexts.page }
@@ -81,6 +80,16 @@ struct StatementSheet: View {
     }
 
     // MARK: Header and footer
+
+    private func escape() {
+        if adding {
+            adding = false
+        } else if returning {
+            withAnimation(.easeOut(duration: 0.2)) { returning = false }
+        } else {
+            close()
+        }
+    }
 
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -448,10 +457,7 @@ private struct RuleAdder: View {
                 case .until, .from:
                     GridRow {
                         Text("Datum").foregroundStyle(.secondary)
-                        TextField("Datum", text: $draft.date, prompt: Text("dd-mm-jjjj"))
-                            .labelsHidden()
-                            .textFieldStyle(.roundedBorder)
-                            .frame(width: 120)
+                        OptionalDatePicker(date: $draft.date)
                     }
                 case .column:
                     GridRow {
@@ -515,6 +521,8 @@ private struct MixedCheckbox: NSViewRepresentable {
 
     func updateNSView(_ box: NSButton, context: Context) {
         context.coordinator.toggle = toggle
+        // `.disabled` does not reach an AppKit control by itself: it reads the environment.
+        box.isEnabled = context.environment.isEnabled
         box.state = switch state {
         case .on: .on
         case .off: .off
@@ -528,5 +536,43 @@ private struct MixedCheckbox: NSViewRepresentable {
         var toggle: () -> Void
         init(toggle: @escaping () -> Void) { self.toggle = toggle }
         @objc func clicked() { toggle() }
+    }
+}
+
+/// A date that can be empty, as an HTML date input is: "Kies een datum" until a day is picked in the calendar, then
+/// that day with a button to empty it again.
+private struct OptionalDatePicker: View {
+    @Binding var date: Date?
+    @State private var picking = false
+
+    private static let format: Date.FormatStyle = .dateTime.day(.twoDigits).month(.twoDigits).year()
+        .locale(Locale(identifier: "nl_NL"))
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Button {
+                picking = true
+            } label: {
+                Label(date.map { $0.formatted(Self.format) } ?? "Kies een datum", systemImage: "calendar")
+                    .monospacedDigit()
+                    .contentTransition(.opacity)
+            }
+            .popover(isPresented: $picking, arrowEdge: .bottom) {
+                DatePicker("Datum", selection: Binding(get: { date ?? Date() }, set: { date = $0 }), displayedComponents: .date)
+                    .labelsHidden()
+                    .datePickerStyle(.graphical)
+                    .environment(\.locale, Locale(identifier: "nl_NL"))
+                    .padding(12)
+            }
+            if date != nil {
+                Button("Datum wissen", systemImage: "xmark.circle.fill") { date = nil }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .help("Datum wissen")
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: date)
     }
 }

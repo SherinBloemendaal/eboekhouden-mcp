@@ -227,6 +227,25 @@ import Testing
         #expect(children == log.filter { $0.eb?.parent != nil }.count)
     }
 
+    @Test func theDurationTooltipNamesWorkAndWait() throws {
+        let log = EbMcp.demo().logList()
+        let now = nowMilliseconds()
+        // A call without a wait: only its time.
+        let plain = try #require(log.first { $0.mcp?.tool == "relaties" })
+        #expect(LogTexts.durationTitle(plain, now: now) == "252 ms")
+        // A call that waited and was carried out: work time, then how long it waited.
+        let waited = try #require(log.first { $0.mcp?.tool == "relatie_toevoegen" && $0.mcp?.outcome == .ok })
+        #expect(LogTexts.durationTitle(waited, now: now) == "503 ms aan het werk, 12,4 s gewacht op akkoord")
+        // A call that still waits: how long it has been waiting so far.
+        let waiting = try #require(log.first { $0.mcp?.tool == "relatie_verwijderen" })
+        let title = LogTexts.durationTitle(waiting, now: now)
+        #expect(title.hasPrefix("155 ms aan het werk, wacht al "))
+        #expect(title.hasSuffix(" op akkoord"))
+        // An e-Boekhouden call: its own time.
+        let eb = try #require(log.first { $0.eb != nil })
+        #expect(LogTexts.durationTitle(eb, now: now) == LogTexts.duration(eb.eb!.durationMs))
+    }
+
     @Test func aCallThatWaitedHasItsStepsAndParts() throws {
         let log = EbMcp.demo().logList()
         let call = try #require(log.compactMap(\.mcp).first { $0.waitEndedAt != nil && $0.outcome == .ok })
@@ -399,16 +418,18 @@ import Testing
 /// The date of a new rule starts empty, and the long list and the select-all box behave as in the Vue app.
 @Suite struct StatementSheetLogicTests {
     @Test func aDateRuleNeedsADate() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Amsterdam")!
         var draft = StatementTexts.Draft()
         draft.kind = .until
-        #expect(StatementTexts.test(draft) == nil, "empty at first, so not complete")
-        draft.date = "31-02-2026"
-        #expect(StatementTexts.test(draft) == nil, "a day that does not exist")
-        draft.date = "31-10-2026"
-        #expect(StatementTexts.test(draft) == .until(date: Day(year: 2026, month: 10, day: 31)))
-        draft.date = "2026-11-06"
+        #expect(StatementTexts.test(draft, calendar: calendar) == nil, "empty at first, so not complete")
+        draft.date = calendar.date(from: DateComponents(year: 2026, month: 10, day: 31, hour: 23, minute: 30))
+        #expect(StatementTexts.test(draft, calendar: calendar) == .until(date: Day(year: 2026, month: 10, day: 31)))
         draft.kind = .from
-        #expect(StatementTexts.test(draft) == .from(date: Day(year: 2026, month: 11, day: 6)))
+        draft.date = calendar.date(from: DateComponents(year: 2026, month: 11, day: 6))
+        #expect(StatementTexts.test(draft, calendar: calendar) == .from(date: Day(year: 2026, month: 11, day: 6)))
+        draft.date = nil
+        #expect(StatementTexts.test(draft, calendar: calendar) == nil, "emptied again")
     }
 
     @Test func longListsGrowByAPage() {
