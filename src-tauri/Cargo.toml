@@ -9,7 +9,7 @@ publish = false
 default-run = "eb-mcp"
 
 [workspace]
-members = [".", "core", "bridge"]
+members = [".", "core", "ffi", "bridge"]
 
 # One version for the app, the core and the bridge: a release bumps it here.
 [workspace.package]

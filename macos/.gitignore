@@ -1,0 +1,7 @@
+# Built by scripts/build-rust.sh and by SwiftPM.
+/build/
+/.build/
+/.swiftpm/
+/Sources/CEbMcp/CEbMcp.h
+/Sources/CEbMcp/module.modulemap
+/Sources/EbMcpKit/EbMcpKit.swift

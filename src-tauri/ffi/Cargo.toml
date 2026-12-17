@@ -1,0 +1,32 @@
+[package]
+name = "eb-mcp-ffi"
+description = "EB MCP's core for the native macOS app: one typed interface through UniFFI, and a demo mode"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+name = "eb_mcp_ffi"
+# staticlib for the Swift package, lib for the tests and the bindings generator.
+crate-type = ["staticlib", "lib"]
+
+# Writes the Swift bindings from the built library: `cargo run -p eb-mcp-ffi --features bindgen --bin
+# uniffi-bindgen-swift -- ...` (macos/scripts/build-rust.sh runs it).
+[[bin]]
+name = "uniffi-bindgen-swift"
+path = "src/bin/uniffi-bindgen-swift.rs"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+eb-mcp-core = { path = "../core" }
+uniffi = "0.33"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+serde_json = "1.0"
+uuid = { version = "1.29.0", features = ["v4", "serde"] }
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+log = "0.4"

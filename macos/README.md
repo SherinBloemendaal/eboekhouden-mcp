@@ -1,0 +1,37 @@
+# EB MCP for macOS (native)
+
+The SwiftUI app of EB MCP over the Rust core. Work in progress: the Tauri app in `src-tauri` stays the app that
+is released until this one takes over.
+
+- `src-tauri/core`: everything without a window (sign-in, approvals, the MCP server, the request log).
+- `src-tauri/ffi`: the core as one typed interface for Swift, through [UniFFI](https://mozilla.github.io/uniffi-rs/),
+  plus a demo mode with the invented data of `src/demo/fixtures.ts`.
+- `macos`: this Swift package. `EbMcpKit` holds the generated bindings; the app comes later.
+
+## Build and test
+
+```bash
+macos/scripts/build-rust.sh
+cd macos && swift test
+```
+
+`build-rust.sh` builds the static library into `build/rust` and writes the C header and the Swift bindings into
+`Sources`. They are generated, so git keeps none of them; run the script again after a change in `src-tauri/ffi`.
+
+## From Tauri command to Swift
+
+The Tauri shell has 56 commands. In Swift they are methods of `EbMcp` (made with `EbMcp.live(config:listener:)` or
+`EbMcp.demo()`), or the app does them itself:
+
+| Tauri command | In Swift |
+|---|---|
+| `server_info`, `startup_notice`, `accounts_list`, `account_add`, `account_update`, `account_remove`, `signin_cancel`, `signin_code`, `signin_traces`, `sign_out`, `sign_out_all`, `op_items`, `settings_get`, `settings_set`, `approvals_list`, `approval_decide`, `approval_return`, `approval_statement`, `approval_statement_edit`, `approvals_decide_all`, `approvals_history`, `approval_get`, `approval_file`, `approvals_export`, `log_list`, `log_get`, `log_clear`, `log_export`, `stats`, `token_reveal`, `token_renew`, `clients_status`, `connect_preview`, `connect_link`, `connect_unlink`, `other_client_settings`, `prepare_update_restart`, `running_calls` | The method of the same name |
+| `signin_start`, `signin_all` | `signIn(id:)`, `signInAll()` |
+| `tray_update_waiting` | `menubar(updateWaiting:)`, which gives the menu bar item's state, title and tooltip, then `poke()` |
+| `approval_file_open`, `log_export_reveal` | `approvalFilePath(id:reveal:)` and `exportPath(path:)` give the checked path; `NSWorkspace` opens it |
+| `open_eboekhouden`, `open_op_install`, `open_log_dir` | `NSWorkspace` with `loginUrl()`, `opCliInstallUrl()` and the config folder |
+| `open_main`, `autostart_get`, `autostart_set` | The app itself (`openWindow`, `SMAppService`) |
+| `update_channel`, `check_for_updates_natively`, `update_listening`, `update_relaunch` | Sparkle in the app, in a later phase |
+| `panel_fit`, `set_glass` | Not ported: the panel sizes itself and the sidebar has no glass of its own |
+
+The core's events arrive at the `EventListener` given to `EbMcp.live`; `EventRelay` hands them to the main actor.

@@ -1,0 +1,5 @@
+# The Swift package in macos/ imports the bindings as EbMcpKit, over a C module CEbMcp.
+[bindings.swift]
+module_name = "EbMcpKit"
+ffi_module_name = "CEbMcp"
+ffi_module_filename = "CEbMcp"
