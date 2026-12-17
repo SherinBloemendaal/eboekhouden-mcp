@@ -73,6 +73,8 @@ struct ScreenView: View {
 
     var body: some View {
         switch screen {
+        case .dashboard:
+            DashboardView(app: app)
         case .accounts:
             AccountsView(app: app)
         case .approvals:
@@ -81,10 +83,6 @@ struct ScreenView: View {
             RequestsView(app: app)
         case .connect:
             ConnectView(app: app)
-        default:
-            Color.clear
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .navigationTitle(screen.title)
         }
     }
 }

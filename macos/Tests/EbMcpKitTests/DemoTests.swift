@@ -211,3 +211,24 @@ import Testing
         #expect(abs(parts.reduce(0) { $0 + $1.width } - 100) < 0.001)
     }
 }
+
+/// The sums of the Dashboard behave as in the Vue app.
+@Suite struct StatsTextsTests {
+    @Test func barsCoverTheirPeriod() {
+        let now = nowMilliseconds()
+        let stats = EbMcp.demo().stats(since: StatsTexts.since(.today, now: now))
+        let hours = StatsTexts.hourBars(stats.hours, now: now)
+        #expect(hours.count == 24)
+        #expect(hours.reduce(0) { $0 + $1.eb + $1.mcp + $1.errors } == stats.hours.filter { $0.at >= hours[0].key }.reduce(0) { $0 + $1.eb + $1.mcp + $1.errors })
+        #expect(StatsTexts.dayBars(stats.hours, now: now).count == 7)
+        #expect(StatsTexts.minuteBars(stats.minutes, now: now).count == 60)
+    }
+
+    @Test func theTopIsRound() {
+        #expect(StatsTexts.top(peak: 42, live: false) == 50)
+        #expect(StatsTexts.top(peak: 3, live: false) == 4)
+        #expect(StatsTexts.top(peak: 10, live: true) == 64)
+        #expect(StatsTexts.percent(2.38) == "2,4 %")
+        #expect(StatsTexts.percent(0) == "0 %")
+    }
+}
