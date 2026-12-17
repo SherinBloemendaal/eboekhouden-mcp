@@ -112,14 +112,15 @@ struct AccountsView: View {
                 }
                 .padding(.vertical, 4)
             }
-            .width(min: 250, ideal: 270)
+            .width(min: 270, ideal: 290)
             TableColumn("Administratie") { view in
                 Text(view.account.administration ?? "Na eerste keer inloggen")
                     .foregroundStyle(view.account.administration == nil ? .secondary : .primary)
                     .lineLimit(1)
                     .help(view.account.administration ?? "")
             }
-            .width(min: 150, ideal: 170)
+            // The administration name is what tells accounts apart: it gets the row's spare room.
+            .width(min: 150, ideal: 250)
             TableColumn("Wachtwoord") { view in
                 VStack(alignment: .leading, spacing: 2) {
                     Chip(text: view.account.store == .onePassword ? "1Password" : "Sleutelhanger",
@@ -142,7 +143,8 @@ struct AccountsView: View {
                     removing.ask(view.account.id)
                 }
             }
-            .width(160)
+            // As wide as its buttons: the room it had beyond them goes to the administration name.
+            .width(124)
         }
         .contextMenu(forSelectionType: String.self) { ids in
             if let id = ids.first, let view = app.account(id) {

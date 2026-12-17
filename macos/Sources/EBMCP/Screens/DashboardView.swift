@@ -336,25 +336,30 @@ private struct BarList: View {
                     Text("Verschijnt na de eerste aanroep.").font(.callout).foregroundStyle(.secondary)
                 }
                 let most = max(1, items.map(\.count).max() ?? 1)
-                ForEach(items, id: \.name) { item in
-                    HStack(spacing: 8) {
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(item.name).font(mono ? .callout.monospaced() : .callout).lineLimit(1).truncationMode(.tail)
-                            if let sub = item.sub { Text(sub).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
+                // One grid, so every bar starts at the same x: the name column is as wide as the longest name, up to 200.
+                Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 8) {
+                    ForEach(items, id: \.name) { item in
+                        GridRow {
+                            VStack(alignment: .leading, spacing: 0) {
+                                Text(item.name).font(mono ? .callout.monospaced() : .callout).lineLimit(1).truncationMode(.tail)
+                                if let sub = item.sub { Text(sub).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
+                            }
+                            // Its natural width between 120 and 200: the column is as wide as the longest name.
+                            .frame(minWidth: 120, maxWidth: 200, alignment: .leading)
+                            .fixedSize(horizontal: true, vertical: true)
+                            .help(item.name)
+                            GeometryReader { geometry in
+                                Capsule().fill(.fill.tertiary)
+                                    .overlay(alignment: .leading) {
+                                        Capsule().fill(style == .purple ? AnyShapeStyle(.purple) : AnyShapeStyle(.tint))
+                                            .frame(width: geometry.size.width * max(0.015, Double(item.count) / Double(most)))
+                                    }
+                            }
+                            .frame(height: 6)
+                            .frame(minWidth: 40, maxWidth: .infinity)
+                            Text("\(item.count)").font(.callout.monospacedDigit()).frame(minWidth: 28, alignment: .trailing)
+                                .gridColumnAlignment(.trailing)
                         }
-                        // The name gets the room it needs, up to half the card; it shortens at its end only when longer.
-                        .frame(minWidth: 120, maxWidth: 200, alignment: .leading)
-                        .layoutPriority(1)
-                        .help(item.name)
-                        GeometryReader { geometry in
-                            Capsule().fill(.fill.tertiary)
-                                .overlay(alignment: .leading) {
-                                    Capsule().fill(style == .purple ? AnyShapeStyle(.purple) : AnyShapeStyle(.tint))
-                                        .frame(width: geometry.size.width * max(0.015, Double(item.count) / Double(most)))
-                                }
-                        }
-                        .frame(height: 6)
-                        Text("\(item.count)").font(.callout.monospacedDigit()).frame(minWidth: 28, alignment: .trailing)
                     }
                 }
             }
