@@ -23,7 +23,9 @@ bindgen = ["uniffi/cli"]
 
 [dependencies]
 eb-mcp-core = { path = "../core" }
-uniffi = "0.33"
+# 0.32: the C# generator for the Windows app (uniffi-bindgen-cs 0.12.1) is built against UniFFI 0.32.2, and the
+# scaffolding must match the generators. Move up only when it does.
+uniffi = "=0.32.2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 serde_json = "1.0"
 uuid = { version = "1.29.0", features = ["v4", "serde"] }

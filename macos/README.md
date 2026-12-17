@@ -5,7 +5,9 @@ is released until this one takes over.
 
 - `src-tauri/core`: everything without a window (sign-in, approvals, the MCP server, the request log).
 - `src-tauri/ffi`: the core as one typed interface for Swift, through [UniFFI](https://mozilla.github.io/uniffi-rs/),
-  plus a demo mode with the invented data of `src/demo/fixtures.ts`.
+  plus a demo mode with the invented data of `src/demo/fixtures.ts`. The same definition is meant to serve the
+  WinUI 3 app in C# later, through [uniffi-bindgen-cs](https://github.com/NordSecurity/uniffi-bindgen-cs); that
+  is why UniFFI stays at the version that generator supports (0.32.2).
 - `macos`: this Swift package. `EbMcpKit` holds the generated bindings; the app comes later.
 
 ## Build and test
