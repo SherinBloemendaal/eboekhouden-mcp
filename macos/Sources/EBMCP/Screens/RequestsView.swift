@@ -52,6 +52,7 @@ struct RequestsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            Banners(app: app)
             ExportNote(core: app.core, exporter: exporter, warning: "Het bestand bevat je verzoeken met de antwoorden van e-Boekhouden, dus ook boekhoudgegevens: deel het alleen met wie dat mag zien.")
             filters
             if hasWait {

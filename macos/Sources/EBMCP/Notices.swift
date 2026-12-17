@@ -7,35 +7,56 @@ struct Notices: ViewModifier {
     let app: AppModel
 
     func body(content: Content) -> some View {
-        // A stack, not a safe-area inset: a screen with an inspector (Akkoord, Verzoeken) lays its split out under
-        // an inset, so the banner covered its filters and the detail's header.
         VStack(spacing: 0) {
-                VStack(spacing: 8) {
-                    if let notice = app.notice {
-                        Note(text: notice, tone: .warn) {
-                            Button("Sluiten") { app.notice = nil }
-                        }
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                    }
-                    if !app.approvals.isEmpty, app.screen != .approvals {
-                        Note(text: Words.waiting(app.approvals.count), tone: .info) {
-                            Button("Bekijken") { app.screen = .approvals }
-                        }
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, app.notice != nil || (!app.approvals.isEmpty && app.screen != .approvals) ? 8 : 0)
-                .animation(.easeOut(duration: 0.2), value: app.notice)
-                .animation(.easeOut(duration: 0.2), value: app.approvals.isEmpty || app.screen == .approvals)
+            // Akkoord and Verzoeken place the banners in their own main column (`Screen.hostsBanners`).
+            if !(app.screen ?? .dashboard).hostsBanners { Banners(app: app) }
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                // Under the banners, not over them: the toasts never cover a banner's button.
-                .overlay(alignment: .topTrailing) {
-                    ToastStack(app: app)
-                        .padding(16)
-                }
         }
+        // Under the banners, not over them: the toasts never cover a banner's button.
+        .overlay(alignment: .topTrailing) {
+            ToastStack(app: app)
+                .padding(.horizontal, 16)
+                .padding(.top, bannerHeightHint)
+        }
+    }
+
+    /// The toasts start under the banners, which stand at the top of every screen.
+    private var bannerHeightHint: CGFloat { 16 }
+}
+
+extension Screen {
+    /// A screen with an inspector shows the banners at the top of its main column, inside the view that carries the
+    /// inspector. Above it, the inspector's split takes its own top edge for the toolbar's and draws the toolbar's
+    /// edge effect over the first 52 points of the screen: the filters of Verzoeken were faded under it.
+    var hostsBanners: Bool { self == .approvals || self == .requests }
+}
+
+/// The startup notice and the banner while changes wait, stacked at the top of a screen.
+struct Banners: View {
+    let app: AppModel
+
+    private var waiting: Bool { !app.approvals.isEmpty && app.screen != .approvals }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            if let notice = app.notice {
+                Note(text: notice, tone: .warn) {
+                    Button("Sluiten") { app.notice = nil }
+                }
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+            if waiting {
+                Note(text: Words.waiting(app.approvals.count), tone: .info) {
+                    Button("Bekijken") { app.screen = .approvals }
+                }
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, app.notice != nil || waiting ? 8 : 0)
+        .animation(.easeOut(duration: 0.2), value: app.notice)
+        .animation(.easeOut(duration: 0.2), value: waiting)
     }
 }
 

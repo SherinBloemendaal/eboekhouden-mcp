@@ -16,17 +16,18 @@ struct ApprovalsView: View {
     @State private var pane: Pane = Launch.firstPane == "history" ? .history : .queue
     @State private var exporter = Exporter()
 
+    static let exportWarning = "Het bestand bevat elk voorstel met wat EB MCP naar e-Boekhouden stuurde en terugkreeg, dus ook boekhoudgegevens: deel het alleen met wie dat mag zien."
+
     var body: some View {
-        VStack(spacing: 0) {
-            ExportNote(core: app.core, exporter: exporter, warning: "Het bestand bevat elk voorstel met wat EB MCP naar e-Boekhouden stuurde en terugkreeg, dus ook boekhoudgegevens: deel het alleen met wie dat mag zien.")
-            ZStack {
-                switch pane {
-                case .queue: QueuePane(app: app).transition(.opacity)
-                case .history: HistoryPane(app: app).transition(.opacity)
-                }
+        // The banners and the export note are in each pane, above its list and beside its detail: the history's
+        // inspector would draw the toolbar's edge effect over anything stacked above it (`Screen.hostsBanners`).
+        ZStack {
+            switch pane {
+            case .queue: QueuePane(app: app, exporter: exporter).transition(.opacity)
+            case .history: HistoryPane(app: app, exporter: exporter).transition(.opacity)
             }
-            .animation(.easeOut(duration: 0.18), value: pane)
         }
+        .animation(.easeOut(duration: 0.18), value: pane)
         .navigationTitle("Akkoord")
         .toolbar {
             ToolbarItem(placement: .principal) {
@@ -58,6 +59,7 @@ struct ApprovalsView: View {
 
 struct QueuePane: View {
     let app: AppModel
+    let exporter: Exporter
     @State private var current: UInt64?
     @State private var busy: [UInt64: Busy] = [:]
     @State private var bulk: Busy?
@@ -82,6 +84,8 @@ struct QueuePane: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            Banners(app: app)
+            ExportNote(core: app.core, exporter: exporter, warning: ApprovalsView.exportWarning)
             if let feedback {
                 Note(text: feedback.text, tone: feedback.tone) {
                     Button("Sluiten") { withAnimation { self.feedback = nil } }
@@ -488,6 +492,7 @@ struct ReturnBox: View {
 
 private struct HistoryPane: View {
     let app: AppModel
+    let exporter: Exporter
     @State private var status: ApprovalStatus?
     @State private var search = ""
     @State private var selected: UInt64? = Launch.isDemo && Launch.firstPane == "history" ? 33 : nil
@@ -496,26 +501,11 @@ private struct HistoryPane: View {
     private var chosen: ApprovalRecord? { app.history.first { $0.id == selected } }
 
     var body: some View {
-        ZStack {
-            if app.history.isEmpty {
-                ContentUnavailableView {
-                    Label("Nog geen geschiedenis", systemImage: "checklist")
-                } description: {
-                    Text("Elke wijziging die een AI-client vraagt, met of zonder akkoord, komt hier te staan met wat ervan kwam.")
-                }
-            } else if records.isEmpty {
-                ContentUnavailableView {
-                    Label("Geen wijzigingen voor deze filters", systemImage: "magnifyingglass")
-                } description: {
-                    Text("Pas de zoekterm of de status aan.")
-                } actions: {
-                    Button("Filters wissen") { status = nil; search = "" }
-                }
-            } else {
-                table
-            }
+        VStack(spacing: 0) {
+            Banners(app: app)
+            ExportNote(core: app.core, exporter: exporter, warning: ApprovalsView.exportWarning)
+            list
         }
-        .animation(.easeOut(duration: 0.18), value: records.isEmpty)
         .searchable(text: $search, placement: .toolbar, prompt: "Zoek op titel, account of nummer")
         .toolbar {
             ToolbarItem {
@@ -548,6 +538,30 @@ private struct HistoryPane: View {
             selected = id
             app.openApproval = nil
         }
+    }
+
+    /// The history itself, or why there is nothing to list.
+    private var list: some View {
+        ZStack {
+            if app.history.isEmpty {
+                ContentUnavailableView {
+                    Label("Nog geen geschiedenis", systemImage: "checklist")
+                } description: {
+                    Text("Elke wijziging die een AI-client vraagt, met of zonder akkoord, komt hier te staan met wat ervan kwam.")
+                }
+            } else if records.isEmpty {
+                ContentUnavailableView {
+                    Label("Geen wijzigingen voor deze filters", systemImage: "magnifyingglass")
+                } description: {
+                    Text("Pas de zoekterm of de status aan.")
+                } actions: {
+                    Button("Filters wissen") { status = nil; search = "" }
+                }
+            } else {
+                table
+            }
+        }
+        .animation(.easeOut(duration: 0.18), value: records.isEmpty)
     }
 
     private var table: some View {
