@@ -268,6 +268,8 @@ struct StatementSheet: View {
                 MixedCheckbox(state: all, label: "Alle regels in deze lijst") {
                     edit(.tick(lines: tickable.map(\.line), included: all != .on))
                 }
+                // An AppKit view takes all the room it is offered; the box keeps its own size.
+                .fixedSize()
                 .disabled(saving || tickable.isEmpty)
                 .help("Alle regels in deze lijst")
                 Picker("Welke regels", selection: $tab) {

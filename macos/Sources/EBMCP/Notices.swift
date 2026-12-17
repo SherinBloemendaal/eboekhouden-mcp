@@ -7,13 +7,9 @@ struct Notices: ViewModifier {
     let app: AppModel
 
     func body(content: Content) -> some View {
-        content
-            // Under the banners, not over them: the toasts never cover a banner's button.
-            .overlay(alignment: .topTrailing) {
-                ToastStack(app: app)
-                    .padding(16)
-            }
-            .safeAreaInset(edge: .top, spacing: 0) {
+        // A stack, not a safe-area inset: a screen with an inspector (Akkoord, Verzoeken) lays its split out under
+        // an inset, so the banner covered its filters and the detail's header.
+        VStack(spacing: 0) {
                 VStack(spacing: 8) {
                     if let notice = app.notice {
                         Note(text: notice, tone: .warn) {
@@ -32,7 +28,14 @@ struct Notices: ViewModifier {
                 .padding(.top, app.notice != nil || (!app.approvals.isEmpty && app.screen != .approvals) ? 8 : 0)
                 .animation(.easeOut(duration: 0.2), value: app.notice)
                 .animation(.easeOut(duration: 0.2), value: app.approvals.isEmpty || app.screen == .approvals)
-            }
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // Under the banners, not over them: the toasts never cover a banner's button.
+                .overlay(alignment: .topTrailing) {
+                    ToastStack(app: app)
+                        .padding(16)
+                }
+        }
     }
 }
 
