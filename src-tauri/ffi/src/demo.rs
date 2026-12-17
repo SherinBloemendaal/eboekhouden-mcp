@@ -533,6 +533,10 @@ fn demo_statement() -> statement::Statement {
     sheet
 }
 
+/// The calls of an AI client the demo says are still running, for the question before quitting only: one. The menu
+/// bar icon keeps its own picture, so the demo's look stays as the Vue demo shows it.
+pub const RUNNING_CALLS: u64 = 1;
+
 pub struct Demo {
     /// The statement of proposal 45, changed by the sheet as the live one is.
     statement: Mutex<statement::Statement>,

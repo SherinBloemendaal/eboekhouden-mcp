@@ -22,6 +22,21 @@ public enum Words {
         count == 1 ? "1 wijziging wacht op je akkoord" : "\(count) wijzigingen wachten op je akkoord"
     }
 
+    /// What stopping EB MCP now costs: calls that still run fail, and changes that wait lapse (`quitWarning`).
+    public static func quitWarning(running: UInt64, waiting: Int) -> String {
+        var parts: [String] = []
+        if running > 0 {
+            let one = running == 1
+            parts.append("\(one ? "Er loopt nog 1 aanroep" : "Er lopen nog \(running) aanroepen") van een AI-client; die \(one ? "krijgt" : "krijgen") dan een fout.")
+        }
+        if waiting > 0 {
+            let one = waiting == 1
+            parts.append("\(Words.waiting(waiting)); die \(one ? "vervalt" : "vervallen") dan en \(one ? "wordt" : "worden") niet uitgevoerd.")
+        }
+        parts.append("EB MCP vergeet alle sessies.")
+        return parts.joined(separator: " ")
+    }
+
     /// The line under EB MCP in the menu bar panel: "Niet ingelogd", "1 sessie · De Korenbloem", "3 sessies".
     public static func sessions(_ labels: [String]) -> String {
         switch labels.count {

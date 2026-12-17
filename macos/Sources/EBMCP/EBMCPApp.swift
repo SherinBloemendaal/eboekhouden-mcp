@@ -74,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         SingleInstance.listen { MainWindow.show() }
+        Notifier.shared.start(app: app)
         // Started at login, EB MCP stays in the menu bar; otherwise it opens with its window, also when macOS
         // restored it as closed the last time.
         guard !Launch.isAutostart else { return }
@@ -92,9 +93,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
-    /// Stop EB MCP signs every session out at e-Boekhouden first, then the app stops.
+    /// Afsluiten asks first while an AI client is waiting on a call or a change waits for approval; then EB MCP signs
+    /// every session out at e-Boekhouden, and the app stops.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !app.isQuitting else { return .terminateLater }
+        let running = app.core.runningCalls()
+        let waiting = app.approvals.count
+        if running > 0 || waiting > 0 {
+            NSApp.activate()
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "Toch afsluiten?"
+            alert.informativeText = Words.quitWarning(running: running, waiting: waiting)
+            let quit = alert.addButton(withTitle: "Afsluiten")
+            quit.hasDestructiveAction = true
+            // Return keeps EB MCP running: stopping it is the choice that costs something.
+            quit.keyEquivalent = ""
+            let cancel = alert.addButton(withTitle: "Annuleren")
+            cancel.keyEquivalent = "\r"
+            guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
+        }
         Task {
             await app.shutDown()
             NSApp.reply(toApplicationShouldTerminate: true)

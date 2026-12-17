@@ -102,6 +102,10 @@ final class AppModel {
 
     func handle(_ event: Event) {
         switch event {
+        case .approvalsArrived(let title, let body, let proposals):
+            // The core sends this only while "Melding bij een nieuw voorstel" is on.
+            Notifier.shared.post(title: title, body: body, proposals: proposals)
+            reload()
         case .logChanged:
             refreshLook()
             readLogSoon()

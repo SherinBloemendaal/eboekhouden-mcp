@@ -55,7 +55,7 @@ struct MenuBarPanel: View {
                 PanelItem(title: "Alles uitloggen", symbol: "rectangle.portrait.and.arrow.right") { app.signOutAll() }
                     .transition(.opacity)
             }
-            PanelItem(title: "Stop EB MCP", symbol: "power", busy: app.isQuitting) {
+            PanelItem(title: app.isQuitting ? "Afsluiten…" : "Afsluiten", symbol: "power", busy: app.isQuitting, shortcut: "⌘Q") {
                 NSApp.terminate(nil)
             }
             .keyboardShortcut("q")
@@ -190,6 +190,8 @@ private struct PanelItem: View {
     let symbol: String
     var emphasised = false
     var busy = false
+    /// The key that does the same, shown at the end of the row.
+    var shortcut: String?
     let action: () -> Void
 
     var body: some View {
@@ -204,7 +206,11 @@ private struct PanelItem: View {
                     .foregroundStyle(emphasised ? AnyShapeStyle(.orange) : AnyShapeStyle(.tint))
                     Text(title)
                         .fontWeight(emphasised ? .medium : .regular)
+                        .contentTransition(.opacity)
                     Spacer(minLength: 0)
+                    if let shortcut {
+                        Text(shortcut).font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
                 }
                 .padding(.horizontal, 8)
                 .frame(height: 26)

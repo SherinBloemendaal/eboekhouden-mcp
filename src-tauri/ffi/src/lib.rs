@@ -694,7 +694,7 @@ impl EbMcp {
     pub fn running_calls(&self) -> u64 {
         match &self.backend {
             Backend::Live(live) => live.service.running_calls() as u64,
-            Backend::Demo(_) => 0,
+            Backend::Demo(_) => demo::RUNNING_CALLS,
         }
     }
 
