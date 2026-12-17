@@ -57,6 +57,12 @@ struct MenuBarPanel: View {
             ForEach(PanelLink.all) { link in
                 PanelItem(title: link.title, symbol: link.screen.symbol) { open(link.screen) }
             }
+            if Updater.shared.isRunning {
+                PanelItem(title: "Zoek naar updates…", symbol: "arrow.triangle.2.circlepath") {
+                    dismiss()
+                    Updater.shared.check()
+                }
+            }
             Divider().padding(.vertical, 6)
             if app.activeSessions.count > 1 {
                 PanelItem(title: "Alles uitloggen", symbol: "rectangle.portrait.and.arrow.right") { app.signOutAll() }

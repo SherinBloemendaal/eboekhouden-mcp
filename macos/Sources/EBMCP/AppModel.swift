@@ -64,6 +64,10 @@ final class AppModel {
     var addRequest = false
     /// Set while Afsluiten signs every session out.
     private(set) var isQuitting = false
+    /// An update is downloaded and waits for the user's go: the menu bar icon shows it.
+    var updateWaiting = false { didSet { refreshLook() } }
+    /// Set when Sparkle relaunches into an update: the sessions are signed out already, so quitting asks nothing.
+    var isUpdating = false
     /// The clock the session ages count from; moves every 30 seconds.
     private(set) var now = nowMilliseconds()
 
@@ -156,7 +160,7 @@ final class AppModel {
 
     /// The menu bar icon's state; while busy the core asks to be asked again for the next frame of the dots.
     private func refreshLook() {
-        look = core.menubar(updateWaiting: false)
+        look = core.menubar(updateWaiting: updateWaiting)
         recheck?.cancel()
         guard look.recheckMs > 0 else { return }
         let delay = look.recheckMs

@@ -37,6 +37,13 @@ public enum Words {
         return parts.joined(separator: " ")
     }
 
+    /// What restarting into an update costs, as the Vue app's update question says it.
+    public static func restartWarning(signedIn labels: [String]) -> String {
+        guard !labels.isEmpty else { return "EB MCP start daarna opnieuw. Lopende aanroepen maken eerst af." }
+        let names = labels.count == 1 ? labels[0] : labels.dropLast().joined(separator: ", ") + " en " + labels[labels.count - 1]
+        return "\(names) \(labels.count == 1 ? "wordt" : "worden") uitgelogd in EB MCP. Na de herstart log je opnieuw in; tot dan horen AI-clients dat ze even moeten wachten."
+    }
+
     /// The line under EB MCP in the menu bar panel: "Niet ingelogd", "1 sessie · De Korenbloem", "3 sessies".
     public static func sessions(_ labels: [String]) -> String {
         switch labels.count {

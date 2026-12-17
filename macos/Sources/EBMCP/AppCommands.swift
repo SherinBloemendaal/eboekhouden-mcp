@@ -8,6 +8,10 @@ struct AppCommands: Commands {
     let app: AppModel
 
     var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            Button("Zoek naar updates…") { Updater.shared.check() }
+                .disabled(!Updater.shared.isRunning)
+        }
         CommandGroup(replacing: .newItem) {
             Button("Account toevoegen…") {
                 show(.accounts)

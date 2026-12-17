@@ -373,6 +373,16 @@ import Testing
     }
 }
 
+/// The question before restarting into an update names who is signed out, as in the Vue app.
+@Suite struct RestartWarningTests {
+    @Test func theWarningNamesTheSessions() {
+        #expect(Words.restartWarning(signedIn: []) == "EB MCP start daarna opnieuw. Lopende aanroepen maken eerst af.")
+        #expect(Words.restartWarning(signedIn: ["De Korenbloem"]).hasPrefix("De Korenbloem wordt uitgelogd in EB MCP."))
+        #expect(Words.restartWarning(signedIn: ["De Korenbloem", "Studio Noordlicht", "Groenrijk"])
+            .hasPrefix("De Korenbloem, Studio Noordlicht en Groenrijk worden uitgelogd in EB MCP. Na de herstart"))
+    }
+}
+
 /// The demo's sign-in asks for a code, so the code entry can be shown and finished, and leaves a diagnosis.
 @Suite struct DemoSigninTests {
     @Test func aCodeFinishesTheSignIn() throws {

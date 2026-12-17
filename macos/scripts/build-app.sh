@@ -48,6 +48,26 @@ version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$repo/src-tauri/Cargo.toml" | he
 plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
 plutil -replace CFBundleVersion -string "$version" "$app/Contents/Info.plist"
 
+# Updates through Sparkle (Sources/EBMCP/Updater.swift), only in a build that is given a feed and the key its updates
+# are signed with: then the framework from .sparkle (npm run sparkle) goes into the bundle and its settings into the
+# Info.plist. Without them (any development build) the app has no updater at all.
+if [ -n "${SPARKLE_FEED_URL:-}" ] || [ -n "${SPARKLE_PUBLIC_KEY:-}" ]; then
+    [ -n "${SPARKLE_FEED_URL:-}" ] && [ -n "${SPARKLE_PUBLIC_KEY:-}" ] \
+        || { echo "An updating build needs both SPARKLE_FEED_URL and SPARKLE_PUBLIC_KEY." >&2; exit 1; }
+    [[ "$SPARKLE_PUBLIC_KEY" =~ ^[A-Za-z0-9+/]{43}=$ ]] || { echo "SPARKLE_PUBLIC_KEY is not an EdDSA public key." >&2; exit 1; }
+    framework="$repo/.sparkle/Sparkle.framework"
+    [ -d "$framework" ] || { echo "No $framework: run npm run sparkle first." >&2; exit 1; }
+    mkdir -p "$app/Contents/Frameworks"
+    ditto "$framework" "$app/Contents/Frameworks/Sparkle.framework"
+    plist="$app/Contents/Info.plist"
+    plutil -insert SUFeedURL -string "$SPARKLE_FEED_URL" "$plist"
+    plutil -insert SUPublicEDKey -string "$SPARKLE_PUBLIC_KEY" "$plist"
+    plutil -insert SUEnableAutomaticChecks -bool true "$plist"
+    plutil -insert SUScheduledCheckInterval -integer 21600 "$plist"
+    plutil -insert SUVerifyUpdateBeforeExtraction -bool true "$plist"
+    echo "Sparkle is bundled; the app updates from $SPARKLE_FEED_URL"
+fi
+
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 echo "Built $app ($version), ad-hoc signed"

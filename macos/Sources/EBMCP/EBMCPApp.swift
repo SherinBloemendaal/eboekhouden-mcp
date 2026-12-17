@@ -75,6 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         SingleInstance.listen { MainWindow.show() }
         Notifier.shared.start(app: app)
+        Updater.shared.start(app: app)
         // Started at login, EB MCP stays in the menu bar; otherwise it opens with its window, also when macOS
         // restored it as closed the last time.
         guard !Launch.isAutostart else { return }
@@ -97,6 +98,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// every session out at e-Boekhouden, and the app stops.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !app.isQuitting else { return .terminateLater }
+        // Relaunching into an update: every session is signed out and the calls are done already.
+        if app.isUpdating { return .terminateNow }
         let running = app.core.runningCalls()
         let waiting = app.approvals.count
         if running > 0 || waiting > 0 {
