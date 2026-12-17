@@ -21,7 +21,8 @@ on:
       - src-tauri/server.Dockerfile.dockerignore
       - src-tauri/Cargo.toml
       - src-tauri/Cargo.lock
-      - src-tauri/src/server.rs
+      - src-tauri/core/Cargo.toml
+      - src-tauri/core/src/server.rs
       - src-tauri/src/bin/**
   workflow_dispatch:
 

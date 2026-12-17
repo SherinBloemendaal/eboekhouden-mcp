@@ -1,40 +1,22 @@
-//! EB MCP: e-Boekhouden as an MCP server. The core (sign-in, the e-Boekhouden API, the MCP tools, the approval
-//! queue and the request log) needs no window. The menu-bar app (`app`, the default feature) puts Tauri around
-//! it; `eb-mcp-server` (`server.rs`) runs the same core headless, behind an MCP gateway.
+//! EB MCP's menu-bar app: Tauri around `eb-mcp-core`, which holds everything that needs no window (sign-in,
+//! the e-Boekhouden API, the MCP tools, the approval queue and the request log). The headless
+//! `eb-mcp-server` binary runs that core alone.
 
-// Without the app, parts the windows use (the sign-in's two-step code, exports, the client configs) stay unused.
-#![cfg_attr(not(feature = "app"), allow(dead_code))]
-
-mod accounts;
-mod approvals;
-mod creds;
-mod ebapi;
-mod hub;
-mod lenient;
-mod logstore;
-mod mcp;
-mod reqlog;
-mod secrets;
-mod settings;
-mod signin;
-mod state;
-mod statement;
-mod tools;
-mod upload;
-mod write;
+// The core's modules under their old paths, so `crate::state` and the like keep working in the shell.
+#[cfg(feature = "app")]
+pub(crate) use eb_mcp_core::{
+    accounts, approvals, connect, creds, ebapi, logstore, mcp, reqlog, secrets, settings, signin,
+    state, statement, tools,
+};
 
 #[cfg(feature = "app")]
 mod app;
-#[cfg(feature = "app")]
-mod connect;
 #[cfg(feature = "app")]
 mod glass;
 #[cfg(feature = "app")]
 mod tray;
 #[cfg(feature = "app")]
 mod updates;
-
-pub mod server;
 
 #[cfg(feature = "app")]
 pub use app::run;

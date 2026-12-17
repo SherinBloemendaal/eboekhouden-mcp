@@ -1,0 +1,48 @@
+[package]
+name = "eb-mcp-core"
+description = "EB MCP without a window: sign-in, the e-Boekhouden API, the MCP tools, approvals and the request log"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+name = "eb_mcp_core"
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal"] }
+axum = "0.8.9"
+rmcp = { version = "3.8.0", features = ["server", "macros", "transport-streamable-http-server"] }
+schemars = "1"
+rand = "0.9"
+keyring = "4.2.0"
+log = "0.4"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json"] }
+uuid = { version = "1.29.0", features = ["v4", "serde"] }
+url = "2"
+toml_edit = "0.25.19"
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# The WebSocket to e-Boekhouden's hub for "Facturen maken" (hub.rs); the TLS and the upgrade are reqwest's.
+tokio-tungstenite = { version = "0.28", default-features = false }
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+# The request log on disk and the debug export are gzip files (logstore.rs).
+flate2 = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Touch ID (creds.rs).
+objc2 = "0.6.5"
+objc2-foundation = { version = "0.3", features = ["NSString", "NSError"] }
+objc2-local-authentication = { version = "0.3.2", features = ["LAContext", "LAError", "block2"] }
+block2 = "0.6.2"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62.2", features = ["Security_Credentials_UI", "Foundation"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
+axum = { version = "0.8.9", features = ["ws"] }

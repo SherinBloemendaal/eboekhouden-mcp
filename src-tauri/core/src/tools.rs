@@ -6469,7 +6469,7 @@ impl EbMcp {
 fn server_info() -> Implementation {
     use base64::Engine;
     let png =
-        base64::engine::general_purpose::STANDARD.encode(include_bytes!("../icons/128x128.png"));
+        base64::engine::general_purpose::STANDARD.encode(include_bytes!("../../icons/128x128.png"));
     let icon: Icon = serde_json::from_value(serde_json::json!({
         "src": format!("data:image/png;base64,{png}"),
         "mimeType": "image/png",

@@ -1,15 +1,21 @@
 [package]
 name = "eb-mcp"
-version = "0.7.8"
 description = "e-Boekhouden as a local, read-only MCP server"
-edition = "2024"
-rust-version = "1.90"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
 publish = false
 # Two binaries: without this Tauri bundles the last one, the server, as the app (0.7.5 did not start).
 default-run = "eb-mcp"
 
 [workspace]
-members = [".", "bridge"]
+members = [".", "core", "bridge"]
+
+# One version for the app, the core and the bridge: a release bumps it here.
+[workspace.package]
+version = "0.7.8"
+edition = "2024"
+rust-version = "1.90"
 
 [lib]
 name = "eb_mcp_lib"
@@ -21,7 +27,7 @@ name = "eb-mcp"
 path = "src/main.rs"
 required-features = ["app"]
 
-# The same core without windows, for a server behind an MCP gateway (src/server.rs). Not part of the app:
+# The same core without windows, for a server behind an MCP gateway (core/src/server.rs). Not part of the app:
 # only a build that asks for the `server` feature makes it, so the app's bundle never holds it. Build it with
 # `cargo build --release --no-default-features --features server --bin eb-mcp-server`: no Tauri, no WebKit.
 [[bin]]
@@ -50,48 +56,25 @@ app = [
 tauri-build = { version = "2.7.3", features = [], optional = true }
 
 [dependencies]
+eb-mcp-core = { path = "core" }
 tauri = { version = "2.12.4", features = ["tray-icon", "image-png", "macos-private-api"], optional = true }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal"] }
-axum = "0.8.9"
-rmcp = { version = "3.8.0", features = ["server", "macros", "transport-streamable-http-server"] }
-schemars = "1"
-rand = "0.9"
-keyring = "4.2.0"
 log = "0.4"
-tauri-plugin-log = { version = "2", optional = true }
-reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json"] }
 uuid = { version = "1.29.0", features = ["v4", "serde"] }
-url = "2"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+tauri-plugin-log = { version = "2", optional = true }
 tauri-plugin-updater = { version = "2.14.1", optional = true }
 tauri-plugin-process = { version = "2.4.0", optional = true }
 tauri-plugin-opener = { version = "2.7.2", optional = true }
-toml_edit = "0.25.19"
-base64 = "0.22"
 tauri-plugin-autostart = { version = "2.7.0", optional = true }
 tauri-plugin-single-instance = { version = "2", optional = true }
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
-# The WebSocket to e-Boekhouden's hub for "Facturen maken" (hub.rs); the TLS and the upgrade are reqwest's.
-tokio-tungstenite = { version = "0.28", default-features = false }
-futures-util = { version = "0.3", default-features = false, features = ["sink"] }
-# The request log on disk and the debug export are gzip files (logstore.rs).
-flate2 = "1"
-# A system notification when a change waits for the user's approval and no EB MCP window has the focus (lib.rs).
+# A system notification when a change waits for the user's approval and no EB MCP window has the focus (app.rs).
 tauri-plugin-notification = { version = "2.7.0", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# Touch ID (creds.rs) and Sparkle, the macOS updater (updates.rs).
+# Sparkle, the macOS updater (updates.rs), and the window glass (glass.rs).
 objc2 = "0.6.5"
 objc2-foundation = { version = "0.3", features = ["NSString", "NSError", "NSBundle"] }
-objc2-local-authentication = { version = "0.3.2", features = ["LAContext", "LAError", "block2"] }
 block2 = "0.6.2"
-
-[target.'cfg(target_os = "windows")'.dependencies]
-windows = { version = "0.62.2", features = ["Security_Credentials_UI", "Foundation"] }
-
-[dev-dependencies]
-tokio = { version = "1", features = ["test-util"] }
-tower = { version = "0.5", features = ["util"] }
-http-body-util = "0.1"
-axum = { version = "0.8.9", features = ["ws"] }

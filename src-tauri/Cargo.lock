@@ -1135,6 +1135,43 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 name = "eb-mcp"
 version = "0.7.8"
 dependencies = [
+ "block2",
+ "chrono",
+ "eb-mcp-core",
+ "log",
+ "objc2",
+ "objc2-foundation",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-autostart",
+ "tauri-plugin-log",
+ "tauri-plugin-notification",
+ "tauri-plugin-opener",
+ "tauri-plugin-process",
+ "tauri-plugin-single-instance",
+ "tauri-plugin-updater",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "eb-mcp-bridge"
+version = "0.7.8"
+dependencies = [
+ "axum",
+ "futures-util",
+ "reqwest",
+ "serde_json",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "eb-mcp-core"
+version = "0.7.8"
+dependencies = [
  "axum",
  "base64 0.22.1",
  "block2",
@@ -1153,15 +1190,6 @@ dependencies = [
  "schemars 1.2.3",
  "serde",
  "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-autostart",
- "tauri-plugin-log",
- "tauri-plugin-notification",
- "tauri-plugin-opener",
- "tauri-plugin-process",
- "tauri-plugin-single-instance",
- "tauri-plugin-updater",
  "tokio",
  "tokio-tungstenite 0.28.0",
  "toml_edit 0.25.19+spec-1.1.0",
@@ -1169,18 +1197,6 @@ dependencies = [
  "url",
  "uuid",
  "windows",
-]
-
-[[package]]
-name = "eb-mcp-bridge"
-version = "0.7.8"
-dependencies = [
- "axum",
- "futures-util",
- "reqwest",
- "serde_json",
- "tokio",
- "url",
 ]
 
 [[package]]

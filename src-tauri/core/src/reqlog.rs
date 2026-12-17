@@ -765,6 +765,10 @@ impl RequestLog {
         self.entries.lock().unwrap().len()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.entries.lock().unwrap().is_empty()
+    }
+
     /// Leegmaken: the log only, in memory and on disk. The statistics keep counting. Saves right
     /// away, so the cleared entries do not come back after a restart; with an empty log that file
     /// is small, but the save may wait for one that runs: async code calls this through `spawn_blocking`.

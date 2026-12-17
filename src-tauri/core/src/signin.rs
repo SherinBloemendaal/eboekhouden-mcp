@@ -39,10 +39,6 @@ pub enum Step {
     Submit,
     /// Waiting for a two-step code (the UI's code field and `give_code`). Not sent while the classic form's
     /// two-step page is unknown; see the module comment.
-    #[expect(
-        dead_code,
-        reason = "returns with the two-step step of the classic form"
-    )]
     Code,
     Administration,
     Done,

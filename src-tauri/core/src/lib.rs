@@ -1,0 +1,24 @@
+//! EB MCP's core, without a window: sign-in, the e-Boekhouden API, the MCP tools, the approval queue, the
+//! request log and the client configs. The menu-bar app (the `eb-mcp` crate) puts Tauri around it, and
+//! `eb-mcp-server` (`server.rs`) runs it headless, behind an MCP gateway. What a window shows goes out on
+//! `state::AppState::events`, a broadcast channel each shell subscribes to.
+
+pub mod accounts;
+pub mod approvals;
+pub mod connect;
+pub mod creds;
+pub mod ebapi;
+pub mod hub;
+pub mod lenient;
+pub mod logstore;
+pub mod mcp;
+pub mod reqlog;
+pub mod secrets;
+pub mod server;
+pub mod settings;
+pub mod signin;
+pub mod state;
+pub mod statement;
+pub mod tools;
+pub mod upload;
+pub mod write;
