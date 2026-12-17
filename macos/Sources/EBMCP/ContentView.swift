@@ -5,6 +5,7 @@ import SwiftUI
 struct ContentView: View {
     @Bindable var app: AppModel
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         NavigationSplitView {
@@ -22,6 +23,8 @@ struct ContentView: View {
         .onAppear {
             // `--pane settings` opens Instellingen at launch, for screenshots of the demo.
             if Launch.firstPane == "settings" { openSettings() }
+            // `--demo --show-panel` opens the menu bar panel in a window, for screenshots.
+            if Launch.showsPanelWindow { openWindow(id: "panel") }
         }
     }
 }
@@ -31,12 +34,11 @@ private struct Sidebar: View {
 
     var body: some View {
         List(selection: $app.screen) {
-            Section("EB MCP") {
-                ForEach(Screen.allCases) { screen in
-                    Label(screen.title, systemImage: screen.symbol)
-                        .badge(badge(screen))
-                        .tag(screen)
-                }
+            // One group, so no header: Seine's headers name groups, never the app.
+            ForEach(Screen.allCases) { screen in
+                Label(screen.title, systemImage: screen.symbol)
+                    .badge(badge(screen))
+                    .tag(screen)
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -44,15 +46,20 @@ private struct Sidebar: View {
                 Label {
                     Text("Instellingen")
                 } icon: {
-                    // The sidebar tints its rows' symbols; this row is outside the list, so it asks for the same.
-                    Image(systemName: "gearshape").foregroundStyle(.tint)
+                    // The sidebar tints its rows' symbols and draws them a size up, in a column of their own; this row
+                    // is outside the list, so it asks for the same.
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 16))
+                        .foregroundStyle(.tint)
+                        .frame(width: 20)
                 }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(.rect)
             }
+            // The same size as the rows above, built as Seine builds its footer row.
             .buttonStyle(SidebarFootButtonStyle())
             .padding(.horizontal, 10)
-            .padding(.bottom, 10)
+            .padding(.vertical, 6)
         }
     }
 

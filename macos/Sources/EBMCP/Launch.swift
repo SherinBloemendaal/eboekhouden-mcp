@@ -26,6 +26,9 @@ enum Launch {
     }
 
     /// Started at login by the launch agent: EB MCP opens in the menu bar only.
+    /// Demo only: the menu bar panel also opens in an ordinary window, so it can be captured like the main window.
+    static var showsPanelWindow: Bool { isDemo && arguments.contains("--show-panel") }
+
     static var isAutostart: Bool { arguments.contains("--autostart") }
 
     /// Where EB MCP writes its log: ~/Library/Logs/<bundle identifier>.

@@ -20,6 +20,14 @@ struct EBMCPApp: App {
             SettingsView(app: delegate.app)
         }
 
+        // `--demo --show-panel`: the panel's content in a window of its own, for screenshots.
+        Window("Menubalk", id: "panel") {
+            MenuBarPanel(app: delegate.app)
+        }
+        .windowResizability(.contentSize)
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+
         MenuBarExtra {
             MenuBarPanel(app: delegate.app)
         } label: {
