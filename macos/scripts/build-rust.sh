@@ -5,7 +5,8 @@
 #   Sources/EbMcpKit/EbMcpKit.swift              the Swift bindings
 #
 #   scripts/build-rust.sh            a debug build
-#   scripts/build-rust.sh release    a release build
+#   scripts/build-rust.sh release    a release build for this Mac
+#   scripts/build-rust.sh universal  a release build for Apple silicon and Intel in one library (the release app)
 #
 # CARGO_TARGET_DIR is honoured, as cargo does.
 set -euo pipefail
@@ -18,15 +19,25 @@ target_dir="${CARGO_TARGET_DIR:-$repo/src-tauri/target}"
 # The app runs on macOS 26 and later; the C code inside the crates (ring, aws-lc) must agree.
 export MACOSX_DEPLOYMENT_TARGET=26.0
 
-case "$profile" in
-  debug) cargo build --manifest-path "$manifest" --locked -p eb-mcp-ffi ;;
-  release) cargo build --manifest-path "$manifest" --locked -p eb-mcp-ffi --release ;;
-  *) echo "usage: $0 [debug|release]" >&2; exit 64 ;;
-esac
-
-library="$target_dir/$profile/libeb_mcp_ffi.a"
 mkdir -p "$here/build/rust"
-cp "$library" "$here/build/rust/libeb_mcp_ffi.a"
+case "$profile" in
+  debug|release)
+    flags=()
+    [ "$profile" = release ] && flags+=(--release)
+    cargo build --manifest-path "$manifest" --locked -p eb-mcp-ffi ${flags[@]+"${flags[@]}"}
+    library="$target_dir/$profile/libeb_mcp_ffi.a"
+    cp "$library" "$here/build/rust/libeb_mcp_ffi.a"
+    ;;
+  universal)
+    for triple in aarch64-apple-darwin x86_64-apple-darwin; do
+      cargo build --manifest-path "$manifest" --locked -p eb-mcp-ffi --release --target "$triple"
+    done
+    library="$target_dir/aarch64-apple-darwin/release/libeb_mcp_ffi.a"
+    lipo -create -output "$here/build/rust/libeb_mcp_ffi.a" \
+      "$library" "$target_dir/x86_64-apple-darwin/release/libeb_mcp_ffi.a"
+    ;;
+  *) echo "usage: $0 [debug|release|universal]" >&2; exit 64 ;;
+esac
 
 generated="$(mktemp -d)"
 trap 'rm -rf "$generated"' EXIT

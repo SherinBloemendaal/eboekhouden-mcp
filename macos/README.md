@@ -31,6 +31,19 @@ invented data of the Vue demo and runs no server. A second start brings the runn
 `build-rust.sh` builds the static library into `build/rust` and writes the C header and the Swift bindings into
 `Sources`. They are generated, so git keeps none of them; run the script again after a change in `src-tauri/ffi`.
 
+## The release build
+
+```bash
+EB_MCP_RELEASE=1 macos/scripts/build-app.sh
+macos/scripts/package-app.sh <version>
+```
+
+`EB MCP.app` carries the Tauri app's bundle identifier (`dev.sherin.ebmcp`), so it reads the same folder, keychain items
+and port: never start it next to an installed EB MCP. It is built for Apple silicon and Intel, with `eb-mcp-bridge`
+next to the executable where Koppelen points Claude Desktop. `build-app.sh` lists the settings it reads: the update
+feed and key (Sparkle is bundled only with both), the Developer ID that signs it and the key Apple notarizes with. The
+release workflow builds it in the job `native-macos` as a workflow artifact, beside the Tauri app that is released.
+
 ## From Tauri command to Swift
 
 The Tauri shell has 56 commands. In Swift they are methods of `EbMcp` (made with `EbMcp.live(config:listener:)` or
@@ -44,7 +57,7 @@ The Tauri shell has 56 commands. In Swift they are methods of `EbMcp` (made with
 | `approval_file_open`, `log_export_reveal` | `approvalFilePath(id:reveal:)` and `exportPath(path:)` give the checked path; `NSWorkspace` opens it |
 | `open_eboekhouden`, `open_op_install`, `open_log_dir` | `NSWorkspace` with `loginUrl()`, `opCliInstallUrl()` and the config folder |
 | `open_main`, `autostart_get`, `autostart_set` | The app itself (`openWindow`, `SMAppService`) |
-| `update_channel`, `check_for_updates_natively`, `update_listening`, `update_relaunch` | Sparkle in the app, in a later phase |
+| `update_channel`, `check_for_updates_natively`, `update_listening`, `update_relaunch` | `Updater` (Sparkle, loaded at runtime when the build has a feed) |
 | `panel_fit`, `set_glass` | Not ported: the panel sizes itself and the sidebar has no glass of its own |
 
 The core's events arrive at the `EventListener` given to `EbMcp.live`; `EventRelay` hands them to the main actor.
