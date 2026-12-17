@@ -132,6 +132,8 @@ struct OpItemPicker: View {
     private func load() async {
         loading = true
         failure = nil
+        // Listing the items may show 1Password's prompt, which takes the focus.
+        defer { Refocus.afterPrompt() }
         do {
             items = try await app.core.opItems()
             active = rows.first { $0.reference == current }?.reference ?? rows.first?.reference

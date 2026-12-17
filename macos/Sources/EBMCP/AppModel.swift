@@ -127,6 +127,9 @@ final class AppModel {
         case .logChanged:
             refreshLook()
             readLogSoon()
+        case .signinAfterPrompt:
+            Refocus.afterPrompt()
+            reload()
         default:
             reload()
         }
