@@ -81,3 +81,111 @@ enum AppImages {
         return image
     }
 }
+
+/// A question mark after a title or a label that holds its explanation, so no line of help text stands under it.
+/// Hovering shows the text; a click, Space or Return opens it in a popover, for the keyboard and VoiceOver too.
+struct HelpTip: View {
+    let text: String
+    @State private var isShown = false
+
+    var body: some View {
+        Button("Uitleg", systemImage: "questionmark.circle") { isShown.toggle() }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .help(text)
+            .accessibilityHint(text)
+            .popover(isPresented: $isShown, arrowEdge: .bottom) {
+                Text(text)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .padding(14)
+                    .frame(width: 320, alignment: .leading)
+            }
+    }
+}
+
+/// A small coloured word beside a name: grey, the accent colour, or orange when it warns.
+struct Chip: View {
+    enum Tone { case plain, info, warn }
+    let text: String
+    var tone: Tone = .plain
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(foreground)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(background, in: .capsule)
+    }
+
+    private var foreground: AnyShapeStyle {
+        switch tone {
+        case .plain: AnyShapeStyle(.secondary)
+        case .info: AnyShapeStyle(.tint)
+        case .warn: AnyShapeStyle(.orange)
+        }
+    }
+
+    private var background: AnyShapeStyle {
+        switch tone {
+        case .plain: AnyShapeStyle(.fill.tertiary)
+        case .info: AnyShapeStyle(.tint.opacity(0.12))
+        case .warn: AnyShapeStyle(.orange.opacity(0.14))
+        }
+    }
+}
+
+/// A status dot: green when on, red when wrong, grey when off, a spinner while something runs.
+struct StatusDot: View {
+    enum Tone { case on, off, bad, running }
+    let tone: Tone
+
+    var body: some View {
+        ZStack {
+            Circle().fill(color).frame(width: 7, height: 7).opacity(tone == .running ? 0 : 1)
+            ProgressView().controlSize(.mini).opacity(tone == .running ? 1 : 0)
+        }
+        .frame(width: 14, height: 14)
+        .animation(.easeOut(duration: 0.15), value: tone)
+    }
+
+    private var color: Color {
+        switch tone {
+        case .on: .green
+        case .bad: .red
+        case .off, .running: .secondary.opacity(0.5)
+        }
+    }
+}
+
+/// A coloured note block: what went wrong, what went well, or a warning.
+struct Note: View {
+    enum Tone { case bad, ok, warn }
+    let text: String
+    var tone: Tone = .bad
+
+    var body: some View {
+        Label {
+            Text(text).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+        } icon: {
+            Image(systemName: tone == .ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                .foregroundStyle(color)
+        }
+        .font(.callout)
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(color.opacity(0.1), in: .rect(cornerRadius: 8))
+        .accessibilityAddTraits(tone == .ok ? [] : .isStaticText)
+    }
+
+    private var color: Color {
+        switch tone {
+        case .bad: .red
+        case .ok: .green
+        case .warn: .orange
+        }
+    }
+}

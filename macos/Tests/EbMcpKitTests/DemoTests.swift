@@ -109,3 +109,47 @@ import Testing
         #expect(lines.allSatisfy { !$0.isEmpty })
     }
 }
+
+/// The account texts and the sign-in steps behave as in the Vue app.
+@Suite struct AccountTextsTests {
+    @Test func presetsAndChipsRead() {
+        let free = Rights(change: .auto, delete: .ask, send: .ask, heavy: .ask)
+        #expect(AccountTexts.preset(of: free)?.label == "Vrij boeken")
+        #expect(AccountTexts.chip(free)?.label == "Boekt zelf")
+        #expect(AccountTexts.chip(Rights(change: .off, delete: .off, send: .off, heavy: .off)) == nil)
+        #expect(AccountTexts.chip(Rights(change: .auto, delete: .auto, send: .ask, heavy: .ask))?.label == "Boekt en verwijdert zelf")
+        #expect(AccountTexts.chip(Rights(change: .off, delete: .ask, send: .ask, heavy: .ask))?.label == "Beperkt met akkoord")
+        #expect(AccountTexts.preset(of: Rights(change: .ask, delete: .off, send: .ask, heavy: .ask)) == nil)
+    }
+
+    @Test func theCodeRowAppearsOnlyWhenAsked() {
+        var progress = SigninProgress()
+        progress.update(.credentials)
+        progress.update(.submit)
+        #expect(progress.rows(onePassword: true).map(\.state) == [.done, .running, .waiting])
+        progress.update(.code)
+        #expect(progress.rows(onePassword: true).map(\.label).contains("Tweestapsverificatie"))
+        progress.update(.submit)
+        progress.update(.administration)
+        progress.update(.done)
+        #expect(progress.rows(onePassword: false).allSatisfy { $0.state == .done })
+    }
+
+    @Test func aFailureMarksItsStep() {
+        var progress = SigninProgress()
+        progress.update(.credentials)
+        progress.update(.submit)
+        progress.update(.failed)
+        #expect(progress.rows(onePassword: true).map(\.state) == [.done, .failed, .waiting])
+    }
+
+    @Test func theFilterNeedsEveryWord() {
+        let items = [
+            OpItem(reference: "op://a", title: "e-Boekhouden Studio", vault: "Werk", username: "anna", suggested: true),
+            OpItem(reference: "op://b", title: "Bank", vault: "Prive", username: "anna", suggested: false),
+        ]
+        let found = AccountTexts.filter(items, query: "anna werk")
+        #expect(found.suggested.count == 1)
+        #expect(found.other.isEmpty)
+    }
+}

@@ -10,7 +10,7 @@ struct ContentView: View {
             Sidebar(app: app)
                 .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: 300)
         } detail: {
-            ScreenView(screen: app.screen ?? .dashboard)
+            ScreenView(app: app, screen: app.screen ?? .dashboard)
                 .id(app.screen)
                 .transition(.opacity)
                 .animation(.easeOut(duration: 0.15), value: app.screen)
@@ -66,13 +66,19 @@ private struct SidebarFootButtonStyle: ButtonStyle {
     }
 }
 
-/// A screen that is not built yet: its title and nothing else.
+/// The chosen screen. One that is not built yet shows its title and nothing else.
 struct ScreenView: View {
+    let app: AppModel
     let screen: Screen
 
     var body: some View {
-        Color.clear
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .navigationTitle(screen.title)
+        switch screen {
+        case .accounts:
+            AccountsView(app: app)
+        default:
+            Color.clear
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .navigationTitle(screen.title)
+        }
     }
 }

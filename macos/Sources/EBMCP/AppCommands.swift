@@ -6,11 +6,13 @@ import SwiftUI
 /// Help. macOS gives the rest (Over, Instellingen, Wijzig, the window list) in the app's language.
 struct AppCommands: Commands {
     let app: AppModel
-    @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button("Account toevoegen…") { show(.accounts) }
+            Button("Account toevoegen…") {
+                show(.accounts)
+                app.addRequest = true
+            }
                 .keyboardShortcut("n")
             Divider()
             Button("Alles inloggen") {
@@ -53,7 +55,6 @@ struct AppCommands: Commands {
     }
 
     private func showMain() {
-        MainWindow.openRequest = { [openWindow] in openWindow(id: MainWindow.id) }
         MainWindow.show()
     }
 

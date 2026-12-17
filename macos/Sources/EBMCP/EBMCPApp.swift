@@ -11,7 +11,7 @@ struct EBMCPApp: App {
             ContentView(app: delegate.app)
                 .frame(minWidth: 760, minHeight: 500)
         }
-        .defaultSize(width: 1100, height: 720)
+        .defaultSize(width: 1200, height: 760)
         .commands { AppCommands(app: delegate.app) }
 
         Settings {
@@ -63,15 +63,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         SingleInstance.listen { MainWindow.show() }
-        NSApp.activate()
+        // EB MCP opens with its window, also when macOS restored it as closed the last time.
+        Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            MainWindow.show()
+        }
     }
 
     /// The menu bar item keeps EB MCP running without a window: AI clients still reach it.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if !hasVisibleWindows { MainWindow.show() }
-        return true
+        // A click on the Dock icon, or a second start, brings the window forward and gives it the keyboard.
+        MainWindow.show()
+        return false
     }
 
     /// Stop EB MCP signs every session out at e-Boekhouden first, then the app stops.
@@ -103,6 +108,7 @@ enum MainWindow {
         }
     }
 
-    /// Set by the commands, which hold SwiftUI's openWindow: a closed window can only be opened that way.
+    /// Set by the menu bar item, which is always there and holds SwiftUI's openWindow: a closed window can only be
+    /// opened that way.
     static var openRequest: (() -> Void)?
 }

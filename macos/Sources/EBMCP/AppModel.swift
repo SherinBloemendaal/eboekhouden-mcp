@@ -37,9 +37,12 @@ final class AppModel {
     private(set) var accounts: [AccountView] = []
     private(set) var approvals: [Proposal] = []
     private(set) var look: MenubarLook
+    private(set) var settings: Settings
     /// The frame of the dots while an AI client is at work.
     private(set) var frame = 0
     var screen: Screen? = .dashboard
+    /// Archief > Account toevoegen asks the Accounts screen to open its sheet.
+    var addRequest = false
     /// Set while Stop EB MCP signs every session out.
     private(set) var isQuitting = false
     /// The clock the session ages count from; moves every 30 seconds.
@@ -52,6 +55,8 @@ final class AppModel {
         self.core = core
         server = core.serverInfo()
         look = core.menubar(updateWaiting: false)
+        settings = core.settingsGet()
+        screen = Launch.firstScreen ?? .dashboard
         reload()
         clock = Task { [weak self] in
             while !Task.isCancelled {
@@ -71,6 +76,7 @@ final class AppModel {
     func reload() {
         server = core.serverInfo()
         accounts = core.accountsList()
+        settings = core.settingsGet()
         approvals = core.approvalsList()
         now = nowMilliseconds()
         refreshLook()
@@ -116,6 +122,40 @@ final class AppModel {
 
     func signOutAll() {
         core.signOutAll()
+        reload()
+    }
+
+    func account(_ id: String) -> AccountView? {
+        accounts.first { $0.account.id == id }
+    }
+
+    /// Saves a new account and signs it in once to check it; the password goes straight to the Keychain.
+    func addAccount(_ input: AccountInput, password: String?) throws {
+        _ = try core.accountAdd(input: input, password: password)
+        reload()
+    }
+
+    func updateAccount(_ id: String, _ input: AccountInput, password: String?) throws {
+        _ = try core.accountUpdate(id: id, input: input, password: password)
+        reload()
+    }
+
+    func removeAccount(_ id: String) throws {
+        try core.accountRemove(id: id)
+        reload()
+    }
+
+    func sendCode(_ id: String, _ code: String) throws {
+        try core.signinCode(id: id, code: code)
+    }
+
+    func trace(of id: String) -> SigninTrace? {
+        core.signinTraces().first { $0.accountId == id }
+    }
+
+    func saveSettings(_ value: Settings) throws {
+        _ = try core.settingsSet(value: value)
+        settings = core.settingsGet()
         reload()
     }
 

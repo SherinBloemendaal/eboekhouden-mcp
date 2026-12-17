@@ -58,3 +58,16 @@ public enum Words {
 public func nowMilliseconds() -> UInt64 {
     UInt64(Date().timeIntervalSince1970 * 1000)
 }
+
+/// The text to show for an error of the core: its own Dutch message, never the type's debug description.
+public func message(of error: any Error) -> String {
+    switch error {
+    case let error as EbError:
+        switch error {
+        case let .Failed(message): message
+        case .NotInDemo: "Dit werkt niet in de demo."
+        }
+    case let error as OpListError: AccountTexts.opError(error)
+    default: error.localizedDescription
+    }
+}

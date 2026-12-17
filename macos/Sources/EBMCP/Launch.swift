@@ -13,6 +13,12 @@ enum Launch {
 
     static let isDemo = arguments.contains("--demo") || demoValue != nil
 
+    /// `--screen accounts` opens that screen first (the names of `Screen`), for screenshots and quick checks.
+    static var firstScreen: Screen? {
+        guard let index = arguments.firstIndex(of: "--screen"), arguments.indices.contains(index + 1) else { return nil }
+        return Screen(rawValue: arguments[index + 1])
+    }
+
     /// The port of a debug build; a release keeps the core's own (47821).
     static let debugPort: UInt16 = 47_831
 

@@ -5,6 +5,7 @@ import SwiftUI
 /// The menu bar item: the picture of EB MCP's state, with the count of changes that wait beside it.
 struct MenuBarLabel: View {
     let app: AppModel
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         HStack(spacing: 3) {
@@ -15,6 +16,9 @@ struct MenuBarLabel: View {
         }
         .accessibilityLabel(app.look.tooltip)
         .help(app.look.tooltip)
+        .onAppear {
+            MainWindow.openRequest = { [openWindow] in openWindow(id: MainWindow.id) }
+        }
     }
 }
 
