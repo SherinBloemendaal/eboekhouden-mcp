@@ -12,19 +12,17 @@ struct Notices: ViewModifier {
             if !(app.screen ?? .dashboard).hostsBanners { Banners(app: app) }
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // Over the page, under the banners: as the Vue app's ToastStack in .content-area (AppShell.vue), 8
+                // points from the top and 16 from the right, so a toast never covers a banner's button.
+                .overlay(alignment: .topTrailing) {
+                    ToastStack(app: app)
+                        .padding(.trailing, 16)
+                        .padding(.top, 8)
+                }
         }
         // The screen moves with the banner, not only the banner itself.
         .animation(.easeOut(duration: 0.2), value: Banners.key(app))
-        // Under the banners, not over them: the toasts never cover a banner's button.
-        .overlay(alignment: .topTrailing) {
-            ToastStack(app: app)
-                .padding(.horizontal, 16)
-                .padding(.top, bannerHeightHint)
-        }
     }
-
-    /// The toasts start under the banners, which stand at the top of every screen.
-    private var bannerHeightHint: CGFloat { 16 }
 }
 
 extension Screen {
@@ -119,7 +117,7 @@ private struct ToastStack: View {
                     .transition(.opacity)
             }
         }
-        .frame(width: 340, alignment: .trailing)
+        .frame(width: 320, alignment: .trailing)
         .animation(.spring(duration: 0.35), value: toasts.map(\.id))
         .onHover { hovering = $0 }
         .accessibilityElement(children: .contain)
@@ -189,7 +187,7 @@ private struct ToastView: View {
                 .help("Sluiten")
         }
         .padding(12)
-        .frame(width: 340, alignment: .leading)
+        .frame(width: 320, alignment: .leading)
         // A solid material, not clear glass: the text stays readable over a chart or a table.
         .background(.regularMaterial, in: .rect(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.separator))
