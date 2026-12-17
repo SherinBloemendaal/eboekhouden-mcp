@@ -247,6 +247,13 @@ public enum LogTexts {
     }
 
     /// The muted text next to the work time: "+ 47,3 s gewacht", "wacht al 4 min"; empty without a wait.
+    /// The tooltip of a Duur cell: "1,20 s aan het werk, 2 min 3 s gewacht op akkoord", or only the work time.
+    public static func durationTitle(_ entry: LogEntry, now: UInt64) -> String {
+        let work = duration(self.work(entry, now: now))
+        guard let call = entry.mcp, let p = phases(call, now: now) else { return work }
+        return "\(work) aan het werk, \(p.waiting ? "wacht al \(waitingFor(p.waitMs))" : "\(waited(p.waitMs)) gewacht") op akkoord"
+    }
+
     public static func waitNote(_ entry: LogEntry, now: UInt64) -> String {
         guard let call = entry.mcp, let p = phases(call, now: now) else { return "" }
         return p.waiting ? "wacht al \(waitingFor(p.waitMs))" : "+ \(waited(p.waitMs)) gewacht"

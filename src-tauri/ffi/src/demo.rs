@@ -216,6 +216,17 @@ impl CallSpec {
     }
 }
 
+/// How many rows of a list answer the demo's log keeps; a longer list is marked as cut short.
+const LIST_KEPT: u64 = 50;
+
+/// The answer of a list call in the demo: invented rows by number only, and the total.
+fn list_answer(rows: u64) -> Value {
+    let items: Vec<Value> = (1..=rows.min(3))
+        .map(|n| json!({ "id": 1000 + n, "omschrijving": format!("Demo-rij {n}") }))
+        .collect();
+    json!({ "items": items, "totalCount": rows })
+}
+
 /// The request log as it grows: numbered and timed the way the app's log does it.
 struct Log {
     entries: Vec<LogEntry>,
@@ -281,8 +292,13 @@ impl Log {
                         value,
                     })
                     .collect(),
-                    response_json: c.response.as_ref().map(json_text),
-                    truncated: false,
+                    response_json: c
+                        .response
+                        .as_ref()
+                        .map(json_text)
+                        .or_else(|| c.rows.map(|rows| json_text(&list_answer(rows)))),
+                    // The log keeps a long list in part, as the live log does with a large answer.
+                    truncated: c.response.is_none() && c.rows.is_some_and(|rows| rows > LIST_KEPT),
                     signin: false,
                 });
                 *next_id += 1;

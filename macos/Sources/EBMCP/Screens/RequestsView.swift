@@ -52,7 +52,7 @@ struct RequestsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ExportNote(exporter: exporter, warning: "Het bestand bevat je verzoeken met de antwoorden van e-Boekhouden, dus ook boekhoudgegevens: deel het alleen met wie dat mag zien.")
+            ExportNote(core: app.core, exporter: exporter, warning: "Het bestand bevat je verzoeken met de antwoorden van e-Boekhouden, dus ook boekhoudgegevens: deel het alleen met wie dat mag zien.")
             filters
             if hasWait {
                 legend.transition(.opacity)
@@ -108,7 +108,7 @@ struct RequestsView: View {
         .inspector(isPresented: Binding(get: { chosen != nil }, set: { if !$0 { selected = nil } })) {
             ZStack {
                 if let chosen {
-                    EntryDetail(app: app, entry: chosen, entries: entries, now: now) { selected = $0 }
+                    EntryDetail(app: app, entry: chosen, entries: entries, now: now) { selected = $0 } close: { selected = nil }
                         .id(chosen.id)
                         .transition(.opacity)
                 }
@@ -207,15 +207,20 @@ struct RequestsView: View {
             TableColumn("Tijd") { row in
                 Text(LogTexts.time(row.entry.at)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
-            .width(min: 88, ideal: 90, max: 100)
-            TableColumn("Bron en tool of pad") { row in
+            .width(min: 84, ideal: 86, max: 100)
+            TableColumn("Bron") { row in
+                SourceBadge(entry: row.entry)
+            }
+            .width(min: 44, ideal: 50, max: 64)
+            // The tool or path is the row's main content: the one column that takes the room left.
+            TableColumn("Tool of pad") { row in
                 ToolCell(entry: row.entry, showCalls: source == .all)
             }
-            .width(min: 150, ideal: 170)
+            .width(min: 140, ideal: 260)
             TableColumn("Status") { row in
                 StatusCell(entry: row.entry)
             }
-            .width(min: 60, ideal: 90, max: 140)
+            .width(min: 84, ideal: 96, max: 150)
             TableColumn("Duur") { row in
                 DurationCell(entry: row.entry, scale: scale, now: now)
             }
@@ -277,12 +282,7 @@ private struct ToolCell: View {
     let entry: LogEntry
     let showCalls: Bool
 
-    var body: some View {
-        HStack(spacing: 8) {
-            SourceBadge(entry: entry)
-            content
-        }
-    }
+    var body: some View { content }
 
     @ViewBuilder private var content: some View {
         switch entry {
@@ -293,7 +293,13 @@ private struct ToolCell: View {
                     .font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
                 Spacer(minLength: 0)
                 if showCalls {
-                    Chip(text: LogTexts.calls(call.calls.count)).layoutPriority(2).help(LogTexts.calls(call.calls.count))
+                    // Only the count: the tool name keeps the room, the tooltip says what it counts.
+                    Text("\(call.calls.count)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6).padding(.vertical, 1)
+                        .background(.fill.tertiary, in: .capsule)
+                        .help(LogTexts.calls(call.calls.count))
                 }
             }
         case .eb(let call):
@@ -328,7 +334,7 @@ private struct DurationCell: View {
         let work = LogTexts.work(entry, now: now)
         let parts = LogTexts.segments(entry, scale: scale, now: now)
         let note = LogTexts.waitNote(entry, now: now)
-        HStack(spacing: 6) {
+        return HStack(spacing: 6) {
             Text(LogTexts.duration(work)).font(.caption.monospacedDigit()).lineLimit(1).layoutPriority(1)
             if !note.isEmpty {
                 Text(note).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
@@ -355,6 +361,7 @@ private struct DurationCell: View {
             .frame(width: 44, height: 10)
             .background(alignment: .center) { Capsule().fill(.fill.tertiary).frame(height: 4) }
         }
+        .help(LogTexts.durationTitle(entry, now: now))
     }
 }
 
@@ -394,7 +401,10 @@ private struct EntryDetail: View {
     let entries: [LogEntry]
     let now: UInt64
     let select: (UInt64) -> Void
+    let close: () -> Void
     @State private var answer: WaitAnswer?
+    /// The entry with its bodies (the result the client got, e-Boekhouden's answer): the list leaves them out.
+    @State private var full: LogEntry?
 
     /// The e-Boekhouden calls of an MCP call, in time order.
     private var calls: [EbCall] {
@@ -421,6 +431,14 @@ private struct EntryDetail: View {
             }
         }
         .task(id: "\(entry.id) \(entry.mcp?.waitEndedAt ?? 0)") { readAnswer() }
+        // Read again whenever the log moves, as a running call gets its result.
+        .task(id: "\(entry.id) \(app.log.first?.id ?? 0) \(entry.mcp?.outcome == .running)") { await readFull() }
+    }
+
+    private func readFull() async {
+        let core = app.core
+        let id = entry.id
+        full = await Task.detached { core.logGet(id: id) }.value
     }
 
     private var header: some View {
@@ -429,6 +447,11 @@ private struct EntryDetail: View {
                 SourceBadge(entry: entry)
                 Text(entry.mcp?.tool ?? entry.eb?.path ?? "")
                     .font(.headline.monospaced()).lineLimit(2).textSelection(.enabled)
+                Spacer(minLength: 0)
+                Button("Details sluiten", systemImage: "xmark", action: close)
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .help("Sluiten")
             }
             FlowChips(entry: entry, phases: entry.mcp.flatMap { LogTexts.phases($0, now: now) }, now: now)
             if let call = entry.eb, let parentId = call.parent, let parent = entries.first(where: { $0.id == parentId })?.mcp {
@@ -456,7 +479,7 @@ private struct EntryDetail: View {
         if !calls.isEmpty {
             Waterfall(parent: call, calls: calls, now: now, select: select)
         }
-        if let result = call.resultJson, !Json.isEmpty(result) {
+        if let result = full?.mcp?.resultJson ?? call.resultJson, !Json.isEmpty(result) {
             JsonBlock(title: "Resultaat, zoals de client het kreeg", json: result)
         }
     }
@@ -472,12 +495,13 @@ private struct EntryDetail: View {
             SectionLabel("Headers")
             Pairs(pairs: call.headers.map { ($0.key, $0.value) })
         }
-        if let response = call.responseJson, !Json.isEmpty(response) {
+        let answered = full?.eb ?? call
+        if let response = answered.responseJson, !Json.isEmpty(response) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
                     SectionLabel("Antwoord")
-                    if let rows = call.rows { Chip(text: "\(rows) rijen") }
-                    if call.truncated { Chip(text: "ingekort") }
+                    if let rows = answered.rows { Chip(text: "\(rows) rijen") }
+                    if answered.truncated { Chip(text: "ingekort") }
                 }
                 JsonBlock(title: "", json: response)
             }
