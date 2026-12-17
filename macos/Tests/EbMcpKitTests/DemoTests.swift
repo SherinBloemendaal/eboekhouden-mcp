@@ -16,12 +16,12 @@ import Testing
         #expect(core.serverInfo().url == "http://127.0.0.1:47821/mcp")
     }
 
-    @Test func fourChangesWaitAndTheMenuBarSaysSo() {
-        #expect(core.approvalsList().map(\.id) == [41, 42, 43, 44])
+    @Test func fiveChangesWaitAndTheMenuBarSaysSo() {
+        #expect(core.approvalsList().map(\.id) == [41, 42, 43, 44, 45])
         let look = core.menubar(updateWaiting: false)
         #expect(look.state == .signedIn)
-        #expect(look.title == "4")
-        #expect(look.tooltip == "EB MCP: 4 wijzigingen wachten op je akkoord, 3 accounts ingelogd")
+        #expect(look.title == "5")
+        #expect(look.tooltip == "EB MCP: 5 wijzigingen wachten op je akkoord, 3 accounts ingelogd")
         #expect(core.menubar(updateWaiting: true).state == .update)
     }
 
@@ -30,7 +30,7 @@ import Testing
         #expect(detail.record.status == .done)
         #expect(detail.record.decision == .approved)
         #expect(detail.argsJson.contains("factuurbetaling_ontvangen"))
-        #expect(core.approvalsHistory(limit: 2).map(\.proposal.id) == [44, 43])
+        #expect(core.approvalsHistory(limit: 2).map(\.proposal.id) == [45, 44])
         #expect(throws: EbError.self) { try core.approvalGet(id: 1) }
     }
 
@@ -59,7 +59,15 @@ import Testing
         await #expect(throws: OpListError.self) { try await core.opItems() }
         // Changes do nothing and answer as done.
         #expect(throws: Never.self) { try core.approvalDecide(id: 41, approve: true) }
-        #expect(core.approvalsList().count == 4)
+        #expect(core.approvalsList().count == 5)
+    }
+
+    @Test func theDemoStatementHasASheet() throws {
+        let statement = try #require(core.approvalsList().first { $0.id == 45 }?.statement)
+        #expect(statement.fileName == "rabobank-november-2026.csv")
+        let view = try core.approvalStatement(id: 45)
+        #expect(view.totals.included == 13)
+        #expect(view.rules.first?.by == .client)
     }
 }
 
@@ -185,7 +193,7 @@ import Testing
 
     @Test func theDemoHistoryFiltersAndReads() {
         let history = EbMcp.demo().approvalsHistory(limit: nil)
-        #expect(ApprovalTexts.filter(history, status: .waiting, query: "").count == 4)
+        #expect(ApprovalTexts.filter(history, status: .waiting, query: "").count == 5)
         #expect(history.allSatisfy { !ApprovalTexts.outcome($0).text.isEmpty })
     }
 }
@@ -241,5 +249,50 @@ import Testing
         #expect(StatsTexts.top(peak: 10, live: true) == 64)
         #expect(StatsTexts.percent(2.38) == "2,4 %")
         #expect(StatsTexts.percent(0) == "0 %")
+    }
+}
+
+/// The sums and words of "Afschrift controleren" read as in the Vue app.
+@Suite struct StatementTextsTests {
+    private func row(_ line: UInt64, _ description: String, cents: Int64?, date: String? = "2026-11-06", included: Bool = true, out: LineOut? = nil) -> StatementRow {
+        StatementRow(line: line, cells: [date ?? "", description], date: date, description: description, cents: cents, included: included, out: out, overruled: nil)
+    }
+
+    @Test func amountsAndDatesRead() {
+        #expect(StatementTexts.euro(-2_400) == "-24,00")
+        #expect(StatementTexts.euro(123_456) == "1.234,56")
+        #expect(StatementTexts.euro(5) == "0,05")
+        #expect(StatementTexts.euro(123_456_789) == "1.234.567,89")
+        #expect(StatementTexts.date("2026-11-06") == "06-11-2026")
+        #expect(StatementTexts.cents("-24,00") == -2_400)
+        #expect(StatementTexts.cents("1.234,5") == 123_450)
+        #expect(StatementTexts.cents("abc") == nil)
+    }
+
+    @Test func tabsAndSearchFilter() {
+        let rows = [
+            row(1, "Datum", cents: nil, date: nil, out: .beforeStart),
+            row(2, "Molen De Hoop", cents: -184_000),
+            row(3, "Naar spaarrekening", cents: -200_000, included: false, out: .rule(rule: 0)),
+        ]
+        #expect(StatementTexts.filter(rows, tab: .all, query: "").map(\.line) == [2, 3])
+        #expect(StatementTexts.filter(rows, tab: .included, query: "").map(\.line) == [2])
+        #expect(StatementTexts.filter(rows, tab: .skipped, query: "").map(\.line) == [3])
+        #expect(StatementTexts.filter(rows, tab: .all, query: "molen hoop").map(\.line) == [2])
+    }
+
+    @Test func aDraftRuleLightsUpItsLines() {
+        var draft = StatementTexts.Draft()
+        #expect(StatementTexts.test(draft) == nil)
+        draft.text = "  molen "
+        let test = StatementTexts.test(draft)
+        #expect(test == .contains(text: "molen"))
+        let hit = row(2, "Molen De Hoop", cents: -184_000)
+        #expect(StatementTexts.hits(test!, hit))
+        #expect(!StatementTexts.hits(test!, row(4, "Energie", cents: -100)))
+        #expect(StatementTexts.draftNote(draft, test: test, hits: [hit]) == "Raakt 1 regel, samen -1.840,00. Ze lichten op in de lijst.")
+        #expect(StatementTexts.hits(.from(date: Day(year: 2026, month: 11, day: 6)), hit))
+        #expect(!StatementTexts.hits(.from(date: Day(year: 2026, month: 11, day: 7)), hit))
+        #expect(StatementTexts.hits(.outgoing, hit))
     }
 }

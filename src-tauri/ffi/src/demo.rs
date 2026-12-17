@@ -6,8 +6,10 @@
 //! disk or the token is refused (`EbError::NotInDemo`).
 
 use std::collections::BTreeMap;
+use std::sync::Mutex;
 
 use eb_mcp_core::menubar;
+use eb_mcp_core::statement::{self, By, SkipArg};
 use serde_json::{Value, json};
 
 use crate::types::*;
@@ -428,11 +430,96 @@ fn record(clock: &Clock, spec: RecordSpec) -> ApprovalDetail {
     }
 }
 
+/// Proposal 45: the statement waits on Akkoord, asked a minute ago.
+fn statement_record(clock: &Clock, sheet: &statement::Statement) -> ApprovalDetail {
+    let mut detail = record(
+        clock,
+        RecordSpec {
+            asked_at: Some(clock.minutes_ago(1)),
+            ..spec(
+                STATEMENT_ID,
+                KORENBLOEM,
+                "afschrift_inlezen",
+                sheet.title(),
+                Vec::new(),
+                None,
+                ApprovalStatus::Waiting,
+            )
+        },
+    );
+    let proposal = &mut detail.record.proposal;
+    proposal.lines = sheet
+        .lines()
+        .into_iter()
+        .map(|line| ProposalLine {
+            label: line.label,
+            value: line.value,
+        })
+        .collect();
+    proposal.statement = Some(sheet.info().into());
+    detail.args_json = json_text(&sheet.as_args());
+    detail
+}
+
 fn lines(list: &[(&'static str, &str)]) -> Vec<(&'static str, String)> {
     list.iter().map(|(l, v)| (*l, (*v).to_owned())).collect()
 }
 
+/// The proposal of the demo that reads in a bank statement, so the sheet "Afschrift controleren" has lines.
+pub const STATEMENT_ID: u64 = 45;
+
+/// An invented export of a business account for November, in the shape a Dutch bank writes it.
+const STATEMENT_CSV: &str = "\
+Datum;Naam / Omschrijving;Rekening;Tegenrekening;Bedrag (EUR);Mededelingen
+03-11-2026;Molen De Hoop;NL00DEMO0000000001;NL00DEMO0000000101;-1.840,00;Meel week 45
+03-11-2026;Pinbetalingen winkel;NL00DEMO0000000001;;612,35;Kassa 2 november
+04-11-2026;Energie Direct;NL00DEMO0000000001;NL00DEMO0000000102;-286,40;Termijn november
+05-11-2026;Zorgcentrum De Linde;NL00DEMO0000000001;NL00DEMO0000000103;1.245,00;Factuur 2026-0311
+06-11-2026;Naar spaarrekening;NL00DEMO0000000001;NL00DEMO0000000002;-2.000,00;Reservering btw
+06-11-2026;Pinbetalingen winkel;NL00DEMO0000000001;;534,80;Kassa 5 november
+07-11-2026;Transportbedrijf Snel;NL00DEMO0000000001;NL00DEMO0000000104;-65,00;Rit 4 november
+10-11-2026;Cafe Het Stadsplein;NL00DEMO0000000001;NL00DEMO0000000105;418,50;Factuur 2026-0314
+10-11-2026;Pinbetalingen winkel;NL00DEMO0000000001;;701,15;Kassa 8 november
+11-11-2026;Verpakkingen Noord;NL00DEMO0000000001;NL00DEMO0000000106;-312,62;Dozen en zakken
+12-11-2026;Kosten zakelijk betalen;NL00DEMO0000000001;;-14,95;Pakket oktober
+13-11-2026;Zorgcentrum De Linde;NL00DEMO0000000001;NL00DEMO0000000103;980,00;Factuur 2026-0318
+13-11-2026;Retour Verpakkingen Noord;NL00DEMO0000000001;NL00DEMO0000000106;312,62;Dubbel betaald
+13-11-2026;Verpakkingen Noord;NL00DEMO0000000001;NL00DEMO0000000106;-312,62;Dozen en zakken
+";
+
+/// The demo's statement: the file above, the two accounts e-Boekhouden offers for it, and the rule the AI client
+/// proposed. It goes through the core's own statement code, so the sheet behaves as it does live.
+fn demo_statement() -> statement::Statement {
+    let mut sheet =
+        statement::Statement::new("rabobank-november-2026.csv", STATEMENT_CSV.as_bytes())
+            .expect("the demo statement is a valid csv");
+    sheet.ledgers = vec![
+        statement::Ledger {
+            id: 1101,
+            code: "1100".into(),
+            name: "Bank zakelijk".into(),
+        },
+        statement::Ledger {
+            id: 1102,
+            code: "1110".into(),
+            name: "Spaarrekening".into(),
+        },
+    ];
+    let skip = SkipArg {
+        omschrijving_bevat: Some("spaarrekening".into()),
+        reden: Some("een overboeking naar je eigen spaarrekening".into()),
+        ..SkipArg::default()
+    };
+    let rule = sheet
+        .rule_of(&skip, By::Client)
+        .expect("the demo rule is valid");
+    sheet.rules.push(rule);
+    sheet
+}
+
 pub struct Demo {
+    /// The statement of proposal 45, changed by the sheet as the live one is.
+    statement: Mutex<statement::Statement>,
     pub accounts: Vec<AccountView>,
     pub settings: Settings,
     pub server_info: ServerInfo,
@@ -458,7 +545,9 @@ impl Demo {
     pub fn at(now: u64) -> Self {
         let clock = Clock { now };
         let accounts = accounts(&clock);
-        let (log, records) = log_and_records(&clock);
+        let (log, mut records) = log_and_records(&clock);
+        let sheet = demo_statement();
+        records.push(statement_record(&clock, &sheet));
         let queue = records
             .iter()
             .filter(|r| r.record.status == ApprovalStatus::Waiting)
@@ -466,6 +555,7 @@ impl Demo {
             .collect();
         let stats = stats(&clock, &log);
         Self {
+            statement: Mutex::new(sheet),
             accounts,
             settings: Settings {
                 idle_minutes: 60,
@@ -513,6 +603,51 @@ impl Demo {
             queue,
             stats,
         }
+    }
+
+    /// The waiting proposals, the statement's with what its sheet says now.
+    pub fn queue(&self) -> Vec<Proposal> {
+        let info = self.sheet().info();
+        self.queue
+            .iter()
+            .cloned()
+            .map(|mut proposal| {
+                if proposal.id == STATEMENT_ID {
+                    proposal.statement = Some(info.clone().into());
+                }
+                proposal
+            })
+            .collect()
+    }
+
+    fn sheet(&self) -> std::sync::MutexGuard<'_, statement::Statement> {
+        self.statement
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The sheet "Afschrift controleren" of proposal 45.
+    pub fn statement(&self, id: u64) -> Result<StatementView, crate::EbError> {
+        if id != STATEMENT_ID {
+            return Err(crate::EbError::Failed {
+                message: format!("Voorstel {id} leest geen afschrift in."),
+            });
+        }
+        Ok(self.sheet().view().into())
+    }
+
+    /// One change on that sheet, applied by the core's statement code.
+    pub fn statement_edit(
+        &self,
+        id: u64,
+        edit: statement::Edit,
+    ) -> Result<StatementView, crate::EbError> {
+        self.statement(id)?;
+        let mut sheet = self.sheet();
+        sheet
+            .apply(edit)
+            .map_err(|message| crate::EbError::Failed { message })?;
+        Ok(sheet.view().into())
     }
 
     /// The account with this id, or the first one, as the Vue demo answers a save.
@@ -1305,15 +1440,15 @@ mod tests {
             demo.accounts.iter().filter(|a| a.session.is_some()).count(),
             3
         );
-        // The four that wait, oldest first.
+        // The five that wait, oldest first: the Vue demo's four and the statement.
         assert_eq!(
             demo.queue.iter().map(|p| p.id).collect::<Vec<_>>(),
-            vec![41, 42, 43, 44]
+            vec![41, 42, 43, 44, STATEMENT_ID]
         );
-        // Twelve proposals in the history, newest first.
+        // Thirteen proposals in the history, newest first.
         let history = demo.history(None);
-        assert_eq!(history.len(), 12);
-        assert_eq!(history[0].proposal.id, 44);
+        assert_eq!(history.len(), 13);
+        assert_eq!(history[0].proposal.id, STATEMENT_ID);
         assert_eq!(demo.history(Some(3)).len(), 3);
         // Sixteen MCP calls, numbered from 2301, newest first.
         let mcp: Vec<u64> = demo
@@ -1329,6 +1464,39 @@ mod tests {
         assert_eq!(demo.stats.mcp, 16);
         assert_eq!(demo.stats.errors, 1);
         assert_eq!(demo.stats.eb as usize, demo.log.len() - 16);
+    }
+
+    #[test]
+    fn the_statement_sheet_changes_as_it_does_live() {
+        let demo = Demo::at(1_800_000_000_000);
+        let view = demo.statement(STATEMENT_ID).unwrap();
+        // The header line comes first, before the start line; fourteen lines with a date and an amount.
+        assert_eq!(view.rows.len(), 15);
+        assert_eq!(view.rows[0].out, Some(LineOut::BeforeStart));
+        assert_eq!(view.ledgers.len(), 2);
+        // The client's rule leaves out the transfer to the savings account.
+        assert_eq!(view.rules.len(), 1);
+        assert_eq!(view.rules[0].count, 1);
+        assert_eq!(view.totals.included, 13);
+        assert!(demo.statement(41).is_err());
+
+        let view = demo
+            .statement_edit(
+                STATEMENT_ID,
+                statement::Edit::Tick {
+                    lines: vec![view.rows[1].line as usize],
+                    included: false,
+                },
+            )
+            .unwrap();
+        assert_eq!(view.totals.included, 12);
+        // The queue says what the sheet says.
+        let proposal = demo
+            .queue()
+            .into_iter()
+            .find(|p| p.id == STATEMENT_ID)
+            .unwrap();
+        assert_eq!(proposal.statement.unwrap().included, 12);
     }
 
     #[test]

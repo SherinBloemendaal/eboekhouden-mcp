@@ -180,6 +180,20 @@ final class AppModel {
         reload()
     }
 
+    /// The sheet "Afschrift controleren" of a statement that waits.
+    func statement(_ id: UInt64) async throws -> StatementView {
+        let core = core
+        return try await Task.detached { try core.approvalStatement(id: id) }.value
+    }
+
+    /// One change on that sheet; the proposal in the queue follows, so its button counts the same lines.
+    func editStatement(_ id: UInt64, _ edit: StatementEdit) async throws -> StatementView {
+        let core = core
+        let view = try await Task.detached { try core.approvalStatementEdit(id: id, edit: edit) }.value
+        reload()
+        return view
+    }
+
     func account(_ id: String) -> AccountView? {
         accounts.first { $0.account.id == id }
     }

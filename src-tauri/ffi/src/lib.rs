@@ -451,7 +451,7 @@ impl EbMcp {
                 .into_iter()
                 .map(Into::into)
                 .collect(),
-            Backend::Demo(demo) => demo.queue.clone(),
+            Backend::Demo(demo) => demo.queue(),
         }
     }
 
@@ -475,7 +475,7 @@ impl EbMcp {
     pub fn approval_statement(&self, id: u64) -> Result<StatementView, EbError> {
         match &self.backend {
             Backend::Live(live) => Ok(live.service.approval_statement(id)?.into()),
-            Backend::Demo(_) => Err(EbError::NotInDemo),
+            Backend::Demo(demo) => demo.statement(id),
         }
     }
 
@@ -490,7 +490,7 @@ impl EbMcp {
                 .service
                 .approval_statement_edit(id, edit.try_into()?)?
                 .into()),
-            Backend::Demo(_) => Err(EbError::NotInDemo),
+            Backend::Demo(demo) => demo.statement_edit(id, edit.try_into()?),
         }
     }
 

@@ -56,7 +56,7 @@ struct ApprovalsView: View {
 
 // MARK: - The queue
 
-private struct QueuePane: View {
+struct QueuePane: View {
     let app: AppModel
     @State private var current: UInt64?
     @State private var busy: [UInt64: Busy] = [:]
@@ -64,6 +64,8 @@ private struct QueuePane: View {
     @State private var feedback: (tone: NoteTone, text: String)?
     @State private var confirming: Pending?
     @State private var returning: UInt64?
+    /// The statement whose sheet "Afschrift controleren" is open.
+    @State private var checking: UInt64?
 
     enum Busy { case approve, refuse, giveBack }
 
@@ -103,7 +105,8 @@ private struct QueuePane: View {
                             ProposalDetail(
                                 app: app, proposal: chosen, position: (queue.firstIndex { $0.id == chosen.id } ?? 0) + 1,
                                 busy: busy[chosen.id], locked: bulk != nil, returning: $returning,
-                                decide: { decide(chosen, approve: $0) }, giveBack: { giveBack(chosen, remark: $0) }
+                                decide: { decide(chosen, approve: $0) }, giveBack: { giveBack(chosen, remark: $0) },
+                                checkLines: { checking = chosen.id }
                             )
                             .id(chosen.id)
                             .transition(.opacity)
@@ -129,6 +132,26 @@ private struct QueuePane: View {
         }
         .onChange(of: queue.map(\.id), initial: true) { before, next in
             current = ApprovalTexts.follow(before: before, next: next, current: current)
+            // Answered or sent back, from the sheet or elsewhere: the sheet has nothing left to check.
+            if let checking, !next.contains(checking) { self.checking = nil }
+        }
+        .onAppear {
+            // `--pane statement` opens the demo's statement on its sheet, for screenshots.
+            if Launch.firstPane == "statement", let statement = queue.first(where: { $0.statement != nil }) {
+                current = statement.id
+                checking = statement.id
+            }
+        }
+        .sheet(isPresented: Binding(get: { checking != nil }, set: { if !$0 { checking = nil } })) {
+            if let proposal = queue.first(where: { $0.id == checking }) {
+                StatementSheet(
+                    app: app, proposal: proposal, busy: busy[proposal.id],
+                    failure: feedback?.tone == .bad ? feedback?.text : nil,
+                    decide: { decide(proposal, approve: $0) },
+                    giveBack: { giveBack(proposal, remark: $0) },
+                    close: { checking = nil }
+                )
+            }
         }
         .onChange(of: current) { returning = nil }
         .onChange(of: app.openApproval, initial: true) { _, id in
@@ -307,6 +330,7 @@ private struct ProposalDetail: View {
     @Binding var returning: UInt64?
     let decide: (Bool) -> Void
     let giveBack: (String) -> Void
+    let checkLines: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
@@ -324,7 +348,11 @@ private struct ProposalDetail: View {
                         ProposalLines(lines: proposal.lines)
                     }
                     if proposal.statement != nil {
-                        Note(text: "Er is nog niets ingelezen. Wat meegaat kies jij, niet de AI-client: \(proposal.client) deed alleen een voorstel voor wat eruit kan.", tone: .info)
+                        Note(text: "Er is nog niets ingelezen. Wat meegaat kies jij hier, niet de AI-client: \(proposal.client) deed alleen een voorstel voor wat eruit kan.", tone: .info) {
+                            Button("Regels controleren", action: checkLines)
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                        }
                     }
                     if let file = proposal.file {
                         VStack(alignment: .leading, spacing: 8) {

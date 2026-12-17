@@ -1,0 +1,468 @@
+import EbMcpKit
+import SwiftUI
+
+/// "Afschrift controleren": the lines of the statement a waiting proposal reads in, checked by the user before
+/// anything goes to e-Boekhouden. On the left what e-Boekhouden's own upload screen asks (the account, the columns,
+/// the start line, ontdubbelen) and the rules that leave lines out; on the right every line with a tick. Only the
+/// ticked lines go out. Every change goes to the core at once, so the proposal in the queue says the same as this
+/// sheet.
+struct StatementSheet: View {
+    let app: AppModel
+    let proposal: Proposal
+    let busy: QueuePane.Busy?
+    /// A failed answer, shown here because the sheet covers the queue's own notice.
+    let failure: String?
+    let decide: (Bool) -> Void
+    let giveBack: (String) -> Void
+    let close: () -> Void
+
+    @State private var view: StatementView?
+    @State private var error: String?
+    /// The edit on its way to the core: the controls wait, and no second edit starts.
+    @State private var saving = false
+    @State private var tab: StatementTexts.Tab = .all
+    @State private var query = ""
+    @State private var adding = false
+    @State private var draft = StatementTexts.Draft()
+    @State private var returning = false
+    @State private var start: Int = 1
+
+    private var client: String { proposal.client }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Divider()
+            ZStack {
+                if let view {
+                    HStack(spacing: 0) {
+                        side(view).frame(width: 300)
+                        Divider()
+                        main(view)
+                    }
+                    .transition(.opacity)
+                } else if let error {
+                    Note(text: error, tone: .bad).padding(20).frame(maxHeight: .infinity, alignment: .top).transition(.opacity)
+                } else {
+                    ProgressView("Afschrift laden…").frame(maxWidth: .infinity, maxHeight: .infinity).transition(.opacity)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .animation(.easeOut(duration: 0.2), value: view == nil)
+            Divider()
+            footer
+        }
+        .frame(width: 1060, height: 680)
+        .task {
+            do {
+                let loaded = try await app.statement(proposal.id)
+                view = loaded
+                start = Int(loaded.mapping.start)
+            } catch {
+                self.error = message(of: error)
+            }
+        }
+    }
+
+    // MARK: Header and footer
+
+    private var header: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Afschrift controleren").font(.title3.weight(.semibold))
+                Text("\(view?.fileName ?? proposal.statement?.fileName ?? "") · \(proposal.account) · voorstel van \(client)")
+                    .font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            }
+            Spacer()
+            Chip(text: "#\(proposal.id)")
+            Button("Sluiten", systemImage: "xmark", action: close)
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .keyboardShortcut(.cancelAction)
+                .help("Sluiten")
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 14)
+    }
+
+    private var footer: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if returning {
+                ReturnBox(client: client, busy: busy == .giveBack, send: giveBack) {
+                    withAnimation(.easeOut(duration: 0.2)) { returning = false }
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            HStack(spacing: 8) {
+                if let totals = view?.totals {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(StatementTexts.lines(totals.included)) \(totals.included == 1 ? "gaat" : "gaan") mee").fontWeight(.semibold)
+                        Text(StatementTexts.summary(totals)).font(.callout).foregroundStyle(.secondary)
+                    }
+                    .contentTransition(.numericText())
+                    .animation(.easeOut(duration: 0.2), value: totals.included)
+                }
+                Spacer()
+                Button(role: .destructive) { decide(false) } label: { BusyLabel(title: "Weigeren", busy: busy == .refuse) }
+                    .disabled(busy != nil)
+                Button {
+                    adding = false
+                    withAnimation(.easeOut(duration: 0.2)) { returning = true }
+                } label: {
+                    Label("Terug naar \(client)", systemImage: "arrowshape.turn.up.left")
+                }
+                .disabled(busy != nil || returning)
+                Button { decide(true) } label: {
+                    BusyLabel(title: "Inlezen (\(view?.totals.included ?? 0))", busy: busy == .approve)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(busy != nil || saving || view == nil || view?.totals.included == 0)
+            }
+            .controlSize(.large)
+        }
+        .padding(16)
+    }
+
+    // MARK: The left side
+
+    private func side(_ view: StatementView) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 6) {
+                    SectionLabel("Rekening in e-Boekhouden")
+                    Picker("Rekening in e-Boekhouden", selection: Binding(
+                        get: { view.ledger },
+                        set: { edit(.ledger(index: $0)) }
+                    )) {
+                        ForEach(Array(view.ledgers.enumerated()), id: \.offset) { index, ledger in
+                            Text("\(ledger.code) \(ledger.name)").tag(UInt64(index))
+                        }
+                    }
+                    .labelsHidden()
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    SectionLabel("Kolommen uit het bestand")
+                    Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 8) {
+                        columnRow("Datum", view: view, value: view.mapping.date) { mapping, column in mapping.date = column }
+                        columnRow("Omschrijving", view: view, value: view.mapping.description) { mapping, column in mapping.description = column }
+                        columnRow("Bedrag", view: view, value: view.mapping.amount) { mapping, column in mapping.amount = column }
+                        GridRow {
+                            Text("Starten vanaf regel").foregroundStyle(.secondary)
+                            TextField("Starten vanaf regel", value: $start, format: .number)
+                                .labelsHidden()
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 64)
+                                .onSubmit { setStart(view) }
+                        }
+                    }
+                }
+
+                Toggle(isOn: Binding(get: { view.dedupe }, set: { edit(.dedupe(on: $0)) })) {
+                    Text("Ontdubbelen")
+                    Text("e-Boekhouden slaat over wat er al staat")
+                }
+                .toggleStyle(.switch)
+                .controlSize(.small)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 6) {
+                        SectionLabel("Overslaan")
+                        HelpTip(text: StatementTexts.rulesNote(empty: view.empty))
+                    }
+                    if view.rules.isEmpty {
+                        Text("Geen regels: alles wat is aangevinkt gaat mee.").font(.callout).foregroundStyle(.secondary)
+                    }
+                    ForEach(Array(view.rules.enumerated()), id: \.element.label) { index, rule in
+                        RuleRow(rule: rule, client: client, saving: saving) { on in
+                            edit(.toggleRule(index: UInt64(index), on: on))
+                        } remove: {
+                            edit(.removeRule(index: UInt64(index)))
+                        }
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+                    Button {
+                        draft = StatementTexts.Draft()
+                        returning = false
+                        adding = true
+                    } label: {
+                        Label("Regel toevoegen", systemImage: "plus")
+                    }
+                    .controlSize(.small)
+                    .popover(isPresented: $adding, arrowEdge: .trailing) {
+                        RuleAdder(view: view, draft: $draft, saving: saving, hits: hits(view)) {
+                            adding = false
+                        } add: { test in
+                            edit(.addRule(test: test)) { adding = false }
+                        }
+                    }
+                }
+                .animation(.easeOut(duration: 0.2), value: view.rules.map(\.label))
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .disabled(saving)
+        }
+    }
+
+    private func columnRow(
+        _ label: String, view: StatementView, value: UInt64, set: @escaping (inout ColumnMapping, UInt64) -> Void
+    ) -> some View {
+        GridRow {
+            Text(label).foregroundStyle(.secondary)
+            Picker(label, selection: Binding(
+                get: { value },
+                set: { column in
+                    var mapping = view.mapping
+                    set(&mapping, column)
+                    edit(.mapping(mapping: mapping))
+                }
+            )) {
+                ForEach(Array(view.header.enumerated()), id: \.offset) { index, name in
+                    Text(name.isEmpty ? "Kolom \(index + 1)" : name).tag(UInt64(index))
+                }
+            }
+            .labelsHidden()
+        }
+    }
+
+    private func setStart(_ view: StatementView) {
+        guard start >= 1 else {
+            start = Int(view.mapping.start)
+            return
+        }
+        guard UInt64(start) != view.mapping.start else { return }
+        var mapping = view.mapping
+        mapping.start = UInt64(start)
+        edit(.mapping(mapping: mapping))
+    }
+
+    // MARK: The lines
+
+    private func main(_ view: StatementView) -> some View {
+        let rows = StatementTexts.filter(view.rows, tab: tab, query: query)
+        let lit = Set(hits(view).map(\.line))
+        let tickable = rows.filter { !StatementTexts.isUnreadable($0) }
+        let allOn = !tickable.isEmpty && tickable.allSatisfy(\.included)
+        return VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Picker("Welke regels", selection: $tab) {
+                    ForEach(StatementTexts.Tab.allCases, id: \.self) { tab in
+                        Text("\(tab.label) \(StatementTexts.count(view.totals, tab: tab))").tag(tab)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                Button(allOn ? "Alles uitvinken" : "Alles aanvinken") {
+                    edit(.tick(lines: tickable.map(\.line), included: !allOn))
+                }
+                .disabled(saving || tickable.isEmpty)
+                Spacer()
+                TextField("Zoek in de regels", text: $query)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 220)
+            }
+            .padding(12)
+            if let shown = error ?? failure {
+                Note(text: shown, tone: .bad)
+                    .padding([.horizontal, .bottom], 12)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+            if rows.isEmpty {
+                ContentUnavailableView("Geen regels voor deze keuze", systemImage: "line.3.horizontal.decrease")
+                    .transition(.opacity)
+            } else {
+                Table(rows) {
+                    TableColumn("") { row in
+                        Toggle("Regel \(row.line): \(row.description)", isOn: Binding(
+                            get: { row.included },
+                            set: { edit(.tick(lines: [row.line], included: $0)) }
+                        ))
+                        .toggleStyle(.checkbox)
+                        .labelsHidden()
+                        .disabled(saving || StatementTexts.isUnreadable(row))
+                    }
+                    .width(22)
+                    TableColumn("Regel") { row in
+                        Text("\(row.line)").monospacedDigit().foregroundStyle(.secondary)
+                    }
+                    .width(44)
+                    TableColumn("Datum") { row in
+                        Text(StatementTexts.date(row.date)).monospacedDigit()
+                            .foregroundStyle(row.included ? .primary : .secondary)
+                    }
+                    .width(80)
+                    TableColumn("Omschrijving") { row in
+                        HStack(spacing: 6) {
+                            Text(row.description.isEmpty ? row.cells.joined(separator: " ") : row.description)
+                                .lineLimit(1)
+                                .strikethrough(!row.included, color: .secondary)
+                                .foregroundStyle(row.included ? .primary : .secondary)
+                                .help(row.cells.joined(separator: " · "))
+                            if lit.contains(row.line) {
+                                Chip(text: "Valt onder de nieuwe regel", tone: .warn)
+                            } else if let out = row.out {
+                                Chip(text: StatementTexts.reason(out, rules: view.rules), tone: StatementTexts.isUnreadable(row) ? .bad : .plain)
+                            } else if row.overruled != nil {
+                                Chip(text: "Zelf aangezet", tone: .info)
+                            }
+                        }
+                    }
+                    TableColumn("Bedrag €") { row in
+                        Text(row.cents.map(StatementTexts.euro) ?? "")
+                            .monospacedDigit()
+                            .fontWeight(row.included ? .medium : .regular)
+                            .foregroundStyle(row.included ? .primary : .secondary)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                    .width(96)
+                }
+                .opacity(saving ? 0.7 : 1)
+                .animation(.easeOut(duration: 0.15), value: saving)
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: error ?? failure)
+        .animation(.easeOut(duration: 0.2), value: rows.isEmpty)
+    }
+
+    /// The lines the rule being made would leave out: they light up in the list while it is filled in.
+    private func hits(_ view: StatementView) -> [StatementRow] {
+        guard adding, let test = StatementTexts.test(draft) else { return [] }
+        return view.rows.filter { $0.included && StatementTexts.hits(test, $0) }
+    }
+
+    private func edit(_ change: StatementEdit, then done: (() -> Void)? = nil) {
+        guard !saving else { return }
+        saving = true
+        error = nil
+        Task {
+            do {
+                let next = try await app.editStatement(proposal.id, change)
+                view = next
+                start = Int(next.mapping.start)
+                done?()
+            } catch {
+                self.error = message(of: error)
+                if let view { start = Int(view.mapping.start) }
+            }
+            saving = false
+        }
+    }
+}
+
+/// One rule that leaves lines out: on or off, what it leaves out now, and who put it there.
+private struct RuleRow: View {
+    let rule: StatementRule
+    let client: String
+    let saving: Bool
+    let toggle: (Bool) -> Void
+    let remove: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Toggle(rule.label, isOn: Binding(get: { rule.on }, set: { toggle($0) }))
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .labelsHidden()
+            VStack(alignment: .leading, spacing: 3) {
+                Text(rule.label).fontWeight(.medium).fixedSize(horizontal: false, vertical: true)
+                Text(rule.on ? StatementTexts.lines(rule.count) + (rule.why.map { " · \($0)" } ?? "") : "Staat uit" + (rule.why.map { " · \($0)" } ?? ""))
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                // Under the label, not beside it: a client's name can be as long as the column is wide.
+                Chip(text: rule.by == .client ? client : "Jij", tone: rule.by == .client ? .plain : .info)
+            }
+            Spacer(minLength: 0)
+            Button("Regel verwijderen: \(rule.label)", systemImage: "xmark", action: remove)
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .help("Verwijderen")
+        }
+        .padding(8)
+        .background(.fill.quinary, in: .rect(cornerRadius: 8))
+        .disabled(saving)
+    }
+}
+
+/// "Regels overslaan": a new rule, with how many lines it would leave out while it is filled in.
+private struct RuleAdder: View {
+    let view: StatementView
+    @Binding var draft: StatementTexts.Draft
+    let saving: Bool
+    let hits: [StatementRow]
+    let cancel: () -> Void
+    let add: (RuleTest) -> Void
+
+    var body: some View {
+        let test = StatementTexts.test(draft)
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Regels overslaan").font(.headline)
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 8) {
+                GridRow {
+                    Text("Waar").foregroundStyle(.secondary)
+                    Picker("Waar", selection: $draft.kind) {
+                        ForEach(StatementTexts.RuleKind.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    .labelsHidden()
+                }
+                switch draft.kind {
+                case .contains:
+                    GridRow {
+                        Text("Tekst").foregroundStyle(.secondary)
+                        TextField("Tekst", text: $draft.text).labelsHidden().textFieldStyle(.roundedBorder)
+                    }
+                case .until, .from:
+                    GridRow {
+                        Text("Datum").foregroundStyle(.secondary)
+                        DatePicker("Datum", selection: $draft.date, displayedComponents: .date)
+                            .labelsHidden()
+                            .datePickerStyle(.field)
+                            .environment(\.locale, Locale(identifier: "nl_NL"))
+                    }
+                case .column:
+                    GridRow {
+                        Text("Kolom").foregroundStyle(.secondary)
+                        Picker("Kolom", selection: $draft.column) {
+                            ForEach(Array(view.header.enumerated()), id: \.offset) { index, name in
+                                Text(name.isEmpty ? "Kolom \(index + 1)" : name).tag(UInt64(index))
+                            }
+                        }
+                        .labelsHidden()
+                    }
+                    GridRow {
+                        Text("Waarde").foregroundStyle(.secondary)
+                        TextField("Waarde", text: $draft.value).labelsHidden().textFieldStyle(.roundedBorder)
+                    }
+                case .amount:
+                    GridRow {
+                        Text("Bedrag").foregroundStyle(.secondary)
+                        TextField("Bedrag", text: $draft.amount, prompt: Text("-24,00"))
+                            .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 110)
+                    }
+                case .incoming, .outgoing, .cancelling:
+                    EmptyView()
+                }
+            }
+            Text(StatementTexts.draftNote(draft, test: test, hits: hits))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .contentTransition(.numericText())
+                .animation(.easeOut(duration: 0.15), value: hits.count)
+            HStack {
+                Spacer()
+                Button("Annuleren", action: cancel)
+                Button { if let test { add(test) } } label: { BusyLabel(title: "Voeg toe", busy: saving) }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(test == nil || saving)
+            }
+        }
+        .padding(16)
+        .frame(width: 360)
+        .animation(.easeOut(duration: 0.2), value: draft.kind)
+    }
+}
