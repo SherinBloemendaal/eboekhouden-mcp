@@ -133,7 +133,8 @@ final class AppModel {
             refreshLook()
             readLogSoon()
         case .signinAfterPrompt:
-            Refocus.afterPrompt()
+            let running = Set(accounts.filter { AccountTexts.isRunning($0.signin?.step) }.map(\.account.id))
+            Refocus.afterPrompt(panelSignin: !panelSignins.isDisjoint(with: running))
             reload()
         default:
             reload()
@@ -292,7 +293,20 @@ final class AppModel {
         case .system: nil
         }
         let policy: NSApplication.ActivationPolicy = settings.showInDock ? .regular : .accessory
-        if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
+        guard NSApp.activationPolicy() != policy else { return }
+        // Only when EB MCP was in front: the switch was used here, and another app the user is in stays in front.
+        let launched = NSApp.isRunning && NSApp.isActive
+        NSApp.setActivationPolicy(policy)
+        // Changing the policy deactivates the app and sends the window behind the others, which looks like it closed.
+        // Once macOS has applied it, that window comes back to the front, as in the Tauri app (apply_dock).
+        // The window in front (Instellingen, where the switch is) stays in front.
+        guard launched, let window = NSApp.keyWindow ?? NSApp.mainWindow else { return }
+        Task {
+            try? await Task.sleep(for: .milliseconds(150))
+            guard window.isVisible else { return }
+            NSApp.activate()
+            window.makeKeyAndOrderFront(nil)
+        }
     }
 
     func cancelSignIn(_ id: String) {

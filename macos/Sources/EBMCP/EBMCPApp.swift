@@ -14,6 +14,8 @@ struct EBMCPApp: App {
         .defaultSize(width: 1200, height: 760)
         // Started at login: only the menu bar item, no window.
         .defaultLaunchBehavior(Launch.isAutostart ? .suppressed : .automatic)
+        // Venster has the app's own "EB MCP" item (Cmd+0); the scene's own would be a second one.
+        .commandsRemoved()
         .commands { AppCommands(app: delegate.app) }
 
         Settings {
@@ -27,6 +29,8 @@ struct EBMCPApp: App {
         .windowResizability(.contentSize)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
+        // A window for screenshots only: not in the Venster menu.
+        .commandsRemoved()
 
         MenuBarExtra {
             MenuBarPanel(app: delegate.app)
@@ -83,6 +87,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             try? await Task.sleep(for: .milliseconds(300))
             MainWindow.show()
         }
+    }
+
+    /// Any way out that skipped Afsluiten (an update's relaunch, the system logging out): the request log is saved
+    /// once more when it changed since the last save, as the Tauri app does on RunEvent::Exit.
+    func applicationWillTerminate(_ notification: Notification) {
+        app.core.saveAtExit()
     }
 
     /// The menu bar item keeps EB MCP running without a window: AI clients still reach it.

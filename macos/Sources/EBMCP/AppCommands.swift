@@ -8,7 +8,9 @@ struct AppCommands: Commands {
     let app: AppModel
 
     var body: some Commands {
-        CommandGroup(after: .appInfo) {
+        // As the Tauri app's About: a line on what EB MCP is, and its website.
+        CommandGroup(replacing: .appInfo) {
+            Button("Over EB MCP") { About.show() }
             Button("Zoek naar updates…") { Updater.shared.check() }
                 .disabled(!Updater.shared.isRunning)
         }
@@ -29,16 +31,19 @@ struct AppCommands: Commands {
             Divider()
             Button("Open e-Boekhouden") { open(loginUrl()) }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
+            Divider()
+            SettingsLink { Text("Instellingen…") }
+            Button("Zoek naar updates…") { Updater.shared.check() }
+                .disabled(!Updater.shared.isRunning)
         }
-        CommandGroup(before: .sidebar) {
+        // The screens and the sidebar in one group: a group placed before .sidebar disappears once .sidebar is
+        // replaced. SidebarCommands adds nothing to this menu here, so the item is the app's own, as in the Tauri menu.
+        CommandGroup(replacing: .sidebar) {
             ForEach(Array(Screen.allCases.enumerated()), id: \.element) { index, screen in
                 Button(screen.title) { show(screen) }
                     .keyboardShortcut(KeyEquivalent(Character(String(index + 1))))
             }
             Divider()
-        }
-        // SidebarCommands adds nothing to this menu here, so the item is the app's own, as in the Tauri menu.
-        CommandGroup(replacing: .sidebar) {
             Button("Zijbalk tonen of verbergen") {
                 NSApp.sendAction(#selector(NSSplitViewController.toggleSidebar(_:)), to: nil, from: nil)
             }
@@ -72,5 +77,25 @@ struct AppCommands: Commands {
 
     private func open(_ address: String) {
         if let url = URL(string: address) { NSWorkspace.shared.open(url) }
+    }
+}
+
+/// Over EB MCP, with the line and the website the Tauri app's About panel had.
+enum About {
+    static func show() {
+        NSApp.activate()
+        let credits = NSMutableAttributedString(
+            string: "e-Boekhouden MCP: je boekhouding voor AI-clients.\n",
+            attributes: [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: NSColor.labelColor]
+        )
+        if let site = URL(string: websiteUrl()) {
+            credits.append(NSAttributedString(string: site.host() ?? site.absoluteString, attributes: [
+                .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize), .link: site,
+            ]))
+        }
+        let centred = NSMutableParagraphStyle()
+        centred.alignment = .center
+        credits.addAttribute(.paragraphStyle, value: centred, range: NSRange(location: 0, length: credits.length))
+        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "EB MCP", .credits: credits])
     }
 }
