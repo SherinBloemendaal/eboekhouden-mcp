@@ -62,7 +62,7 @@ final class AppModel {
     var notice: String?
     /// Archief > Account toevoegen asks the Accounts screen to open its sheet.
     var addRequest = false
-    /// Set while Stop EB MCP signs every session out.
+    /// Set while Afsluiten signs every session out.
     private(set) var isQuitting = false
     /// The clock the session ages count from; moves every 30 seconds.
     private(set) var now = nowMilliseconds()

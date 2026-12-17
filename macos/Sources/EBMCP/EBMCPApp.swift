@@ -111,7 +111,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             quit.keyEquivalent = ""
             let cancel = alert.addButton(withTitle: "Annuleren")
             cancel.keyEquivalent = "\r"
-            guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
+            // A button holds one key: Escape cancels too, through a monitor that lives as long as the alert.
+            let escape = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                guard event.keyCode == 53, event.window == alert.window else { return event }
+                cancel.performClick(nil)
+                return nil
+            }
+            let answer = alert.runModal()
+            if let escape { NSEvent.removeMonitor(escape) }
+            guard answer == .alertFirstButtonReturn else { return .terminateCancel }
         }
         Task {
             await app.shutDown()

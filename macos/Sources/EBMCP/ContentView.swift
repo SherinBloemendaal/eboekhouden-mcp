@@ -23,7 +23,14 @@ struct ContentView: View {
         }
         .onAppear {
             // `--pane settings` opens Instellingen at launch, for screenshots of the demo.
-            if Launch.firstPane == "settings" { openSettings() }
+            if Launch.firstPane == "settings" {
+                openSettings()
+                // Instellingen is what is captured: it keeps the focus once the main window is up as well.
+                Task {
+                    try? await Task.sleep(for: .seconds(1))
+                    NSApp.windows.first { $0.title == "Instellingen" }?.makeKeyAndOrderFront(nil)
+                }
+            }
             // `--demo --show-panel` opens the menu bar panel in a window, for screenshots.
             if Launch.showsPanelWindow {
                 openWindow(id: "panel")

@@ -124,6 +124,7 @@ struct QueuePane: View {
         }
         .animation(.easeOut(duration: 0.2), value: queue.isEmpty)
         .animation(.easeOut(duration: 0.2), value: feedback?.text)
+        .animation(.easeOut(duration: 0.2), value: Banners.key(app))
         .toolbar {
             if !queue.isEmpty {
                 ToolbarItemGroup {
@@ -168,8 +169,16 @@ struct QueuePane: View {
             isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
             presenting: confirming
         ) { pending in
-            Button("Annuleren", role: .cancel) { confirming = nil }
-            Button("Goedkeuren", role: pending.danger > 0 ? .destructive : nil) { approveAll(pending) }
+            // With a change that cannot be undone in the batch, Return cancels, as the Vue app focuses Annuleren there.
+            if pending.danger > 0 {
+                Button("Annuleren", role: .cancel) { confirming = nil }
+                    .keyboardShortcut(.defaultAction)
+                Button("Goedkeuren", role: .destructive) { approveAll(pending) }
+            } else {
+                Button("Annuleren", role: .cancel) { confirming = nil }
+                Button("Goedkeuren") { approveAll(pending) }
+                    .keyboardShortcut(.defaultAction)
+            }
         } message: { pending in
             Text(confirmText(pending))
         }
@@ -506,6 +515,7 @@ private struct HistoryPane: View {
             ExportNote(core: app.core, exporter: exporter, warning: ApprovalsView.exportWarning)
             list
         }
+        .animation(.easeOut(duration: 0.2), value: Banners.key(app))
         .searchable(text: $search, placement: .toolbar, prompt: "Zoek op titel, account of nummer")
         .toolbar {
             ToolbarItem {
@@ -730,6 +740,16 @@ enum Json {
         else { return text }
         guard indent > 0 else { return pretty }
         return pretty.replacingOccurrences(of: "\n", with: "\n" + String(repeating: " ", count: indent))
+    }
+
+    /// The JSON on one line, for a table cell: `{"code":"STAD01","naam":"Café Het Stadsplein"}`.
+    static func line(_ text: String) -> String {
+        guard let data = text.data(using: .utf8),
+              let value = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]),
+              let out = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .fragmentsAllowed, .withoutEscapingSlashes]),
+              let line = String(data: out, encoding: .utf8)
+        else { return text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: " ") }
+        return line
     }
 
     static func isEmpty(_ text: String) -> Bool {
