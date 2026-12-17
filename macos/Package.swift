@@ -1,4 +1,4 @@
-// swift-tools-version: 6.2
+// swift-tools-version: 6.4
 import PackageDescription
 
 // The native macOS app of EB MCP over the Rust core (src-tauri/core) through UniFFI (src-tauri/ffi). Build the core

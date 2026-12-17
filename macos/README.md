@@ -12,6 +12,10 @@ is released until this one takes over.
 
 ## Build and test
 
+The package needs Swift 6.4 or later (Xcode 27; `swift-tools-version` 6.4 says so to older toolchains). Swift 6.3.3 of
+Xcode 26.6 crashes while compiling the app for Intel (IR generation of the reabstraction thunk that SwiftUI's
+`Binding(get:set:)` with `@isolated(any)` closures needs for a `Bool`).
+
 ```bash
 macos/scripts/build-rust.sh
 cd macos && swift test
