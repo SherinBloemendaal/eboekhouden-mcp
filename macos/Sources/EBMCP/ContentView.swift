@@ -1,3 +1,4 @@
+import AppKit
 import EbMcpKit
 import SwiftUI
 
@@ -24,7 +25,14 @@ struct ContentView: View {
             // `--pane settings` opens Instellingen at launch, for screenshots of the demo.
             if Launch.firstPane == "settings" { openSettings() }
             // `--demo --show-panel` opens the menu bar panel in a window, for screenshots.
-            if Launch.showsPanelWindow { openWindow(id: "panel") }
+            if Launch.showsPanelWindow {
+                openWindow(id: "panel")
+                // The panel is what is captured, so it takes the focus from the main window once it is there.
+                Task {
+                    try? await Task.sleep(for: .seconds(1))
+                    NSApp.windows.first { $0.title == "Menubalk" }?.makeKeyAndOrderFront(nil)
+                }
+            }
         }
     }
 }

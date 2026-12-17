@@ -140,6 +140,10 @@ struct RequestsView: View {
             if Launch.firstPane == "wait" {
                 selected = entries.first { $0.mcp?.tool == "relatie_toevoegen" && $0.mcp?.outcome == .ok }?.id
             }
+            // `--pane answer` opens the longest e-Boekhouden list, whose answer was shortened.
+            if Launch.firstPane == "answer" {
+                selected = entries.filter { $0.eb?.rows != nil }.max { ($0.eb?.rows ?? 0) < ($1.eb?.rows ?? 0) }?.id
+            }
         }
     }
 
