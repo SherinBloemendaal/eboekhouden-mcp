@@ -198,7 +198,9 @@ struct Note<Actions: View>: View {
             } icon: {
                 Image(systemName: symbol).foregroundStyle(color)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            // A floor under the width: the window's minimum size is measured with no width at all, and a text that
+            // wraps word by word there grows tall enough to push the whole window out of place.
+            .frame(minWidth: 240, maxWidth: .infinity, alignment: .leading)
             actions.controlSize(.small)
         }
         .font(.callout)

@@ -72,8 +72,9 @@ struct QueuePane: View {
     enum Busy { case approve, refuse, giveBack }
 
     /// What Alles goedkeuren asks about: the proposals on screen when it was clicked, and only those.
-    struct Pending {
+    struct Pending: Identifiable {
         let proposals: [Proposal]
+        var id: [UInt64] { ids }
         let signedOut: [String]
         var ids: [UInt64] { proposals.map(\.id) }
         var danger: Int { proposals.filter(\.danger).count }
@@ -164,23 +165,17 @@ struct QueuePane: View {
             current = id
             app.openApproval = nil
         }
-        .alert(
-            confirming.map { "\(ApprovalTexts.changes($0.proposals.count)) goedkeuren?" } ?? "",
-            isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
-            presenting: confirming
-        ) { pending in
-            // With a change that cannot be undone in the batch, Return cancels, as the Vue app focuses Annuleren there.
-            if pending.danger > 0 {
-                Button("Annuleren", role: .cancel) { confirming = nil }
-                    .keyboardShortcut(.defaultAction)
-                Button("Goedkeuren", role: .destructive) { approveAll(pending) }
-            } else {
-                Button("Annuleren", role: .cancel) { confirming = nil }
-                Button("Goedkeuren") { approveAll(pending) }
-                    .keyboardShortcut(.defaultAction)
-            }
-        } message: { pending in
-            Text(confirmText(pending))
+        // As the Vue app's confirmation (ApprovalsView.vue, Alert with .confirm-list): one row per change, so they are
+        // told apart at a glance. It stays open while the batch runs, with Goedkeuren busy, as the Vue app does.
+        // Presented with its item, so the sheet keeps its content while it closes instead of shrinking to nothing.
+        .sheet(item: Binding(get: { confirming }, set: { if $0 == nil, bulk != .approve { confirming = nil } })) { pending in
+            ApproveAllSheet(
+                pending: pending,
+                arrived: queue.filter { !pending.ids.contains($0.id) }.count,
+                busy: bulk == .approve,
+                cancel: { confirming = nil },
+                approve: { approveAll(pending) }
+            )
         }
     }
 
@@ -231,40 +226,16 @@ struct QueuePane: View {
         confirming = Pending(proposals: queue, signedOut: queue.filter { app.signedOut.contains($0.accountId) }.map(\.account))
     }
 
-    private func confirmText(_ pending: Pending) -> String {
-        let named = 8
-        var parts = ["Voor \(ApprovalTexts.names(pending.proposals.map(\.account))). EB MCP voert ze daarna een voor een uit in e-Boekhouden."]
-        var list = pending.proposals.prefix(named).map { "\($0.id) · \($0.title) · \($0.account)" }
-        if pending.proposals.count > named { list.append("en nog \(pending.proposals.count - named)") }
-        parts.append(list.joined(separator: "\n"))
-        let danger = pending.danger
-        if danger > 0 {
-            let who = danger == pending.proposals.count
-                ? (danger == 1 ? "Deze is" : "Ze zijn allemaal")
-                : "\(danger) daarvan \(danger == 1 ? "is" : "zijn")"
-            parts.append("\(who) niet terug te draaien.")
-        }
-        if !pending.signedOut.isEmpty {
-            let one = Set(pending.signedOut).count == 1
-            parts.append("\(ApprovalTexts.names(pending.signedOut)) \(one ? "is" : "zijn") niet ingelogd in EB MCP: die wijzigingen mislukken tot je daar weer inlogt.")
-        }
-        let arrived = queue.filter { !pending.ids.contains($0.id) }.count
-        if arrived > 0 {
-            parts.append("Intussen \(arrived == 1 ? "kwam er 1 wijziging" : "kwamen er \(arrived) wijzigingen") bij; die \(arrived == 1 ? "blijft" : "blijven") wachten.")
-        }
-        return parts.joined(separator: "\n\n")
-    }
-
     private func approveAll(_ pending: Pending) {
         guard bulk == nil else { return }
-        confirming = nil
         bulk = .approve
         feedback = nil
         Task {
             let result = await app.decideAll(pending.ids, approve: true)
             let report = ApprovalTexts.report(result, approve: true)
-            feedback = (report.warns ? .warn : .ok, report.text)
             bulk = nil
+            confirming = nil
+            withAnimation { feedback = (report.warns ? .warn : .ok, report.text) }
         }
     }
 
@@ -775,5 +746,124 @@ struct JsonBlock: View {
             .frame(maxHeight: 260)
             .background(.fill.quinary, in: .rect(cornerRadius: 8))
         }
+    }
+}
+
+/// Alles goedkeuren's question: what it approves, one change per row, and what to know before.
+private struct ApproveAllSheet: View {
+    let pending: QueuePane.Pending
+    /// Changes that came in while the question was open; they are not part of it.
+    let arrived: Int
+    let busy: Bool
+    let cancel: () -> Void
+    let approve: () -> Void
+
+    /// How many rows it names, as the Vue app; the rest as "en nog N".
+    private static let named = 8
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("\(ApprovalTexts.changes(pending.proposals.count)) goedkeuren?")
+                    .font(.title3.weight(.semibold))
+                Text("Voor \(ApprovalTexts.names(pending.proposals.map(\.account))). EB MCP voert ze daarna een voor een uit in e-Boekhouden.")
+                    .fixedSize(horizontal: false, vertical: true)
+                rows
+                ForEach(notes, id: \.text) { note in
+                    Text(note.text)
+                        .foregroundStyle(note.danger ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(20)
+            Divider()
+            HStack {
+                Spacer()
+                // With a change that cannot be undone in the batch, Return cancels: it never approves such a batch.
+                Button("Annuleren", action: cancel)
+                    .keyboardShortcut(pending.danger > 0 ? .defaultAction : .cancelAction)
+                    .disabled(busy)
+                Button(action: approve) { BusyLabel(title: "Goedkeuren", busy: busy) }
+                    .buttonStyle(.borderedProminent)
+                    .tint(pending.danger > 0 ? .red : .accentColor)
+                    .keyboardShortcut(pending.danger > 0 ? nil : .defaultAction)
+                    .disabled(busy)
+                    .accessibilityValue(busy ? "Bezig" : "")
+            }
+            .padding(16)
+        }
+        .frame(width: 520)
+        // Escape cancels too when Annuleren holds Return.
+        .onExitCommand { if !busy { cancel() } }
+        .interactiveDismissDisabled(busy)
+    }
+
+    private var rows: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                ForEach(Array(pending.proposals.prefix(Self.named).enumerated()), id: \.element.id) { index, proposal in
+                    if index > 0 { Divider() }
+                    row(proposal)
+                }
+                if pending.proposals.count > Self.named {
+                    Divider()
+                    Text("en nog \(pending.proposals.count - Self.named)")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                }
+            }
+        }
+        .frame(maxHeight: 300)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(.fill.quinary, in: .rect(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.separator))
+    }
+
+    private func row(_ proposal: Proposal) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text("\(proposal.id)")
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .frame(minWidth: 28, alignment: .trailing)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(proposal.title)
+                    .foregroundStyle(proposal.danger ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(proposal.account).font(.callout).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            if proposal.danger {
+                Label("Niet terug te draaien", systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize()
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .textSelection(.enabled)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// The lines under the list, as the Vue app has them.
+    private var notes: [(text: String, danger: Bool)] {
+        var notes: [(text: String, danger: Bool)] = []
+        let danger = pending.danger
+        if danger > 0 {
+            let who = danger == pending.proposals.count
+                ? (danger == 1 ? "Deze is" : "Ze zijn allemaal")
+                : "\(danger) daarvan \(danger == 1 ? "is" : "zijn")"
+            notes.append(("\(who) niet terug te draaien.", true))
+        }
+        if !pending.signedOut.isEmpty {
+            let one = Set(pending.signedOut).count == 1
+            notes.append(("\(ApprovalTexts.names(pending.signedOut)) \(one ? "is" : "zijn") niet ingelogd in EB MCP: die wijzigingen mislukken tot je daar weer inlogt.", false))
+        }
+        if arrived > 0 {
+            notes.append(("Intussen \(arrived == 1 ? "kwam er 1 wijziging" : "kwamen er \(arrived) wijzigingen") bij; die \(arrived == 1 ? "blijft" : "blijven") wachten.", false))
+        }
+        return notes
     }
 }
