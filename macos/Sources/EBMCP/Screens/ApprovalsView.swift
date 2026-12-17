@@ -18,7 +18,7 @@ struct ApprovalsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ExportNote(exporter: exporter, warning: "Het bestand bevat elk voorstel met wat EB MCP naar e-Boekhouden stuurde en terugkreeg, dus ook boekhoudgegevens: deel het alleen met wie dat mag zien.")
+            ExportNote(core: app.core, exporter: exporter, warning: "Het bestand bevat elk voorstel met wat EB MCP naar e-Boekhouden stuurde en terugkreeg, dus ook boekhoudgegevens: deel het alleen met wie dat mag zien.")
             ZStack {
                 switch pane {
                 case .queue: QueuePane(app: app).transition(.opacity)
@@ -48,8 +48,8 @@ struct ApprovalsView: View {
             }
         }
         .onChange(of: app.openApproval, initial: true) { _, id in
-            guard let id else { return }
-            pane = app.approvals.contains { $0.id == id } ? .queue : .history
+            guard let id, let place = ApprovalTexts.place(of: id, queue: app.approvals.map(\.id), history: app.history.map(\.id)) else { return }
+            pane = place == .queue ? .queue : .history
         }
     }
 }
@@ -371,8 +371,11 @@ private struct ProposalDetail: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Voorstel \(proposal.id) van \(proposal.client)")
-                .font(.subheadline).foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                Chip(text: "#\(proposal.id)")
+                Text("Voorstel \(proposal.id) van \(proposal.client)")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
             Text(proposal.title)
                 .font(.title2.weight(.semibold))
                 .textSelection(.enabled)
@@ -401,10 +404,10 @@ private struct ProposalDetail: View {
                 Button { decide(true) } label: {
                     BusyLabel(title: proposal.statement.map { "Inlezen (\($0.included))" } ?? "Goedkeuren", busy: busy == .approve)
                 }
+                // No keyboard shortcut: Return must never approve, least of all a change that cannot be undone.
                 .buttonStyle(.borderedProminent)
                 .tint(proposal.danger && proposal.statement == nil ? .red : nil)
-                .keyboardShortcut(.defaultAction)
-                .disabled(busy != nil || locked)
+                .disabled(busy != nil || locked || returning == proposal.id)
             }
             .controlSize(.large)
         }
@@ -485,7 +488,7 @@ private struct HistoryPane: View {
     let app: AppModel
     @State private var status: ApprovalStatus?
     @State private var search = ""
-    @State private var selected: UInt64? = Launch.firstPane == "history" ? 33 : nil
+    @State private var selected: UInt64? = Launch.isDemo && Launch.firstPane == "history" ? 33 : nil
 
     private var records: [ApprovalRecord] { ApprovalTexts.filter(app.history, status: status, query: search) }
     private var chosen: ApprovalRecord? { app.history.first { $0.id == selected } }
@@ -536,7 +539,8 @@ private struct HistoryPane: View {
             .inspectorColumnWidth(min: 340, ideal: 400, max: 560)
         }
         .onChange(of: app.openApproval, initial: true) { _, id in
-            guard let id, app.history.contains(where: { $0.id == id }) else { return }
+            // A proposal that still waits is the queue's to open ("Naar de wachtrij"): leave it for the queue.
+            guard let id, ApprovalTexts.place(of: id, queue: app.approvals.map(\.id), history: app.history.map(\.id)) == .history else { return }
             status = nil
             search = ""
             selected = id
@@ -585,7 +589,14 @@ private struct RecordDetail: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
-                Text(record.proposal.title).font(.headline).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(record.proposal.title).font(.headline).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button("Details sluiten", systemImage: "xmark", action: close)
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                        .help("Sluiten")
+                }
                 HStack(spacing: 4) {
                     let state = ApprovalTexts.status(record)
                     Chip(state.label, status: state.tone)

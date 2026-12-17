@@ -8,6 +8,8 @@ final class Exporter {
     private(set) var exporting = false
     private(set) var path: String?
     private(set) var error: String?
+    private(set) var revealing = false
+    private(set) var revealError: String?
 
     func run(_ write: @escaping () async throws -> String) {
         guard !exporting else { return }
@@ -24,19 +26,32 @@ final class Exporter {
         }
     }
 
-    func reveal() {
-        guard let path else { return }
-        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+    /// Shows the export in Finder, through the core: it hands back only a path it wrote itself.
+    func reveal(_ core: EbMcp) {
+        guard let path, !revealing else { return }
+        revealing = true
+        revealError = nil
+        Task {
+            do {
+                let checked = try await Task.detached { try core.exportPath(path: path) }.value
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: checked)])
+            } catch {
+                revealError = message(of: error)
+            }
+            revealing = false
+        }
     }
 
     func close() {
         path = nil
         error = nil
+        revealError = nil
     }
 }
 
 /// Where the export went, with a word on what it holds; or why it did not work.
 struct ExportNote: View {
+    let core: EbMcp
     let exporter: Exporter
     let warning: String
 
@@ -44,11 +59,17 @@ struct ExportNote: View {
         VStack(spacing: 0) {
             if let path = exporter.path {
                 Note(text: "Export opgeslagen in \(path). \(warning)", tone: .ok) {
-                    Button("Toon in Finder") { exporter.reveal() }
+                    Button { exporter.reveal(core) } label: { BusyLabel(title: "Toon in Finder", busy: exporter.revealing) }
+                        .disabled(exporter.revealing)
                     Button("Sluiten") { exporter.close() }
                 }
                 .padding([.horizontal, .top], 16)
                 .transition(.move(edge: .top).combined(with: .opacity))
+            }
+            if let error = exporter.revealError {
+                Note(text: error, tone: .bad)
+                    .padding([.horizontal, .top], 16)
+                    .transition(.move(edge: .top).combined(with: .opacity))
             }
             if let error = exporter.error {
                 Note(text: error, tone: .bad) {
@@ -60,5 +81,6 @@ struct ExportNote: View {
         }
         .animation(.easeOut(duration: 0.2), value: exporter.path)
         .animation(.easeOut(duration: 0.2), value: exporter.error)
+        .animation(.easeOut(duration: 0.2), value: exporter.revealError)
     }
 }

@@ -11,6 +11,7 @@ struct FilePreviewView: View {
     @State private var preview: FilePreview?
     @State private var error: String?
     @State private var opening: Bool?
+    @State private var loading = false
 
     private var kind: Kind? {
         if file.kind == "application/pdf" { return .pdf }
@@ -47,7 +48,7 @@ struct FilePreviewView: View {
                     Image(nsImage: image).resizable().scaledToFit().frame(maxHeight: 420)
                 } else if let data = preview?.data, kind == .pdf, let document = PDFDocument(data: data) {
                     PdfView(document: document).frame(height: 420)
-                } else {
+                } else if let hint {
                     Text(hint)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, minHeight: 80)
@@ -59,24 +60,30 @@ struct FilePreviewView: View {
         }
         .animation(.easeOut(duration: 0.2), value: preview?.changed)
         .animation(.easeOut(duration: 0.2), value: error)
-        .task(id: "\(id) \(file.path)") { load() }
+        .task(id: "\(id) \(file.path)") { await load() }
     }
 
-    private var hint: String {
+    /// What stands in the place of the preview while there is none; nothing after a failed load (its error shows).
+    private var hint: String? {
         if kind == nil {
             return "Van dit soort bestand is geen voorbeeld; \(file.openable ? "open het om het te bekijken" : "bekijk het in zijn map")."
         }
         if preview != nil {
             return "Dit voorbeeld kan hier niet worden getoond; \(file.openable ? "open het bestand om het te bekijken" : "bekijk het bestand in zijn map")."
         }
-        return "Voorbeeld laden…"
+        return loading ? "Voorbeeld laden…" : nil
     }
 
-    private func load() {
+    private func load() async {
         preview = nil
+        error = nil
         guard kind != nil else { return }
+        loading = true
+        defer { loading = false }
+        let core = app.core
+        let id = id
         do {
-            preview = try app.core.approvalFile(id: id)
+            preview = try await Task.detached { try core.approvalFile(id: id) }.value
         } catch {
             self.error = message(of: error)
         }

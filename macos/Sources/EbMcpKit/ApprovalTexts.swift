@@ -147,4 +147,14 @@ public enum ApprovalTexts {
         if bytes < 1024 * 1024 { return "\(one(Double(bytes) / 1024)) kB" }
         return "\(one(Double(bytes) / 1024 / 1024)) MB"
     }
+
+    /// Where a proposal asked to be opened is shown: in the queue while it waits there, else in Geschiedenis.
+    /// Nil when neither has it.
+    public enum Place: Equatable, Sendable { case queue, history }
+
+    public static func place(of id: UInt64, queue: [UInt64], history: [UInt64]) -> Place? {
+        if queue.contains(id) { return .queue }
+        return history.contains(id) ? .history : nil
+    }
+
 }
