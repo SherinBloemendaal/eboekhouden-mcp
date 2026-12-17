@@ -3,7 +3,7 @@ import PackageDescription
 
 // The native macOS app of EB MCP over the Rust core (src-tauri/core) through UniFFI (src-tauri/ffi). Build the core
 // and its bindings first with scripts/build-rust.sh: the static library lands in build/rust, the generated C
-// header in Sources/CEbMcp and the Swift bindings in Sources/EbMcpKit.
+// header in Sources/CEbMcp and the Swift bindings in Sources/EbMcpKit. scripts/build-app.sh makes the app bundle.
 let rustLibraryDirectory = Context.packageDirectory + "/build/rust"
 
 let package = Package(
@@ -11,6 +11,7 @@ let package = Package(
     defaultLocalization: "nl",
     platforms: [.macOS(.v26)],
     products: [
+        .executable(name: "EBMCP", targets: ["EBMCP"]),
         .library(name: "EbMcpKit", targets: ["EbMcpKit"]),
     ],
     targets: [
@@ -31,6 +32,13 @@ let package = Package(
                 .linkedLibrary("objc"),
                 .linkedLibrary("iconv"),
             ]
+        ),
+        // The app: menu bar item, main window, menus.
+        .executableTarget(
+            name: "EBMCP",
+            dependencies: ["EbMcpKit"],
+            resources: [.process("Resources")],
+            swiftSettings: [.defaultIsolation(MainActor.self)]
         ),
         .testTarget(name: "EbMcpKitTests", dependencies: ["EbMcpKit"]),
     ]

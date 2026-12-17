@@ -81,3 +81,31 @@ import Testing
         try await core.shutDown()
     }
 }
+
+/// The texts that depend on numbers and time read as in the Vue app.
+@Suite struct WordsTests {
+    @Test func sessionAgeCountsHoursAndMinutes() {
+        let start: UInt64 = 1_000_000_000
+        #expect(Words.sessionAge(startedAt: start, now: start + 30_000) == "Zojuist ingelogd")
+        #expect(Words.sessionAge(startedAt: start, now: start + 12 * 60_000) == "12 min ingelogd")
+        #expect(Words.sessionAge(startedAt: start, now: start + 120 * 60_000) == "2 u ingelogd")
+        #expect(Words.sessionAge(startedAt: start, now: start + 150 * 60_000) == "2 u 30 min ingelogd")
+    }
+
+    @Test func countsAndNamesRead() {
+        #expect(Words.waiting(1) == "1 wijziging wacht op je akkoord")
+        #expect(Words.waiting(4) == "4 wijzigingen wachten op je akkoord")
+        #expect(Words.sessions([]) == "Niet ingelogd")
+        #expect(Words.sessions(["De Korenbloem"]) == "1 sessie · De Korenbloem")
+        #expect(Words.sessions(["A", "B", "C"]) == "3 sessies")
+        #expect(Words.initials("De Korenbloem") == "DK")
+        #expect(Words.initials("Groenrijk") == "GR")
+        #expect(Words.initials("") == "")
+    }
+
+    @Test func theDemoAccountsReadAsInThePanel() {
+        let lines = EbMcp.demo().accountsList().map(Words.accountLine)
+        #expect(lines.count == 4)
+        #expect(lines.allSatisfy { !$0.isEmpty })
+    }
+}

@@ -8,7 +8,7 @@ is released until this one takes over.
   plus a demo mode with the invented data of `src/demo/fixtures.ts`. The same definition is meant to serve the
   WinUI 3 app in C# later, through [uniffi-bindgen-cs](https://github.com/NordSecurity/uniffi-bindgen-cs); that
   is why UniFFI stays at the version that generator supports (0.32.2).
-- `macos`: this Swift package. `EbMcpKit` holds the generated bindings; the app comes later.
+- `macos`: this Swift package. `EbMcpKit` holds the generated bindings, `EBMCP` is the app.
 
 ## Build and test
 
@@ -16,6 +16,17 @@ is released until this one takes over.
 macos/scripts/build-rust.sh
 cd macos && swift test
 ```
+
+## Run the app
+
+```bash
+macos/scripts/build-app.sh
+open "macos/build/EB MCP Debug.app" --args --demo
+```
+
+The debug app has a bundle identifier of its own (`dev.sherin.ebmcp.native.debug`), keeps its data in its own folder
+and runs its MCP server on port 47831, so it never meets the installed EB MCP. `--demo` (or `EB_MCP_DEMO=1`) shows the
+invented data of the Vue demo and runs no server. A second start brings the running copy forward.
 
 `build-rust.sh` builds the static library into `build/rust` and writes the C header and the Swift bindings into
 `Sources`. They are generated, so git keeps none of them; run the script again after a change in `src-tauri/ffi`.

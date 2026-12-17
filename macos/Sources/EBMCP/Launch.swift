@@ -1,0 +1,57 @@
+import AppKit
+import EbMcpKit
+import Foundation
+
+/// How this run of the app was started.
+///
+/// - `--demo` or `EB_MCP_DEMO=1`: the invented data of the Vue demo, no MCP server, nothing read or stored.
+/// - Otherwise the live core, in a folder of this bundle's own and, in a debug build, on a port of its own,
+///   so it never meets the installed EB MCP (port 47821, folder `dev.sherin.ebmcp`).
+enum Launch {
+    private static let arguments = ProcessInfo.processInfo.arguments
+    private static let demoValue = ProcessInfo.processInfo.environment["EB_MCP_DEMO"]
+
+    static let isDemo = arguments.contains("--demo") || demoValue != nil
+
+    /// The port of a debug build; a release keeps the core's own (47821).
+    static let debugPort: UInt16 = 47_831
+
+    static var bundleIdentifier: String { Bundle.main.bundleIdentifier ?? "dev.sherin.ebmcp.native.debug" }
+
+    static var isDebugBuild: Bool { bundleIdentifier.hasSuffix(".debug") }
+
+    static func liveConfig() throws -> LiveConfig {
+        let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        let folder = support.appending(path: bundleIdentifier, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+        return LiveConfig(
+            configDir: folder.path,
+            downloadsDir: downloads?.path,
+            port: isDebugBuild ? debugPort : defaultPort()
+        )
+    }
+}
+
+/// One EB MCP at a time: a second start brings the first one's window forward and stops itself.
+enum SingleInstance {
+    private static var showName: Notification.Name { Notification.Name("\(Launch.bundleIdentifier).show") }
+
+    /// True when another copy of this bundle runs; that copy is asked to show its window.
+    static func handOverToRunningCopy() -> Bool {
+        let mine = ProcessInfo.processInfo.processIdentifier
+        let others = NSRunningApplication.runningApplications(withBundleIdentifier: Launch.bundleIdentifier)
+            .filter { $0.processIdentifier != mine && !$0.isTerminated }
+        guard let other = others.first else { return false }
+        DistributedNotificationCenter.default().postNotificationName(showName, object: nil, userInfo: nil, deliverImmediately: true)
+        other.activate()
+        return true
+    }
+
+    /// Shows the main window when a second start asks for it.
+    static func listen(_ show: @escaping @MainActor () -> Void) {
+        DistributedNotificationCenter.default().addObserver(forName: showName, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { show() }
+        }
+    }
+}

@@ -1,0 +1,60 @@
+import Foundation
+
+/// The app's short texts that depend on numbers or time, the same as the Vue app writes them (`src/lib`).
+public enum Words {
+    /// "net", "12 min", "2 u", "2 u 30 min" (`since` in accounts.ts).
+    public static func since(_ milliseconds: UInt64, now: UInt64) -> String {
+        let minutes = now > milliseconds ? (now - milliseconds) / 60_000 : 0
+        if minutes < 1 { return "net" }
+        let hours = minutes / 60
+        let rest = minutes % 60
+        if hours == 0 { return "\(rest) min" }
+        return rest == 0 ? "\(hours) u" : "\(hours) u \(rest) min"
+    }
+
+    /// "Zojuist ingelogd", "12 min ingelogd" (`sessionAge` in accounts.ts).
+    public static func sessionAge(startedAt: UInt64, now: UInt64) -> String {
+        now < startedAt + 60_000 ? "Zojuist ingelogd" : "\(since(startedAt, now: now)) ingelogd"
+    }
+
+    /// "1 wijziging wacht op je akkoord" (`waitingText` in approvals.ts).
+    public static func waiting(_ count: Int) -> String {
+        count == 1 ? "1 wijziging wacht op je akkoord" : "\(count) wijzigingen wachten op je akkoord"
+    }
+
+    /// The line under EB MCP in the menu bar panel: "Niet ingelogd", "1 sessie · De Korenbloem", "3 sessies".
+    public static func sessions(_ labels: [String]) -> String {
+        switch labels.count {
+        case 0: "Niet ingelogd"
+        case 1: "1 sessie · \(labels[0])"
+        default: "\(labels.count) sessies"
+        }
+    }
+
+    /// The line under an account in the panel: its administration once signed in, else how it signs in.
+    public static func accountLine(_ view: AccountView) -> String {
+        let account = view.account
+        if let session = view.session {
+            if session.expired { return "Sessie verlopen" }
+            return session.administration ?? account.administration ?? account.username
+        }
+        switch account.store {
+        case .onePassword: return "\(account.username.isEmpty ? account.label : account.username) · 1Password"
+        case .system: return "\(account.username) · Sleutelhanger"
+        }
+    }
+
+    /// The letters in an account's avatar (`initials` in accounts.ts): the first letters of the first two words,
+    /// or the first two letters of a single word. "De Korenbloem" gives "DK", "Groenrijk" gives "GR".
+    public static func initials(_ label: String) -> String {
+        let words = label.split(whereSeparator: \.isWhitespace)
+        guard let first = words.first else { return "" }
+        let second = words.count > 1 ? words[1].first : first.dropFirst().first
+        return (String(first.prefix(1)) + (second.map { String($0) } ?? "")).uppercased()
+    }
+}
+
+/// Milliseconds since 1970, as the core counts time.
+public func nowMilliseconds() -> UInt64 {
+    UInt64(Date().timeIntervalSince1970 * 1000)
+}

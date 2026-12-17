@@ -1,0 +1,132 @@
+import AppKit
+import EbMcpKit
+import Observation
+
+/// The screens of the main window, in the order of the sidebar and of Weergave (Cmd+1 to Cmd+5).
+enum Screen: String, CaseIterable, Identifiable {
+    case dashboard, accounts, approvals, requests, connect
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .dashboard: "Dashboard"
+        case .accounts: "Accounts"
+        case .approvals: "Akkoord"
+        case .requests: "Verzoeken"
+        case .connect: "Koppelen"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .dashboard: "chart.bar"
+        case .accounts: "person.2"
+        case .approvals: "checklist"
+        case .requests: "list.bullet.rectangle"
+        case .connect: "powerplug"
+        }
+    }
+}
+
+/// What the windows show, read from the core and read again whenever the core says something changed.
+@Observable
+final class AppModel {
+    let core: EbMcp
+    private(set) var server: ServerInfo
+    private(set) var accounts: [AccountView] = []
+    private(set) var approvals: [Proposal] = []
+    private(set) var look: MenubarLook
+    /// The frame of the dots while an AI client is at work.
+    private(set) var frame = 0
+    var screen: Screen? = .dashboard
+    /// Set while Stop EB MCP signs every session out.
+    private(set) var isQuitting = false
+    /// The clock the session ages count from; moves every 30 seconds.
+    private(set) var now = nowMilliseconds()
+
+    @ObservationIgnored private var recheck: Task<Void, Never>?
+    @ObservationIgnored private var clock: Task<Void, Never>?
+
+    init(core: EbMcp) {
+        self.core = core
+        server = core.serverInfo()
+        look = core.menubar(updateWaiting: false)
+        reload()
+        clock = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                self?.now = nowMilliseconds()
+            }
+        }
+    }
+
+    var isDemo: Bool { core.isDemo() }
+
+    var activeSessions: [AccountView] {
+        accounts.filter { $0.session.map { !$0.expired } ?? false }
+    }
+
+    /// Reads everything again. Cheap: the core answers from memory.
+    func reload() {
+        server = core.serverInfo()
+        accounts = core.accountsList()
+        approvals = core.approvalsList()
+        now = nowMilliseconds()
+        refreshLook()
+    }
+
+    func handle(_ event: Event) {
+        switch event {
+        case .logChanged:
+            refreshLook()
+        default:
+            reload()
+        }
+    }
+
+    /// The menu bar icon's state; while busy the core asks to be asked again for the next frame of the dots.
+    private func refreshLook() {
+        look = core.menubar(updateWaiting: false)
+        recheck?.cancel()
+        guard look.recheckMs > 0 else { return }
+        let delay = look.recheckMs
+        recheck = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(delay))
+            guard !Task.isCancelled, let self else { return }
+            frame += 1
+            refreshLook()
+        }
+    }
+
+    func signIn(_ id: String) {
+        try? core.signIn(id: id)
+        reload()
+    }
+
+    func signInAll() {
+        _ = core.signInAll()
+        reload()
+    }
+
+    func signOut(_ id: String) {
+        try? core.signOut(id: id)
+        reload()
+    }
+
+    func signOutAll() {
+        core.signOutAll()
+        reload()
+    }
+
+    func cancelSignIn(_ id: String) {
+        try? core.signinCancel(id: id)
+        reload()
+    }
+
+    /// Signs every session out at e-Boekhouden and saves the request log, then lets the app stop.
+    func shutDown() async {
+        isQuitting = true
+        try? await core.shutDown()
+    }
+}
