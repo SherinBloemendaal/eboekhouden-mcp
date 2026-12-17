@@ -1,0 +1,147 @@
+import EbMcpKit
+import SwiftUI
+
+/// What lies over every screen of the main window: the startup notice until it is closed, a banner while changes
+/// wait (Akkoord itself lists them), and a toast for each new proposal at the top right.
+struct Notices: ViewModifier {
+    let app: AppModel
+
+    func body(content: Content) -> some View {
+        content
+            // Under the banners, not over them: the toasts never cover a banner's button.
+            .overlay(alignment: .topTrailing) {
+                ToastStack(app: app)
+                    .padding(16)
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                VStack(spacing: 8) {
+                    if let notice = app.notice {
+                        Note(text: notice, tone: .warn) {
+                            Button("Sluiten") { app.notice = nil }
+                        }
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                    }
+                    if !app.approvals.isEmpty, app.screen != .approvals {
+                        Note(text: Words.waiting(app.approvals.count), tone: .info) {
+                            Button("Bekijken") { app.screen = .approvals }
+                        }
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, app.notice != nil || (!app.approvals.isEmpty && app.screen != .approvals) ? 8 : 0)
+                .animation(.easeOut(duration: 0.2), value: app.notice)
+                .animation(.easeOut(duration: 0.2), value: app.approvals.isEmpty || app.screen == .approvals)
+            }
+    }
+}
+
+extension View {
+    func notices(_ app: AppModel) -> some View { modifier(Notices(app: app)) }
+}
+
+/// The toasts, newest on top. Each leaves by itself after 8 seconds; the clock stops while the pointer is on the
+/// stack, so nothing leaves while being read. At most three show, the rest as "en N meer".
+private struct ToastStack: View {
+    let app: AppModel
+    @State private var remaining: [UInt64: Duration] = [:]
+    @State private var hovering = false
+
+    private static let duration: Duration = .seconds(8)
+    private static let max = 3
+
+    private var toasts: [Proposal] {
+        app.toasts.ids.compactMap { id in app.approvals.first { $0.id == id } }
+    }
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 8) {
+            ForEach(toasts.prefix(Self.max)) { proposal in
+                ToastView(proposal: proposal) {
+                    app.openApproval = proposal.id
+                    app.screen = .approvals
+                } close: {
+                    app.toasts.close(proposal.id)
+                }
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+            if toasts.count > Self.max {
+                Text("en \(toasts.count - Self.max) meer")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(.regularMaterial, in: .capsule)
+                    .overlay(Capsule().strokeBorder(.separator))
+                    .transition(.opacity)
+            }
+        }
+        .frame(width: 340, alignment: .trailing)
+        .animation(.spring(duration: 0.35), value: toasts.map(\.id))
+        .onHover { hovering = $0 }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Wijzigingen die wachten")
+        .task(id: hovering) {
+            guard !hovering else { return }
+            let step: Duration = .milliseconds(250)
+            while !Task.isCancelled {
+                try? await Task.sleep(for: step)
+                guard !Task.isCancelled else { return }
+                tick(step)
+            }
+        }
+    }
+
+    /// Counts every toast down, also the ones under "en N meer", and lets the ones whose time is up go.
+    private func tick(_ step: Duration) {
+        let ids = app.toasts.ids
+        remaining = remaining.filter { ids.contains($0.key) }
+        for id in ids {
+            let left = (remaining[id] ?? Self.duration) - step
+            if left <= .zero {
+                remaining[id] = nil
+                app.toasts.close(id)
+            } else {
+                remaining[id] = left
+            }
+        }
+    }
+}
+
+/// One new proposal: what it does, its number, account and client, and a button to open it on Akkoord.
+private struct ToastView: View {
+    let proposal: Proposal
+    let open: () -> Void
+    let close: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "checklist")
+                .foregroundStyle(.tint)
+                .font(.system(size: 15, weight: .medium))
+                .padding(.top, 1)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(proposal.title).fontWeight(.semibold).lineLimit(2)
+                Text("Voorstel \(proposal.id) · \(proposal.account) · \(proposal.client)")
+                    .font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                Button("Bekijken", action: open)
+                    .controlSize(.small)
+                    .padding(.top, 2)
+            }
+            Spacer(minLength: 0)
+            Button("Melding sluiten", systemImage: "xmark", action: close)
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help("Sluiten")
+        }
+        .padding(12)
+        .frame(width: 340, alignment: .leading)
+        // A solid material, not clear glass: the text stays readable over a chart or a table.
+        .background(.regularMaterial, in: .rect(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.separator))
+        .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+        .accessibilityElement(children: .contain)
+    }
+}

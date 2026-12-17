@@ -11,10 +11,13 @@ struct ContentView: View {
             Sidebar(app: app)
                 .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: 300)
         } detail: {
-            ScreenView(app: app, screen: app.screen ?? .dashboard)
-                .id(app.screen)
-                .transition(.opacity)
-                .animation(.easeOut(duration: 0.15), value: app.screen)
+            ZStack {
+                ScreenView(app: app, screen: app.screen ?? .dashboard)
+                    .id(app.screen)
+                    .transition(.opacity)
+            }
+            .animation(.easeOut(duration: 0.15), value: app.screen)
+            .notices(app)
         }
         .onAppear {
             // `--pane settings` opens Instellingen at launch, for screenshots of the demo.

@@ -46,7 +46,14 @@ final class AppModel {
     private(set) var settings: Settings
     /// The frame of the dots while an AI client is at work.
     private(set) var frame = 0
-    var screen: Screen? = .dashboard
+    var screen: Screen? = .dashboard {
+        // Akkoord lists every proposal itself, so the toasts go.
+        didSet { if screen == .approvals { toasts.clear() } }
+    }
+    /// A toast for each new proposal while another screen is open. `--pane toasts` shows the demo's at launch.
+    var toasts = ToastQueue(primed: Launch.firstPane == "toasts")
+    /// Something the core noticed at startup (a damaged accounts.json it set aside), until it is closed.
+    var notice: String?
     /// Archief > Account toevoegen asks the Accounts screen to open its sheet.
     var addRequest = false
     /// Set while Stop EB MCP signs every session out.
@@ -64,6 +71,7 @@ final class AppModel {
         look = core.menubar(updateWaiting: false)
         settings = core.settingsGet()
         screen = Launch.firstScreen ?? .dashboard
+        notice = core.startupNotice()
         reload()
         clock = Task { [weak self] in
             while !Task.isCancelled {
@@ -85,6 +93,7 @@ final class AppModel {
         accounts = core.accountsList()
         settings = core.settingsGet()
         approvals = core.approvalsList()
+        toasts.update(waiting: approvals.map(\.id), onApprovals: screen == .approvals)
         history = core.approvalsHistory(limit: nil)
         log = core.logList()
         now = nowMilliseconds()

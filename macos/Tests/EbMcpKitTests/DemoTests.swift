@@ -296,3 +296,31 @@ import Testing
         #expect(StatementTexts.hits(.outgoing, hit))
     }
 }
+
+/// New proposals get a toast once, as in the Vue app.
+@Suite struct ToastQueueTests {
+    @Test func onlyNewProposalsGetAToast() {
+        var queue = ToastQueue()
+        queue.update(waiting: [41, 42], onApprovals: false)
+        #expect(queue.ids.isEmpty, "the first read is not news")
+        queue.update(waiting: [41, 42, 43, 44], onApprovals: false)
+        #expect(queue.ids == [44, 43])
+        // 43 was answered elsewhere; 45 is new.
+        queue.update(waiting: [41, 42, 44, 45], onApprovals: false)
+        #expect(queue.ids == [45, 44])
+        queue.close(44)
+        #expect(queue.ids == [45])
+        // On Akkoord a new one gets no toast, and one shown before does not come back.
+        queue.update(waiting: [41, 42, 44, 45, 46], onApprovals: true)
+        #expect(queue.ids == [45])
+        queue.clear()
+        queue.update(waiting: [41, 42, 44, 45, 46], onApprovals: false)
+        #expect(queue.ids.isEmpty)
+    }
+
+    @Test func aPrimedQueueShowsTheFirstRead() {
+        var queue = ToastQueue(primed: true)
+        queue.update(waiting: [41, 42, 43], onApprovals: false)
+        #expect(queue.ids == [43, 42, 41])
+    }
+}
