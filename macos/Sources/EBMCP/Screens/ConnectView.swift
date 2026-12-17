@@ -373,9 +373,12 @@ private struct ClientCard: View {
                 Spacer(minLength: 0)
                 HStack(spacing: 8) {
                     switch status.state {
-                    case .notLinked, .broken:
+                    case .notLinked:
                         Button(action: link) { Label("Koppelen", systemImage: "powerplug") }
                             .buttonStyle(.borderedProminent)
+                    case .broken:
+                        // A file EB MCP cannot read is not written over: its error says what to fix by hand.
+                        EmptyView()
                     case .stale:
                         Button(action: link) { Label("Opnieuw schrijven", systemImage: "arrow.clockwise") }
                             .buttonStyle(.borderedProminent)

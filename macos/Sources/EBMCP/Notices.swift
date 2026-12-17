@@ -46,6 +46,7 @@ private struct ToastStack: View {
     let app: AppModel
     @State private var remaining: [UInt64: Duration] = [:]
     @State private var hovering = false
+    @FocusState private var focused: Bool
 
     private static let duration: Duration = .seconds(8)
     private static let max = 3
@@ -79,10 +80,12 @@ private struct ToastStack: View {
         .frame(width: 340, alignment: .trailing)
         .animation(.spring(duration: 0.35), value: toasts.map(\.id))
         .onHover { hovering = $0 }
+        // The keyboard focus on a toast stops the clock as the pointer does, so nothing leaves while being read.
+        .focused($focused)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Wijzigingen die wachten")
-        .task(id: hovering) {
-            guard !hovering else { return }
+        .task(id: hovering || focused) {
+            guard !hovering, !focused else { return }
             let step: Duration = .milliseconds(250)
             while !Task.isCancelled {
                 try? await Task.sleep(for: step)

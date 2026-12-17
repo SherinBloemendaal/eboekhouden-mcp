@@ -33,6 +33,13 @@ struct AppCommands: Commands {
             }
             Divider()
         }
+        // SidebarCommands adds nothing to this menu here, so the item is the app's own, as in the Tauri menu.
+        CommandGroup(replacing: .sidebar) {
+            Button("Zijbalk tonen of verbergen") {
+                NSApp.sendAction(#selector(NSSplitViewController.toggleSidebar(_:)), to: nil, from: nil)
+            }
+            .keyboardShortcut("s", modifiers: [.command, .control])
+        }
         CommandGroup(before: .windowList) {
             Button("EB MCP") { showMain() }
                 .keyboardShortcut("0")
@@ -43,7 +50,8 @@ struct AppCommands: Commands {
             Button("EB MCP op GitHub") { open(sourceUrl()) }
             Divider()
             Button("Een AI-client koppelen…") { show(.connect) }
-            Button("Diagnose van het inloggen…") { show(.accounts) }
+            // Instellingen holds the diagnosis of the last sign-ins.
+            SettingsLink { Text("Diagnose van het inloggen…") }
             Divider()
             Button("Meld een probleem…") { open(issuesUrl()) }
         }

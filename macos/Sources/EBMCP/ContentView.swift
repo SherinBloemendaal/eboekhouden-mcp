@@ -42,6 +42,16 @@ private struct Sidebar: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                ServerLine(server: app.server)
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 2)
+                settingsRow
+            }
+        }
+    }
+
+    private var settingsRow: some View {
             SettingsLink {
                 Label {
                     Text("Instellingen")
@@ -60,13 +70,39 @@ private struct Sidebar: View {
             .buttonStyle(SidebarFootButtonStyle())
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-        }
     }
 
     /// Akkoord carries the count of changes that wait.
     private func badge(_ screen: Screen) -> Int {
         screen == .approvals ? app.approvals.count : 0
     }
+}
+
+/// Whether the MCP server runs, with its address or the error that stopped it, as a plain row in the sidebar's foot.
+private struct ServerLine: View {
+    let server: ServerInfo
+
+    var body: some View {
+        HStack(spacing: 6) {
+            StatusDot(tone: server.running ? .on : .bad)
+            Text(server.running ? "MCP actief" : "MCP staat uit")
+            Text(server.error ?? hostPort(server.url))
+                .font(.caption.monospaced())
+                .foregroundStyle(server.error == nil ? .secondary : Color.red)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .font(.caption)
+        .help(server.error ?? server.url)
+        .accessibilityElement(children: .combine)
+        .animation(.easeOut(duration: 0.2), value: server.running)
+    }
+}
+
+/// "127.0.0.1:47831" from the server's address (`hostPort` in server.ts).
+func hostPort(_ url: String) -> String {
+    guard let parts = URLComponents(string: url), let host = parts.host else { return url }
+    return parts.port.map { "\(host):\($0)" } ?? host
 }
 
 /// The Instellingen row under the list: a hover that fades in and out, like a sidebar row.
