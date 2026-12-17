@@ -224,7 +224,7 @@ struct RequestsView: View {
             TableColumn("Status") { row in
                 StatusCell(entry: row.entry)
             }
-            .width(min: 84, ideal: 96, max: 150)
+            .width(min: 84, ideal: 132, max: 160)
             TableColumn("Duur") { row in
                 DurationCell(entry: row.entry, scale: scale, now: now)
             }
