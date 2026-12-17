@@ -52,6 +52,12 @@ final class AppModel {
     }
     /// A toast for each new proposal while another screen is open. `--pane toasts` shows the demo's at launch.
     var toasts = ToastQueue(primed: Launch.firstPane == "toasts")
+    /// Sign-ins started in the menu bar panel: it shows their steps until Sluiten.
+    var panelSignins: Set<String> = []
+    /// Running sign-ins that asked for a code: the panel shows their steps wherever they started.
+    private(set) var codeAsked: Set<String> = []
+    /// Why signing an account in or out did not start, until the next try.
+    private(set) var accountErrors: [String: String] = [:]
     /// Something the core noticed at startup (a damaged accounts.json it set aside), until it is closed.
     var notice: String?
     /// Archief > Account toevoegen asks the Accounts screen to open its sheet.
@@ -73,6 +79,11 @@ final class AppModel {
         screen = Launch.firstScreen ?? .dashboard
         notice = core.startupNotice()
         reload()
+        // `--demo --pane signin`: the demo's sign-in of Groenrijk, which asks for a code, started from the panel.
+        if Launch.isDemo, Launch.firstPane == "signin", let groenrijk = accounts.first(where: { $0.session == nil }) {
+            panelSignins.insert(groenrijk.account.id)
+            signIn(groenrijk.account.id)
+        }
         clock = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(30))
@@ -91,6 +102,10 @@ final class AppModel {
     func reload() {
         server = core.serverInfo()
         accounts = core.accountsList()
+        for view in accounts {
+            let step = view.signin?.step
+            if step == .code { codeAsked.insert(view.account.id) } else if !AccountTexts.isRunning(step) { codeAsked.remove(view.account.id) }
+        }
         settings = core.settingsGet()
         approvals = core.approvalsList()
         toasts.update(waiting: approvals.map(\.id), onApprovals: screen == .approvals)
@@ -147,7 +162,12 @@ final class AppModel {
     }
 
     func signIn(_ id: String) {
-        try? core.signIn(id: id)
+        accountErrors[id] = nil
+        do {
+            try core.signIn(id: id)
+        } catch {
+            accountErrors[id] = message(of: error)
+        }
         reload()
     }
 
@@ -157,7 +177,12 @@ final class AppModel {
     }
 
     func signOut(_ id: String) {
-        try? core.signOut(id: id)
+        accountErrors[id] = nil
+        do {
+            try core.signOut(id: id)
+        } catch {
+            accountErrors[id] = message(of: error)
+        }
         reload()
     }
 
@@ -227,8 +252,10 @@ final class AppModel {
         reload()
     }
 
-    func sendCode(_ id: String, _ code: String) throws {
-        try core.signinCode(id: id, code: code)
+    func sendCode(_ id: String, _ code: String) async throws {
+        let core = core
+        try await Task.detached { try core.signinCode(id: id, code: code) }.value
+        reload()
     }
 
     func trace(of id: String) -> SigninTrace? {
@@ -254,7 +281,12 @@ final class AppModel {
     }
 
     func cancelSignIn(_ id: String) {
-        try? core.signinCancel(id: id)
+        accountErrors[id] = nil
+        do {
+            try core.signinCancel(id: id)
+        } catch {
+            accountErrors[id] = message(of: error)
+        }
         reload()
     }
 

@@ -353,3 +353,28 @@ import Testing
         #expect(EbMcp.demo().runningCalls() == 1)
     }
 }
+
+/// The demo's sign-in asks for a code, so the code entry can be shown and finished, and leaves a diagnosis.
+@Suite struct DemoSigninTests {
+    @Test func aCodeFinishesTheSignIn() throws {
+        let core = EbMcp.demo()
+        try core.signIn(id: "demo-groenrijk")
+        #expect(core.accountsList().first { $0.account.id == "demo-groenrijk" }?.signin?.step == .code)
+        #expect(throws: EbError.self) { try core.signinCode(id: "demo-groenrijk", code: "12") }
+        try core.signinCode(id: "demo-groenrijk", code: "123456")
+        let view = try #require(core.accountsList().first { $0.account.id == "demo-groenrijk" })
+        #expect(view.session != nil && view.signin?.step == .done)
+        let trace = try #require(core.signinTraces().first)
+        #expect(AccountTexts.outcome(trace.outcome).text == "Gelukt")
+        let text = AccountTexts.traceText(trace)
+        #expect(text.hasPrefix("Groenrijk, "))
+        #expect(text.contains("0,0 s  Inloggegevens gelezen uit de sleutelhanger"))
+        #expect(!text.contains("123456"))
+    }
+
+    @Test func secondsReadInDutch() {
+        #expect(AccountTexts.seconds(1_310) == "1,3 s")
+        #expect(!AccountTexts.hasEnded(.cancelled))
+        #expect(AccountTexts.hasEnded(.failed))
+    }
+}

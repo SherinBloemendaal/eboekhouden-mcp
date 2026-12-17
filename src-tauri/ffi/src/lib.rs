@@ -296,7 +296,7 @@ impl EbMcp {
                 .into_iter()
                 .map(Into::into)
                 .collect(),
-            Backend::Demo(demo) => demo.accounts.clone(),
+            Backend::Demo(demo) => demo.accounts(),
         }
     }
 
@@ -309,7 +309,7 @@ impl EbMcp {
     ) -> Result<Account, EbError> {
         match &self.backend {
             Backend::Live(live) => Ok(live.service.account_add(input.into(), password)?.into()),
-            Backend::Demo(demo) => Ok(demo.accounts[0].account.clone()),
+            Backend::Demo(demo) => Ok(demo.accounts()[0].account.clone()),
         }
     }
 
@@ -343,7 +343,10 @@ impl EbMcp {
                 live.service.sign_in(account_id(&id)?);
                 Ok(())
             }
-            Backend::Demo(_) => Ok(()),
+            Backend::Demo(demo) => {
+                demo.sign_in(&id);
+                Ok(())
+            }
         }
     }
 
@@ -366,7 +369,10 @@ impl EbMcp {
                 live.service.signin_cancel(account_id(&id)?);
                 Ok(())
             }
-            Backend::Demo(_) => Ok(()),
+            Backend::Demo(demo) => {
+                demo.signin_cancel(&id);
+                Ok(())
+            }
         }
     }
 
@@ -374,7 +380,7 @@ impl EbMcp {
     pub fn signin_code(&self, id: String, code: String) -> Result<(), EbError> {
         match &self.backend {
             Backend::Live(live) => Ok(live.service.signin_code(account_id(&id)?, code)?),
-            Backend::Demo(_) => Ok(()),
+            Backend::Demo(demo) => demo.signin_code(&id, &code),
         }
     }
 
@@ -387,7 +393,7 @@ impl EbMcp {
                 .into_iter()
                 .map(Into::into)
                 .collect(),
-            Backend::Demo(_) => Vec::new(),
+            Backend::Demo(demo) => demo.traces(),
         }
     }
 

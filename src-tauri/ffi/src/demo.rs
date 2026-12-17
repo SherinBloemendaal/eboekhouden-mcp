@@ -503,6 +503,28 @@ Datum;Naam / Omschrijving;Rekening;Tegenrekening;Bedrag (EUR);Mededelingen
 13-11-2026;Verpakkingen Noord;NL00DEMO0000000001;NL00DEMO0000000106;-312,62;Dozen en zakken
 ";
 
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+fn trace_lines(lines: &[(u64, String)]) -> Vec<TraceLine> {
+    lines
+        .iter()
+        .map(|(ms, text)| TraceLine {
+            ms: *ms,
+            text: text.clone(),
+        })
+        .collect()
+}
+
 /// The demo's statement: the file above, the two accounts e-Boekhouden offers for it, and the rule the AI client
 /// proposed. It goes through the core's own statement code, so the sheet behaves as it does live.
 fn demo_statement() -> statement::Statement {
@@ -540,7 +562,10 @@ pub const RUNNING_CALLS: u64 = 1;
 pub struct Demo {
     /// The statement of proposal 45, changed by the sheet as the live one is.
     statement: Mutex<statement::Statement>,
-    pub accounts: Vec<AccountView>,
+    /// The accounts, changed by the demo's sign-in.
+    accounts: Mutex<Vec<AccountView>>,
+    /// The sign-ins since the demo started, newest first, as Instellingen › Diagnose lists them.
+    traces: Mutex<Vec<SigninTrace>>,
     pub settings: Settings,
     pub server_info: ServerInfo,
     pub clients: Vec<ClientStatus>,
@@ -576,7 +601,8 @@ impl Demo {
         let stats = stats(&clock, &log);
         Self {
             statement: Mutex::new(sheet),
-            accounts,
+            accounts: Mutex::new(accounts),
+            traces: Mutex::new(Vec::new()),
             settings: Settings {
                 idle_minutes: 60,
                 keep_signed_in: false,
@@ -670,13 +696,131 @@ impl Demo {
         Ok(sheet.view().into())
     }
 
+    pub fn accounts(&self) -> Vec<AccountView> {
+        lock(&self.accounts).clone()
+    }
+
     /// The account with this id, or the first one, as the Vue demo answers a save.
     pub fn account(&self, id: &str) -> AccountView {
-        self.accounts
+        let accounts = lock(&self.accounts);
+        accounts
             .iter()
             .find(|a| a.account.id == id)
-            .unwrap_or(&self.accounts[0])
+            .unwrap_or(&accounts[0])
             .clone()
+    }
+
+    pub fn traces(&self) -> Vec<SigninTrace> {
+        lock(&self.traces).clone()
+    }
+
+    /// The demo's sign-in: e-Boekhouden asks for a code at once, so the code entry can be shown; any code of six
+    /// characters finishes it. An account that is signed in already stays as it is.
+    pub fn sign_in(&self, id: &str) {
+        let mut accounts = lock(&self.accounts);
+        let Some(view) = accounts.iter_mut().find(|a| a.account.id == id) else {
+            return;
+        };
+        if view.session.is_some() || view.signing_in {
+            return;
+        }
+        view.signing_in = true;
+        view.signin = Some(SigninEvent {
+            account_id: id.to_owned(),
+            step: SigninStep::Code,
+            message: None,
+        });
+        let store = match view.account.store {
+            CredentialStore::OnePassword => "1Password",
+            CredentialStore::System => "de sleutelhanger",
+        };
+        lock(&self.traces).insert(
+            0,
+            SigninTrace {
+                account_id: id.to_owned(),
+                label: view.account.label.clone(),
+                started_at: now_ms(),
+                outcome: None,
+                lines: trace_lines(&[
+                    (0, format!("Inloggegevens gelezen uit {store}")),
+                    (412, "Inlogpagina van e-Boekhouden geladen".to_owned()),
+                    (980, "Gebruikersnaam en wachtwoord verstuurd".to_owned()),
+                    (
+                        1_310,
+                        "e-Boekhouden vraagt een code uit de authenticator-app".to_owned(),
+                    ),
+                ]),
+            },
+        );
+    }
+
+    pub fn signin_code(&self, id: &str, code: &str) -> Result<(), crate::EbError> {
+        if code.chars().count() < 6 {
+            return Err(crate::EbError::Failed {
+                message: "Een code heeft minstens 6 tekens.".into(),
+            });
+        }
+        let mut accounts = lock(&self.accounts);
+        let Some(view) = accounts
+            .iter_mut()
+            .find(|a| a.account.id == id && a.signing_in)
+        else {
+            return Err(crate::EbError::Failed {
+                message: "Dit account wacht niet op een code.".into(),
+            });
+        };
+        let now = now_ms();
+        view.signing_in = false;
+        view.session = Some(SessionView {
+            account_id: id.to_owned(),
+            label: view.account.label.clone(),
+            administration: view.account.administration.clone(),
+            started_at: now,
+            last_used_at: now,
+            expired: false,
+        });
+        view.signin = Some(SigninEvent {
+            account_id: id.to_owned(),
+            step: SigninStep::Done,
+            message: view.account.administration.clone(),
+        });
+        self.end_trace(
+            id,
+            "Done",
+            &[
+                (2_640, "Code verstuurd; e-Boekhouden nam hem aan".to_owned()),
+                (3_020, "Administratie gekozen; ingelogd".to_owned()),
+            ],
+        );
+        Ok(())
+    }
+
+    pub fn signin_cancel(&self, id: &str) {
+        let mut accounts = lock(&self.accounts);
+        let Some(view) = accounts
+            .iter_mut()
+            .find(|a| a.account.id == id && a.signing_in)
+        else {
+            return;
+        };
+        view.signing_in = false;
+        view.signin = Some(SigninEvent {
+            account_id: id.to_owned(),
+            step: SigninStep::Cancelled,
+            message: None,
+        });
+        self.end_trace(id, "Cancelled", &[(2_000, "Geannuleerd".to_owned())]);
+    }
+
+    fn end_trace(&self, id: &str, outcome: &str, more: &[(u64, String)]) {
+        let mut traces = lock(&self.traces);
+        if let Some(trace) = traces
+            .iter_mut()
+            .find(|t| t.account_id == id && t.outcome.is_none())
+        {
+            trace.lines.extend(trace_lines(more));
+            trace.outcome = Some(outcome.to_owned());
+        }
     }
 
     pub fn menubar_facts(&self, update_waiting: bool) -> menubar::Facts {
@@ -686,7 +830,10 @@ impl Demo {
             signing_in: false,
             running_calls: 0,
             update_waiting,
-            signed_in: self.accounts.iter().filter(|a| a.session.is_some()).count(),
+            signed_in: lock(&self.accounts)
+                .iter()
+                .filter(|a| a.session.is_some())
+                .count(),
         }
     }
 
@@ -1455,9 +1602,12 @@ mod tests {
     #[test]
     fn the_demo_holds_what_the_vue_demo_shows() {
         let demo = Demo::at(1_800_000_000_000);
-        assert_eq!(demo.accounts.len(), 4);
+        assert_eq!(demo.accounts().len(), 4);
         assert_eq!(
-            demo.accounts.iter().filter(|a| a.session.is_some()).count(),
+            demo.accounts()
+                .iter()
+                .filter(|a| a.session.is_some())
+                .count(),
             3
         );
         // The five that wait, oldest first: the Vue demo's four and the statement.
@@ -1484,6 +1634,27 @@ mod tests {
         assert_eq!(demo.stats.mcp, 16);
         assert_eq!(demo.stats.errors, 1);
         assert_eq!(demo.stats.eb as usize, demo.log.len() - 16);
+    }
+
+    #[test]
+    fn the_demo_sign_in_asks_for_a_code_and_then_signs_in() {
+        let demo = Demo::at(1_800_000_000_000);
+        let id = "demo-groenrijk";
+        demo.sign_in(id);
+        let view = demo.account(id);
+        assert!(view.signing_in);
+        assert_eq!(view.signin.unwrap().step, SigninStep::Code);
+        assert!(demo.signin_code(id, "12").is_err());
+        demo.signin_code(id, "123456").unwrap();
+        let view = demo.account(id);
+        assert!(!view.signing_in && view.session.is_some());
+        assert_eq!(view.signin.unwrap().step, SigninStep::Done);
+        let trace = &demo.traces()[0];
+        assert_eq!(trace.outcome.as_deref(), Some("Done"));
+        assert!(trace.lines.iter().all(|l| !l.text.contains("123456")));
+        // An account that is signed in stays as it is.
+        demo.sign_in("demo-korenbloem");
+        assert!(!demo.account("demo-korenbloem").signing_in);
     }
 
     #[test]

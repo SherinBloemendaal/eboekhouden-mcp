@@ -92,6 +92,31 @@ public enum AccountTexts {
         return ![.done, .failed, .unknown, .cancelled].contains(step)
     }
 
+    /// Whether a sign-in ended in a state worth a diagnosis: done, failed or unknown, not cancelled.
+    public static func hasEnded(_ step: SigninStep?) -> Bool {
+        guard let step else { return false }
+        return [.done, .failed, .unknown].contains(step)
+    }
+
+    /// The seconds since the start of a sign-in, as a trace line shows them: "1,3 s".
+    public static func seconds(_ ms: UInt64) -> String {
+        String(format: "%.1f s", Double(ms) / 1000).replacingOccurrences(of: ".", with: ",")
+    }
+
+    /// A sign-in's diagnosis as text to paste in a bug report (`traceText`): no password, code or cookie is in it.
+    public static func traceText(_ trace: SigninTrace) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "nl_NL")
+        formatter.dateFormat = "d-M-yyyy, HH:mm:ss"
+        let started = formatter.string(from: Date(timeIntervalSince1970: TimeInterval(trace.startedAt) / 1000))
+        let head = "\(trace.label), \(started): \(trace.outcome ?? "loopt nog")"
+        let lines = trace.lines.map { line -> String in
+            let time = seconds(line.ms)
+            return String(repeating: " ", count: max(0, 8 - time.count)) + time + "  " + line.text
+        }
+        return ([head] + lines).joined(separator: "\n")
+    }
+
     /// How a sign-in ended, from the trace's outcome: running, done, failed, cancelled or an unknown failure.
     public static func outcome(_ outcome: String?) -> (text: String, tone: StatusTone) {
         guard let outcome else { return ("Loopt", .running) }

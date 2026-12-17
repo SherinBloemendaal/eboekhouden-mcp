@@ -37,8 +37,15 @@ struct MenuBarPanel: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 4)
                 .padding(.bottom, 2)
+            if app.accounts.isEmpty {
+                Hint(text: "Nog geen accounts. Voeg er een toe via Accounts beheren.")
+            }
             ForEach(app.accounts, id: \.account.id) { view in
                 AccountRow(app: app, view: view)
+            }
+            if app.activeSessions.isEmpty, !app.accounts.isEmpty {
+                Hint(text: "AI-clients horen nu dat ze eerst moeten wachten tot je inlogt.")
+                    .transition(.opacity)
             }
             if !app.approvals.isEmpty {
                 PanelItem(title: Words.waiting(app.approvals.count), symbol: "exclamationmark.triangle", emphasised: true) {
@@ -139,7 +146,43 @@ private struct AccountRow: View {
     private var expired: Bool { view.session?.expired ?? false }
     private var signedIn: Bool { view.session != nil && !expired }
 
+    /// The steps show for a sign-in started here, or one that asked for a code wherever it started.
+    private var showsSteps: Bool {
+        view.signin != nil && (app.panelSignins.contains(account.id) || app.codeAsked.contains(account.id))
+    }
+
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            row
+            if let error = app.accountErrors[account.id] {
+                Text(error)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 6)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+            if showsSteps {
+                VStack(alignment: .leading, spacing: 8) {
+                    SigninSteps(app: app, accountID: account.id, compact: true)
+                    if !AccountTexts.isRunning(view.signin?.step) {
+                        Button("Sluiten") { app.panelSignins.remove(account.id) }
+                            .controlSize(.small)
+                            .transition(.opacity)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.leading, 40)
+                .padding(.bottom, 10)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: showsSteps)
+        .animation(.easeOut(duration: 0.2), value: app.accountErrors[account.id])
+    }
+
+    private var row: some View {
         HStack(spacing: 10) {
             Avatar(label: account.label, muted: !signedIn)
             VStack(alignment: .leading, spacing: 0) {
@@ -157,12 +200,19 @@ private struct AccountRow: View {
                     }
                 }
                 .font(.system(size: 11))
+                .help(line)
             }
             Spacer(minLength: 8)
             button
         }
         .padding(.horizontal, 16)
         .frame(height: 44)
+    }
+
+    /// The whole account line, for its tooltip: a long administration name shortens in the row.
+    private var line: String {
+        guard signedIn, let session = view.session else { return Words.accountLine(view) }
+        return "\(Words.accountLine(view)) · \(Words.sessionAge(startedAt: session.startedAt, now: app.now))"
     }
 
     @ViewBuilder private var button: some View {
@@ -174,13 +224,32 @@ private struct AccountRow: View {
             Button("Uitloggen") { app.signOut(account.id) }
                 .controlSize(.small)
         } else if expired {
-            Button("Opnieuw inloggen") { app.signIn(account.id) }
+            Button("Opnieuw inloggen") { signIn() }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
         } else {
-            Button("Inloggen") { app.signIn(account.id) }
+            Button("Inloggen") { signIn() }
                 .controlSize(.small)
         }
+    }
+
+    private func signIn() {
+        app.panelSignins.insert(account.id)
+        app.signIn(account.id)
+    }
+}
+
+/// A line of advice in the panel, in the accounts' column.
+private struct Hint: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 4)
     }
 }
 
