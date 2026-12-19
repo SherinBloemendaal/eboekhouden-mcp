@@ -4,6 +4,10 @@ name: Release
 # publishes it as a GitHub release with the update feeds the installed apps read. Ported from Tresso's release
 # workflow. A pull request that changes the release, and a run by hand, build the same files without publishing them.
 #
+# The same tag also publishes eb-mcp-server, the server without windows, as a program of its own for macOS (arm64)
+# and Linux (x86_64): the job "server" below. It is no part of either app. The Docker image of the same server is
+# built by docker.yml.
+#
 # A push to main builds them too, without publishing: a tag's build may only read caches saved on main, so this
 # is what keeps a release from compiling every dependency from nothing.
 #
@@ -17,6 +21,7 @@ name: Release
 # (its key ID), APPLE_API_ISSUER (the issuer ID) and APPLE_API_KEY_P8 (the contents of its .p8 file). Outside a release
 # (a fork, a pull request from one) the app gets an ad-hoc signature without them. A tag that misses any of them fails:
 # a release is never ad-hoc signed or left without notarization (macos/scripts/ci-signing.sh, package-app.sh).
+# The server for macOS is signed and notarized with the same six (macos/scripts/sign-server.sh).
 
 on:
   push:
@@ -483,9 +488,153 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  # eb-mcp-server, the server without windows (src-tauri/core/src/server.rs), as a program to run without Docker:
+  # one archive per system with the program in it. No Tauri and no WebKit: a build without the default features.
+  server:
+    name: Build server ${{ matrix.name }}
+    needs: version
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos-arm64
+            os: macos-latest
+            target: aarch64-apple-darwin
+            container: ''
+          # Built in the image server.Dockerfile builds in, so the program is the one the Docker image holds and
+          # needs the same system: glibc 2.36 or newer (Debian 12, Ubuntu 24.04). The image has Rust and a C
+          # compiler, which the TLS library wants.
+          - name: linux-x64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            container: rust:1-slim-bookworm
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        if: runner.os == 'macOS'
+        with:
+          targets: ${{ matrix.target }}
+      - name: Toolchain
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          rustc --version --verbose
+          host="$(rustc --version --verbose | sed -n 's/^host: //p')"
+          [ "${host}" = "${TARGET}" ] || { echo "This runner builds for ${host}, not ${TARGET}." >&2; exit 1; }
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: server-${{ matrix.target }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build
+        shell: bash
+        working-directory: src-tauri
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --no-default-features --features server --bin eb-mcp-server --target "${TARGET}"
+          mkdir -p ../stage
+          cp "target/${TARGET}/release/eb-mcp-server" ../stage/eb-mcp-server
+          chmod 755 ../stage/eb-mcp-server
+          strip ../stage/eb-mcp-server
+
+      - name: Prepare signing (macOS)
+        id: signing
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          TAG: ${{ github.ref_type == 'tag' }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: macos/scripts/ci-signing.sh
+
+      # After strip: a signature covers the program as it is, and strip would break it.
+      - name: Sign and notarize (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ steps.signing.outputs.identity }}
+          NOTARIZE: ${{ steps.signing.outputs.notarize }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_PATH: ${{ runner.temp }}/native-notarization-key.p8
+          EB_MCP_REQUIRE_RELEASE: ${{ github.ref_type == 'tag' }}
+        run: |
+          set -euo pipefail
+          if [ "${NOTARIZE}" != "true" ]; then unset APPLE_TEAM_ID APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_PATH; fi
+          macos/scripts/sign-server.sh stage/eb-mcp-server
+
+      - name: Remove the signing keychain and the notarization key
+        if: always() && runner.os == 'macOS'
+        shell: bash
+        run: |
+          rm -f "${RUNNER_TEMP}/native-notarization-key.p8" "${RUNNER_TEMP}/native-certificate.p12"
+          if [ -f "${RUNNER_TEMP}/native-signing.keychain-db" ]; then security delete-keychain "${RUNNER_TEMP}/native-signing.keychain-db"; fi
+
+      # The program as it will be downloaded: it starts on this system, says the version of the tag, and stops
+      # without a token instead of serving.
+      - name: Check the program
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          TAG: ${{ github.ref_type == 'tag' }}
+        run: |
+          set -euo pipefail
+          program=stage/eb-mcp-server
+          said="$("${program}" --version)"
+          echo "${said}"
+          case "${said}" in
+            "eb-mcp-server "*) ;;
+            *) echo "--version does not name the program." >&2; exit 1 ;;
+          esac
+          if [ "${TAG}" = "true" ] && [ "${said}" != "eb-mcp-server ${VERSION}" ]; then
+            echo "The tag says ${VERSION}: bump the version in src-tauri/Cargo.toml first." >&2
+            exit 1
+          fi
+          home="$(mktemp -d)"
+          status=0
+          env -u EB_MCP_TOKEN HOME="${home}" EB_MCP_DATA="${home}/data" "${program}" 2> refused.txt || status=$?
+          cat refused.txt
+          [ "${status}" -eq 2 ] || { echo "Without a token the server stops with status 2, not ${status}." >&2; exit 1; }
+          grep -q EB_MCP_TOKEN refused.txt || { echo "The refusal does not name EB_MCP_TOKEN." >&2; exit 1; }
+          status=0
+          "${program}" serve 2> /dev/null || status=$?
+          [ "${status}" -eq 64 ] || { echo "An unknown argument stops with status 64, not ${status}." >&2; exit 1; }
+
+      - name: Package
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          # No AppleDouble files (._eb-mcp-server) in an archive made on macOS.
+          export COPYFILE_DISABLE=1
+          tar -czf "dist/eb-mcp-server-${TARGET}.tar.gz" -C stage eb-mcp-server
+          tar -tzvf "dist/eb-mcp-server-${TARGET}.tar.gz"
+          [ "$(tar -tzf "dist/eb-mcp-server-${TARGET}.tar.gz")" = "eb-mcp-server" ] || { echo "The archive holds more than the program." >&2; exit 1; }
+
+      # Named eb-mcp-*: the release job downloads it into the release.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: eb-mcp-server-${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+
   release:
     name: Publish release
-    needs: [version, build, native-macos]
+    needs: [version, build, native-macos, server]
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
@@ -512,6 +661,8 @@ jobs:
           set -euo pipefail
           cd artifacts
           expected=(eb-mcp-macos-universal.dmg "EB-MCP-${VERSION}.dmg" eb-mcp-macos-universal.app.tar.gz)
+          # The server without windows, one archive per system (the job "server").
+          expected+=(eb-mcp-server-aarch64-apple-darwin.tar.gz eb-mcp-server-x86_64-unknown-linux-gnu.tar.gz)
           if [ -f eb-mcp-windows-x64-setup.exe ]; then
             expected+=(eb-mcp-windows-x64-setup.exe)
             [ "${PRERELEASE}" != "true" ] && expected+=(eb-mcp-windows-x64.msi)
