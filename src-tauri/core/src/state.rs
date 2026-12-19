@@ -101,10 +101,48 @@ pub struct AppState {
     /// waiting change with `akkoord_geven`, and only after the user said yes in the chat. Off in the app.
     chat_approval: AtomicBool,
     /// `eb-mcp-server`: there is no window, so nobody can approve there. A change that needs approval is then
-    /// refused, unless it is one the chat may approve (`chat_approval`, adding and changing only).
+    /// refused, unless it is one the chat may approve (`chat_approval`, adding and changing only) or one the
+    /// AI client asks the user about itself (`client_approval`).
     headless: AtomicBool,
+    /// Akkoord via de client (`eb-mcp-server`): which changes the AI client asks the user about, as a
+    /// `ClientApproval`.
+    client_approval: std::sync::atomic::AtomicU8,
     /// When EB MCP last signed an account in again by itself after its session expired (`revive`).
     revived: Mutex<HashMap<Uuid, Instant>>,
+}
+
+/// Akkoord via de client: which changes that need approval a server lets the AI client put to the user, as a
+/// question the client shows itself (MCP elicitation). The answer is the client's, so a server that turns
+/// this on stands behind something that judges it, such as a gateway that asks for a code.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ClientApproval {
+    /// None: a change that needs approval is refused, or goes through the chat.
+    #[default]
+    Off = 0,
+    /// Adding and changing.
+    Changes = 1,
+    /// Deleting, sending and far-reaching changes too.
+    All = 2,
+}
+
+impl ClientApproval {
+    fn of(value: u8) -> Self {
+        match value {
+            1 => Self::Changes,
+            2 => Self::All,
+            _ => Self::Off,
+        }
+    }
+
+    /// Whether a change of this kind is covered.
+    pub fn covers(self, danger: bool) -> bool {
+        match self {
+            Self::Off => false,
+            Self::Changes => !danger,
+            Self::All => true,
+        }
+    }
 }
 
 /// EB MCP signs an account in again by itself at most once in this time: a sign-in that keeps failing can get the
@@ -139,6 +177,7 @@ impl AppState {
             approval_wait_secs: AtomicU64::new(0),
             chat_approval: AtomicBool::new(false),
             headless: AtomicBool::new(false),
+            client_approval: std::sync::atomic::AtomicU8::new(ClientApproval::Off as u8),
             revived: Mutex::default(),
         }
     }
@@ -163,13 +202,38 @@ impl AppState {
         self.headless.store(true, Ordering::Relaxed);
     }
 
-    /// Why nobody can approve a change of this kind here, when that is so: on a server there is no window, and
-    /// the chat approves adding and changing only (`danger`: deleting, sending, far-reaching), and only when
-    /// Akkoord in de chat is on. A yes in the chat is words the AI client passes on, which a server cannot
-    /// check; that is too little for a change that cannot be taken back.
-    pub fn cannot_approve(&self, danger: bool) -> Option<&'static str> {
-        if !self.headless() {
+    /// Which changes the AI client asks the user about itself, on a server.
+    pub fn client_approval(&self) -> ClientApproval {
+        ClientApproval::of(self.client_approval.load(Ordering::Relaxed))
+    }
+
+    /// Sets which changes the AI client asks the user about; set once at the start.
+    pub fn set_client_approval(&self, which: ClientApproval) {
+        self.client_approval.store(which as u8, Ordering::Relaxed);
+    }
+
+    /// Whether a change of this kind (`danger`: deleting, sending, far-reaching) is put to the user by the AI
+    /// client that asked for it: on a server, when Akkoord via de client covers the kind and the client said
+    /// it can show a question (`can_ask`).
+    pub fn asks_client(&self, danger: bool, can_ask: bool) -> bool {
+        self.headless() && can_ask && self.client_approval().covers(danger)
+    }
+
+    /// Why nobody can approve a change of this kind here, when that is so: on a server there is no window.
+    /// The AI client can put the change to the user itself when Akkoord via de client covers it and the
+    /// client can show a question (`can_ask`). Else the chat approves adding and changing only (`danger`:
+    /// deleting, sending, far-reaching), and only when Akkoord in de chat is on. A yes in the chat is words
+    /// the AI client passes on, which a server cannot check; that is too little for a change that cannot be
+    /// taken back.
+    pub fn cannot_approve(&self, danger: bool, can_ask: bool) -> Option<&'static str> {
+        if !self.headless() || self.asks_client(danger, can_ask) {
             return None;
+        }
+        // Covered, but this client shows no questions: say that, when the chat cannot approve it either.
+        if self.client_approval().covers(danger) && (danger || !self.chat_approval()) {
+            return Some(
+                "Deze wijziging vraagt akkoord, en op deze server geeft de gebruiker dat in een vraag die je AI-client toont. Deze client kan zo'n vraag niet tonen. Er is niets gewijzigd. Probeer het niet opnieuw; de gebruiker doet dit in e-Boekhouden zelf, met de EB MCP-app, of in een client die vragen van een MCP-server toont.",
+            );
         }
         if !self.chat_approval() {
             return Some(

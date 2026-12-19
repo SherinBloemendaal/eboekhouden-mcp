@@ -971,6 +971,8 @@ pub struct EbMcp {
 struct Run {
     id: u64,
     client: String,
+    /// Whether the AI client said it can show the user a question of the server (MCP elicitation, a form).
+    can_ask: bool,
     account: Account,
     /// For a tool that changes the books: what its proposal needs and how its MCP call hears that it went up.
     write: Option<WriteRun>,
@@ -1147,6 +1149,40 @@ impl Drop for Unfinished<'_> {
     }
 }
 
+/// How long the AI client has to answer the question of Akkoord via de client. A gateway in between gives up
+/// sooner; this only ends a question nobody answers at all.
+const CLIENT_ANSWER_WAIT: Duration = Duration::from_secs(5 * 60);
+
+/// Why nothing was changed after the question of Akkoord via de client, in words the AI client reads.
+const CLIENT_DECLINED: &str = "De gebruiker heeft dit geweigerd in de vraag om akkoord. Er is niets gewijzigd. Probeer het niet opnieuw of op een andere manier.";
+const CLIENT_CLOSED: &str = "De vraag om akkoord is gesloten zonder ja van de gebruiker: niemand antwoordde, de client toonde de vraag niet, of het antwoord telde niet. Het voorstel is vervallen en er is niets gewijzigd. Vraag de gebruiker of hij dit wil voordat je het opnieuw probeert.";
+const CLIENT_GONE: &str = "De client stopte met wachten voordat de gebruiker antwoordde; het voorstel is vervallen. Er is niets gewijzigd.";
+
+/// The longest the question of Akkoord via de client is, in characters: a client shows it in one card.
+const CLIENT_QUESTION_MAX: usize = 2500;
+
+/// What the user reads in the question of Akkoord via de client: the title and the lines of the proposal, as
+/// the app shows them, with the account it is for.
+fn client_question(proposal: &approvals::Proposal) -> String {
+    let mut text = format!(
+        "EB MCP vraagt je akkoord voor een wijziging in e-Boekhouden.\n\n{}\nAccount: {}",
+        proposal.title, proposal.account
+    );
+    for line in &proposal.lines {
+        text.push_str(&format!("\n{}: {}", line.label, line.value));
+    }
+    if proposal.danger {
+        text.push_str(
+            "\n\nLet op: dit verwijdert iets, verlaat e-Boekhouden of grijpt diep in, en is niet terug te draaien.",
+        );
+    }
+    if text.chars().count() > CLIENT_QUESTION_MAX {
+        text = text.chars().take(CLIENT_QUESTION_MAX).collect();
+        text.push_str("\n(ingekort)");
+    }
+    text
+}
+
 fn client_name(context: &RequestContext<RoleServer>) -> String {
     context
         .peer
@@ -1282,6 +1318,10 @@ impl EbMcp {
         Ok(Run {
             id,
             client,
+            can_ask: context
+                .peer
+                .supported_elicitation_modes()
+                .contains(&rmcp::service::ElicitationMode::Form),
             account,
             write: None,
         })
@@ -1703,6 +1743,11 @@ impl EbMcp {
         };
         let answer = match queued {
             Err(answer) => answer,
+            // Akkoord via de client: the AI client puts the change to the user itself, and the call stays
+            // open until it answered.
+            Ok(id) if self.asks_client(&run, id) => {
+                joined_answer(self.ask_client(context, &run, id, &mut task).await)
+            }
             Ok(id) => match wait_limit(self.state.approval_wait(), context) {
                 None => self.waiting_answer(&run, id, None),
                 // From here the change is committed (`Gate`): when the client stops waiting, the change still
@@ -1715,6 +1760,121 @@ impl EbMcp {
         };
         stop.armed = false;
         Ok(answer)
+    }
+
+    /// Whether proposal `id` of `run` is put to the user by the AI client itself (Akkoord via de client).
+    fn asks_client(&self, run: &Run, id: u64) -> bool {
+        let danger = self
+            .state
+            .approvals
+            .get(id)
+            .is_none_or(|detail| detail.record.proposal.danger);
+        self.state.asks_client(danger, run.can_ask)
+    }
+
+    /// Akkoord via de client: sends the AI client a question with what proposal `id` does (MCP elicitation),
+    /// and answers the proposal with what comes back. Only "accept" lets the change go to e-Boekhouden;
+    /// "decline" refuses it, and anything else (the question closed, no answer in time, an error, a client
+    /// that stopped waiting) lets it lapse, so nothing waits on a server where nobody could answer it later.
+    /// The task's own answer once the proposal was answered, here or another way.
+    async fn ask_client(
+        &self,
+        context: &RequestContext<RoleServer>,
+        run: &Run,
+        id: u64,
+        task: &mut tokio::task::JoinHandle<CallToolResult>,
+    ) -> Result<CallToolResult, tokio::task::JoinError> {
+        use rmcp::model::{ElicitRequestParams, ElicitationAction, ElicitationSchema};
+        /// Lets the proposal lapse when the call ends before the client answered.
+        struct Unanswered<'a> {
+            state: &'a AppState,
+            id: u64,
+            armed: bool,
+        }
+        impl Drop for Unanswered<'_> {
+            fn drop(&mut self) {
+                if self.armed {
+                    let now = crate::state::now_ms();
+                    self.state
+                        .approvals
+                        .end(self.id, Answer::Lapsed(CLIENT_GONE.to_owned()), now);
+                    let _ = self.state.events.send(AppEvent::ApprovalsChanged);
+                }
+            }
+        }
+        let mut unanswered = Unanswered {
+            state: &self.state,
+            id,
+            armed: true,
+        };
+        let message = self
+            .state
+            .approvals
+            .get(id)
+            .map(|detail| client_question(&detail.record.proposal))
+            .unwrap_or_default();
+        let question = ElicitRequestParams::FormElicitationParams {
+            meta: None,
+            message,
+            // No fields: the answer is the yes or the no itself.
+            requested_schema: ElicitationSchema::new(Default::default()),
+        };
+        let asked = context
+            .peer
+            .create_elicitation_with_timeout(question, Some(CLIENT_ANSWER_WAIT));
+        tokio::pin!(asked);
+        let token = context.meta.get_progress_token();
+        let mut ticks =
+            tokio::time::interval_at(tokio::time::Instant::now() + PROGRESS_EVERY, PROGRESS_EVERY);
+        let mut waited = 0u64;
+        let answered = loop {
+            tokio::select! {
+                biased;
+                // Answered another way meanwhile: the account was removed, or set to read-only.
+                joined = &mut *task => {
+                    unanswered.armed = false;
+                    return joined;
+                }
+                answered = &mut asked => break answered,
+                _ = ticks.tick() => {
+                    waited += PROGRESS_EVERY.as_secs();
+                    if let Some(token) = token.clone() {
+                        let note = ProgressNotificationParam::new(token, waited as f64)
+                            .with_message(format!(
+                                "Voorstel {id} wacht op het akkoord van de gebruiker"
+                            ));
+                        let _ = context.peer.notify_progress(note).await;
+                    }
+                }
+            }
+        };
+        unanswered.armed = false;
+        let now = crate::state::now_ms();
+        match answered.map(|answer| answer.action) {
+            Ok(ElicitationAction::Accept) => {
+                let how = format!("Akkoord via de vraag in {}", run.client);
+                self.state.approvals.approve_in_chat(id, how, now);
+                log::info!("proposal {id} approved through the client's question");
+            }
+            Ok(ElicitationAction::Decline) => {
+                self.state
+                    .approvals
+                    .end(id, Answer::Refused(CLIENT_DECLINED.to_owned()), now);
+            }
+            Ok(_) => {
+                self.state
+                    .approvals
+                    .end(id, Answer::Lapsed(CLIENT_CLOSED.to_owned()), now);
+            }
+            Err(error) => {
+                log::warn!("proposal {id}: the client's question failed: {error}");
+                self.state
+                    .approvals
+                    .end(id, Answer::Lapsed(CLIENT_CLOSED.to_owned()), now);
+            }
+        }
+        let _ = self.state.events.send(AppEvent::ApprovalsChanged);
+        task.await
     }
 
     /// Keeps the MCP call open while the change of proposal `id` waits for the user, at most `limit`: the
@@ -2046,7 +2206,7 @@ impl EbMcp {
             let _ = self.state.events.send(AppEvent::ApprovalsChanged);
             return Ok(());
         }
-        if let Some(message) = self.state.cannot_approve(danger) {
+        if let Some(message) = self.state.cannot_approve(danger, run.can_ask) {
             return Err(Halt::Refused(message.into()));
         }
         // With waiting in the call on, a client that gave up on its call has no voorstel_id and may send the
@@ -3545,7 +3705,9 @@ impl EbMcp {
                 Some(wait) => format!("ja, hooguit {}", minutes(wait)),
                 None => "nee, een wijziging met akkoord geeft meteen status wacht en een voorstel_id".to_owned(),
             },
-            "akkoord": if self.state.chat_approval() {
+            "akkoord": if self.state.client_approval() != crate::state::ClientApproval::Off {
+                "via een vraag die je AI-client de gebruiker toont zodra een tool een wijziging wil uitvoeren die akkoord vraagt: de aanroep blijft open tot hij antwoordt. Een client die zo'n vraag niet kan tonen, wordt geweigerd"
+            } else if self.state.chat_approval() {
                 "in de chat, alleen voor boeken en wijzigen: laat de gebruiker het voorstel zien en roep akkoord_geven pas aan na zijn uitdrukkelijke ja. Verwijderen, versturen en ingrijpend die akkoord vragen, weigert deze server"
             } else if self.state.headless() {
                 "niet mogelijk op deze server: een wijziging die akkoord vraagt wordt geweigerd, alleen wat zonder akkoord mag wordt uitgevoerd"
@@ -6487,16 +6649,33 @@ fn server_info() -> Implementation {
 
 /// The instructions of `eb-mcp-server`: there is no EB MCP window, no Touch ID and no file on the user's
 /// computer. `chat`: Akkoord in de chat is on.
-fn server_instructions(chat: bool) -> String {
-    format!(
-        "{SERVER_START} {} {SERVER_REST}",
-        if chat {
-            SERVER_APPROVAL_IN_CHAT
-        } else {
-            SERVER_NO_APPROVAL
+fn server_instructions(chat: bool, client: crate::state::ClientApproval) -> String {
+    use crate::state::ClientApproval;
+    let approval = match (client, chat) {
+        (ClientApproval::All, _) => SERVER_APPROVAL_IN_CLIENT.to_owned(),
+        (ClientApproval::Changes, true) => {
+            format!(
+                "{SERVER_APPROVAL_IN_CLIENT} {SERVER_CLIENT_CHANGES_ONLY} Kan je client geen vraag tonen, dan geldt voor boeken en wijzigen: {SERVER_APPROVAL_IN_CHAT}"
+            )
         }
-    )
+        (ClientApproval::Changes, false) => {
+            format!("{SERVER_APPROVAL_IN_CLIENT} {SERVER_CLIENT_CHANGES_ONLY}")
+        }
+        (ClientApproval::Off, true) => SERVER_APPROVAL_IN_CHAT.to_owned(),
+        (ClientApproval::Off, false) => SERVER_NO_APPROVAL.to_owned(),
+    };
+    format!("{SERVER_START} {approval} {SERVER_REST}")
 }
+
+/// The server with Akkoord via de client: the AI client puts a change that needs approval to the user itself.
+const SERVER_APPROVAL_IN_CLIENT: &str = "AKKOORD GEEFT DE GEBRUIKER IN EEN VRAAG DIE JE CLIENT TOONT. \
+     Een tool die iets wijzigt en akkoord vraagt, laat je client de gebruiker een vraag tonen met wat er gaat gebeuren, en blijft open tot hij antwoordt. \
+     Zegt de gebruiker ja, dan voert EB MCP de wijziging uit en geeft de tool de uitkomst. Zegt hij nee, sluit hij de vraag of antwoordt niemand, dan is er niets gewijzigd: probeer het dan niet opnieuw of op een andere manier, maar vraag de gebruiker wat hij wil. \
+     Jij kunt dat akkoord niet geven en er is geen tool voor. Kan je client zo'n vraag niet tonen, dan weigert de tool. \
+     Zegt een tool dat de uitkomst onbekend is (een mail of bestand dat mogelijk al weg is), probeer het dan niet opnieuw maar laat de gebruiker eerst kijken.";
+
+/// Added when Akkoord via de client covers adding and changing only.
+const SERVER_CLIENT_CHANGES_ONLY: &str = "Dat geldt alleen voor boeken en wijzigen: verwijderen, versturen en ingrijpende wijzigingen die akkoord vragen, weigert de tool op deze server, en er is dan niets gewijzigd; de gebruiker doet dat in e-Boekhouden zelf of met de EB MCP-app.";
 
 const SERVER_START: &str = "Leest de boekhouding in e-Boekhouden van de accounts die in EB MCP staan; deze EB MCP draait op een server. \
      Wijzigen (relaties, mutaties, facturen, offertes, abonnementen, sjablonen, uren en projecten, producten, grootboekrekeningen en kostenplaatsen, importregels, vaste activa, de beginbalans, bedrijfsgegevens) en alles wat e-Boekhouden verlaat (facturen, offertes en aanmaningen mailen, Peppol, het incassobestand) kan alleen voor accounts waar dat aanstaat, per soort wijziging: boeken en wijzigen, verwijderen, versturen en ingrijpend; status zegt per account en per soort of die uit staat, met akkoord of zonder akkoord. Staat een soort uit, dan weigert de tool en zegt hij welke.";
@@ -6549,7 +6728,10 @@ impl ServerHandler for EbMcp {
         let config = ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(server_info());
         if self.state.headless() {
-            return config.with_instructions(server_instructions(self.state.chat_approval()));
+            return config.with_instructions(server_instructions(
+                self.state.chat_approval(),
+                self.state.client_approval(),
+            ));
         }
         config
             .with_instructions(
