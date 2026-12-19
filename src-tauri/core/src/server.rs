@@ -20,6 +20,13 @@
 //!   `akkoord_geven`, which it may do only after the user said yes to that change in the chat (tools.rs). The
 //!   server cannot check that the user said it, so deleting, sending and far-reaching changes stay refused
 //!   either way: they only run for an account that allows them without approval.
+//! - `EB_MCP_CLIENT_APPROVAL` (default `uit`): Akkoord via de client. With `wijzigen`, a change that adds or
+//!   changes and needs approval is put to the user by the AI client itself: the server sends it a question
+//!   (MCP elicitation) with what the change does, and runs the change only after the answer "accept". With
+//!   `alles` that also holds for deleting, sending and far-reaching changes. The answer is the client's, and
+//!   a client can be set up to answer by itself, so turn this on only behind something that judges the
+//!   answer, such as a gateway that asks the user for a code first. A client that shows no questions is
+//!   refused as before. With this on, a call is answered as an event stream.
 //! - `EB_MCP_FILES` (optional, an existing folder): the only folder a tool reads a file from by path (`pad`) or
 //!   saves a file in (`map`). Without it both are refused, and a file comes in the call or through the upload
 //!   service (upload.rs). A path is followed through its links first, so a link out of the folder is refused.
@@ -47,6 +54,7 @@ pub struct Config {
     pub keep_signed_in: bool,
     pub idle_minutes: u32,
     pub chat_approval: bool,
+    pub client_approval: crate::state::ClientApproval,
     pub files: Option<PathBuf>,
     pub credentials: HashMap<Uuid, (String, String)>,
 }
@@ -101,6 +109,7 @@ impl Config {
             None => 30,
         };
         let chat_approval = flag(var("EB_MCP_CHAT_APPROVAL"), false, "EB_MCP_CHAT_APPROVAL")?;
+        let client_approval = client_approval(var("EB_MCP_CLIENT_APPROVAL"))?;
         let files = match var("EB_MCP_FILES")
             .map(|f| f.trim().to_owned())
             .filter(|f| !f.is_empty())
@@ -137,6 +146,7 @@ impl Config {
                 keep_signed_in,
                 idle_minutes,
                 chat_approval,
+                client_approval,
                 files,
                 credentials,
             },
@@ -201,6 +211,24 @@ fn list(value: &str) -> Vec<String> {
         .collect()
 }
 
+/// Which changes the AI client may put to the user (`EB_MCP_CLIENT_APPROVAL`).
+fn client_approval(value: Option<String>) -> Result<crate::state::ClientApproval, String> {
+    use crate::state::ClientApproval;
+    match value
+        .as_deref()
+        .map(str::trim)
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        None | Some("" | "uit" | "0" | "false" | "nee" | "no" | "off") => Ok(ClientApproval::Off),
+        Some("wijzigen") => Ok(ClientApproval::Changes),
+        Some("alles") => Ok(ClientApproval::All),
+        Some(other) => Err(format!(
+            "EB_MCP_CLIENT_APPROVAL is niet uit, wijzigen of alles: {other:?}"
+        )),
+    }
+}
+
 fn flag(value: Option<String>, default: bool, name: &str) -> Result<bool, String> {
     match value
         .as_deref()
@@ -255,6 +283,7 @@ pub async fn run(config: Config, accounts: AccountStore) -> Result<(), String> {
     state.set_approval_wait(None);
     state.set_headless();
     state.set_chat_approval(config.chat_approval);
+    state.set_client_approval(config.client_approval);
     crate::tools::limit_files_to(config.files.clone());
 
     let signing = state.clone();
@@ -313,7 +342,7 @@ pub async fn run(config: Config, accounts: AccountStore) -> Result<(), String> {
     });
 
     log::info!(
-        "EB MCP {} serves {} on {} (hosts {}), {} account(s), Blijf ingelogd {}, akkoord in de chat {}, bestanden {}",
+        "EB MCP {} serves {} on {} (hosts {}), {} account(s), Blijf ingelogd {}, akkoord in de chat {}, akkoord via de client {}, bestanden {}",
         env!("CARGO_PKG_VERSION"),
         mcp::PATH,
         config.listen,
@@ -321,6 +350,11 @@ pub async fn run(config: Config, accounts: AccountStore) -> Result<(), String> {
         account_count,
         if keep { "aan" } else { "uit" },
         if config.chat_approval { "aan" } else { "uit" },
+        match config.client_approval {
+            crate::state::ClientApproval::Off => "uit",
+            crate::state::ClientApproval::Changes => "wijzigen",
+            crate::state::ClientApproval::All => "alles",
+        },
         config
             .files
             .as_ref()
@@ -333,10 +367,11 @@ pub async fn run(config: Config, accounts: AccountStore) -> Result<(), String> {
         );
     }
 
-    let router = mcp::router_for(
+    let router = mcp::router_with(
         state.clone(),
         Arc::new(RwLock::new(config.token)),
         &config.hosts,
+        config.client_approval != crate::state::ClientApproval::Off,
     );
     let result = tokio::select! {
         served = mcp::serve_at(config.listen, router) => served.map_err(|e| format!("de server stopte: {e}")),
@@ -444,6 +479,11 @@ mod tests {
         assert_eq!(config.hosts, ["eb-mcp", "localhost", "127.0.0.1"]);
         assert!(config.keep_signed_in);
         assert!(!config.chat_approval, "approving in the chat is asked for");
+        assert_eq!(
+            config.client_approval,
+            crate::state::ClientApproval::Off,
+            "the client asking the user is asked for"
+        );
         assert_eq!(config.files, None, "no folder to read or save files in");
         assert_eq!(
             config.credentials.get(&id),
@@ -516,6 +556,19 @@ mod tests {
     }
 
     /// Akkoord in de chat is asked for, and the folder for files is an existing one, followed through its links.
+    #[test]
+    fn reads_which_changes_the_client_may_put_to_the_user() {
+        use crate::state::ClientApproval;
+        let read = |value: &str| client_approval(Some(value.to_owned()));
+        assert_eq!(client_approval(None), Ok(ClientApproval::Off));
+        assert_eq!(read(" uit "), Ok(ClientApproval::Off));
+        assert_eq!(read("false"), Ok(ClientApproval::Off));
+        assert_eq!(read("Wijzigen"), Ok(ClientApproval::Changes));
+        assert_eq!(read("alles"), Ok(ClientApproval::All));
+        // A plain yes does not say how far it goes, so it is no answer.
+        assert!(read("ja").is_err_and(|e| e.contains("uit, wijzigen of alles")));
+    }
+
     #[test]
     fn reads_chat_approval_and_the_folder_for_files() {
         let (dir, _) = dir_with_account();

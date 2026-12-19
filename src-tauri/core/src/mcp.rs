@@ -41,11 +41,22 @@ pub fn router(state: Arc<AppState>, token: Arc<RwLock<String>>) -> Router {
 /// The HTTP app for requests that name one of `hosts` in their Host header (without the port). The app takes
 /// loopback only; `eb-mcp-server` also the name the gateway reaches it by on their own network.
 pub fn router_for(state: Arc<AppState>, token: Arc<RwLock<String>>, hosts: &[String]) -> Router {
+    router_with(state, token, hosts, false)
+}
+
+/// As [`router_for`]. With `streams` a call is answered as an event stream instead of one JSON answer: a
+/// question of the server to the AI client (Akkoord via de client) can only go out on a stream.
+pub fn router_with(
+    state: Arc<AppState>,
+    token: Arc<RwLock<String>>,
+    hosts: &[String],
+    streams: bool,
+) -> Router {
     let mut config = StreamableHttpServerConfig::default()
         .with_allowed_hosts(hosts.iter().cloned())
         // An empty allow list plus enforcement: any request with an Origin header is refused.
         .enforce_origin_validation();
-    config.json_response = true;
+    config.json_response = !streams;
     // rmcp forgets a session nobody used for five minutes and answers 404 on its id after that. An AI client
     // pauses longer than that all the time (the user reads, approves, has lunch), and its first call after
     // the pause then failed. A session costs next to nothing here and ends with the app, so it may sit unused
@@ -1121,8 +1132,8 @@ mod tests {
             crate::approvals::Status::Waiting
         );
         assert_eq!(seen.lock().unwrap().len(), 1, "nothing more went out");
-        assert!(state.cannot_approve(true).is_some());
-        assert!(state.cannot_approve(false).is_none());
+        assert!(state.cannot_approve(true, false).is_some());
+        assert!(state.cannot_approve(false, false).is_none());
 
         // Akkoord in de chat off: nobody can approve on a server, so a change that asks is refused at once
         // instead of waiting for a yes that cannot come.
@@ -1137,6 +1148,257 @@ mod tests {
         assert_eq!(seen.lock().unwrap().len(), 1, "nothing more went out");
     }
 
+    /// Akkoord via de client: the server puts a change that needs approval to the user through a question the
+    /// AI client shows (MCP elicitation), and the change goes out only after "accept".
+    #[tokio::test]
+    async fn a_change_is_put_to_the_user_by_the_client_on_the_server() {
+        use crate::accounts::{AccountInput, Rights, Store};
+        use crate::state::ClientApproval;
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let jar = Arc::new(crate::state::testing::FakeJar::default());
+        let state = Arc::new(crate::state::testing::state_with(
+            jar.clone(),
+            &eboekhouden(seen.clone()).await,
+        ));
+        state.set_headless();
+        state.set_approval_wait(None);
+        // Which changes the client may put to the user, and what is left for a client that cannot.
+        assert!(state.cannot_approve(false, true).is_some());
+        state.set_client_approval(ClientApproval::Changes);
+        assert!(state.asks_client(false, true));
+        assert!(!state.asks_client(true, true), "adding and changing only");
+        assert!(
+            !state.asks_client(false, false),
+            "the client shows no questions"
+        );
+        assert!(state.cannot_approve(false, true).is_none());
+        assert!(
+            state
+                .cannot_approve(false, false)
+                .is_some_and(|m| m.contains("Deze client kan zo'n vraag niet tonen"))
+        );
+        assert!(
+            state
+                .cannot_approve(true, true)
+                .is_some_and(|m| m.contains("kan niemand akkoord geven"))
+        );
+        state.set_client_approval(ClientApproval::All);
+        assert!(state.asks_client(true, true));
+        assert!(state.cannot_approve(true, true).is_none());
+        assert!(state.cannot_approve(true, false).is_some());
+        state.set_client_approval(ClientApproval::Changes);
+
+        let account = state
+            .accounts
+            .add(AccountInput {
+                label: "Studio Noord".into(),
+                username: "lisa@studionoord.example".into(),
+                store: Store::System,
+                op_ref: None,
+                op_title: None,
+                op_vault: None,
+                rights: Rights::ASK,
+            })
+            .unwrap();
+        state.jar_put("sessie", vec![("auth-token".into(), "jwt".into())]);
+        state.add_session(account.id, &account.label, "sessie");
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // A question can only go out on a stream, so this server answers a call as one.
+        let mcp = router_with(
+            state.clone(),
+            Arc::new(RwLock::new(TOKEN.to_owned())),
+            &["eb-mcp".to_owned()],
+            true,
+        );
+        tokio::spawn(async move { axum::serve(listener, mcp).await.unwrap() });
+        let http = reqwest::Client::new();
+        let url = format!("http://127.0.0.1:{port}{PATH}");
+        let post = |body: serde_json::Value, session: Option<String>| {
+            let mut request = http
+                .post(&url)
+                .bearer_auth(TOKEN)
+                .header(header::HOST, "eb-mcp")
+                .header("accept", "application/json, text/event-stream")
+                .header("mcp-protocol-version", "2025-06-18")
+                .json(&body);
+            if let Some(s) = session {
+                request = request.header("mcp-session-id", s);
+            }
+            request.send()
+        };
+        // A client connects and says what it can show: `asks` is one that shows questions.
+        let connect = |asks: bool| {
+            let capabilities = if asks {
+                serde_json::json!({"elicitation": {}})
+            } else {
+                serde_json::json!({})
+            };
+            let init = post(
+                serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": capabilities, "clientInfo": {"name": "test", "title": "Hando", "version": "1"}}}),
+                None,
+            );
+            let post = &post;
+            async move {
+                let init = init.await.unwrap();
+                assert!(init.status().is_success(), "{}", init.status());
+                let session = init
+                    .headers()
+                    .get("mcp-session-id")
+                    .map(|v| v.to_str().unwrap().to_owned());
+                let instructions = init.text().await.unwrap();
+                post(
+                    serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+                    session.clone(),
+                )
+                .await
+                .unwrap();
+                (session, instructions)
+            }
+        };
+        /// The JSON-RPC messages in what a stream gave so far.
+        fn events(text: &str) -> Vec<serde_json::Value> {
+            text.lines()
+                .filter_map(|l| l.strip_prefix("data:"))
+                .filter_map(|d| serde_json::from_str(d.trim()).ok())
+                .collect()
+        }
+        // A call whose answer is a stream with the server's question on it: the question is answered with
+        // `action` as the client would, and the call's own answer follows on the same stream.
+        let asked = |id: u32,
+                     session: Option<String>,
+                     arguments: serde_json::Value,
+                     action: &'static str| {
+            let post = &post;
+            let seen = seen.clone();
+            async move {
+                let mut call = post(
+                    serde_json::json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": "mutatie_toevoegen", "arguments": arguments}}),
+                    session.clone(),
+                )
+                .await
+                .unwrap();
+                assert!(
+                    call.headers()["content-type"]
+                        .to_str()
+                        .unwrap()
+                        .starts_with("text/event-stream")
+                );
+                let mut text = String::new();
+                let question = loop {
+                    let chunk = call
+                        .chunk()
+                        .await
+                        .unwrap()
+                        .expect("the stream ended before the question");
+                    text.push_str(&String::from_utf8_lossy(&chunk));
+                    if let Some(question) = events(&text)
+                        .into_iter()
+                        .find(|m| m["method"] == "elicitation/create")
+                    {
+                        break question;
+                    }
+                };
+                let sent_before = seen.lock().unwrap().len();
+                let answer = post(
+                    serde_json::json!({"jsonrpc": "2.0", "id": question["id"], "result": {"action": action, "content": {}}}),
+                    session,
+                )
+                .await
+                .unwrap();
+                assert!(answer.status().is_success(), "{}", answer.status());
+                while let Some(chunk) = call.chunk().await.unwrap() {
+                    text.push_str(&String::from_utf8_lossy(&chunk));
+                }
+                let done = events(&text)
+                    .into_iter()
+                    .find(|m| m["id"] == id && m.get("result").is_some())
+                    .unwrap_or_else(|| panic!("no answer to the call in {text}"));
+                (
+                    question["params"].clone(),
+                    sent_before,
+                    done["result"]["isError"] == true,
+                    done["result"]["content"][0]["text"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned(),
+                )
+            }
+        };
+        let booking = serde_json::json!({
+            "soort": "geld_uitgegeven", "datum": "2026-11-06", "rekening": "1010", "omschrijving": "Parkeergarage",
+            "regels": [{"tegenrekening": "4550", "bedrag": 2}], "bankregel_id": 465233844u64
+        });
+
+        let (session, instructions) = connect(true).await;
+        assert!(
+            instructions.contains("AKKOORD GEEFT DE GEBRUIKER IN EEN VRAAG DIE JE CLIENT TOONT"),
+            "{instructions}"
+        );
+        assert!(!instructions.contains("akkoord_geven"), "{instructions}");
+
+        // The user says no: nothing goes out, and the proposal is refused in the history.
+        let (question, _, is_error, text) =
+            asked(2, session.clone(), booking.clone(), "decline").await;
+        let message = question["message"].as_str().unwrap();
+        assert!(message.starts_with("EB MCP vraagt je akkoord"), "{message}");
+        assert!(message.contains("Account: Studio Noord"), "{message}");
+        assert!(message.contains("4550 Bankkosten: 2,00"), "{message}");
+        assert_eq!(
+            question["requestedSchema"]["properties"],
+            serde_json::json!({}),
+            "a yes or a no, nothing to fill in"
+        );
+        assert!(
+            is_error && text.contains("geweigerd in de vraag om akkoord"),
+            "{text}"
+        );
+        assert!(seen.lock().unwrap().is_empty(), "nothing went out");
+        let refused = state.approvals.history(Some(1)).remove(0);
+        assert_eq!(refused.status, crate::approvals::Status::Refused);
+
+        // The question closed without an answer: the proposal lapses, so nothing waits on the server.
+        let (_, _, is_error, text) = asked(3, session.clone(), booking.clone(), "cancel").await;
+        assert!(is_error && text.contains("gesloten zonder ja"), "{text}");
+        assert!(seen.lock().unwrap().is_empty(), "nothing went out");
+        assert_eq!(state.approvals.count(), 0, "nothing waits");
+
+        // The user says yes: only then the change goes to e-Boekhouden, and the call gives its outcome.
+        let (_, sent_before, is_error, text) =
+            asked(4, session.clone(), booking.clone(), "accept").await;
+        assert_eq!(sent_before, 0, "nothing went out before the yes");
+        assert!(!is_error, "{text}");
+        assert!(text.contains("3908"), "{text}");
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        let approved = state.approvals.history(Some(1)).remove(0);
+        assert_eq!(approved.status, crate::approvals::Status::Done);
+        assert_eq!(
+            approved.approved_in_chat.as_deref(),
+            Some("Akkoord via de vraag in Hando")
+        );
+
+        // A client that shows no questions is refused at once, and no proposal is queued.
+        let (deaf, _) = connect(false).await;
+        let waiting = state.approvals.count();
+        let answer = post(
+            serde_json::json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "mutatie_toevoegen", "arguments": booking}}),
+            deaf,
+        )
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+        let (is_error, text) = answer_of(answer);
+        assert!(
+            is_error && text.contains("Deze client kan zo'n vraag niet tonen"),
+            "{text}"
+        );
+        assert_eq!(state.approvals.count(), waiting, "no proposal was queued");
+        assert_eq!(seen.lock().unwrap().len(), 1, "nothing more went out");
+    }
+
     /// A server tells its AI client that nobody can approve there when Akkoord in de chat is off.
     #[test]
     fn a_server_without_chat_approval_says_nobody_can_approve() {
@@ -1145,9 +1407,13 @@ mod tests {
             Default::default(),
             "http://127.0.0.1:9/v1/api/",
         ));
-        assert_eq!(state.cannot_approve(true), None, "the app has its window");
+        assert_eq!(
+            state.cannot_approve(true, false),
+            None,
+            "the app has its window"
+        );
         state.set_headless();
-        assert!(state.cannot_approve(false).is_some());
+        assert!(state.cannot_approve(false, false).is_some());
         let server = crate::tools::EbMcp::new(state.clone());
         assert!(!server.tool_names().iter().any(|t| t == "akkoord_geven"));
         let instructions = server.get_info().instructions.unwrap_or_default();
