@@ -619,14 +619,20 @@ jobs:
           chmod 600 "${home}/env"
           HOME="${home}" "${program}" serve --env-file "${home}/env" 2> served.txt &
           server=$!
+          # Asked over a plain socket: the image the Linux program is built in has no curl.
+          ask() {
+            exec 3<>"/dev/tcp/127.0.0.1/${port}"
+            printf '%s %s HTTP/1.1\r\nHost: 127.0.0.1:%s\r\nContent-Length: 0\r\nConnection: close\r\n\r\n' "$1" "$2" "${port}" >&3
+            tr -d '\r' <&3
+          }
           said=""
           for _ in $(seq 1 40); do
-            said="$(curl --silent --max-time 2 "http://127.0.0.1:${port}/health" || true)"
+            said="$(ask GET /health 2> /dev/null | tail -n 1 || true)"
             [ -n "${said}" ] && break
             sleep 0.5
           done
           echo "${said}"
-          refused="$(curl --silent --max-time 2 --output /dev/null --write-out '%{http_code}' -X POST "http://127.0.0.1:${port}/mcp" || true)"
+          refused="$(ask POST /mcp 2> /dev/null | head -n 1 | cut -d' ' -f2 || true)"
           kill "${server}" && wait "${server}" || true
           cat served.txt
           [ "${said}" = "{\"name\":\"eb-mcp-server\",\"version\":\"$("${program}" --version | cut -d' ' -f2)\"}" ] || { echo "/health does not say the name and version." >&2; exit 1; }
