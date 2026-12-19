@@ -60,3 +60,7 @@ jobs:
       - run: cargo clippy --no-default-features --features server --bin eb-mcp-server -- -D warnings
         if: runner.os == 'macOS'
         working-directory: src-tauri
+      # Its own tests: the workspace's tests above never build this program.
+      - run: cargo test --no-default-features --features server --bin eb-mcp-server
+        if: runner.os == 'macOS'
+        working-directory: src-tauri

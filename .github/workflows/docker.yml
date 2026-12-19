@@ -1,8 +1,8 @@
 name: Docker
 
 # A tag v1.2.3 builds the server without windows (src-tauri/server.Dockerfile) for linux/amd64 and linux/arm64
-# and pushes it to Docker Hub as <image>:1.2.3, and as <image>:latest when the tag is no prerelease. The app's own
-# release (release.yml) never holds the server; this image is the only place it is published.
+# and pushes it to Docker Hub as <image>:1.2.3, and as <image>:latest when the tag is no prerelease. The same tag
+# also puts the server on the GitHub release as a program to run without Docker (release.yml, the job "server").
 #
 # A pull request that changes the server's build, and a run by hand, build the same image without pushing it.
 #

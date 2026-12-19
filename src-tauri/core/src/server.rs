@@ -3,12 +3,17 @@
 //! The same tools, sign-in, approval queue and request log as the app, set up from the environment:
 //!
 //! - `EB_MCP_TOKEN` (required, at least 32 characters): the bearer token the gateway sends.
-//! - `EB_MCP_DATA` (default `/data`): `accounts.json` (the account list, as the app writes it, with each
-//!   account's rights), and the request log and approval history EB MCP keeps there.
+//! - `EB_MCP_DATA`: the folder with `accounts.json` (the account list, as the app writes it, with each
+//!   account's rights), and the request log and approval history EB MCP keeps there. Without it the server
+//!   uses a folder of the user's own (`default_data`): `~/Library/Application Support/eb-mcp-server` on macOS,
+//!   `$XDG_DATA_HOME/eb-mcp-server` or `~/.local/share/eb-mcp-server` elsewhere. A folder that is not there yet
+//!   is made for its user only. The image sets `/data` (server.Dockerfile).
 //! - `EB_MCP_ACCOUNT_<id>_USERNAME` and `_PASSWORD` per account (`creds::env_name`): there is no 1Password app
 //!   or Keychain on a server.
-//! - `EB_MCP_LISTEN` (default `0.0.0.0:47821`) and `EB_MCP_HOSTS` (default `eb-mcp,localhost,127.0.0.1`): the
-//!   address to bind and the Host names a request may use, comma-separated, without a port.
+//! - `EB_MCP_LISTEN` (default `127.0.0.1:47821`) and `EB_MCP_HOSTS` (default `eb-mcp,localhost,127.0.0.1`): the
+//!   address to bind and the Host names a request may use, comma-separated, without a port. The default takes
+//!   requests of this computer only; a container has to bind every address to be reached at all, so the image
+//!   sets `0.0.0.0:47821` (server.Dockerfile).
 //! - `EB_MCP_KEEP_SIGNED_IN` (default `true`): Blijf ingelogd. With `false`, `EB_MCP_IDLE_MINUTES` (default 30).
 //! - `EB_MCP_CHAT_APPROVAL` (default `false`): Akkoord in de chat. There is no window to approve in, so a change
 //!   that needs approval is refused. With `true`, adding and changing wait until the AI client calls
@@ -21,7 +26,7 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
@@ -69,9 +74,12 @@ impl Config {
                 "EB_MCP_TOKEN ontbreekt of is korter dan {MIN_TOKEN} tekens"
             ));
         }
-        let data = PathBuf::from(var("EB_MCP_DATA").unwrap_or_else(|| "/data".into()));
+        let data = match given(&var, "EB_MCP_DATA") {
+            Some(folder) => PathBuf::from(folder),
+            None => default_data(&var)?,
+        };
         let listen = var("EB_MCP_LISTEN")
-            .unwrap_or_else(|| "0.0.0.0:47821".into())
+            .unwrap_or_else(|| DEFAULT_LISTEN.into())
             .parse()
             .map_err(|e| format!("EB_MCP_LISTEN is geen adres met poort: {e}"))?;
         let hosts = list(
@@ -106,6 +114,7 @@ impl Config {
             ),
             None => None,
         };
+        make_private(&data)?;
         let accounts = AccountStore::open(&data)
             .map_err(|e| format!("accounts.json in {} niet te lezen: {e}", data.display()))?;
         let mut credentials = HashMap::new();
@@ -134,6 +143,54 @@ impl Config {
             accounts,
         ))
     }
+}
+
+/// The address the server binds unless `EB_MCP_LISTEN` names another: this computer only.
+const DEFAULT_LISTEN: &str = "127.0.0.1:47821";
+
+/// The name of the server's own folder inside the user's folder for application data.
+const DATA_FOLDER: &str = "eb-mcp-server";
+
+/// A variable's value without the space around it; `None` when it is not set or empty.
+fn given(var: &impl Fn(&str) -> Option<String>, name: &str) -> Option<String> {
+    var(name)
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
+/// The folder the server keeps its files in when `EB_MCP_DATA` names none: the user's own for application
+/// data, as each system has it. `XDG_DATA_HOME` counts only as a full path, as its specification says.
+fn default_data(var: &impl Fn(&str) -> Option<String>) -> Result<PathBuf, String> {
+    let folder = |name: &str| given(var, name).map(PathBuf::from);
+    let base = if cfg!(target_os = "macos") {
+        folder("HOME").map(|home| home.join("Library").join("Application Support"))
+    } else if cfg!(windows) {
+        folder("APPDATA")
+    } else {
+        folder("XDG_DATA_HOME")
+            .filter(|data| data.is_absolute())
+            .or_else(|| folder("HOME").map(|home| home.join(".local").join("share")))
+    };
+    base.map(|base| base.join(DATA_FOLDER)).ok_or_else(|| {
+        "EB_MCP_DATA ontbreekt en er is geen eigen map van de gebruiker om er een in te kiezen"
+            .to_owned()
+    })
+}
+
+/// Makes `dir` when it is not there yet, for its user only: it holds the account list, the request log and
+/// the approval history. A folder that exists is left as it is.
+fn make_private(dir: &Path) -> Result<(), String> {
+    if dir.is_dir() {
+        return Ok(());
+    }
+    let failed = |e: std::io::Error| format!("de map {} is niet te maken: {e}", dir.display());
+    std::fs::create_dir_all(dir).map_err(failed)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(failed)?;
+    }
+    Ok(())
 }
 
 fn list(value: &str) -> Vec<String> {
@@ -383,7 +440,7 @@ mod tests {
         .into();
         let (config, accounts) = Config::from(|n| env.get(n).cloned()).unwrap();
         assert_eq!(accounts.list().len(), 1);
-        assert_eq!(config.listen, "0.0.0.0:47821".parse().unwrap());
+        assert_eq!(config.listen, "127.0.0.1:47821".parse().unwrap());
         assert_eq!(config.hosts, ["eb-mcp", "localhost", "127.0.0.1"]);
         assert!(config.keep_signed_in);
         assert!(!config.chat_approval, "approving in the chat is asked for");
@@ -391,6 +448,70 @@ mod tests {
         assert_eq!(
             config.credentials.get(&id),
             Some(&("dion@example.nl".to_owned(), "geheim".to_owned()))
+        );
+    }
+
+    /// Without `EB_MCP_DATA` the server keeps its files in a folder of the user's own, made for that user only.
+    #[test]
+    fn keeps_its_files_in_the_users_own_folder_without_a_data_folder() {
+        let home = std::env::temp_dir().join(format!("eb-mcp-server-home-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&home).unwrap();
+        let roaming = home.join("AppData");
+        let env: HashMap<&str, String> = [
+            ("EB_MCP_TOKEN", "x".repeat(40)),
+            ("EB_MCP_DATA", "  ".to_owned()),
+            ("HOME", home.display().to_string()),
+            ("APPDATA", roaming.display().to_string()),
+        ]
+        .into();
+        let (config, accounts) = Config::from(|n| env.get(n).cloned()).unwrap();
+        let expected = if cfg!(target_os = "macos") {
+            home.join("Library/Application Support/eb-mcp-server")
+        } else if cfg!(windows) {
+            roaming.join("eb-mcp-server")
+        } else {
+            home.join(".local/share/eb-mcp-server")
+        };
+        assert_eq!(config.data, expected);
+        assert!(config.data.is_dir(), "the folder is made");
+        assert!(accounts.list().is_empty());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&config.data)
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o700, "nobody else reads the account list");
+        }
+    }
+
+    /// `XDG_DATA_HOME` is used where it is a full path, and no folder at all is an error that names the variable.
+    #[test]
+    fn picks_the_default_folder_per_system() {
+        let none = |_: &str| None;
+        let error = default_data(&none).unwrap_err();
+        assert!(error.contains("EB_MCP_DATA"), "{error}");
+        if cfg!(any(target_os = "macos", windows)) {
+            return;
+        }
+        let xdg: HashMap<&str, String> = [
+            ("HOME", "/home/eb".to_owned()),
+            ("XDG_DATA_HOME", "/srv/data".to_owned()),
+        ]
+        .into();
+        assert_eq!(
+            default_data(&|n: &str| xdg.get(n).cloned()).unwrap(),
+            PathBuf::from("/srv/data/eb-mcp-server")
+        );
+        let relative: HashMap<&str, String> = [
+            ("HOME", "/home/eb".to_owned()),
+            ("XDG_DATA_HOME", "data".to_owned()),
+        ]
+        .into();
+        assert_eq!(
+            default_data(&|n: &str| relative.get(n).cloned()).unwrap(),
+            PathBuf::from("/home/eb/.local/share/eb-mcp-server")
         );
     }
 

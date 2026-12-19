@@ -19,7 +19,10 @@ RUN apt-get update \
     && mkdir /data && chown 1000:1000 /data && chmod 700 /data
 COPY --from=build /src/target/release/eb-mcp-server /usr/local/bin/eb-mcp-server
 USER 1000:1000
+# The program's own defaults are for a computer it runs on directly: a folder of the user's own, and requests
+# of that computer only. A container keeps its files in the volume and is reached from outside it.
 ENV EB_MCP_DATA=/data
+ENV EB_MCP_LISTEN=0.0.0.0:47821
 VOLUME /data
 EXPOSE 47821
 ENTRYPOINT ["/usr/local/bin/eb-mcp-server"]
