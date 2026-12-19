@@ -4,10 +4,13 @@
 //! `state::AppState::events`, a broadcast channel each shell subscribes to.
 
 pub mod accounts;
+pub mod admin;
 pub mod approvals;
+pub mod background;
 pub mod connect;
 pub mod creds;
 pub mod ebapi;
+pub mod envfile;
 pub mod hub;
 pub mod lenient;
 pub mod links;

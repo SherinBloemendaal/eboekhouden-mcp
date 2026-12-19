@@ -18,11 +18,30 @@ pub trait SecretStore: Send + Sync {
     fn delete(&self, account: &str) -> Result<(), String>;
 }
 
+/// The app's items in the system store.
 pub struct SystemStore;
 
 impl SecretStore for SystemStore {
     fn get(&self, account: &str) -> Result<Option<String>, String> {
-        let entry = keyring::Entry::new(SERVICE, account).map_err(|e| e.to_string())?;
+        NamedStore(SERVICE).get(account)
+    }
+
+    fn set(&self, account: &str, secret: &str) -> Result<(), String> {
+        NamedStore(SERVICE).set(account, secret)
+    }
+
+    fn delete(&self, account: &str) -> Result<(), String> {
+        NamedStore(SERVICE).delete(account)
+    }
+}
+
+/// The system store under a service name of its own. `eb-mcp-server` keeps its passwords apart from the
+/// app's (server.rs), so neither reads, replaces or removes the other's.
+pub struct NamedStore(pub &'static str);
+
+impl SecretStore for NamedStore {
+    fn get(&self, account: &str) -> Result<Option<String>, String> {
+        let entry = keyring::Entry::new(self.0, account).map_err(|e| e.to_string())?;
         match entry.get_password() {
             Ok(secret) => Ok(Some(secret)),
             Err(keyring::Error::NoEntry) => Ok(None),
@@ -31,13 +50,13 @@ impl SecretStore for SystemStore {
     }
 
     fn set(&self, account: &str, secret: &str) -> Result<(), String> {
-        keyring::Entry::new(SERVICE, account)
+        keyring::Entry::new(self.0, account)
             .and_then(|entry| entry.set_password(secret))
             .map_err(|e| e.to_string())
     }
 
     fn delete(&self, account: &str) -> Result<(), String> {
-        let entry = keyring::Entry::new(SERVICE, account).map_err(|e| e.to_string())?;
+        let entry = keyring::Entry::new(self.0, account).map_err(|e| e.to_string())?;
         match entry.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(e) => Err(e.to_string()),

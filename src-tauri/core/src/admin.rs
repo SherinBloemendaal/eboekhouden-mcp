@@ -1,0 +1,582 @@
+//! Managing the accounts of `eb-mcp-server` from the command line (`eb-mcp-server account ...`): the list in
+//! `accounts.json`, each account's rights, and its password in the server's own store
+//! (`server::password_store`). The app has its Accounts window for this; a server has none.
+//!
+//! Every function works on the stores it is given and answers with the text for the person at the command
+//! line, so the tests run against a folder of their own and a store in memory. Nothing here prints or keeps
+//! a password anywhere but in the store.
+//!
+//! A server that runs read the list when it started: a new account, a removed one and changed rights count
+//! after a restart. A password is read at each sign-in, so a new one counts at once.
+
+use std::collections::HashMap;
+
+use uuid::Uuid;
+
+use crate::accounts::{Account, AccountInput, AccountStore, Kind, Level, Rights, Store};
+use crate::creds::{self, ServerCredentials};
+use crate::secrets::SecretStore;
+
+/// The level a word at the command line means: the words of `accounts.json`, and the Dutch ones.
+pub fn level(word: &str) -> Result<Level, String> {
+    match word.trim().to_ascii_lowercase().as_str() {
+        "off" | "uit" => Ok(Level::Off),
+        "ask" | "vragen" => Ok(Level::Ask),
+        "auto" => Ok(Level::Auto),
+        other => Err(format!(
+            "{other:?} is geen niveau. Kies uit off (uit), ask (vragen) of auto."
+        )),
+    }
+}
+
+fn level_word(level: Level) -> &'static str {
+    match level {
+        Level::Off => "uit",
+        Level::Ask => "vragen",
+        Level::Auto => "auto",
+    }
+}
+
+/// `rights` with `changes` applied. A kind that leaves e-Boekhouden or reaches far never goes without
+/// approval (`Kind::most`), also not from the command line.
+pub fn with_levels(mut rights: Rights, changes: &[(Kind, Level)]) -> Result<Rights, String> {
+    for &(kind, level) in changes {
+        if level == Level::Auto && kind.most() != Level::Auto {
+            return Err(format!(
+                "{} kan niet op auto: dat gaat nooit zonder akkoord. Kies off of ask.",
+                kind.name()
+            ));
+        }
+        match kind {
+            Kind::Change => rights.change = level,
+            Kind::Delete => rights.delete = level,
+            Kind::Send => rights.send = level,
+            Kind::Heavy => rights.heavy = level,
+        }
+    }
+    Ok(rights)
+}
+
+fn rights_line(rights: Rights) -> String {
+    Kind::ALL
+        .iter()
+        .map(|&kind| format!("{} {}", kind.name(), level_word(rights.level(kind))))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The account `name` means: its label, whatever the case, or its id.
+pub fn find(accounts: &AccountStore, name: &str) -> Result<Account, String> {
+    let name = name.trim();
+    let list = accounts.list();
+    list.iter()
+        .find(|a| a.label.eq_ignore_ascii_case(name) || a.id.to_string() == name)
+        .cloned()
+        .ok_or_else(|| match list.len() {
+            0 => format!("Er is geen account {name:?}: de lijst is nog leeg."),
+            _ => format!(
+                "Er is geen account {name:?}. Kies uit: {}.",
+                list.iter()
+                    .map(|a| a.label.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        })
+}
+
+fn input_of(account: &Account) -> AccountInput {
+    AccountInput {
+        label: account.label.clone(),
+        username: account.username.clone(),
+        store: account.store,
+        op_ref: account.op_ref.clone(),
+        op_title: account.op_title.clone(),
+        op_vault: account.op_vault.clone(),
+        rights: account.rights,
+    }
+}
+
+/// The accounts, each with its rights and where its credentials come from. Never a password.
+pub fn list(
+    accounts: &AccountStore,
+    passwords: &dyn SecretStore,
+    environment: &HashMap<Uuid, (String, String)>,
+    kept_in: &str,
+) -> String {
+    let all = accounts.list();
+    if all.is_empty() {
+        return "Er staan nog geen accounts in de lijst. Voeg er een toe met: eb-mcp-server account add <naam> --username <gebruikersnaam>".to_owned();
+    }
+    let mut out = String::new();
+    for account in all {
+        let (username, credentials) = match environment.get(&account.id) {
+            Some((username, _)) => (username.clone(), "in de omgeving".to_owned()),
+            None => {
+                let kept = !account.username.trim().is_empty()
+                    && passwords
+                        .get(&creds::password_key(account.id))
+                        .ok()
+                        .flatten()
+                        .is_some_and(|password| !password.is_empty());
+                (
+                    account.username.clone(),
+                    if kept {
+                        format!("wachtwoord in {kept_in}")
+                    } else {
+                        "ontbreken: geef ze met account password".to_owned()
+                    },
+                )
+            }
+        };
+        out.push_str(&format!(
+            "{}\n  gebruikersnaam  {}\n  administratie   {}\n  rechten         {}\n  inloggegevens   {}\n  id              {}\n",
+            account.label,
+            if username.is_empty() { "(geen)" } else { &username },
+            account.administration.as_deref().unwrap_or("(nog niet ingelogd)"),
+            rights_line(account.rights),
+            credentials,
+            account.id,
+        ));
+    }
+    out.trim_end().to_owned()
+}
+
+/// Adds an account that signs in with `username` and `password`, with `rights` (read-only unless given).
+pub fn add(
+    accounts: &AccountStore,
+    passwords: &dyn SecretStore,
+    label: &str,
+    username: &str,
+    password: &str,
+    rights: Rights,
+    kept_in: &str,
+) -> Result<String, String> {
+    if password.is_empty() {
+        return Err("Het wachtwoord is leeg.".into());
+    }
+    let label = label.trim();
+    if accounts
+        .list()
+        .iter()
+        .any(|a| a.label.eq_ignore_ascii_case(label))
+    {
+        return Err(format!("Er is al een account {label:?}."));
+    }
+    let account = accounts.add(AccountInput {
+        label: label.to_owned(),
+        username: username.to_owned(),
+        store: Store::System,
+        op_ref: None,
+        op_title: None,
+        op_vault: None,
+        rights,
+    })?;
+    if let Err(e) = passwords.set(&creds::password_key(account.id), password) {
+        // An account without its password would only fail at sign-in: it is taken off the list again.
+        let _ = accounts.remove(account.id);
+        return Err(format!(
+            "Het wachtwoord is niet te bewaren in {kept_in}: {e}. Het account is niet toegevoegd."
+        ));
+    }
+    Ok(format!(
+        "{} is toegevoegd, met het wachtwoord in {kept_in}. Rechten: {}.",
+        account.label,
+        rights_line(account.rights)
+    ))
+}
+
+/// Keeps `password` for the account, and its username when one is given. An account the app made for
+/// 1Password signs in with a username and this password from then on: a server cannot ask 1Password.
+pub fn set_password(
+    accounts: &AccountStore,
+    passwords: &dyn SecretStore,
+    name: &str,
+    username: Option<&str>,
+    password: &str,
+    kept_in: &str,
+) -> Result<String, String> {
+    if password.is_empty() {
+        return Err("Het wachtwoord is leeg.".into());
+    }
+    let account = find(accounts, name)?;
+    let username = username.map(str::trim).filter(|u| !u.is_empty());
+    let known = match account.store {
+        Store::System => !account.username.trim().is_empty(),
+        // For 1Password the name in the list is the one read at the last check, for display only.
+        Store::OnePassword => false,
+    };
+    if username.is_none() && !known {
+        return Err(format!(
+            "{} heeft nog geen gebruikersnaam om mee in te loggen: geef hem mee met --username.",
+            account.label
+        ));
+    }
+    if username.is_some() || account.store != Store::System {
+        let mut input = input_of(&account);
+        if let Some(username) = username {
+            input.username = username.to_owned();
+        }
+        input.store = Store::System;
+        input.op_ref = None;
+        input.op_title = None;
+        input.op_vault = None;
+        accounts.update(account.id, input)?;
+    }
+    passwords
+        .set(&creds::password_key(account.id), password)
+        .map_err(|e| format!("Het wachtwoord is niet te bewaren in {kept_in}: {e}"))?;
+    Ok(format!(
+        "Het wachtwoord van {} staat in {kept_in}. Het telt bij de volgende keer inloggen.",
+        account.label
+    ))
+}
+
+/// Sets the levels in `changes` for the account and leaves its other rights as they were.
+pub fn set_rights(
+    accounts: &AccountStore,
+    name: &str,
+    changes: &[(Kind, Level)],
+) -> Result<String, String> {
+    let account = find(accounts, name)?;
+    if changes.is_empty() {
+        return Ok(format!(
+            "Rechten van {}: {}.",
+            account.label,
+            rights_line(account.rights)
+        ));
+    }
+    let mut input = input_of(&account);
+    input.rights = with_levels(account.rights, changes)?;
+    let updated = accounts.update(account.id, input)?;
+    Ok(format!(
+        "Rechten van {}: {}.",
+        updated.label,
+        rights_line(updated.rights)
+    ))
+}
+
+/// Takes the account off the list and its password out of the store.
+pub fn remove(
+    accounts: &AccountStore,
+    passwords: &dyn SecretStore,
+    name: &str,
+) -> Result<String, String> {
+    let account = find(accounts, name)?;
+    accounts.remove(account.id)?;
+    let forgotten = passwords.delete(&creds::password_key(account.id));
+    Ok(match forgotten {
+        Ok(()) => format!("{} is verwijderd, met zijn wachtwoord.", account.label),
+        Err(e) => format!(
+            "{} is verwijderd. Zijn wachtwoord kon niet uit de opslag worden gehaald: {e}",
+            account.label
+        ),
+    })
+}
+
+/// Moves the usernames and passwords the settings hold (`EB_MCP_ACCOUNT_<id>_USERNAME` and `_PASSWORD`) to
+/// the account list and the store, for the step away from passwords in the environment. Says which accounts
+/// it moved and which variables can go from the settings after it, by name only.
+pub fn import(
+    accounts: &AccountStore,
+    passwords: &dyn SecretStore,
+    environment: &HashMap<Uuid, (String, String)>,
+    kept_in: &str,
+) -> Result<String, String> {
+    let mut moved = Vec::new();
+    let mut variables = Vec::new();
+    for account in accounts.list() {
+        let Some((username, password)) = environment.get(&account.id) else {
+            continue;
+        };
+        set_password(
+            accounts,
+            passwords,
+            &account.id.to_string(),
+            Some(username),
+            password,
+            kept_in,
+        )?;
+        moved.push(account.label.clone());
+        variables.push(creds::env_name(account.id, "USERNAME"));
+        variables.push(creds::env_name(account.id, "PASSWORD"));
+    }
+    if moved.is_empty() {
+        return Ok(
+            "De instellingen noemen van geen enkel account een gebruikersnaam en wachtwoord: er is niets overgenomen."
+                .to_owned(),
+        );
+    }
+    Ok(format!(
+        "Overgenomen in {kept_in}: {}.\nZolang deze variabelen in de instellingen staan, gaan ze voor. Haal ze daar weg:\n  {}",
+        moved.join(", "),
+        variables.join("\n  ")
+    ))
+}
+
+/// The accounts a sign-in would find no credentials for, by label.
+pub fn without_credentials(
+    accounts: &AccountStore,
+    credentials: &ServerCredentials,
+) -> Vec<String> {
+    accounts
+        .list()
+        .iter()
+        .filter(|account| !credentials.has(account))
+        .map(|account| account.label.clone())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::secrets::memory::MemoryStore;
+
+    const KEPT: &str = "de testopslag";
+
+    fn store() -> AccountStore {
+        let dir = std::env::temp_dir().join(format!("eb-mcp-admin-{}", Uuid::new_v4()));
+        AccountStore::open(&dir).unwrap()
+    }
+
+    fn added(accounts: &AccountStore, passwords: &MemoryStore, label: &str) -> Account {
+        add(
+            accounts,
+            passwords,
+            label,
+            " boekhouder@example.nl ",
+            "geheim",
+            Rights::OFF,
+            KEPT,
+        )
+        .unwrap();
+        find(accounts, label).unwrap()
+    }
+
+    #[test]
+    fn adds_an_account_read_only_with_its_password_in_the_store() {
+        let (accounts, passwords) = (store(), MemoryStore::default());
+        let account = added(&accounts, &passwords, "Test B.V.");
+        assert_eq!(account.username, "boekhouder@example.nl");
+        assert_eq!(account.store, Store::System);
+        assert!(account.rights.read_only());
+        assert_eq!(
+            passwords.get(&creds::password_key(account.id)).unwrap(),
+            Some("geheim".to_owned())
+        );
+        let again = add(
+            &accounts,
+            &passwords,
+            "test b.v.",
+            "x",
+            "y",
+            Rights::OFF,
+            KEPT,
+        );
+        assert!(again.unwrap_err().contains("Er is al een account"));
+        let empty = add(&accounts, &passwords, "Ander", "x", "", Rights::OFF, KEPT);
+        assert!(empty.is_err());
+        assert_eq!(accounts.list().len(), 1);
+    }
+
+    /// A store that keeps nothing: the account must not stay on the list without its password.
+    struct Broken;
+
+    impl SecretStore for Broken {
+        fn get(&self, _: &str) -> Result<Option<String>, String> {
+            Err("dicht".into())
+        }
+        fn set(&self, _: &str, _: &str) -> Result<(), String> {
+            Err("dicht".into())
+        }
+        fn delete(&self, _: &str) -> Result<(), String> {
+            Err("dicht".into())
+        }
+    }
+
+    #[test]
+    fn an_account_whose_password_cannot_be_kept_is_not_added() {
+        let accounts = store();
+        let error = add(&accounts, &Broken, "Test", "x", "y", Rights::OFF, KEPT).unwrap_err();
+        assert!(error.contains("niet toegevoegd"), "{error}");
+        assert!(accounts.list().is_empty());
+    }
+
+    #[test]
+    fn the_list_never_shows_a_password_and_says_where_the_credentials_are() {
+        let (accounts, passwords) = (store(), MemoryStore::default());
+        let kept = added(&accounts, &passwords, "In de opslag");
+        let given = added(&accounts, &passwords, "In de omgeving");
+        let bare = added(&accounts, &passwords, "Zonder");
+        passwords.delete(&creds::password_key(bare.id)).unwrap();
+        let environment: HashMap<_, _> = [(
+            given.id,
+            ("env@example.nl".to_owned(), "env-geheim".to_owned()),
+        )]
+        .into();
+        let text = list(&accounts, &passwords, &environment, KEPT);
+        assert!(!text.contains("geheim"), "{text}");
+        assert!(text.contains("wachtwoord in de testopslag"), "{text}");
+        assert!(text.contains("env@example.nl"), "{text}");
+        assert!(text.contains("in de omgeving"), "{text}");
+        assert!(text.contains("ontbreken"), "{text}");
+        assert!(text.contains(&kept.id.to_string()), "{text}");
+        assert!(text.contains("boeken en wijzigen uit"), "{text}");
+        assert!(list(&store(), &passwords, &environment, KEPT).contains("account add"));
+    }
+
+    #[test]
+    fn rights_change_per_kind_and_what_leaves_never_goes_on_auto() {
+        let (accounts, passwords) = (store(), MemoryStore::default());
+        added(&accounts, &passwords, "Test");
+        let said = set_rights(
+            &accounts,
+            "TEST",
+            &[(Kind::Change, Level::Auto), (Kind::Send, Level::Ask)],
+        )
+        .unwrap();
+        assert!(said.contains("boeken en wijzigen auto"), "{said}");
+        let rights = find(&accounts, "Test").unwrap().rights;
+        assert_eq!(
+            (rights.change, rights.delete, rights.send, rights.heavy),
+            (Level::Auto, Level::Off, Level::Ask, Level::Off)
+        );
+        let refused = set_rights(&accounts, "Test", &[(Kind::Heavy, Level::Auto)]).unwrap_err();
+        assert!(refused.contains("nooit zonder akkoord"), "{refused}");
+        assert_eq!(find(&accounts, "Test").unwrap().rights, rights);
+        assert!(
+            set_rights(&accounts, "Weg", &[])
+                .unwrap_err()
+                .contains("Kies uit: Test")
+        );
+        assert_eq!(level("Vragen"), Ok(Level::Ask));
+        assert_eq!(level("off"), Ok(Level::Off));
+        assert!(level("ja").is_err());
+    }
+
+    /// An account the app made for 1Password gets a username and a password of the server's own.
+    #[test]
+    fn a_password_for_a_1password_account_needs_a_username_once() {
+        let (accounts, passwords) = (store(), MemoryStore::default());
+        let account = accounts
+            .add(AccountInput {
+                label: "Uit de app".into(),
+                username: "getoond@example.nl".into(),
+                store: Store::OnePassword,
+                op_ref: Some("op://Kluis/item".into()),
+                op_title: None,
+                op_vault: None,
+                rights: Rights::AUTO,
+            })
+            .unwrap();
+        let refused = set_password(&accounts, &passwords, "Uit de app", None, "geheim", KEPT);
+        assert!(refused.unwrap_err().contains("--username"));
+        set_password(
+            &accounts,
+            &passwords,
+            "Uit de app",
+            Some("echt@example.nl"),
+            "geheim",
+            KEPT,
+        )
+        .unwrap();
+        let now = accounts.get(account.id).unwrap();
+        assert_eq!(now.store, Store::System);
+        assert_eq!(now.username, "echt@example.nl");
+        assert_eq!(now.op_ref, None);
+        assert_eq!(now.rights, Rights::AUTO, "the rights stay as they were");
+        set_password(&accounts, &passwords, "Uit de app", None, "nieuw", KEPT).unwrap();
+        assert_eq!(
+            passwords.get(&creds::password_key(account.id)).unwrap(),
+            Some("nieuw".to_owned())
+        );
+    }
+
+    #[test]
+    fn removing_an_account_forgets_its_password() {
+        let (accounts, passwords) = (store(), MemoryStore::default());
+        let account = added(&accounts, &passwords, "Test");
+        remove(&accounts, &passwords, "Test").unwrap();
+        assert!(accounts.list().is_empty());
+        assert_eq!(
+            passwords.get(&creds::password_key(account.id)).unwrap(),
+            None
+        );
+    }
+
+    /// The step away from passwords in the environment: they move to the store, and the answer names the
+    /// variables to take out, never a value.
+    #[test]
+    fn import_moves_credentials_from_the_settings_to_the_store() {
+        let (accounts, passwords) = (store(), MemoryStore::default());
+        let account = accounts
+            .add(AccountInput {
+                label: "Gateway".into(),
+                username: String::new(),
+                store: Store::OnePassword,
+                op_ref: Some("op://Kluis/item".into()),
+                op_title: None,
+                op_vault: None,
+                rights: Rights::AUTO,
+            })
+            .unwrap();
+        let other = added(&accounts, &passwords, "Niet in de omgeving");
+        let environment: HashMap<_, _> = [(
+            account.id,
+            ("env@example.nl".to_owned(), "env-geheim".to_owned()),
+        )]
+        .into();
+        let said = import(&accounts, &passwords, &environment, KEPT).unwrap();
+        assert!(said.contains("Gateway"), "{said}");
+        assert!(!said.contains("Niet in de omgeving"), "{said}");
+        assert!(
+            said.contains(&creds::env_name(account.id, "PASSWORD")),
+            "{said}"
+        );
+        assert!(!said.contains("env-geheim"), "{said}");
+        // Without the environment the server now signs both in from the list and the store.
+        let server = ServerCredentials {
+            environment: HashMap::new(),
+            passwords: Box::new(passwords),
+        };
+        let read = server.read(&accounts.get(account.id).unwrap()).unwrap();
+        assert_eq!(
+            (read.username.as_str(), read.password.as_str()),
+            ("env@example.nl", "env-geheim")
+        );
+        assert!(server.has(&other));
+        assert!(without_credentials(&accounts, &server).is_empty());
+        let nothing = import(&accounts, &MemoryStore::default(), &HashMap::new(), KEPT).unwrap();
+        assert!(nothing.contains("niets overgenomen"), "{nothing}");
+    }
+
+    #[test]
+    fn the_environment_goes_before_the_store_and_a_missing_password_says_how_to_give_it() {
+        let (accounts, passwords) = (store(), MemoryStore::default());
+        let account = added(&accounts, &passwords, "Test");
+        let bare = added(&accounts, &passwords, "Zonder");
+        passwords.delete(&creds::password_key(bare.id)).unwrap();
+        let server = ServerCredentials {
+            environment: [(
+                account.id,
+                ("env@example.nl".to_owned(), "uit-env".to_owned()),
+            )]
+            .into(),
+            passwords: Box::new(passwords),
+        };
+        assert_eq!(server.read(&account).unwrap().password, "uit-env");
+        let Err(error) = server.read(&bare) else {
+            panic!("no credentials anywhere");
+        };
+        assert!(
+            error.0.contains("account password \"Zonder\""),
+            "{}",
+            error.0
+        );
+        assert!(
+            error.0.contains(&creds::env_name(bare.id, "PASSWORD")),
+            "{}",
+            error.0
+        );
+        assert_eq!(without_credentials(&accounts, &server), ["Zonder"]);
+    }
+}

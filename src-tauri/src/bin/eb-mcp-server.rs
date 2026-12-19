@@ -1,70 +1,725 @@
-//! `eb-mcp-server`: EB MCP without windows, configured from the environment (see `server.rs` in eb-mcp-core).
+//! `eb-mcp-server`: EB MCP without windows (see `server.rs` in eb-mcp-core), and the commands around it:
 //!
-//! Without arguments it serves. `--version` prints the version and stops. Anything else is refused, so a
-//! command this version does not have never starts a server by accident.
+//! - `serve` (also without any argument): the server itself, set up from the environment and, with
+//!   `--env-file`, from a settings file (envfile.rs). What the environment sets goes before the file.
+//! - `service on|off|status`: the server in the background, as a launch agent or a systemd user unit
+//!   (background.rs).
+//! - `account ...`: the account list, the rights per account and the passwords (admin.rs).
+//! - `--version`.
+//!
+//! Anything else is refused with status 64, so a command this version does not have never starts a server by
+//! accident. Nothing here prints the token or a password.
+
+use std::collections::BTreeMap;
+use std::io::IsTerminal;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use eb_mcp_core::accounts::{Kind, Level, Rights};
+use eb_mcp_core::server::{self, Health};
+use eb_mcp_core::{admin, background, envfile};
+
+const USAGE: &str = "Gebruik:
+  eb-mcp-server [serve] [--env-file <bestand>]     de server starten
+  eb-mcp-server service on [--env-file <bestand>]  de server op de achtergrond zetten, of opnieuw starten
+  eb-mcp-server service off                        de dienst stoppen en weghalen
+  eb-mcp-server service status                     of de dienst draait, en welke versie antwoordt
+  eb-mcp-server account list
+  eb-mcp-server account add <naam> --username <gebruikersnaam> [--change <niveau>] [--delete <niveau>]
+                                   [--send <niveau>] [--heavy <niveau>]
+  eb-mcp-server account password <naam> [--username <gebruikersnaam>]
+  eb-mcp-server account rights <naam> [--change <niveau>] [--delete <niveau>] [--send <niveau>] [--heavy <niveau>]
+  eb-mcp-server account remove <naam>
+  eb-mcp-server account import                     inloggegevens uit de instellingen overnemen in de opslag
+  eb-mcp-server --version
+
+Een niveau is off (uit), ask (vragen) of auto. Elke account-opdracht neemt ook --env-file; zonder leest hij
+het instellingenbestand van de dienst. Een wachtwoord wordt gevraagd, of gelezen van de standaardinvoer.";
 
 /// What the program was asked to do, from its arguments.
 #[derive(Debug, PartialEq, Eq)]
-enum Asked {
-    Serve,
+enum Command {
+    Serve {
+        env_file: Option<PathBuf>,
+    },
     Version,
-    Unknown(String),
+    Help,
+    ServiceOn {
+        env_file: Option<PathBuf>,
+    },
+    ServiceOff,
+    ServiceStatus,
+    Account {
+        env_file: Option<PathBuf>,
+        action: Action,
+    },
 }
 
-fn asked(mut args: impl Iterator<Item = String>) -> Asked {
-    match args.next() {
-        None => Asked::Serve,
-        Some(first) => match (first.as_str(), args.next()) {
-            ("--version" | "-V", None) => Asked::Version,
-            _ => Asked::Unknown(first),
+#[derive(Debug, PartialEq, Eq)]
+enum Action {
+    List,
+    Add {
+        label: String,
+        username: String,
+        levels: Vec<(Kind, Level)>,
+    },
+    Password {
+        label: String,
+        username: Option<String>,
+    },
+    Rights {
+        label: String,
+        levels: Vec<(Kind, Level)>,
+    },
+    Remove {
+        label: String,
+    },
+    Import,
+}
+
+/// The options of a command line (`--name value` or `--name=value`), taken out one by one; what is left at
+/// the end was not meant for the command.
+struct Options(Vec<(String, String)>);
+
+impl Options {
+    fn take(&mut self, name: &str) -> Result<Option<String>, String> {
+        let mut found = None;
+        let mut rest = Vec::new();
+        for (given, value) in self.0.drain(..) {
+            if given != name {
+                rest.push((given, value));
+            } else if found.replace(value).is_some() {
+                return Err(format!("--{name} staat er twee keer."));
+            }
+        }
+        self.0 = rest;
+        Ok(found)
+    }
+
+    fn env_file(&mut self) -> Result<Option<PathBuf>, String> {
+        Ok(self.take("env-file")?.map(PathBuf::from))
+    }
+
+    fn levels(&mut self) -> Result<Vec<(Kind, Level)>, String> {
+        let mut levels = Vec::new();
+        for (name, kind) in [
+            ("change", Kind::Change),
+            ("delete", Kind::Delete),
+            ("send", Kind::Send),
+            ("heavy", Kind::Heavy),
+        ] {
+            if let Some(word) = self.take(name)? {
+                levels.push((kind, admin::level(&word)?));
+            }
+        }
+        Ok(levels)
+    }
+
+    fn done(self) -> Result<(), String> {
+        match self.0.first() {
+            None => Ok(()),
+            Some((name, _)) => Err(format!("--{name} hoort niet bij deze opdracht.")),
+        }
+    }
+}
+
+fn parse(args: impl Iterator<Item = String>) -> Result<Command, String> {
+    let args: Vec<String> = args.collect();
+    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["--version" | "-V"] => return Ok(Command::Version),
+        ["--help" | "-h" | "help"] => return Ok(Command::Help),
+        _ => {}
+    }
+    let mut words = Vec::new();
+    let mut options = Vec::new();
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        match arg.strip_prefix("--") {
+            Some(option) if !option.is_empty() => match option.split_once('=') {
+                Some((name, value)) => options.push((name.to_owned(), value.to_owned())),
+                None => {
+                    let value = args
+                        .next()
+                        .ok_or_else(|| format!("--{option} mist een waarde."))?;
+                    options.push((option.to_owned(), value));
+                }
+            },
+            _ => words.push(arg),
+        }
+    }
+    let mut options = Options(options);
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let command = match words[..] {
+        [] | ["serve"] => Command::Serve {
+            env_file: options.env_file()?,
         },
+        ["service", "on"] => Command::ServiceOn {
+            env_file: options.env_file()?,
+        },
+        ["service", "off"] => Command::ServiceOff,
+        ["service", "status"] => Command::ServiceStatus,
+        ["service", ..] => return Err("Kies service on, service off of service status.".into()),
+        ["account", ref rest @ ..] => {
+            let action = match *rest {
+                ["list"] => Action::List,
+                ["add", label] => Action::Add {
+                    label: label.to_owned(),
+                    username: options
+                        .take("username")?
+                        .ok_or("account add vraagt --username <gebruikersnaam>.")?,
+                    levels: options.levels()?,
+                },
+                ["password", label] => Action::Password {
+                    label: label.to_owned(),
+                    username: options.take("username")?,
+                },
+                ["rights", label] => Action::Rights {
+                    label: label.to_owned(),
+                    levels: options.levels()?,
+                },
+                ["remove", label] => Action::Remove {
+                    label: label.to_owned(),
+                },
+                ["import"] => Action::Import,
+                _ => {
+                    return Err(
+                        "Kies account list, add <naam>, password <naam>, rights <naam>, remove <naam> of import. Een naam met spaties staat tussen aanhalingstekens."
+                            .into(),
+                    );
+                }
+            };
+            Command::Account {
+                env_file: options.env_file()?,
+                action,
+            }
+        }
+        [first, ..] => return Err(format!("eb-mcp-server kent {first:?} niet.")),
+    };
+    options.done()?;
+    Ok(command)
+}
+
+/// The settings of a run: the process's environment, and the settings file behind it.
+struct Settings {
+    file: BTreeMap<String, String>,
+}
+
+impl Settings {
+    fn load(env_file: Option<&Path>) -> Result<Self, String> {
+        Ok(Self {
+            file: match env_file {
+                Some(path) => envfile::read(path)?,
+                None => BTreeMap::new(),
+            },
+        })
+    }
+
+    /// A setting as this process has it: its environment first, then the file.
+    fn var(&self, name: &str) -> Option<String> {
+        std::env::var(name)
+            .ok()
+            .or_else(|| self.file.get(name).cloned())
+    }
+
+    /// A setting as the service will have it. A service manager starts the server with next to no
+    /// environment, so only the file counts, and the user's folder.
+    fn service_var(&self, name: &str) -> Option<String> {
+        self.file
+            .get(name)
+            .cloned()
+            .or_else(|| (name == "HOME").then(|| std::env::var(name).ok()).flatten())
     }
 }
 
 #[tokio::main]
 async fn main() {
-    match asked(std::env::args().skip(1)) {
-        Asked::Serve => {}
-        Asked::Version => {
-            println!("eb-mcp-server {}", env!("CARGO_PKG_VERSION"));
-            return;
-        }
-        Asked::Unknown(argument) => {
-            eprintln!(
-                "eb-mcp-server kent {argument:?} niet. Zonder argumenten start de server; --version toont de versie."
-            );
+    let command = match parse(std::env::args().skip(1)) {
+        Ok(command) => command,
+        Err(message) => {
+            eprintln!("{message}\n\n{USAGE}");
             std::process::exit(64);
         }
-    }
-    let _ = log::set_logger(&eb_mcp_core::server::StderrLog);
+    };
+    let status = match command {
+        Command::Version => {
+            println!("eb-mcp-server {}", env!("CARGO_PKG_VERSION"));
+            0
+        }
+        Command::Help => {
+            println!("{USAGE}");
+            0
+        }
+        Command::Serve { env_file } => serve(env_file).await,
+        Command::ServiceOn { env_file } => report(service_on(env_file).await),
+        Command::ServiceOff => report(service_off()),
+        Command::ServiceStatus => report(service_status().await),
+        Command::Account { env_file, action } => report(account(env_file, action)),
+    };
+    std::process::exit(status);
+}
+
+/// The exit status of a command that printed its own answer, or its error with status 1.
+fn report(outcome: Result<i32, String>) -> i32 {
+    outcome.unwrap_or_else(|message| {
+        eprintln!("{message}");
+        1
+    })
+}
+
+async fn serve(env_file: Option<PathBuf>) -> i32 {
+    let _ = log::set_logger(&server::StderrLog);
     log::set_max_level(log::LevelFilter::Info);
-    let (config, accounts) = match eb_mcp_core::server::Config::from_env() {
+    let found = Settings::load(env_file.as_deref())
+        .and_then(|settings| server::Config::from(|name| settings.var(name)));
+    let (config, accounts) = match found {
         Ok(found) => found,
         Err(e) => {
             log::error!("{e}");
-            std::process::exit(2);
+            return 2;
         }
     };
-    if let Err(e) = eb_mcp_core::server::run(config, accounts).await {
+    if let Err(e) = server::run(config, accounts).await {
         log::error!("{e}");
-        std::process::exit(1);
+        return 1;
     }
+    0
+}
+
+/// The settings file as the service names it: its full path, followed through its links.
+fn full_path(env_file: &Path) -> Result<PathBuf, String> {
+    std::fs::canonicalize(env_file).map_err(|e| {
+        format!(
+            "Het instellingenbestand {} is er niet: {e}",
+            env_file.display()
+        )
+    })
+}
+
+/// How long `service on` waits for the server it started to answer.
+const ANSWER_TRIES: u32 = 30;
+const ANSWER_PAUSE: Duration = Duration::from_millis(500);
+
+async fn service_on(env_file: Option<PathBuf>) -> Result<i32, String> {
+    let existing = background::installed()?;
+    // Without a file named, the one the service already runs with: `service on` after an update just
+    // starts the new program.
+    let env_file = match env_file {
+        Some(file) => Some(file),
+        None => existing
+            .and_then(|service| service.runs)
+            .and_then(|runs| runs.env_file),
+    };
+    let env_file = env_file.as_deref().map(full_path).transpose()?;
+    let settings = Settings::load(env_file.as_deref())?;
+    // Checked as the service will read them: a service that cannot start would be started again and again.
+    let (config, accounts) = match server::Config::from(|name| settings.service_var(name)) {
+        Ok(found) => found,
+        Err(e) => {
+            eprintln!("De dienst is niet aangezet: {e}.");
+            eprintln!(
+                "{}",
+                match env_file {
+                    Some(_) =>
+                        "De dienst leest alleen het instellingenbestand, niet de omgeving van deze terminal.",
+                    None =>
+                        "Geef de instellingen mee: eb-mcp-server service on --env-file <bestand>",
+                }
+            );
+            return Ok(2);
+        }
+    };
+    if let Some(file) = &env_file
+        && envfile::readable_by_others(file)
+    {
+        eprintln!(
+            "Let op: anderen op deze computer kunnen {} lezen, en daar staat het token in. Maak het alleen voor jou leesbaar: chmod 600 {}",
+            file.display(),
+            file.display()
+        );
+    }
+    let credentials = eb_mcp_core::creds::ServerCredentials {
+        passwords: server::password_store(&config.data),
+        environment: config.credentials,
+    };
+    let missing = admin::without_credentials(&accounts, &credentials);
+    let exe = std::env::current_exe()
+        .map_err(|e| format!("Het pad van dit programma is niet te vinden: {e}"))?;
+    let file = background::enable(&exe, env_file.as_deref())?;
+    println!("De dienst staat aan: {}", file.display());
+    println!("Datamap: {}", config.data.display());
+    if !missing.is_empty() {
+        println!(
+            "Zonder inloggegevens: {}. Geef ze met: eb-mcp-server account password <naam>",
+            missing.join(", ")
+        );
+    }
+    let mut health = Health::Silent;
+    for _ in 0..ANSWER_TRIES {
+        health = server::ask_health(config.listen).await;
+        if matches!(health, Health::Version(_)) {
+            break;
+        }
+        tokio::time::sleep(ANSWER_PAUSE).await;
+    }
+    let address = server::local_address(config.listen);
+    let log = background::log_hint();
+    match health {
+        Health::Version(version) if version == env!("CARGO_PKG_VERSION") => {
+            println!(
+                "eb-mcp-server {version} antwoordt op http://{address}{}",
+                eb_mcp_core::mcp::PATH
+            );
+            Ok(0)
+        }
+        Health::Version(version) => {
+            eprintln!(
+                "Op {address} antwoordt eb-mcp-server {version}, niet dit programma ({}): daar draait nog een andere server, dus de dienst krijgt de poort niet. Stop die eerst. Log van de dienst: {log}",
+                env!("CARGO_PKG_VERSION")
+            );
+            Ok(1)
+        }
+        Health::Other(status) => {
+            eprintln!(
+                "Op {address} antwoordt iets anders dan deze dienst (HTTP {status}): een container of een versie voor 0.9.1 houdt de poort bezet, dus de dienst krijgt hem niet. Stop die eerst. Log van de dienst: {log}"
+            );
+            Ok(1)
+        }
+        Health::Silent => {
+            eprintln!("De dienst antwoordt nog niet op {address}. Kijk waarom in: {log}");
+            Ok(1)
+        }
+    }
+}
+
+fn service_off() -> Result<i32, String> {
+    if background::disable()? {
+        println!("De dienst is gestopt en weggehaald. De instellingen en de datamap staan er nog.");
+    } else {
+        println!("Er was geen dienst.");
+    }
+    Ok(0)
+}
+
+async fn service_status() -> Result<i32, String> {
+    let service = background::installed()?;
+    let runs = service.as_ref().and_then(|service| service.runs.clone());
+    let running = service.as_ref().is_some_and(|service| service.running);
+    println!(
+        "Dienst:        {}",
+        match &service {
+            None => "niet aangezet (eb-mcp-server service on --env-file <bestand>)",
+            Some(service) if service.running => "draait",
+            Some(_) => "aangezet, maar draait niet",
+        }
+    );
+    if let Some(service) = &service {
+        println!("Bestand:       {}", service.file.display());
+    }
+    if let Some(runs) = &runs {
+        println!("Programma:     {}", runs.program.display());
+    }
+    let env_file = runs.and_then(|runs| runs.env_file);
+    println!(
+        "Instellingen:  {}",
+        env_file
+            .as_ref()
+            .map_or("(geen bestand)".to_owned(), |file| file
+                .display()
+                .to_string())
+    );
+    let settings = Settings::load(env_file.as_deref())?;
+    // The address the service binds when there is one, else the one this terminal's settings name.
+    let listen = match service {
+        Some(_) => server::listen_address(&|name: &str| settings.service_var(name))?,
+        None => server::listen_address(&|name: &str| settings.var(name))?,
+    };
+    let address = server::local_address(listen);
+    println!("Adres:         http://{address}{}", eb_mcp_core::mcp::PATH);
+    let health = server::ask_health(listen).await;
+    println!(
+        "Antwoord:      {}",
+        match &health {
+            Health::Version(version) => format!("eb-mcp-server {version}"),
+            Health::Other(status) => format!(
+                "iets anders dan eb-mcp-server 0.9.1 of nieuwer (HTTP {status}): een oudere versie, een container daarvan of een ander programma"
+            ),
+            Health::Silent => "niets".to_owned(),
+        }
+    );
+    println!("Dit programma: eb-mcp-server {}", env!("CARGO_PKG_VERSION"));
+    println!("Log:           {}", background::log_hint());
+    Ok(match health {
+        Health::Version(_) if running => 0,
+        _ => 1,
+    })
+}
+
+/// The password for `label`: asked twice without showing it when a person types, else one line of the
+/// standard input.
+fn read_password(label: &str) -> Result<String, String> {
+    if std::io::stdin().is_terminal() {
+        let ask = |prompt: String| {
+            rpassword::prompt_password(prompt)
+                .map_err(|e| format!("Het wachtwoord is niet te lezen: {e}"))
+        };
+        let first = ask(format!("Wachtwoord van {label} bij e-Boekhouden: "))?;
+        let second = ask("Nog een keer: ".to_owned())?;
+        if first != second {
+            return Err("De twee wachtwoorden zijn niet gelijk. Er is niets gewijzigd.".into());
+        }
+        return Ok(first);
+    }
+    let mut line = String::new();
+    std::io::stdin()
+        .read_line(&mut line)
+        .map_err(|e| format!("Het wachtwoord is niet te lezen van de standaardinvoer: {e}"))?;
+    Ok(line.trim_end_matches(['\n', '\r']).to_owned())
+}
+
+fn account(env_file: Option<PathBuf>, action: Action) -> Result<i32, String> {
+    let service = background::installed().ok().flatten();
+    let env_file = match env_file {
+        Some(file) => Some(full_path(&file)?),
+        None => service
+            .as_ref()
+            .and_then(|service| service.runs.as_ref())
+            .and_then(|runs| runs.env_file.clone()),
+    };
+    let settings = Settings::load(env_file.as_deref())?;
+    let var = |name: &str| settings.var(name);
+    let data = server::data_folder(&var)?;
+    let accounts = server::open_accounts(&data)?;
+    let passwords = server::password_store(&data);
+    let environment = server::credentials_given(&accounts, &var);
+    let kept_in = server::password_store_name();
+    // Whether a server that runs has to read the list again.
+    let mut list_changed = true;
+    let said = match action {
+        Action::List => {
+            list_changed = false;
+            admin::list(&accounts, passwords.as_ref(), &environment, kept_in)
+        }
+        Action::Add {
+            label,
+            username,
+            levels,
+        } => {
+            let rights = admin::with_levels(Rights::OFF, &levels)?;
+            let password = read_password(&label)?;
+            admin::add(
+                &accounts,
+                passwords.as_ref(),
+                &label,
+                &username,
+                &password,
+                rights,
+                kept_in,
+            )?
+        }
+        Action::Password { label, username } => {
+            // Found first, so a wrong name is said before the password is asked.
+            let found = admin::find(&accounts, &label)?;
+            // The password itself is read at each sign-in; only a new username changes the list.
+            list_changed =
+                username.is_some() || found.store != eb_mcp_core::accounts::Store::System;
+            let password = read_password(&found.label)?;
+            admin::set_password(
+                &accounts,
+                passwords.as_ref(),
+                &label,
+                username.as_deref(),
+                &password,
+                kept_in,
+            )?
+        }
+        Action::Rights { label, levels } => {
+            list_changed = !levels.is_empty();
+            admin::set_rights(&accounts, &label, &levels)?
+        }
+        Action::Remove { label } => admin::remove(&accounts, passwords.as_ref(), &label)?,
+        Action::Import => admin::import(&accounts, passwords.as_ref(), &environment, kept_in)?,
+    };
+    println!("{said}");
+    if !list_changed {
+        return Ok(0);
+    }
+    // A server that runs holds the list as it read it, and writes that list back after a sign-in.
+    match service {
+        Some(service) if service.running => match service.runs {
+            Some(runs) => {
+                background::enable(&runs.program, runs.env_file.as_deref())?;
+                println!("De dienst is opnieuw gestart en leest de nieuwe lijst.");
+            }
+            None => println!(
+                "Start de dienst opnieuw (eb-mcp-server service on): hij leest de lijst alleen bij de start."
+            ),
+        },
+        _ => println!(
+            "Draait er een server op deze lijst, start hem dan nu opnieuw: hij leest de lijst alleen bij de start en schrijft tot dan zijn eigen versie terug."
+        ),
+    }
+    Ok(0)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn of(args: &[&str]) -> Asked {
-        asked(args.iter().map(|a| (*a).to_owned()))
+    fn of(args: &[&str]) -> Result<Command, String> {
+        parse(args.iter().map(|a| (*a).to_owned()))
     }
 
     #[test]
     fn serves_without_arguments_and_refuses_what_it_does_not_know() {
-        assert_eq!(of(&[]), Asked::Serve);
-        assert_eq!(of(&["--version"]), Asked::Version);
-        assert_eq!(of(&["-V"]), Asked::Version);
-        assert_eq!(of(&["service", "on"]), Asked::Unknown("service".into()));
-        assert_eq!(of(&["--version", "x"]), Asked::Unknown("--version".into()));
+        assert_eq!(of(&[]), Ok(Command::Serve { env_file: None }));
+        assert_eq!(
+            of(&["serve", "--env-file", "/etc/eb"]),
+            Ok(Command::Serve {
+                env_file: Some("/etc/eb".into())
+            })
+        );
+        assert_eq!(
+            of(&["--env-file=/etc/eb"]),
+            Ok(Command::Serve {
+                env_file: Some("/etc/eb".into())
+            })
+        );
+        assert_eq!(of(&["--version"]), Ok(Command::Version));
+        assert_eq!(of(&["-V"]), Ok(Command::Version));
+        assert_eq!(of(&["help"]), Ok(Command::Help));
+        assert!(of(&["start"]).unwrap_err().contains("\"start\""));
+        assert!(of(&["--version", "x"]).is_err());
+        assert!(
+            of(&["serve", "--port", "1"])
+                .unwrap_err()
+                .contains("--port")
+        );
+        assert!(
+            of(&["serve", "--env-file"])
+                .unwrap_err()
+                .contains("mist een waarde")
+        );
+        assert!(
+            of(&["--env-file", "a", "--env-file", "b"])
+                .unwrap_err()
+                .contains("twee keer")
+        );
+    }
+
+    #[test]
+    fn reads_the_service_commands() {
+        assert_eq!(
+            of(&["service", "on"]),
+            Ok(Command::ServiceOn { env_file: None })
+        );
+        assert_eq!(
+            of(&["service", "on", "--env-file", "env"]),
+            Ok(Command::ServiceOn {
+                env_file: Some("env".into())
+            })
+        );
+        assert_eq!(of(&["service", "off"]), Ok(Command::ServiceOff));
+        assert_eq!(of(&["service", "status"]), Ok(Command::ServiceStatus));
+        assert!(of(&["service"]).is_err());
+        assert!(of(&["service", "restart"]).is_err());
+        assert!(of(&["service", "off", "--env-file", "env"]).is_err());
+    }
+
+    #[test]
+    fn reads_the_account_commands() {
+        assert_eq!(
+            of(&["account", "list"]),
+            Ok(Command::Account {
+                env_file: None,
+                action: Action::List
+            })
+        );
+        assert_eq!(
+            of(&[
+                "account",
+                "add",
+                "Test B.V.",
+                "--username",
+                "a@b.nl",
+                "--change",
+                "auto",
+                "--send",
+                "vragen",
+                "--env-file",
+                "env"
+            ]),
+            Ok(Command::Account {
+                env_file: Some("env".into()),
+                action: Action::Add {
+                    label: "Test B.V.".into(),
+                    username: "a@b.nl".into(),
+                    levels: vec![(Kind::Change, Level::Auto), (Kind::Send, Level::Ask)],
+                }
+            })
+        );
+        assert!(
+            of(&["account", "add", "Test"])
+                .unwrap_err()
+                .contains("--username")
+        );
+        assert!(
+            of(&[
+                "account",
+                "add",
+                "Test",
+                "--username",
+                "a",
+                "--change",
+                "ja"
+            ])
+            .is_err()
+        );
+        assert_eq!(
+            of(&["account", "password", "Test"]),
+            Ok(Command::Account {
+                env_file: None,
+                action: Action::Password {
+                    label: "Test".into(),
+                    username: None
+                }
+            })
+        );
+        assert_eq!(
+            of(&["account", "rights", "Test", "--delete=off"]),
+            Ok(Command::Account {
+                env_file: None,
+                action: Action::Rights {
+                    label: "Test".into(),
+                    levels: vec![(Kind::Delete, Level::Off)],
+                }
+            })
+        );
+        assert_eq!(
+            of(&["account", "remove", "Test"]),
+            Ok(Command::Account {
+                env_file: None,
+                action: Action::Remove {
+                    label: "Test".into()
+                }
+            })
+        );
+        assert!(of(&["account", "remove", "Test", "--username", "a"]).is_err());
+        assert!(of(&["account", "remove", "Twee", "Woorden"]).is_err());
+        assert!(of(&["account"]).is_err());
+    }
+
+    /// The service reads the file only: a token that is just in this terminal must not make the check pass.
+    #[test]
+    fn the_service_sees_the_file_and_not_this_terminals_environment() {
+        let settings = Settings {
+            file: [("EB_MCP_LISTEN".to_owned(), "127.0.0.1:1".to_owned())].into(),
+        };
+        assert_eq!(
+            settings.service_var("EB_MCP_LISTEN").as_deref(),
+            Some("127.0.0.1:1")
+        );
+        assert_eq!(settings.service_var("PATH"), None);
+        assert_eq!(settings.var("PATH"), std::env::var("PATH").ok());
+        assert_eq!(settings.service_var("HOME"), std::env::var("HOME").ok());
     }
 }

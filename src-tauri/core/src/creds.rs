@@ -6,8 +6,10 @@
 //!   so does a 1Password that gives no answer within 2 minutes.
 //! - System store: the password from the Keychain or Credential Manager, after
 //!   Touch ID or Windows Hello confirms it is the user.
-//! - `eb-mcp-server`: neither exists on a server, so every account's username and password come from the
-//!   server's environment (`use_environment`), whatever store the account names.
+//! - `eb-mcp-server` (`use_server`): nobody sits at a server to answer 1Password or Touch ID, so whatever
+//!   store the account names, its username and password come from the server's environment, or else the
+//!   username from the account list and the password from the server's own store (`server::password_store`:
+//!   the Keychain on macOS, a private file elsewhere), where `eb-mcp-server account password` put it.
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -37,7 +39,8 @@ const OP_TIMEOUT: Duration = Duration::from_secs(120);
 /// How often a running `op` is checked for an end, a stop or the timeout.
 const OP_POLL: Duration = Duration::from_millis(100);
 
-fn password_key(id: Uuid) -> String {
+/// The name an account's password is kept under, in the app's store and in the server's.
+pub fn password_key(id: Uuid) -> String {
     format!("account:{id}")
 }
 
@@ -52,13 +55,64 @@ pub fn delete_password(id: Uuid) -> Result<(), String> {
     SystemStore.delete(&password_key(id))
 }
 
-/// The usernames and passwords `eb-mcp-server` was started with, per account. Set once, before the first
-/// sign-in; from then on no account reads 1Password or the system store.
-static FROM_ENVIRONMENT: OnceLock<HashMap<Uuid, (String, String)>> = OnceLock::new();
+/// Where `eb-mcp-server` reads credentials: the usernames and passwords it was started with, per account,
+/// and its own store for the passwords of the others.
+pub struct ServerCredentials {
+    pub environment: HashMap<Uuid, (String, String)>,
+    pub passwords: Box<dyn SecretStore>,
+}
 
-/// Makes every sign-in read its credentials from `accounts` (account id to username and password).
-pub fn use_environment(accounts: HashMap<Uuid, (String, String)>) {
-    let _ = FROM_ENVIRONMENT.set(accounts);
+/// Set once, before the first sign-in; from then on no account reads 1Password or asks for Touch ID.
+static FOR_SERVER: OnceLock<ServerCredentials> = OnceLock::new();
+
+/// Makes every sign-in read its credentials as a server does (`ServerCredentials::read`).
+pub fn use_server(credentials: ServerCredentials) {
+    let _ = FOR_SERVER.set(credentials);
+}
+
+impl ServerCredentials {
+    /// The account's username and password: from the environment when it has both, else the username of
+    /// the account list with the password the store keeps. The store is asked at each sign-in, so a
+    /// password that was replaced counts at once.
+    pub fn read(&self, account: &Account) -> Result<Credentials, CredError> {
+        if let Some((username, password)) = self.environment.get(&account.id) {
+            return Ok(Credentials {
+                username: username.clone(),
+                password: password.clone(),
+            });
+        }
+        let username = account.username.trim();
+        let kept = if username.is_empty() {
+            None
+        } else {
+            self.passwords
+                .get(&password_key(account.id))
+                .map_err(|e| {
+                    CredError(format!(
+                        "Het wachtwoord van {} is niet te lezen uit de opslag van de server: {e}",
+                        account.label
+                    ))
+                })?
+                .filter(|password| !password.is_empty())
+        };
+        match kept {
+            Some(password) => Ok(Credentials {
+                username: username.to_owned(),
+                password,
+            }),
+            None => Err(CredError(format!(
+                "De server heeft geen inloggegevens voor {label}: geef ze met `eb-mcp-server account password \"{label}\"`, of zet {} en {} in zijn omgeving",
+                env_name(account.id, "USERNAME"),
+                env_name(account.id, "PASSWORD"),
+                label = account.label,
+            ))),
+        }
+    }
+
+    /// Whether a sign-in of `account` would find credentials.
+    pub fn has(&self, account: &Account) -> bool {
+        self.read(account).is_ok()
+    }
 }
 
 /// Reads the account's username and password, and says how many accounts 1Password answered for in the
@@ -70,22 +124,8 @@ pub async fn read(
     cancel: &Arc<AtomicBool>,
     op: &OpReader,
 ) -> Result<(Credentials, usize), CredError> {
-    if let Some(given) = FROM_ENVIRONMENT.get() {
-        return match given.get(&account.id) {
-            Some((username, password)) => Ok((
-                Credentials {
-                    username: username.clone(),
-                    password: password.clone(),
-                },
-                1,
-            )),
-            None => Err(CredError(format!(
-                "De server heeft geen inloggegevens voor {}: zet {} en {} in zijn omgeving",
-                account.label,
-                env_name(account.id, "USERNAME"),
-                env_name(account.id, "PASSWORD"),
-            ))),
-        };
+    if let Some(server) = FOR_SERVER.get() {
+        return server.read(account).map(|credentials| (credentials, 1));
     }
     match account.store {
         Store::OnePassword => {
