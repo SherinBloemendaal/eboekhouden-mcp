@@ -1264,7 +1264,7 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
 name = "eb-mcp"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "block2",
  "chrono",
@@ -1290,7 +1290,7 @@ dependencies = [
 
 [[package]]
 name = "eb-mcp-bridge"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "axum",
  "futures-util",
@@ -1302,7 +1302,7 @@ dependencies = [
 
 [[package]]
 name = "eb-mcp-core"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -1333,7 +1333,7 @@ dependencies = [
 
 [[package]]
 name = "eb-mcp-ffi"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
