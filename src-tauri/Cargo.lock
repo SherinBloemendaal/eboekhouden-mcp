@@ -1264,7 +1264,7 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
 name = "eb-mcp"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "block2",
  "chrono",
@@ -1272,6 +1272,7 @@ dependencies = [
  "log",
  "objc2",
  "objc2-foundation",
+ "rpassword",
  "serde",
  "serde_json",
  "tauri",
@@ -1289,7 +1290,7 @@ dependencies = [
 
 [[package]]
 name = "eb-mcp-bridge"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "axum",
  "futures-util",
@@ -1301,7 +1302,7 @@ dependencies = [
 
 [[package]]
 name = "eb-mcp-core"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -1332,7 +1333,7 @@ dependencies = [
 
 [[package]]
 name = "eb-mcp-ffi"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -3941,6 +3942,27 @@ dependencies = [
  "quote",
  "serde_json",
  "syn 3.0.9",
+]
+
+[[package]]
+name = "rpassword"
+version = "7.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1fa2c5d9304b618df61ff17f3d3485c6e1854a3d94902a49abbb8d43dfbe0464"
+dependencies = [
+ "libc",
+ "rtoolbox",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "rtoolbox"
+version = "0.0.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9a1efe12a1469752d0e6ff5ebec0b6ef4924cc5c4c71046b0ec730040535819d"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

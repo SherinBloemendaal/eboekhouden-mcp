@@ -22,9 +22,143 @@ A menu-bar app (macOS, and Windows from the same code) that signs in to e-Boekho
 - **Liquid Glass** (`glass.rs`, `src/lib/glass.ts`): on macOS 26 the sidebar card of the main window is real system glass. The page reports where the card is (`set_glass`), and the app puts an `NSGlassEffectView` there, under the transparent webview; the window then paints white as its opaque background (near black in dark mode, following the window's appearance), as System Settings does, so the card floats over it without an edge beside it and the grey cards of the pages stand out, and drops the whole-window material of `tauri.conf.json`. Glass over white looks white, so the page lays a faint grey tint over the card. The card drops its CSS glass only after the app has answered that the glass is there. macOS 13 to 15, Windows and the menu-bar panel keep the material and the CSS glass they had.
   To turn native glass off (back to the CSS glass, for a window that misbehaves), then quit and open EB MCP again: `defaults write dev.sherin.ebmcp NativeGlass -bool false` (undo with `defaults delete dev.sherin.ebmcp NativeGlass`), or for one run `open --env EB_MCP_NATIVE_GLASS=0 -a "EB MCP"`.
 - **Menu-bar icon** (`tray.rs`, `icons/tray*.svg`): on macOS the icon is a template image that shows the state of the app, one picture per state: nobody signed in (an outlined bubble with a euro), signed in (filled), an AI client at work (three dots that light up in turn, for at least a second), signing in, a session that expired (an exclamation mark), an update that waits (a dot) and the MCP server not running (a slash). When several hold, the weightiest shows. The states differ in shape, never in colour, so the menu bar can tint the image. The count of changes that wait for approval stands next to it in every state, and the tooltip names the state. Windows keeps the coloured app icon and has the state in the tooltip. `scripts/build-icons.sh` renders the app icon and these images from their SVGs.
-- **Server without windows** (`server.rs`, `bin/eb-mcp-server.rs`, `server.Dockerfile`): the same tools, sign-in, approval queue and request log as the app, for a server behind an MCP gateway. It is no part of the app: only `server.Dockerfile`, or a build with `--no-default-features --features server`, makes it. A tag publishes it twice: as an image on Docker Hub (`.github/workflows/docker.yml`, which names the variable and the two secrets it needs), and on the GitHub release as a program to run without Docker (`.github/workflows/release.yml`, the job `server`): `eb-mcp-server-aarch64-apple-darwin.tar.gz` for a Mac with Apple Silicon, signed with the app's Developer ID and notarized, and `eb-mcp-server-x86_64-unknown-linux-gnu.tar.gz` for Linux with glibc 2.36 or newer (Debian 12, Ubuntu 24.04). Each archive holds the one program, and `SHA256SUMS` on the release lists both; `eb-mcp-server --version` says which version it is. It is set up from the environment, which `server.rs` lists: the bearer token, the folder with `accounts.json`, and a username and password per account, since a server has no 1Password app or Keychain. On its own the program keeps its files in a folder of the user's own (`~/Library/Application Support/eb-mcp-server` on macOS, `~/.local/share/eb-mcp-server` on Linux) and takes requests of its own computer only (`127.0.0.1:47821`); the image sets `/data` and every address instead. Nobody sits at a server, so a change that needs approval is refused there. `EB_MCP_CHAT_APPROVAL=true` lets the AI client approve adding and changing with the user's yes from the chat (`akkoord_geven`); the server cannot check that the user said it, so deleting, sending and far-reaching changes stay refused. `EB_MCP_CLIENT_APPROVAL=wijzigen` lets the AI client put such a change to the user itself: the server sends the client a question with what the change does (MCP elicitation), keeps the call open, and sends the change to e-Boekhouden only after the answer "accept"; a no refuses the proposal, anything else lets it lapse, and a client that shows no questions is refused as before. `alles` does the same for deleting, sending and far-reaching changes. The answer is the client's, and a client can be set up to answer by itself, so this belongs behind a gateway that judges the answer (hando does: it does not count an answer faster than a person can read, and can ask for the code of the user's authenticator first). With it on, a call is answered as an event stream. A tool reads a file by path or saves one only inside the folder named by `EB_MCP_FILES`, and nowhere without it: a file then comes in the call or through the gateway's upload service (`upload.rs`).
+- **Server without windows** (`server.rs`, `bin/eb-mcp-server.rs`, `server.Dockerfile`): the same tools, sign-in, approval queue and request log as the app, for a server behind an MCP gateway. It is no part of the app: only `server.Dockerfile`, or a build with `--no-default-features --features server`, makes it. A tag publishes it twice: as an image on Docker Hub (`.github/workflows/docker.yml`, which names the variable and the two secrets it needs), and on the GitHub release as a program to run without Docker (`.github/workflows/release.yml`, the job `server`): `eb-mcp-server-aarch64-apple-darwin.tar.gz` for a Mac with Apple Silicon, signed with the app's Developer ID and notarized, and `eb-mcp-server-x86_64-unknown-linux-gnu.tar.gz` for Linux with glibc 2.36 or newer (Debian 12, Ubuntu 24.04). Each archive holds the one program, and `SHA256SUMS` on the release lists both; `eb-mcp-server --version` says which version it is. It is set up from the environment, which `server.rs` lists: the bearer token, the folder with `accounts.json`, and a username and password per account, since a server has no 1Password app or Keychain. How to install it, keep it running and manage its accounts is in [Run the server without Docker](#run-the-server-without-docker). On its own the program keeps its files in a folder of the user's own (`~/Library/Application Support/eb-mcp-server` on macOS, `~/.local/share/eb-mcp-server` on Linux) and takes requests of its own computer only (`127.0.0.1:47821`); the image sets `/data` and every address instead. Nobody sits at a server, so a change that needs approval is refused there. `EB_MCP_CHAT_APPROVAL=true` lets the AI client approve adding and changing with the user's yes from the chat (`akkoord_geven`); the server cannot check that the user said it, so deleting, sending and far-reaching changes stay refused. `EB_MCP_CLIENT_APPROVAL=wijzigen` lets the AI client put such a change to the user itself: the server sends the client a question with what the change does (MCP elicitation), keeps the call open, and sends the change to e-Boekhouden only after the answer "accept"; a no refuses the proposal, anything else lets it lapse, and a client that shows no questions is refused as before. `alles` does the same for deleting, sending and far-reaching changes. The answer is the client's, and a client can be set up to answer by itself, so this belongs behind a gateway that judges the answer (hando does: it does not count an answer faster than a person can read, and can ask for the code of the user's authenticator first). With it on, a call is answered as an event stream. A tool reads a file by path or saves one only inside the folder named by `EB_MCP_FILES`, and nowhere without it: a file then comes in the call or through the gateway's upload service (`upload.rs`).
 - **Menu bar** (macOS, `build_menu` in `lib.rs`): EB MCP, Archief (Account toevoegen, Alles inloggen, Alles uitloggen, Open e-Boekhouden), Wijzig, Weergave (the five pages on Cmd+1 to Cmd+5, the sidebar, full screen), Venster and Help. Every item does what a button in the app does; `menu_action` maps an item's id to its action and a test keeps the pages in the sidebar's order.
 - **Updates** (`updates.rs`, ported from Tresso): Sparkle on macOS, Tauri's updater on Windows, signed releases from `.github/workflows/release.yml`.
+
+## Run the server without Docker
+
+`eb-mcp-server` is one program: the server, the service that keeps it running, and the commands for its accounts. It runs on a Mac with Apple Silicon and on Linux x86_64 (glibc 2.36 or newer).
+
+### Install
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/SherinBloemendaal/eboekhouden-mcp/main/install.sh | bash
+```
+
+`install.sh` downloads the archive for this system from the latest release, checks it against the release's `SHA256SUMS` and puts the program in `~/.local/bin`. `EB_MCP_VERSION=0.9.1` picks a version, `EB_MCP_INSTALL_DIR` another folder. Run it again to update; it starts and restarts nothing.
+
+### Settings
+
+The server is set up from the environment (the names are in `core/src/server.rs`). A service manager starts it with next to no environment, so the settings go in a file you manage, one `NAME=value` per line, as the `env_file` of a Docker Compose service has it:
+
+```sh
+EB_MCP_TOKEN=<at least 32 characters, the bearer token the gateway sends>
+EB_MCP_DATA=/Users/you/.eb-mcp/data
+EB_MCP_LISTEN=127.0.0.1:47821
+EB_MCP_CLIENT_APPROVAL=alles
+```
+
+Keep the file for yourself (`chmod 600`): it holds the token. `eb-mcp-server serve --env-file <file>` reads it; what the environment of the process sets goes before the file.
+
+### In the background
+
+```sh
+eb-mcp-server service on --env-file ~/.eb-mcp/server.env
+eb-mcp-server service status
+eb-mcp-server service off
+```
+
+- `service on` writes a launch agent on macOS (`~/Library/LaunchAgents/dev.sherin.ebmcp.server.plist`) or a systemd user unit on Linux (`~/.config/systemd/user/eb-mcp-server.service`) that runs `eb-mcp-server serve --env-file <file>` at login and again whenever it stops. The service's file holds no setting, only the path of the settings file. The settings are checked first, as the service will read them (the file only, not the environment of your terminal), and a service that could not start is not installed. It then waits until the server answers and says which version does.
+- `service on` where the service runs already starts it again, so the program that gave the command takes over: this is how an update is finished. Without `--env-file` it keeps the settings file the service has. On macOS the old job is stopped and the new one is loaded only when launchd has really forgotten the old one (`core/src/background.rs`).
+- `service status` says whether the service runs, which program and settings file it uses, its address, and which version answers there. It never shows the token. Its exit status is 0 only when the service runs and answers.
+- The server's log lines go to `~/Library/Logs/eb-mcp-server.log` on macOS and to the journal on Linux (`journalctl --user -u eb-mcp-server`).
+- On a Mac the service runs in your own session: it starts when you log in, so a Mac that must serve after a restart logs in by itself. On Linux the unit starts at boot only with lingering on (`loginctl enable-linger`).
+
+`GET /health` on the server's address answers `{"name":"eb-mcp-server","version":"..."}` without a token: `curl http://127.0.0.1:47821/health`.
+
+### Accounts and passwords
+
+```sh
+eb-mcp-server account list
+eb-mcp-server account add "Test B.V." --username boekhouder@example.nl --change auto
+eb-mcp-server account password "Test B.V."
+eb-mcp-server account rights "Test B.V." --change auto --delete off --send ask --heavy ask
+eb-mcp-server account remove "Test B.V."
+eb-mcp-server account import
+```
+
+- The commands work on `accounts.json` in the data folder, the file the app writes too. Each takes `--env-file`; without it they read the settings file of the service.
+- A level is `off`, `ask` or `auto`. A new account is read-only unless levels are given. Sending and far-reaching changes never go on `auto`.
+- A password is asked twice without showing it, or read as one line from the standard input (`printf '%s\n' "$PASSWORD" | eb-mcp-server account password "Test B.V."`). It is kept in the server's own store: on macOS the login Keychain (service `eb-mcp-server`), so no password sits in a file; on Linux `secrets.json` in the data folder, for its user only, since a server there has no such store. The release for macOS is signed with one Developer ID and identifier, so the Keychain hands the item to every version of the program without asking. Give the commands in the session of the user the service runs as, where that Keychain is unlocked.
+- `EB_MCP_ACCOUNT_<id>_USERNAME` and `_PASSWORD` in the settings still work and go before the store. `account import` moves the ones the settings hold into the account list and the store, and names the variables to take out of the settings afterwards.
+- A server that runs read the list when it started and writes its own copy back after a sign-in. So after a change of the list the commands start the service again; a server you run another way has to be restarted by hand. A new password alone needs no restart: it is read at each sign-in.
+
+### From the container to the program
+
+The steps for a Mac that runs the image with `docker compose` from `~/.eb-mcp` (`compose.yaml`, `env` with `EB_MCP_TOKEN`, `data/` with `accounts.json`), on `127.0.0.1:47821`. Two servers cannot share a port, so the program is first tried on another port with a copy of the data, and the switch itself takes the server down for a few seconds. Do every step as the user who is logged in on the Mac, so the Keychain is open. Never print the token, a password or the contents of `env`.
+
+1. **Copy what there is.**
+
+   ```sh
+   cp -Rp ~/.eb-mcp ~/.eb-mcp.backup-$(date +%Y%m%d-%H%M%S)
+   ```
+
+2. **Put the program in place** and see that it is the new version.
+
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/SherinBloemendaal/eboekhouden-mcp/main/install.sh | bash
+   ~/.local/bin/eb-mcp-server --version
+   ```
+
+3. **Make the program's settings file** next to the container's, which stays as it is for the way back. The container's `env` must not get these lines: `EB_MCP_DATA` would point the container at a folder it does not have.
+
+   ```sh
+   (umask 077; cp ~/.eb-mcp/env ~/.eb-mcp/server.env)
+   printf '\nEB_MCP_DATA=%s\nEB_MCP_LISTEN=127.0.0.1:47821\nEB_MCP_CLIENT_APPROVAL=alles\n' "$HOME/.eb-mcp/data" >> ~/.eb-mcp/server.env
+   chmod 600 ~/.eb-mcp/server.env
+   ```
+
+   Take over any other `EB_MCP_` setting the container gets from `compose.yaml` (`EB_MCP_HOSTS`, `EB_MCP_FILES`, `EB_MCP_KEEP_SIGNED_IN`), except `EB_MCP_DATA` and `EB_MCP_LISTEN`.
+
+4. **Move the passwords to the Keychain.** The container has them as `EB_MCP_ACCOUNT_<id>_USERNAME` and `_PASSWORD` in its environment. Write those to a file only you can read, import them, and remove the file. `<service>` is the name `docker compose -f ~/.eb-mcp/compose.yaml ps --services` gives.
+
+   ```sh
+   (umask 077; docker compose -f ~/.eb-mcp/compose.yaml exec -T <service> env | grep '^EB_MCP_ACCOUNT_' > ~/.eb-mcp/accounts.env)
+   EB_MCP_DATA="$HOME/.eb-mcp/data" ~/.local/bin/eb-mcp-server account import --env-file ~/.eb-mcp/accounts.env
+   rm -P ~/.eb-mcp/accounts.env
+   EB_MCP_DATA="$HOME/.eb-mcp/data" ~/.local/bin/eb-mcp-server account list
+   ```
+
+   `account import` names the accounts it moved, and `account list` must say `wachtwoord in de sleutelhanger` for every account. The import rewrites `accounts.json` (the username, and that the password is the server's own); the container keeps working with it, since its environment goes first. Rights are not changed.
+
+5. **Try the program next to the container**, on another port and with a copy of the data, so the container's files are not written by two servers.
+
+   ```sh
+   cp -Rp ~/.eb-mcp/data ~/.eb-mcp/data-trial
+   EB_MCP_DATA="$HOME/.eb-mcp/data-trial" EB_MCP_LISTEN=127.0.0.1:47822 ~/.local/bin/eb-mcp-server serve --env-file ~/.eb-mcp/server.env &
+   sleep 2
+   curl -s http://127.0.0.1:47822/health
+   kill %1
+   rm -rf ~/.eb-mcp/data-trial
+   ```
+
+   The answer must be `{"name":"eb-mcp-server","version":"0.9.1"}` (or the version you installed), and the start line in the terminal must count your accounts and say `akkoord via de client alles`. Stop here when it does not.
+
+6. **Switch.** Stop the container, keeping it for the way back, and turn the service on at the same port and data folder.
+
+   ```sh
+   docker compose -f ~/.eb-mcp/compose.yaml stop
+   ~/.local/bin/eb-mcp-server service on --env-file ~/.eb-mcp/server.env
+   ```
+
+   `service on` must end with `eb-mcp-server 0.9.1 antwoordt op http://127.0.0.1:47821/mcp`. When it says that something else answers there, the container still holds the port.
+
+7. **Check.**
+
+   ```sh
+   ~/.local/bin/eb-mcp-server service status
+   curl -s http://127.0.0.1:47821/health
+   ~/.local/bin/eb-mcp-server account list
+   ```
+
+   `service status` must say `draait` and the new version, and end with status 0. Then call the tool `status` through the gateway, and sign one account in with `inloggen`: that proves the token, the account list and a password from the Keychain.
+
+8. **Only then remove the container**, so Docker does not start it again later and take the port: `docker compose -f ~/.eb-mcp/compose.yaml down`. The data folder is on the Mac itself and stays. The script `eb-mcp-account` that called `docker` is no longer needed: `eb-mcp-server account ...` does its work.
+
+**The way back**, at any step before 8: `~/.local/bin/eb-mcp-server service off`, then `docker compose -f ~/.eb-mcp/compose.yaml start`, and check `docker compose -f ~/.eb-mcp/compose.yaml ps`. After step 8 it is `service off` and `docker compose -f ~/.eb-mcp/compose.yaml up -d`. When the account list itself went wrong, put `accounts.json` back from the copy of step 1 first. The passwords in the Keychain can stay: the container does not read them.
+
+**An update later**: run `install.sh` again, then `eb-mcp-server service on`.
 
 ## Develop
 

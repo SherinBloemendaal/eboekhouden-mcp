@@ -609,8 +609,36 @@ jobs:
           [ "${status}" -eq 2 ] || { echo "Without a token the server stops with status 2, not ${status}." >&2; exit 1; }
           grep -q EB_MCP_TOKEN refused.txt || { echo "The refusal does not name EB_MCP_TOKEN." >&2; exit 1; }
           status=0
-          "${program}" serve 2> /dev/null || status=$?
+          "${program}" frobnicate 2> /dev/null || status=$?
           [ "${status}" -eq 64 ] || { echo "An unknown argument stops with status 64, not ${status}." >&2; exit 1; }
+          # From a settings file, as a service starts it: it answers with its name and version without a token,
+          # refuses the MCP address without one, and its commands read the same file.
+          port=47899
+          token="$(printf 'c%.0s' $(seq 40))"
+          printf 'EB_MCP_TOKEN=%s\nEB_MCP_DATA=%s\nEB_MCP_LISTEN=127.0.0.1:%s\n' "${token}" "${home}/data" "${port}" > "${home}/env"
+          chmod 600 "${home}/env"
+          HOME="${home}" "${program}" serve --env-file "${home}/env" 2> served.txt &
+          server=$!
+          # Asked over a plain socket: the image the Linux program is built in has no curl.
+          ask() {
+            exec 3<>"/dev/tcp/127.0.0.1/${port}"
+            printf '%s %s HTTP/1.1\r\nHost: 127.0.0.1:%s\r\nContent-Length: 0\r\nConnection: close\r\n\r\n' "$1" "$2" "${port}" >&3
+            tr -d '\r' <&3
+          }
+          said=""
+          for _ in $(seq 1 40); do
+            said="$(ask GET /health 2> /dev/null | tail -n 1 || true)"
+            [ -n "${said}" ] && break
+            sleep 0.5
+          done
+          echo "${said}"
+          refused="$(ask POST /mcp 2> /dev/null | head -n 1 | cut -d' ' -f2 || true)"
+          kill "${server}" && wait "${server}" || true
+          cat served.txt
+          [ "${said}" = "{\"name\":\"eb-mcp-server\",\"version\":\"$("${program}" --version | cut -d' ' -f2)\"}" ] || { echo "/health does not say the name and version." >&2; exit 1; }
+          [ "${refused}" = "401" ] || { echo "The MCP address answers ${refused} without a token, not 401." >&2; exit 1; }
+          if grep -q "${token}" served.txt; then echo "The log holds the token." >&2; exit 1; fi
+          HOME="${home}" "${program}" account list --env-file "${home}/env" | grep -q 'nog geen accounts' || { echo "account list does not read the settings file." >&2; exit 1; }
 
       - name: Package
         shell: bash

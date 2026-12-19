@@ -1,6 +1,8 @@
 //! `eb-mcp-server`: the core of EB MCP without windows, for a server behind an MCP gateway (Bifrost).
 //!
-//! The same tools, sign-in, approval queue and request log as the app, set up from the environment:
+//! The same tools, sign-in, approval queue and request log as the app, set up from the environment, or from a
+//! settings file that holds the same names (`eb-mcp-server serve --env-file`, envfile.rs; what the process's
+//! own environment sets goes before the file):
 //!
 //! - `EB_MCP_TOKEN` (required, at least 32 characters): the bearer token the gateway sends.
 //! - `EB_MCP_DATA`: the folder with `accounts.json` (the account list, as the app writes it, with each
@@ -8,8 +10,11 @@
 //!   uses a folder of the user's own (`default_data`): `~/Library/Application Support/eb-mcp-server` on macOS,
 //!   `$XDG_DATA_HOME/eb-mcp-server` or `~/.local/share/eb-mcp-server` elsewhere. A folder that is not there yet
 //!   is made for its user only. The image sets `/data` (server.Dockerfile).
-//! - `EB_MCP_ACCOUNT_<id>_USERNAME` and `_PASSWORD` per account (`creds::env_name`): there is no 1Password app
-//!   or Keychain on a server.
+//! - `EB_MCP_ACCOUNT_<id>_USERNAME` and `_PASSWORD` per account (`creds::env_name`): nobody answers 1Password
+//!   or Touch ID on a server. An account without them signs in with the username in the account list and the
+//!   password in the server's own store (`password_store`), where `eb-mcp-server account password` puts it:
+//!   the Keychain on macOS, so no password sits in a file there, and `secrets.json` in the data folder
+//!   elsewhere, for its user only.
 //! - `EB_MCP_LISTEN` (default `127.0.0.1:47821`) and `EB_MCP_HOSTS` (default `eb-mcp,localhost,127.0.0.1`): the
 //!   address to bind and the Host names a request may use, comma-separated, without a port. The default takes
 //!   requests of this computer only; a container has to bind every address to be reached at all, so the image
@@ -30,6 +35,9 @@
 //! - `EB_MCP_FILES` (optional, an existing folder): the only folder a tool reads a file from by path (`pad`) or
 //!   saves a file in (`map`). Without it both are refused, and a file comes in the call or through the upload
 //!   service (upload.rs). A path is followed through its links first, so a link out of the folder is refused.
+//!
+//! Next to the MCP address the server answers `GET /health` without a token, with its name and version and
+//! nothing else: how `eb-mcp-server service status` and a person with curl see which version runs.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -75,21 +83,16 @@ impl Config {
         Self::from(|name| std::env::var(name).ok())
     }
 
-    fn from(var: impl Fn(&str) -> Option<String>) -> Result<(Self, AccountStore), String> {
+    /// The configuration from settings by name: the environment, a settings file, or both.
+    pub fn from(var: impl Fn(&str) -> Option<String>) -> Result<(Self, AccountStore), String> {
         let token = var("EB_MCP_TOKEN").unwrap_or_default().trim().to_owned();
         if token.chars().count() < MIN_TOKEN {
             return Err(format!(
                 "EB_MCP_TOKEN ontbreekt of is korter dan {MIN_TOKEN} tekens"
             ));
         }
-        let data = match given(&var, "EB_MCP_DATA") {
-            Some(folder) => PathBuf::from(folder),
-            None => default_data(&var)?,
-        };
-        let listen = var("EB_MCP_LISTEN")
-            .unwrap_or_else(|| DEFAULT_LISTEN.into())
-            .parse()
-            .map_err(|e| format!("EB_MCP_LISTEN is geen adres met poort: {e}"))?;
+        let data = data_folder(&var)?;
+        let listen = listen_address(&var)?;
         let hosts = list(
             var("EB_MCP_HOSTS")
                 .as_deref()
@@ -123,20 +126,8 @@ impl Config {
             ),
             None => None,
         };
-        make_private(&data)?;
-        let accounts = AccountStore::open(&data)
-            .map_err(|e| format!("accounts.json in {} niet te lezen: {e}", data.display()))?;
-        let mut credentials = HashMap::new();
-        for account in accounts.list() {
-            let username = var(&creds::env_name(account.id, "USERNAME"));
-            let password = var(&creds::env_name(account.id, "PASSWORD"));
-            if let (Some(username), Some(password)) = (username, password)
-                && !username.trim().is_empty()
-                && !password.is_empty()
-            {
-                credentials.insert(account.id, (username.trim().to_owned(), password));
-            }
-        }
+        let accounts = open_accounts(&data)?;
+        let credentials = credentials_given(&accounts, &var);
         Ok((
             Self {
                 token,
@@ -155,8 +146,173 @@ impl Config {
     }
 }
 
+/// The folder the server keeps its files in: `EB_MCP_DATA`, or the user's own (`default_data`).
+pub fn data_folder(var: &impl Fn(&str) -> Option<String>) -> Result<PathBuf, String> {
+    match given(var, "EB_MCP_DATA") {
+        Some(folder) => Ok(PathBuf::from(folder)),
+        None => default_data(var),
+    }
+}
+
+/// The address the server binds: `EB_MCP_LISTEN`, or `DEFAULT_LISTEN`.
+pub fn listen_address(var: &impl Fn(&str) -> Option<String>) -> Result<SocketAddr, String> {
+    var("EB_MCP_LISTEN")
+        .unwrap_or_else(|| DEFAULT_LISTEN.into())
+        .trim()
+        .parse()
+        .map_err(|e| format!("EB_MCP_LISTEN is geen adres met poort: {e}"))
+}
+
+/// The account list in `data`, which is made for its user only when it is not there yet.
+pub fn open_accounts(data: &Path) -> Result<AccountStore, String> {
+    make_private(data)?;
+    AccountStore::open(data)
+        .map_err(|e| format!("accounts.json in {} niet te lezen: {e}", data.display()))
+}
+
+/// The usernames and passwords the settings hold, per account that has both.
+pub fn credentials_given(
+    accounts: &AccountStore,
+    var: &impl Fn(&str) -> Option<String>,
+) -> HashMap<Uuid, (String, String)> {
+    let mut credentials = HashMap::new();
+    for account in accounts.list() {
+        let username = var(&creds::env_name(account.id, "USERNAME"));
+        let password = var(&creds::env_name(account.id, "PASSWORD"));
+        if let (Some(username), Some(password)) = (username, password)
+            && !username.trim().is_empty()
+            && !password.is_empty()
+        {
+            credentials.insert(account.id, (username.trim().to_owned(), password));
+        }
+    }
+    credentials
+}
+
+/// The service name the server's passwords are kept under in the macOS Keychain; the item's account is
+/// `creds::password_key`. Not the app's service: the two never touch each other's items.
+pub const KEYCHAIN_SERVICE: &str = "eb-mcp-server";
+
+/// Where the server keeps the passwords `eb-mcp-server account password` gave it. On macOS the Keychain of
+/// the user it runs as: the release is signed with one identity and identifier, so the Keychain takes every
+/// version for the program that made the item and hands it over without asking. Elsewhere there is no such
+/// store on a server, so they are in `secrets.json` in `data`, a file only its user can read.
+pub fn password_store(data: &Path) -> Box<dyn crate::secrets::SecretStore> {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = data;
+        Box::new(crate::secrets::NamedStore(KEYCHAIN_SERVICE))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Box::new(crate::secrets::FileStore(data.join("secrets.json")))
+    }
+}
+
+/// In words, where `password_store` keeps a password.
+pub fn password_store_name() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "de sleutelhanger"
+    } else {
+        "secrets.json in de datamap"
+    }
+}
+
 /// The address the server binds unless `EB_MCP_LISTEN` names another: this computer only.
-const DEFAULT_LISTEN: &str = "127.0.0.1:47821";
+pub const DEFAULT_LISTEN: &str = "127.0.0.1:47821";
+
+/// The path the server says its name and version at, without a token.
+pub const HEALTH_PATH: &str = "/health";
+
+/// The name the server gives itself at `HEALTH_PATH`.
+pub const HEALTH_NAME: &str = "eb-mcp-server";
+
+/// `GET /health`: the name and the version, for a request that names one of `hosts`. No token is asked and
+/// nothing about the accounts is said.
+fn health_router(hosts: &[String]) -> axum::Router {
+    let hosts: Arc<[String]> = hosts.into();
+    axum::Router::new().route(
+        HEALTH_PATH,
+        axum::routing::get(move |headers: axum::http::HeaderMap| {
+            let hosts = hosts.clone();
+            async move {
+                use axum::response::IntoResponse;
+                let named = headers
+                    .get(axum::http::header::HOST)
+                    .and_then(|host| host.to_str().ok())
+                    .map(host_without_port)
+                    .is_some_and(|host| hosts.iter().any(|h| h.eq_ignore_ascii_case(host)));
+                if !named {
+                    return axum::http::StatusCode::FORBIDDEN.into_response();
+                }
+                axum::Json(serde_json::json!({
+                    "name": HEALTH_NAME,
+                    "version": env!("CARGO_PKG_VERSION"),
+                }))
+                .into_response()
+            }
+        }),
+    )
+}
+
+/// `127.0.0.1:47821` is `127.0.0.1`, `[::1]:47821` is `::1`.
+fn host_without_port(host: &str) -> &str {
+    if let Some(rest) = host.strip_prefix('[') {
+        return rest.split(']').next().unwrap_or(rest);
+    }
+    host.rsplit_once(':').map_or(host, |(name, _)| name)
+}
+
+/// What answered at a server's address.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Health {
+    /// An `eb-mcp-server`, and its version.
+    Version(String),
+    /// Something answered, but not as an `eb-mcp-server` that says its version: a version before 0.9.1,
+    /// or another program. The HTTP status it gave.
+    Other(u16),
+    /// Nothing answered.
+    Silent,
+}
+
+/// The address to ask a server that binds `listen`: one that binds every address is asked on this computer.
+pub fn local_address(listen: SocketAddr) -> SocketAddr {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+    let ip = match listen.ip() {
+        IpAddr::V4(ip) if ip.is_unspecified() => IpAddr::V4(Ipv4Addr::LOCALHOST),
+        IpAddr::V6(ip) if ip.is_unspecified() => IpAddr::V6(Ipv6Addr::LOCALHOST),
+        ip => ip,
+    };
+    SocketAddr::new(ip, listen.port())
+}
+
+/// Asks the server that binds `listen` for its name and version.
+pub async fn ask_health(listen: SocketAddr) -> Health {
+    let Ok(http) = reqwest::Client::builder()
+        .timeout(Duration::from_secs(3))
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .build()
+    else {
+        return Health::Silent;
+    };
+    let url = format!("http://{}{HEALTH_PATH}", local_address(listen));
+    let Ok(response) = http.get(url).send().await else {
+        return Health::Silent;
+    };
+    let status = response.status().as_u16();
+    let said = response.json::<serde_json::Value>().await.ok();
+    let version = said.as_ref().and_then(|said| {
+        if said.get("name")?.as_str()? != HEALTH_NAME {
+            return None;
+        }
+        said.get("version")?.as_str().map(str::to_owned)
+    });
+    match version {
+        Some(version) if status == 200 => Health::Version(version),
+        _ => Health::Other(status),
+    }
+}
 
 /// The name of the server's own folder inside the user's folder for application data.
 const DATA_FOLDER: &str = "eb-mcp-server";
@@ -264,13 +420,17 @@ impl SigninView for Logged {
 /// Sets up the core from `config` and serves until the process is stopped.
 pub async fn run(config: Config, accounts: AccountStore) -> Result<(), String> {
     let account_count = accounts.list().len();
+    let credentials = creds::ServerCredentials {
+        environment: config.credentials,
+        passwords: password_store(&config.data),
+    };
     let missing: Vec<String> = accounts
         .list()
         .iter()
-        .filter(|a| !config.credentials.contains_key(&a.id))
+        .filter(|a| !credentials.has(a))
         .map(|a| a.label.clone())
         .collect();
-    creds::use_environment(config.credentials);
+    creds::use_server(credentials);
 
     let state = Arc::new(AppState::new(
         accounts,
@@ -362,7 +522,7 @@ pub async fn run(config: Config, accounts: AccountStore) -> Result<(), String> {
     );
     if !missing.is_empty() {
         log::warn!(
-            "no credentials in the environment for: {}",
+            "no credentials in the environment or in the server's store for: {}",
             missing.join(", ")
         );
     }
@@ -372,7 +532,8 @@ pub async fn run(config: Config, accounts: AccountStore) -> Result<(), String> {
         Arc::new(RwLock::new(config.token)),
         &config.hosts,
         config.client_approval != crate::state::ClientApproval::Off,
-    );
+    )
+    .merge(health_router(&config.hosts));
     let result = tokio::select! {
         served = mcp::serve_at(config.listen, router) => served.map_err(|e| format!("de server stopte: {e}")),
         _ = stopped() => Ok(()),
@@ -613,6 +774,117 @@ mod tests {
         ]
         .into();
         assert!(Config::from(|n| bad.get(n).cloned()).is_err());
+    }
+
+    /// What `eb-mcp-server service status` and a person with curl ask: the name and the version, without a
+    /// token, and only under a Host the server takes.
+    #[tokio::test]
+    async fn health_says_the_name_and_version_without_a_token() {
+        use http_body_util::BodyExt;
+        use tower::ServiceExt;
+        let ask = |host: &'static str| async move {
+            let request = axum::http::Request::get(HEALTH_PATH)
+                .header("host", host)
+                .body(axum::body::Body::empty())
+                .unwrap();
+            let response = health_router(&["localhost".to_owned(), "127.0.0.1".to_owned()])
+                .oneshot(request)
+                .await
+                .unwrap();
+            let status = response.status().as_u16();
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            (status, String::from_utf8(body.to_vec()).unwrap())
+        };
+        let (status, body) = ask("127.0.0.1:47821").await;
+        assert_eq!(status, 200);
+        let said: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(
+            said,
+            serde_json::json!({"name": "eb-mcp-server", "version": env!("CARGO_PKG_VERSION")})
+        );
+        assert_eq!(ask("LocalHost").await.0, 200);
+        // A web page that reaches 127.0.0.1 through a name of its own gets nothing.
+        let (status, body) = ask("evil.example:47821").await;
+        assert_eq!((status, body.as_str()), (403, ""));
+    }
+
+    /// The whole way `service status` goes: a server on a port of this computer, asked over HTTP.
+    #[tokio::test]
+    async fn asks_a_running_server_for_its_version() {
+        let serve = |router: axum::Router| async move {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            tokio::spawn(async move { axum::serve(listener, router).await });
+            address
+        };
+        let ours = serve(health_router(&["127.0.0.1".to_owned()])).await;
+        assert_eq!(
+            ask_health(ours).await,
+            Health::Version(env!("CARGO_PKG_VERSION").to_owned())
+        );
+        // A version before 0.9.1 has no such path and asks a token for everything.
+        let older = serve(axum::Router::new().fallback(|| async {
+            (
+                axum::http::StatusCode::UNAUTHORIZED,
+                "Token ontbreekt of klopt niet",
+            )
+        }))
+        .await;
+        assert_eq!(ask_health(older).await, Health::Other(401));
+        // Another program that happens to answer with JSON is not taken for the server.
+        let other = serve(axum::Router::new().fallback(|| async {
+            axum::Json(serde_json::json!({"name": "iets anders", "version": "1"}))
+        }))
+        .await;
+        assert_eq!(ask_health(other).await, Health::Other(200));
+        let nobody = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.local_addr().unwrap()
+        };
+        assert_eq!(ask_health(nobody).await, Health::Silent);
+    }
+
+    #[test]
+    fn asks_a_server_that_binds_every_address_on_this_computer() {
+        let address = |text: &str| -> SocketAddr { text.parse().unwrap() };
+        assert_eq!(
+            local_address(address("0.0.0.0:47821")),
+            address("127.0.0.1:47821")
+        );
+        assert_eq!(local_address(address("[::]:47821")), address("[::1]:47821"));
+        assert_eq!(local_address(address("10.0.0.5:1")), address("10.0.0.5:1"));
+        assert_eq!(host_without_port("127.0.0.1:47821"), "127.0.0.1");
+        assert_eq!(host_without_port("[::1]:47821"), "::1");
+        assert_eq!(host_without_port("eb-mcp"), "eb-mcp");
+    }
+
+    /// The parts the commands around the server use on their own read the same settings as the server.
+    #[test]
+    fn the_parts_of_the_settings_read_alone_as_they_do_in_the_whole() {
+        let (dir, id) = dir_with_account();
+        let env: HashMap<String, String> = [
+            ("EB_MCP_DATA".to_owned(), format!(" {} ", dir.display())),
+            ("EB_MCP_LISTEN".to_owned(), " 127.0.0.1:1234 ".to_owned()),
+            (creds::env_name(id, "USERNAME"), "a@example.nl".to_owned()),
+            (creds::env_name(id, "PASSWORD"), "geheim".to_owned()),
+        ]
+        .into();
+        let var = |n: &str| env.get(n).cloned();
+        assert_eq!(data_folder(&var).unwrap(), dir);
+        assert_eq!(
+            listen_address(&var).unwrap(),
+            "127.0.0.1:1234".parse().unwrap()
+        );
+        let accounts = open_accounts(&dir).unwrap();
+        assert_eq!(
+            credentials_given(&accounts, &var).get(&id),
+            Some(&("a@example.nl".to_owned(), "geheim".to_owned()))
+        );
+        assert_eq!(
+            listen_address(&|_: &str| None).unwrap(),
+            DEFAULT_LISTEN.parse().unwrap()
+        );
+        assert!(listen_address(&|_: &str| Some("47821".to_owned())).is_err());
     }
 
     #[test]
