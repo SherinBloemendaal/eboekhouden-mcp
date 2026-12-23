@@ -6,7 +6,8 @@
 //!
 //! - `EB_MCP_TOKEN` (required, at least 32 characters): the bearer token the gateway sends.
 //! - `EB_MCP_DATA`: the folder with `accounts.json` (the account list, as the app writes it, with each
-//!   account's rights), and the request log and approval history EB MCP keeps there. Without it the server
+//!   account's rights), and what EB MCP keeps there: the request log, the approval history and a file for each
+//!   proposal that waits (proposals.rs). One server at a time uses it. Without it the server
 //!   uses a folder of the user's own (`default_data`): `~/Library/Application Support/eb-mcp-server` on macOS,
 //!   `$XDG_DATA_HOME/eb-mcp-server` or `~/.local/share/eb-mcp-server` elsewhere. A folder that is not there yet
 //!   is made for its user only. The image sets `/data` (server.Dockerfile).
@@ -31,7 +32,8 @@
 //!   `alles` that also holds for deleting, sending and far-reaching changes. The answer is the client's, and
 //!   a client can be set up to answer by itself, so turn this on only behind something that judges the
 //!   answer, such as a gateway that asks the user for a code first. A client that shows no questions is
-//!   refused as before. With this on, a call is answered as an event stream.
+//!   refused as before. A question nobody answers is no no: the proposal waits a week, and
+//!   `akkoord_opnieuw_vragen` puts its question again. With this on, a call is answered as an event stream.
 //! - `EB_MCP_FILES` (optional, an existing folder): the only folder a tool reads a file from by path (`pad`) or
 //!   saves a file in (`map`). Without it both are refused, and a file comes in the call or through the upload
 //!   service (upload.rs). A path is followed through its links first, so a link out of the folder is refused.
@@ -50,7 +52,7 @@ use uuid::Uuid;
 use crate::accounts::AccountStore;
 use crate::ebapi::EbClient;
 use crate::signin::{SessionJar, SigninEvent, SigninView};
-use crate::state::{AppEvent, AppState};
+use crate::state::{AppEvent, AppState, now_ms};
 use crate::{approvals, creds, logstore, mcp, signin};
 
 /// How the server was asked to run.
@@ -72,6 +74,9 @@ const MIN_TOKEN: usize = 32;
 
 /// How often the request log and the approval history are saved at most, when they changed (as in the app).
 const SAVE_EVERY: Duration = Duration::from_secs(30);
+
+/// How long a server that starts waits for the one before it to let go of the data folder.
+const TAKE_OVER: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 15 });
 
 /// How often Blijf ingelogd asks e-Boekhouden whether each session still stands (as in the app).
 const KEEP_ALIVE_EVERY: Duration = Duration::from_secs(5 * 60);
@@ -437,8 +442,13 @@ pub async fn run(config: Config, accounts: AccountStore) -> Result<(), String> {
         EbClient::production(),
         Arc::new(SessionJar::default()),
     ));
-    state.log.open(logstore::log_file(&config.data));
-    state.approvals.open(approvals::history_file(&config.data));
+    // The proposals first: the log then knows which of its calls still wait. The folder is this server's alone.
+    open_approvals(&state.approvals, &config.data).await?;
+    state.approvals.check_accounts(&state.accounts, now_ms());
+    state.log.open_with(
+        logstore::log_file(&config.data),
+        &state.approvals.waiting_log_ids(),
+    );
     // A call through a gateway may not stay open for minutes: a change that needs approval answers at once.
     state.set_approval_wait(None);
     state.set_headless();
@@ -490,6 +500,9 @@ pub async fn run(config: Config, accounts: AccountStore) -> Result<(), String> {
         let mut kept_alive: Option<std::time::Instant> = None;
         loop {
             tokio::time::sleep(Duration::from_secs(60)).await;
+            if idle_state.approvals.expire(now_ms()) > 0 {
+                let _ = idle_state.events.send(AppEvent::ApprovalsChanged);
+            }
             if keep {
                 if kept_alive.is_none_or(|at| at.elapsed() >= KEEP_ALIVE_EVERY) {
                     kept_alive = Some(std::time::Instant::now());
@@ -541,6 +554,32 @@ pub async fn run(config: Config, accounts: AccountStore) -> Result<(), String> {
     state.sign_out_all("eb-mcp-server stopt");
     save(&state).await;
     result
+}
+
+/// Opens the approvals in `data`. A server that takes over from one that is still stopping waits for it; one
+/// that finds the folder in use after that does not start.
+async fn open_approvals(approvals: &approvals::Approvals, data: &Path) -> Result<(), String> {
+    use crate::proposals::NotOpen;
+    let until = std::time::Instant::now() + TAKE_OVER;
+    loop {
+        match approvals.open_in(data) {
+            Ok(()) => return Ok(()),
+            Err(NotOpen::InUse) if std::time::Instant::now() < until => {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+            Err(NotOpen::InUse) => {
+                return Err(format!(
+                    "een andere EB MCP gebruikt de datamap {} al; twee tegelijk kan niet",
+                    data.display()
+                ));
+            }
+            Err(NotOpen::Failed(why)) => {
+                return Err(format!(
+                    "de wachtende voorstellen zijn niet te openen: {why}"
+                ));
+            }
+        }
+    }
 }
 
 /// Resolves when the process is asked to stop (SIGTERM from Docker, or Ctrl-C).

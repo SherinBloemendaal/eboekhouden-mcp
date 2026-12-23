@@ -25,6 +25,8 @@ export interface Proposal {
   statement?: StatementInfo
   /** Which version of the proposal this is; a yes names it. It goes up when EB MCP finds something else in e-Boekhouden. */
   revision: number
+  /** Until when it waits for an answer. */
+  expiresAt?: number | null
 }
 
 /** What a proposal says of its statement without the lines (statement.rs, `Info`). */
@@ -299,11 +301,11 @@ export function waitingText(n: number): string {
   return n === 1 ? '1 wijziging wacht op je akkoord' : `${n} wijzigingen wachten op je akkoord`
 }
 
-/** What stopping EB MCP now costs: calls that still run fail, and changes that wait for approval lapse. */
+/** What stopping EB MCP now costs: calls that still run fail, and changes that wait can only be approved when it runs again. */
 export function quitWarning(running: number, waiting: number): string {
   const parts: string[] = []
   if (running) parts.push(`${running === 1 ? 'Er loopt nog 1 aanroep' : `Er lopen nog ${running} aanroepen`} van een AI-client; die ${running === 1 ? 'krijgt' : 'krijgen'} dan een fout.`)
-  if (waiting) parts.push(`${waitingText(waiting)}; die ${waiting === 1 ? 'vervalt' : 'vervallen'} dan en ${waiting === 1 ? 'wordt' : 'worden'} niet uitgevoerd.`)
+  if (waiting) parts.push(`${waitingText(waiting)}; die ${waiting === 1 ? 'blijft' : 'blijven'} wachten tot EB MCP weer draait.`)
   parts.push('EB MCP vergeet alle sessies.')
   return parts.join(' ')
 }

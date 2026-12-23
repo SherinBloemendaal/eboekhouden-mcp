@@ -19,7 +19,8 @@
 //! Once the user approves, the entry is `Running` again while the change goes out, and the
 //! e-Boekhouden calls it makes are linked to it like any other; it ends `Ok` or `Error` when the
 //! change ran, or `Refused` when the user refused it or the proposal lapsed. An entry still
-//! waiting when EB MCP stopped comes back `Refused` with `LAPSED`.
+//! waiting when EB MCP stopped goes on waiting with its proposal, or comes back `Refused` with `LAPSED` when
+//! that did not outlive it.
 //!
 //! The times of an MCP entry: `duration_ms` is the whole span from the call coming in to its end,
 //! the wait for the user's answer included. It meant that before the wait was recorded too, so older
@@ -363,9 +364,14 @@ impl RequestLog {
     /// damaged or unknown file leaves the log empty and is replaced at the next save; it never
     /// stops the app. Called once, at startup, before any call is logged.
     pub fn open(&self, file: PathBuf) {
+        self.open_with(file, &[]);
+    }
+
+    /// `open`, that leaves the calls in `waiting` waiting: their proposals outlived the restart.
+    pub fn open_with(&self, file: PathBuf, waiting: &[u64]) {
         match logstore::read(&file) {
             Ok(Some(snapshot)) => {
-                let restored = self.restore(snapshot);
+                let restored = self.restore(snapshot, waiting);
                 log::info!(
                     "request log: {restored} entries loaded from {}",
                     file.display()
@@ -395,7 +401,7 @@ impl RequestLog {
     /// `finish_mcp` would have. A wait still open ends at the file's last save, the nearest known
     /// moment to the stop, so the wait never takes the time EB MCP was not running for work. Returns
     /// how many entries were loaded.
-    fn restore(&self, snapshot: Snapshot) -> usize {
+    fn restore(&self, snapshot: Snapshot, waiting: &[u64]) -> usize {
         let Snapshot {
             next,
             saved_at,
@@ -413,6 +419,11 @@ impl RequestLog {
             .map(|mut entry| {
                 if let Entry::Mcp(e) = &mut entry {
                     match e.outcome {
+                        Outcome::Waiting | Outcome::Running if waiting.contains(&e.id) => {
+                            // Its proposal is still there. A yes may have had it running when EB MCP stopped.
+                            e.outcome = Outcome::Waiting;
+                            e.wait_ended_at = None;
+                        }
                         Outcome::Running => {
                             e.outcome = Outcome::Error;
                             e.error = Some(RESTARTED.to_owned());
@@ -1525,7 +1536,7 @@ mod tests {
         snapshot.saved_at = started + 5_000;
 
         let again = RequestLog::default();
-        again.restore(snapshot);
+        again.restore(snapshot, &[]);
         let lapsed = mcp(&again, waiting);
         assert_eq!(lapsed.outcome, Outcome::Refused);
         assert_eq!(lapsed.error.as_deref(), Some(LAPSED));

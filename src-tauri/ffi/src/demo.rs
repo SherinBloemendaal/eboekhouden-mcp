@@ -428,6 +428,8 @@ fn record(clock: &Clock, spec: RecordSpec) -> ApprovalDetail {
                 file: None,
                 statement: None,
                 revision: 1,
+                expires_at: matches!(spec.status, ApprovalStatus::Waiting)
+                    .then(|| asked_at + 7 * 24 * 60 * 60 * 1000),
             },
             decided_at,
             decision: spec.decision,

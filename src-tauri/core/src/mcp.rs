@@ -1385,13 +1385,16 @@ mod tests {
         let refused = state.approvals.history(Some(1)).remove(0);
         assert_eq!(refused.status, crate::approvals::Status::Refused);
 
-        // The question closed without an answer: the proposal lapses, so nothing waits on the server.
+        // The question closed without an answer is no no: the proposal goes on waiting, and the call says so.
         let (_, _, is_error, text) = asked(3, session.clone(), booking.clone(), "cancel").await;
-        assert!(is_error && text.contains("gesloten zonder ja"), "{text}");
+        assert!(!is_error, "{text}");
+        let id = waiting_id(&text);
+        assert!(text.contains("akkoord_status"), "{text}");
         assert!(seen.lock().unwrap().is_empty(), "nothing went out");
-        assert_eq!(state.approvals.count(), 0, "nothing waits");
+        assert_eq!(state.approvals.count(), 1);
 
-        // The user says yes: only then the change goes to e-Boekhouden, and the call gives its outcome.
+        // The same call puts the question of that one again. The user says yes: only then the change goes to
+        // e-Boekhouden, and the call gives its outcome.
         let (_, sent_before, is_error, text) =
             asked(4, session.clone(), booking.clone(), "accept").await;
         assert_eq!(sent_before, 0, "nothing went out before the yes");
@@ -1404,6 +1407,7 @@ mod tests {
             approved.approved_in_chat.as_deref(),
             Some("Akkoord via de vraag in Hando")
         );
+        assert_eq!(approved.proposal.id, id, "no second proposal");
 
         // A client that shows no questions is refused at once, and no proposal is queued.
         let (deaf, _) = connect(false).await;

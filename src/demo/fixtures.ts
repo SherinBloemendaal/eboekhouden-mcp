@@ -415,7 +415,7 @@ export const history: ApprovalRecord[] = [...records].reverse().map(withoutTech)
 
 /** The waiting ones, oldest first. */
 export const queue: Proposal[] = records.filter((r) => r.status === 'waiting').map((r) => ({
-  id: r.id, accountId: r.accountId, account: r.account, client: r.client, tool: r.tool, title: r.title, lines: r.lines, danger: r.danger, askedAt: r.askedAt, revision: r.revision,
+  id: r.id, accountId: r.accountId, account: r.account, client: r.client, tool: r.tool, title: r.title, lines: r.lines, danger: r.danger, askedAt: r.askedAt, revision: r.revision, expiresAt: r.askedAt + 7 * 24 * 60 * MINUTE,
 }))
 
 // ---------------------------------------------------------------- the dashboard's counts, from the same log

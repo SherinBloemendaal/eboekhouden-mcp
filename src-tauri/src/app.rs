@@ -1390,6 +1390,7 @@ mod tests {
         approvals::Proposal {
             revision: 1,
             stopped: None,
+            expires_at: None,
             id,
             account_id: Uuid::nil(),
             account: "Studio Noord".into(),

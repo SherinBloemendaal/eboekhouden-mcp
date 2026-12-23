@@ -469,7 +469,7 @@ function outcome(record: ApprovalRecord): { tone: 'ok' | 'warn' | 'bad' | 'info'
                   <header class="q-head">
                     <span class="q-of"><span class="pill">#{{ chosen.id }}</span><span>Voorstel {{ chosen.id }} van {{ chosen.client }}</span></span>
                     <h2 id="q-detail-title" class="q-title selectable">{{ chosen.title }}</h2>
-                    <span class="q-asked">{{ chosen.account }} · gevraagd door {{ chosen.client }} · <time :datetime="new Date(chosen.askedAt).toISOString()">{{ ago(chosen.askedAt, now) }}</time></span>
+                    <span class="q-asked">{{ chosen.account }} · gevraagd door {{ chosen.client }} · <time :datetime="new Date(chosen.askedAt).toISOString()">{{ ago(chosen.askedAt, now) }}</time><template v-if="chosen.expiresAt"> · wacht tot <time class="q-until" :datetime="new Date(chosen.expiresAt).toISOString()">{{ stamp(chosen.expiresAt) }}</time></template></span>
                   </header>
                   <div class="q-body">
                     <p v-if="chosen.danger" class="note bad danger-note" role="note"><Icon name="alert" :size="14" class="note-icon" />Dit is niet terug te draaien vanuit EB MCP.</p>

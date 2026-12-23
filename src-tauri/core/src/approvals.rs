@@ -9,7 +9,8 @@
 //! next revision and says what differs (`Stopped`). A yes is for one revision, the one that was shown.
 //!
 //! A proposal waits until the user answers, the account is removed or set to read-only (refused), the
-//! account's sign-in details change or EB MCP stops (lapsed). There is no time limit.
+//! account's sign-in details change, or `WAITS` has passed (lapsed). It outlives the program: each has a file
+//! of its own (proposals.rs), and a change that ran when EB MCP stopped comes back as `Unknown`.
 //!
 //! Every proposal stays in the history once it is answered, with what was asked, the request body, the tool
 //! and its arguments, the client, the account, the times, the decision (and whether the user gave it to all
@@ -19,7 +20,7 @@
 //! (`history_file`, written through logstore.rs as the request log is), at most `CAPACITY` records. Values
 //! under keys that look like a password, token, cookie or session key are masked before they are kept.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -31,6 +32,7 @@ use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
 use crate::logstore;
+use crate::proposals::{self, Folder, NotOpen, Saved, State};
 use crate::readable;
 use crate::reqlog::{APP_VERSION, MASK, Outcome, RequestLog, shorten, without_pay_links};
 use crate::state::now_ms;
@@ -38,6 +40,8 @@ use crate::statement::Statement;
 
 /// How long a change that ended `onbekend` counts as one that may have come through: the same change asks again.
 pub const RECENT: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
+/// How long a proposal waits for the user.
+pub const WAITS: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
 /// How many records the history keeps. Older answered ones go first; waiting and running ones stay.
 pub const CAPACITY: usize = 2000;
 /// The format of the history file. A file with another number is not read.
@@ -71,6 +75,8 @@ pub fn turned_off(rights: crate::accounts::Rights, kind: crate::accounts::Kind) 
 }
 pub const LAPSED_ACCOUNT_CHANGED: &str = "De inloggegevens van het account zijn gewijzigd voordat de gebruiker antwoordde; het voorstel is vervallen. Er is niets gewijzigd.";
 pub const LAPSED_RESTART: &str = "EB MCP is opnieuw gestart voordat de gebruiker antwoordde; het voorstel is vervallen. Er is niets gewijzigd.";
+pub const LAPSED_EXPIRED: &str = "Dit voorstel wachtte een week zonder antwoord en is vervallen. Er is niets gewijzigd. Is de wijziging nog nodig, vraag haar dan opnieuw aan.";
+pub const LAPSED_DAMAGED: &str = "EB MCP kon dit voorstel na een herstart niet meer lezen; het is vervallen. Er is niets gewijzigd.";
 /// Why the outcome of a change is not known: EB MCP stopped between its request and the answer.
 pub const STOPPED_WHILE_RUNNING: &str = "EB MCP stopte terwijl deze wijziging liep";
 
@@ -119,6 +125,9 @@ pub struct Proposal {
     /// Why it cannot go through as it was shown before: what the last look found (again.rs).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped: Option<Stopped>,
+    /// Until when it waits for the user. `None` for a change that asked nothing, and from before 0.10.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<u64>,
 }
 
 fn first_revision() -> u64 {
@@ -600,6 +609,8 @@ pub struct Again {
     pub source: Option<Source>,
     /// The MCP session the call came in on. In memory only.
     pub conversation: Option<String>,
+    /// Whose sign-in it is asked for (`proposals::identity`).
+    pub identity: String,
 }
 
 /// Why a change that needs no approval may not simply run.
@@ -609,6 +620,15 @@ pub enum NotAlone {
     Same(u64),
     /// The very same went out not long ago and nobody knows whether it came through: it has to be asked.
     TriedBefore,
+}
+
+/// Why a proposal did not go up.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotUp {
+    /// The very same waits already, as this one.
+    Same(u64),
+    /// It could not be kept on the disk, so it would not outlive EB MCP.
+    NotKept(String),
 }
 
 /// How a proposal was decided.
@@ -871,6 +891,12 @@ struct Waiting {
     answered: bool,
     /// The yes that has it running.
     yes: u64,
+    /// Its question was put to the user by an AI client: only an answer to that question, or a window, may
+    /// approve it, and never the client's own word (`akkoord_geven`).
+    by_question: bool,
+    identity: String,
+    /// Its arguments hold what looks like a secret, so they are not written: it does not outlive the program.
+    memory_only: bool,
 }
 
 /// Lines as the user reads them: nothing in them hides, and a label is one line that ends at its own colon: an invoice number
@@ -886,6 +912,65 @@ fn presented(lines: Vec<Line>) -> Vec<Line> {
 }
 
 impl Waiting {
+    /// What the file of the proposal holds of it.
+    fn saved(&self) -> Option<proposals::Again> {
+        if self.memory_only {
+            return None;
+        }
+        Some(proposals::Again {
+            raw: self.kept.raw.clone(),
+            shown: self.kept.shown.clone(),
+            source: self.kept.source.as_ref().map(proposals::SavedSource::of),
+            previewed: self.file.is_some(),
+            statement: self.statement.as_ref().map(proposals::SavedStatement::of),
+            beside: self.beside.clone(),
+            tried: self.tried.clone(),
+            differed: self.differed,
+            blocked: self.blocked,
+            by_question: self.by_question,
+            identity: self.identity.clone(),
+            tried_before: self.tried_before.clone(),
+            seen: self.seen.clone(),
+            answered: self.answered,
+        })
+    }
+
+    /// A proposal from its file.
+    fn from_saved(saved: proposals::Again, bytes: Option<Arc<[u8]>>) -> Result<Self, String> {
+        let source = match (saved.source, &bytes) {
+            (Some(source), Some(bytes)) => Some(source.whole(bytes.clone())),
+            _ => None,
+        };
+        let statement = match (saved.statement, &bytes) {
+            (Some(statement), Some(bytes)) => Some(statement.whole(bytes)?),
+            (Some(_), None) => return Err("a statement without its file".into()),
+            (None, _) => None,
+        };
+        Ok(Self {
+            kept: Kept {
+                raw: saved.raw,
+                shown: saved.shown,
+                source,
+            },
+            file: bytes.filter(|_| saved.previewed),
+            statement,
+            // A session does not outlive the program, and is no thing to write down.
+            conversation: None,
+            beside: saved.beside,
+            tried: saved.tried,
+            differed: saved.differed,
+            blocked: saved.blocked,
+            tried_before: saved.tried_before,
+            seen: saved.seen,
+            answered: saved.answered,
+            // No yes outlives the program: one that had not sent anything has to be given again.
+            yes: 0,
+            by_question: saved.by_question,
+            identity: saved.identity,
+            memory_only: false,
+        })
+    }
+
     /// The lines of the proposal as the user reads them: what the queue has to say first, then the tool's own.
     fn lines(&self, stopped: Option<&Stopped>) -> Vec<Line> {
         let made = match &self.statement {
@@ -929,11 +1014,34 @@ struct Inner {
     yeses: u64,
     /// The calls that stay open for a proposal.
     listeners: BTreeMap<u64, Vec<oneshot::Sender<Told>>>,
+    /// The changes with a file in the folder of proposals, and how far that file says they are.
+    on_disk: BTreeMap<u64, State>,
     /// Oldest first.
     records: VecDeque<Detail>,
 }
 
+/// A change that was on its way when EB MCP stopped: nobody knows whether it came through.
+fn stopped_while_running(detail: &mut Detail, now: u64) {
+    let note = crate::tools::unknown_note(&detail.record.proposal.tool, STOPPED_WHILE_RUNNING);
+    let record = &mut detail.record;
+    record.status = Status::Unknown;
+    record.error = None;
+    record.note = Some(note.clone());
+    detail.result = Some(json!({"status": Status::Unknown.dutch(), "let_op": note}));
+    detail.finished_at = Some(now);
+}
+
 impl Inner {
+    /// Puts a record where it belongs by its id, in the place of what the history had of it.
+    fn put_back(&mut self, detail: Detail) {
+        let id = detail.record.proposal.id;
+        match self.records.iter().position(|d| d.record.proposal.id >= id) {
+            Some(at) if self.records[at].record.proposal.id == id => self.records[at] = detail,
+            Some(at) => self.records.insert(at, detail),
+            None => self.records.push_back(detail),
+        }
+    }
+
     fn record_mut(&mut self, id: u64) -> Option<&mut Detail> {
         self.records.iter_mut().find(|d| d.record.proposal.id == id)
     }
@@ -958,6 +1066,8 @@ pub struct Approvals {
     saved: AtomicU64,
     /// The file `save` writes, set once by `open`. Without it the history lives in memory only.
     file: OnceLock<PathBuf>,
+    /// The files of what waits and of what is being sent, set once by `open_in`. Without it they live in memory only.
+    folder: OnceLock<Folder>,
     /// Held by `save` from the copy to the rename, so an older copy never lands after a newer one.
     saving: Mutex<()>,
     /// Where a yes goes: what looks and sends (again.rs). Without it nothing can be approved.
@@ -975,11 +1085,13 @@ impl Default for Approvals {
                 running: BTreeMap::new(),
                 yeses: 0,
                 listeners: BTreeMap::new(),
+                on_disk: BTreeMap::new(),
                 records: VecDeque::new(),
             }),
             changes: AtomicU64::new(0),
             saved: AtomicU64::new(0),
             file: OnceLock::new(),
+            folder: OnceLock::new(),
             saving: Mutex::new(()),
             runner: OnceLock::new(),
             log: None,
@@ -1000,6 +1112,21 @@ pub fn history_file(dir: &Path) -> PathBuf {
 /// A copy without secrets: the value under any key that names a password, token, cookie, session key or
 /// authorization is replaced by the mask, at any depth.
 pub fn scrub(value: &Value) -> Value {
+    without_secrets(value, &|_| MASK.to_owned())
+}
+
+/// The same with the SHA-256 of the value in its place: what a proposal keeps to compare with later, where a
+/// secret may not stand and a mask would hide that it became another.
+pub fn hashed_secrets(value: &Value) -> Value {
+    without_secrets(value, &|secret| {
+        format!(
+            "sha256:{}",
+            proposals::sha256(secret.to_string().as_bytes())
+        )
+    })
+}
+
+fn without_secrets(value: &Value, instead: &dyn Fn(&Value) -> String) -> Value {
     const SECRET_KEYS: [&str; 8] = [
         "password",
         "wachtwoord",
@@ -1017,15 +1144,20 @@ pub fn scrub(value: &Value) -> Value {
                     let lower = key.to_ascii_lowercase().replace(['-', '_'], "");
                     let secret = SECRET_KEYS.iter().any(|s| lower.contains(s));
                     let kept = if secret && !value.is_null() {
-                        Value::String(MASK.to_owned())
+                        Value::String(instead(value))
                     } else {
-                        scrub(value)
+                        without_secrets(value, instead)
                     };
                     (key.clone(), kept)
                 })
                 .collect(),
         ),
-        Value::Array(items) => Value::Array(items.iter().map(scrub).collect()),
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|item| without_secrets(item, instead))
+                .collect(),
+        ),
         other => other.clone(),
     }
 }
@@ -1091,6 +1223,7 @@ impl Approvals {
                     statement: ask.statement.as_ref().map(Statement::info),
                     revision: 1,
                     stopped: None,
+                    expires_at: (!auto).then(|| now + WAITS.as_millis() as u64),
                 },
                 decided_at: auto.then_some(now),
                 decision: auto.then_some(Decision::Auto),
@@ -1115,15 +1248,15 @@ impl Approvals {
         }
     }
 
-    /// Puts a proposal up for the user. The receiver hears what comes of it (`Told`). `Err` when the very same
-    /// waits already: its id. Unless it is `beside`, the one the client says it means another one next to.
+    /// Puts a proposal up for the user, on the disk first. The receiver hears what comes of it (`Told`). `Err` when the very
+    /// same waits already, unless it is `beside`, the one the client says it means another one next to.
     pub fn ask(
         &self,
         ask: Ask,
         technical: Technical,
         beside: Option<u64>,
         now: u64,
-    ) -> Result<(Proposal, oneshot::Receiver<Told>), u64> {
+    ) -> Result<(Proposal, oneshot::Receiver<Told>), NotUp> {
         let (sender, receiver) = oneshot::channel();
         let proposal = {
             let mut inner = self.lock();
@@ -1133,7 +1266,7 @@ impl Approvals {
             if let Some((first, _)) = same.first()
                 && !beside.is_some_and(|beside| same.iter().any(|(id, _)| *id == beside))
             {
-                return Err(*first);
+                return Err(NotUp::Same(*first));
             }
             let named = |some: &[(u64, u64)]| {
                 some.iter()
@@ -1206,6 +1339,9 @@ impl Approvals {
                 tried_before,
                 answered: false,
                 yes: 0,
+                by_question: false,
+                identity: again.identity,
+                memory_only: scrub(&kept.raw) != kept.raw,
                 kept,
                 file,
                 statement,
@@ -1217,6 +1353,23 @@ impl Approvals {
             };
             detail.record.proposal.lines = waiting.lines(None);
             let proposal = detail.record.proposal.clone();
+            if waiting.memory_only {
+                log::warn!(
+                    "proposal {}: its arguments look like they hold a secret, so it is not kept on the disk",
+                    proposal.id
+                );
+            } else if let Some(folder) = self.folder.get() {
+                let saved = Saved {
+                    state: State::Waiting,
+                    detail: detail.for_disk(),
+                    waiting: waiting.saved(),
+                };
+                let bytes = waiting.kept.source.as_ref().map(|s| &*s.bytes);
+                folder
+                    .put(proposal.id, &saved, bytes)
+                    .map_err(NotUp::NotKept)?;
+                inner.on_disk.insert(proposal.id, State::Waiting);
+            }
             inner.push(detail);
             inner.pending.insert(proposal.id, waiting);
             inner.listeners.insert(proposal.id, vec![sender]);
@@ -1310,6 +1463,152 @@ impl Approvals {
         Ok(id)
     }
 
+    /// Writes how a proposal stands now over its file. Only a failed `State::Sending` stops anything: every other
+    /// file left behind says less has happened than did, and then it is looked at, or asked, once more.
+    fn keep(&self, inner: &mut Inner, id: u64, state: State) -> Result<(), String> {
+        let Some(folder) = self.folder.get() else {
+            return Ok(());
+        };
+        let before = inner.on_disk.get(&id).copied();
+        // Only a change that is about to leave gets a file it did not have.
+        if before.is_none() && state != State::Sending {
+            return Ok(());
+        }
+        let Some(detail) = inner.records.iter().find(|d| d.record.proposal.id == id) else {
+            return Ok(());
+        };
+        let waiting = inner.pending.get(&id).or_else(|| inner.running.get(&id));
+        let saved = Saved {
+            state,
+            detail: detail.for_disk(),
+            waiting: (state == State::Waiting)
+                .then(|| waiting.and_then(Waiting::saved))
+                .flatten(),
+        };
+        // Not to be run again after a restart: then it had better have no file at all.
+        if state == State::Waiting && saved.waiting.is_none() {
+            folder.remove(id);
+            inner.on_disk.remove(&id);
+            return Ok(());
+        }
+        let put = folder.put(id, &saved, None);
+        if let Err(e) = &put {
+            log::warn!("proposal {id} is not on the disk as it is now: {e}");
+        }
+        match (&put, state) {
+            (Ok(()), State::Ended) => folder.remove_file(id),
+            // It must not come back as if it still waited. One that was sent keeps saying so: at the next start nobody knows
+            // what came of it, and without its file it would seem that nothing was changed.
+            (Err(_), State::Ended) if before != Some(State::Sending) => {
+                folder.remove(id);
+                inner.on_disk.remove(&id);
+            }
+            _ => {}
+        }
+        if put.is_ok() {
+            inner.on_disk.insert(id, state);
+        }
+        put
+    }
+
+    /// The first request of a change is about to leave: that is on the disk before it does. `Err`: it is not,
+    /// and then nothing may leave.
+    pub fn sending(&self, id: u64) -> Result<(), String> {
+        self.keep(&mut self.lock(), id, State::Sending)
+    }
+
+    /// The request did not leave after all.
+    pub fn not_sent(&self, id: u64) {
+        let mut inner = self.lock();
+        if inner.running.contains_key(&id) {
+            let _ = self.keep(&mut inner, id, State::Waiting);
+        }
+    }
+
+    /// Takes a proposal off the disk: it does not outlive the program any more, and lapses at the next start.
+    fn forget(&self, inner: &mut Inner, id: u64) {
+        if let Some(folder) = self.folder.get() {
+            folder.remove(id);
+        }
+        inner.on_disk.remove(&id);
+    }
+
+    /// The question of this proposal is put to the user by an AI client.
+    pub fn put_by_question(&self, id: u64) {
+        let mut inner = self.lock();
+        let Some(waiting) = inner.pending.get_mut(&id) else {
+            return;
+        };
+        if !std::mem::replace(&mut waiting.by_question, true)
+            && self.keep(&mut inner, id, State::Waiting).is_err()
+        {
+            // After a restart it would not be known, and then the client's own word could approve it.
+            self.forget(&mut inner, id);
+        }
+    }
+
+    /// Whether its question was ever put to the user by an AI client.
+    pub fn by_question(&self, id: u64) -> bool {
+        self.lock().pending.get(&id).is_some_and(|w| w.by_question)
+    }
+
+    /// Ends what waited longer than `WAITS`. How many.
+    pub fn expire(&self, now: u64) -> usize {
+        let mut inner = self.lock();
+        let over: Vec<u64> = inner
+            .pending
+            .keys()
+            .copied()
+            .filter(|id| Self::expired(&inner, *id, now))
+            .collect();
+        for id in &over {
+            let lapsed = Answer::Lapsed(LAPSED_EXPIRED.to_owned());
+            self.close(&mut inner, *id, lapsed, now, false);
+        }
+        over.len()
+    }
+
+    fn expired(inner: &Inner, id: u64, now: u64) -> bool {
+        inner
+            .records
+            .iter()
+            .find(|d| d.record.proposal.id == id)
+            .and_then(|d| d.record.proposal.expires_at)
+            .is_some_and(|at| now >= at)
+    }
+
+    /// Ends what may not wait any more by the account list as it is now: an account that is gone or no longer allows this
+    /// kind of change refuses it, and other sign-in details let it lapse. For the start of the program, since the
+    /// list can have changed while it did not run.
+    pub fn check_accounts(&self, accounts: &crate::accounts::AccountStore, now: u64) -> usize {
+        use crate::accounts::{Kind, Level};
+        let mut inner = self.lock();
+        let ended: Vec<(u64, Answer)> = inner
+            .pending
+            .iter()
+            .filter_map(|(id, waiting)| {
+                let detail = inner.records.iter().find(|d| d.record.proposal.id == *id)?;
+                let proposal = &detail.record.proposal;
+                let kind = Kind::of(&proposal.tool, proposal.danger);
+                let answer = match accounts.get(proposal.account_id) {
+                    None => Answer::Refused(REFUSED_ACCOUNT_GONE.into()),
+                    Some(account) if account.rights.level(kind) == Level::Off => {
+                        Answer::Refused(turned_off(account.rights, kind))
+                    }
+                    Some(account) if proposals::identity(&account) != waiting.identity => {
+                        Answer::Lapsed(LAPSED_ACCOUNT_CHANGED.into())
+                    }
+                    Some(_) => return None,
+                };
+                Some((*id, answer))
+            })
+            .collect();
+        for (id, answer) in &ended {
+            self.close(&mut inner, *id, answer.clone(), now, false);
+        }
+        ended.len()
+    }
+
     /// Tells the calls that stay open for a proposal.
     fn tell(inner: &mut Inner, id: u64, told: &Told) {
         for listener in inner.listeners.remove(&id).unwrap_or_default() {
@@ -1354,6 +1653,7 @@ impl Approvals {
                 log.finish_mcp(entry, Outcome::Refused, None, Some(message.clone()));
             }
         }
+        let _ = self.keep(inner, id, State::Ended);
         Self::tell(
             inner,
             id,
@@ -1378,6 +1678,10 @@ impl Approvals {
         bulk: bool,
         now: u64,
     ) -> Result<(), NotApproved> {
+        if inner.pending.contains_key(&id) && Self::expired(inner, id, now) {
+            let lapsed = Answer::Lapsed(LAPSED_EXPIRED.to_owned());
+            self.close(inner, id, lapsed, now, false);
+        }
         let Some(waiting) = inner.pending.get(&id) else {
             return Err(NotApproved::Gone);
         };
@@ -1552,6 +1856,7 @@ impl Approvals {
             }
         }
         inner.pending.insert(id, waiting);
+        let _ = self.keep(&mut inner, id, State::Waiting);
         if had_yes {
             Self::tell(&mut inner, id, &Told::Waits);
         }
@@ -1621,6 +1926,13 @@ impl Approvals {
         if Self::of_turn(&inner, id, turn).is_some() {
             self.close(&mut inner, id, Answer::Refused(why), now, false);
         }
+    }
+
+    /// Lets every write in the folder of proposals fail, as on a full disk, or no longer.
+    #[cfg(test)]
+    pub fn disk_full_for_test(&self, full: bool) {
+        let folder = self.folder.get().unwrap();
+        folder.full.store(full, Ordering::SeqCst);
     }
 
     /// Makes a proposal look `ms` older, for tests of what an old proposal may not do.
@@ -1750,6 +2062,7 @@ impl Approvals {
         proposal.statement = Some(info);
         proposal.revision += 1;
         view.revision = proposal.revision;
+        let _ = self.keep(&mut inner, id, State::Waiting);
         drop(inner);
         self.changed();
         Some(Ok(view))
@@ -1767,13 +2080,6 @@ impl Approvals {
     pub fn end(&self, id: u64, answer: Answer, now: u64) -> bool {
         let mut inner = self.lock();
         inner.pending.contains_key(&id) && self.close(&mut inner, id, answer, now, false)
-    }
-
-    /// Ends a waiting proposal that is still the revision a question was about.
-    pub fn end_shown(&self, id: u64, revision: u64, answer: Answer, now: u64) -> bool {
-        let mut inner = self.lock();
-        Self::of_turn(&inner, id, Turn::Look(revision)).is_some()
-            && self.close(&mut inner, id, answer, now, false)
     }
 
     /// Ends every waiting proposal of an account with `answer`: refused when the account is removed or set to
@@ -1840,6 +2146,7 @@ impl Approvals {
             }
         }
         detail.finished_at = Some(now);
+        let _ = self.keep(&mut inner, id, State::Ended);
         drop(inner);
         self.changed();
     }
@@ -1880,6 +2187,7 @@ impl Approvals {
         detail.record.note = Some(note);
         detail.result = Some(kept(result));
         detail.finished_at = Some(now);
+        let _ = self.keep(&mut inner, id, State::Ended);
         drop(inner);
         self.changed();
     }
@@ -1972,13 +2280,113 @@ impl Approvals {
         self.lock().next.saturating_sub(1)
     }
 
-    /// Loads the history from `file` and saves to it from now on. Proposals that still waited or ran when
-    /// EB MCP stopped come back lapsed. A missing, damaged or unknown file leaves the history empty: a damaged
+    /// Opens what is kept in the data folder `dir`: the history, and the proposals with a file of their own. What
+    /// waited goes on waiting. What was being sent when EB MCP stopped comes back as `Unknown`. The folder is this
+    /// program's alone from now on: `Err` when another has it, or when it cannot be used. Called once, at startup, before
+    /// any tool call.
+    pub fn open_in(&self, dir: &Path) -> Result<(), NotOpen> {
+        let folder = Folder::open(dir)?;
+        let found = folder.all();
+        self.load(
+            history_file(dir),
+            &found.iter().map(|(id, _)| *id).collect(),
+        );
+        let now = now_ms();
+        let (mut waits, mut unknown) = (0, 0);
+        {
+            let mut inner = self.lock();
+            for (id, found) in found {
+                inner.next = inner.next.max(id + 1);
+                // It ended, and the history has it: also when an older EB MCP, which knows no such files, let it
+                // lapse meanwhile. What was told to have ended never comes back.
+                if inner
+                    .record_mut(id)
+                    .is_some_and(|d| !d.record.status.open())
+                {
+                    folder.remove(id);
+                    continue;
+                }
+                let found = match found {
+                    Ok(found) => found,
+                    Err(why) => {
+                        // It may have been on its way, so nobody can say that nothing happened.
+                        log::warn!("proposal {id} is set aside, it cannot be read: {why}");
+                        if let Some(detail) = inner.record_mut(id) {
+                            stopped_while_running(detail, now);
+                            unknown += 1;
+                        }
+                        continue;
+                    }
+                };
+                let mut detail = found.saved.detail;
+                let waiting = match (found.saved.state, found.saved.waiting) {
+                    (State::Waiting, Some(saved)) => Waiting::from_saved(saved, found.bytes)
+                        .map_err(|why| log::warn!("proposal {id} cannot wait any more: {why}"))
+                        .ok(),
+                    _ => None,
+                };
+                match (found.saved.state, waiting) {
+                    (State::Waiting, Some(waiting)) => {
+                        let record = &mut detail.record;
+                        // A yes that led to nothing before the program stopped is used up.
+                        record.status = Status::Waiting;
+                        record.decision = None;
+                        record.decided_at = None;
+                        record.approved_in_chat = None;
+                        record.bulk = false;
+                        record.error = None;
+                        inner.pending.insert(id, waiting);
+                        waits += 1;
+                    }
+                    (State::Waiting, None) => {
+                        let record = &mut detail.record;
+                        record.status = Status::Lapsed;
+                        record.decision = Some(Decision::Lapsed);
+                        record.decided_at = Some(now);
+                        record.error = Some(LAPSED_DAMAGED.to_owned());
+                    }
+                    (State::Sending, _) => {
+                        stopped_while_running(&mut detail, now);
+                        unknown += 1;
+                    }
+                    (State::Ended, _) => {}
+                }
+                inner.on_disk.insert(id, found.saved.state);
+                inner.put_back(detail);
+            }
+        }
+        if self.folder.set(folder).is_err() {
+            log::warn!("approvals: opened twice, the first folder stays in use");
+        }
+        self.changed();
+        log::info!("approvals: {waits} proposal(s) go on waiting, {unknown} change(s) broke off");
+        self.expire(now);
+        Ok(())
+    }
+
+    /// The entries of the request log whose proposal still waits.
+    pub fn waiting_log_ids(&self) -> Vec<u64> {
+        let inner = self.lock();
+        inner
+            .records
+            .iter()
+            .filter(|d| inner.pending.contains_key(&d.record.proposal.id))
+            .filter_map(|d| d.log_id)
+            .collect()
+    }
+
+    /// Loads the history from `file` and saves to it from now on. Proposals that still waited when EB MCP stopped
+    /// come back lapsed, and changes that ran unknown, unless they have a file (`open_in`). A missing, damaged or unknown file leaves the history empty: a damaged
     /// one is set aside and replaced at the next save. Called once, at startup, before any tool call.
     pub fn open(&self, file: PathBuf) {
+        self.load(file, &BTreeSet::new());
+    }
+
+    /// `open`, that leaves the records in `kept` as they are: they have a file that says more.
+    fn load(&self, file: PathBuf, kept: &BTreeSet<u64>) {
         match logstore::read_versioned::<Snapshot>(&file, FORMAT) {
             Ok(Some(snapshot)) => {
-                let (count, lapsed) = self.restore(snapshot, now_ms());
+                let (count, lapsed) = self.restore(snapshot, kept, now_ms());
                 log::info!(
                     "approvals: {count} records loaded from {}, {lapsed} ended by the restart",
                     file.display()
@@ -2003,7 +2411,7 @@ impl Approvals {
     }
 
     /// Takes over a saved history: how many records, and how many of them lapsed now.
-    fn restore(&self, snapshot: Snapshot, now: u64) -> (usize, usize) {
+    fn restore(&self, snapshot: Snapshot, kept: &BTreeSet<u64>, now: u64) -> (usize, usize) {
         let mut lapsed = 0;
         let mut inner = self.lock();
         inner.pending.clear();
@@ -2015,6 +2423,7 @@ impl Approvals {
             let record = &mut detail.record;
             highest = highest.max(record.proposal.id);
             match record.status {
+                Status::Waiting | Status::Running if kept.contains(&record.proposal.id) => {}
                 Status::Waiting => {
                     record.status = Status::Lapsed;
                     record.decision = Some(Decision::Lapsed);
@@ -2023,15 +2432,8 @@ impl Approvals {
                     lapsed += 1;
                 }
                 Status::Running => {
-                    // Approved or auto, and stopped halfway: the decision stays, and nobody knows whether it
-                    // came through.
-                    let note =
-                        crate::tools::unknown_note(&record.proposal.tool, STOPPED_WHILE_RUNNING);
-                    record.status = Status::Unknown;
-                    record.note = Some(note.clone());
-                    detail.result =
-                        Some(json!({"status": Status::Unknown.dutch(), "let_op": note}));
-                    detail.finished_at = Some(now);
+                    // Approved or auto, and stopped halfway: the decision stays, the outcome is unknown.
+                    stopped_while_running(&mut detail, now);
                     lapsed += 1;
                 }
                 Status::Done
@@ -2071,17 +2473,33 @@ impl Approvals {
         if changes == self.saved.load(Ordering::SeqCst) {
             return Ok(false);
         }
-        let snapshot = {
+        let (snapshot, ended) = {
             let inner = self.lock();
-            Snapshot {
+            let ended: Vec<u64> = inner
+                .records
+                .iter()
+                .filter(|d| !d.record.status.open())
+                .map(|d| d.record.proposal.id)
+                .filter(|id| inner.on_disk.contains_key(id))
+                .collect();
+            let snapshot = Snapshot {
                 format: FORMAT,
                 app_version: APP_VERSION.to_owned(),
                 saved_at: now_ms(),
                 next: inner.next,
                 records: inner.records.iter().map(Detail::for_disk).collect(),
-            }
+            };
+            (snapshot, ended)
         };
         logstore::write_gz(file, &snapshot)?;
+        // The history on the disk has them now, so their files can go.
+        if let Some(folder) = self.folder.get() {
+            let mut inner = self.lock();
+            for id in ended {
+                folder.remove(id);
+                inner.on_disk.remove(&id);
+            }
+        }
         self.saved.store(changes, Ordering::SeqCst);
         Ok(true)
     }
@@ -2469,6 +2887,7 @@ mod tests {
                     statement: None,
                     revision: 1,
                     stopped: None,
+                    expires_at: None,
                 },
                 decided_at: Some(2),
                 decision: Some(Decision::Approved),
@@ -2756,7 +3175,7 @@ mod tests {
             let same = known(account, again.clone(), "2,00");
             assert_eq!(approvals.open_as(&same, None), Some(id), "{again}");
             let refused = approvals.ask(ask(account, "Mutatie"), of(same.clone()), None, 2);
-            assert_eq!(refused.unwrap_err(), id, "{again}");
+            assert_eq!(refused.unwrap_err(), NotUp::Same(id), "{again}");
             let auto = approvals.record_auto(ask(account, "Mutatie"), of(same), None, 2);
             assert_eq!(auto.unwrap_err().0, NotAlone::Same(id));
         }
@@ -3181,7 +3600,7 @@ mod tests {
     }
 
     #[test]
-    fn what_waited_at_the_stop_lapses_and_what_ran_is_unknown() {
+    fn what_is_only_in_the_history_comes_back_lapsed_or_unknown() {
         let dir = TempDir::new();
         let file = history_file(&dir.0);
         let approvals = Approvals::default();

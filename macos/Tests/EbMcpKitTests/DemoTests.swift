@@ -367,8 +367,8 @@ import Testing
 @Suite struct QuitWarningTests {
     @Test func theWarningNamesWhatIsLost() {
         #expect(Words.quitWarning(running: 1, waiting: 0) == "Er loopt nog 1 aanroep van een AI-client; die krijgt dan een fout. EB MCP vergeet alle sessies.")
-        #expect(Words.quitWarning(running: 0, waiting: 5) == "5 wijzigingen wachten op je akkoord; die vervallen dan en worden niet uitgevoerd. EB MCP vergeet alle sessies.")
-        #expect(Words.quitWarning(running: 2, waiting: 1).hasPrefix("Er lopen nog 2 aanroepen van een AI-client; die krijgen dan een fout. 1 wijziging wacht op je akkoord; die vervalt"))
+        #expect(Words.quitWarning(running: 0, waiting: 5) == "5 wijzigingen wachten op je akkoord; die blijven wachten tot EB MCP weer draait. EB MCP vergeet alle sessies.")
+        #expect(Words.quitWarning(running: 2, waiting: 1).hasPrefix("Er lopen nog 2 aanroepen van een AI-client; die krijgen dan een fout. 1 wijziging wacht op je akkoord; die blijft"))
         #expect(EbMcp.demo().runningCalls() == 1)
     }
 }

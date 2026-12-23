@@ -11,7 +11,8 @@ name = "eb_mcp_core"
 
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+# Exact floats: an amount read back from a proposal on the disk is the very number that was read before.
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal"] }
 axum = "0.8.9"
 rmcp = { version = "3.8.0", features = ["server", "macros", "transport-streamable-http-server", "elicitation"] }
@@ -30,7 +31,8 @@ tokio-tungstenite = { version = "0.28", default-features = false }
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 # The request log on disk and the debug export are gzip files (logstore.rs).
 flate2 = "1"
-# Tells whether a change was asked before, without keeping its arguments.
+# Tells whether a change was asked before, without keeping its arguments; and whether a proposal on the disk is what was
+# written, and what stands in it for a value that may not be there.
 sha2 = "0.10"
 # Reads a mail as a browser does (mail_text.rs), so what the user approves is what a mail program shows. The same html5ever
 # as Tauri has already; scraper only adds the tree.
