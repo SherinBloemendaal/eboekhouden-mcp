@@ -1105,6 +1105,18 @@ impl Run {
         }
     }
 
+    /// Names an invoice with everything on it (`EbMcp::whole_invoice`), each part under a name of its own. `which`
+    /// says which one it is, when the change is about several.
+    fn also_factuur(&self, which: &str, whole: &Value) {
+        for (part, name) in [
+            ("factuur", "de factuur"),
+            ("regels", "de factuurregels"),
+            ("relatie", "de relatie"),
+        ] {
+            self.also(&format!("{name}{which}"), &whole[part]);
+        }
+    }
+
     /// The statement this change reads in, so its proposal has the sheet to check it on.
     fn attach_statement(&self, statement: crate::statement::Statement) {
         if let Some(write) = &self.write {
@@ -2484,10 +2496,13 @@ impl EbMcp {
             "titel": proposal.title,
         });
         let stopped = proposal.stopped.is_some();
+        if let Some(sentence) = proposal.why_it_waits() {
+            value["voor_de_gebruiker"] = json!(sentence);
+        }
         if stopped || self.state.chat_approval() {
             value["regels"] = json!(proposal.lines);
         }
-        let changed = "Er is niets gewijzigd: EB MCP keek het na het akkoord eerst na, en dit is niet meer wat de gebruiker zag. \
+        let changed = "Zeg de gebruiker wat er in voor_de_gebruiker staat. Er is niets gewijzigd: EB MCP keek het na het akkoord eerst na, en dit is niet meer wat de gebruiker zag. \
              De regels zeggen wat er nu anders is; dit is een nieuwe versie van het voorstel, en die heeft een eigen akkoord nodig.";
         let again = format!(
             "Klopt de nieuwe versie, leg haar dan aan de gebruiker voor met akkoord_opnieuw_vragen (voorstel_id {id}); klopt zij niet \
@@ -4365,6 +4380,11 @@ fn proposal_status(detail: &approvals::Detail, full: bool) -> Value {
         "besluit": record.decision.map(approvals::Decision::dutch),
         "fout": record.error,
     });
+    if record.status == approvals::Status::Waiting
+        && let Some(sentence) = record.proposal.why_it_waits()
+    {
+        value["voor_de_gebruiker"] = json!(sentence);
+    }
     if let Some(stopped) = &record.proposal.stopped {
         value["veranderd"] = json!({
             "op": local_time(stopped.at),
@@ -4852,7 +4872,7 @@ impl EbMcp {
         value["uitleg_status"] = json!(STATUS_WORDS);
         if value["status"] == json!(approvals::Status::Waiting.dutch()) {
             value["let_op"] = json!(format!(
-                "Er is niets gewijzigd: EB MCP keek het na het akkoord eerst na en heeft het niet verstuurd; de regels zeggen waarom. Dat akkoord is gebruikt. Laat de gebruiker de regels zien zoals ze nu zijn, vraag opnieuw om akkoord en geef de versie mee, of trek het voorstel in met akkoord_intrekken (voorstel_id {id})."
+                "Er is niets gewijzigd: EB MCP keek het na het akkoord eerst na en heeft het niet verstuurd. Zeg de gebruiker wat er in voor_de_gebruiker staat. Dat akkoord is gebruikt. Laat de gebruiker de regels zien zoals ze nu zijn, vraag opnieuw om akkoord en geef de versie mee, of trek het voorstel in met akkoord_intrekken (voorstel_id {id})."
             ));
         }
         if value["status"] == json!(approvals::Status::Running.dutch()) {
@@ -6553,7 +6573,7 @@ impl EbMcp {
             };
             // The mail names only the id of the invoice, and e-Boekhouden makes the pdf while it sends. So the
             // invoice itself is part of what is approved; it is read last, right before it goes out.
-            run.also("de factuur", &this.whole_invoice(&run, args.id).await?);
+            run.also_factuur("", &this.whole_invoice(&run, args.id).await?);
             run.concerns(MAILS_INVOICE, args.id, &format!("factuur {nummer}"));
             this.approve(&run, TOOL, &built, true).await?;
             let sent = this.change(&run, "POST", "factuur/mail", Some(&built.body)).await?;
@@ -7616,7 +7636,7 @@ fn server_instructions(chat: bool, client: crate::state::ClientApproval) -> Stri
 const SERVER_APPROVAL_IN_CLIENT: &str = "AKKOORD GEEFT DE GEBRUIKER IN EEN VRAAG DIE JE CLIENT TOONT. \
      Een tool die iets wijzigt en akkoord vraagt, laat je client de gebruiker een vraag tonen met wat er gaat gebeuren, en blijft open tot hij antwoordt. \
      Zegt de gebruiker ja, dan voert EB MCP de wijziging uit en geeft de tool de uitkomst. Zegt hij nee, sluit hij de vraag of antwoordt niemand, dan is er niets gewijzigd: probeer het dan niet opnieuw of op een andere manier, maar vraag de gebruiker wat hij wil. \
-     Na het ja kijkt EB MCP eerst na of alles in e-Boekhouden nog is zoals de gebruiker het zag. Is het anders, dan gaat er niets uit en komt er status wacht met een nieuwe versie van het voorstel: vertel de gebruiker wat er anders is, en leg het met akkoord_opnieuw_vragen (voorstel_id) opnieuw voor of trek het in met akkoord_intrekken. \
+     Na het ja kijkt EB MCP eerst na of alles in e-Boekhouden nog is zoals de gebruiker het zag. Is het anders, dan gaat er niets uit en komt er status wacht met een nieuwe versie van het voorstel: vertel de gebruiker wat er anders is (voor_de_gebruiker in het antwoord zegt het in één zin), en leg het met akkoord_opnieuw_vragen (voorstel_id) opnieuw voor of trek het in met akkoord_intrekken. \
      Jij kunt dat akkoord niet geven en er is geen tool voor. Kan je client zo'n vraag niet tonen, dan weigert de tool. \
      Zegt een tool dat de uitkomst onbekend is (een mail of bestand dat mogelijk al weg is), probeer het dan niet opnieuw maar laat de gebruiker eerst kijken.";
 

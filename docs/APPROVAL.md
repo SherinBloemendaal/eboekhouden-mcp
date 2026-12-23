@@ -82,6 +82,20 @@ The words of a proposal come from invoices, bank lines, mails and arguments; any
 
 **The pdf of an invoice** is not shown and not compared: e-Boekhouden makes it while it sends. The proposal says so.
 
+**The answer to the AI client** has it in one sentence its owner can read as it is (`voor_de_gebruiker`): what was not
+carried out, and what became another, from what to what. It names three things at most and says when there are more. A value too long
+for a sentence (a whole mail) is named and not cut: all of it stands in the lines of the proposal, and only those are approved.
+
+**A field that changes by itself** would make every look at an invoice differ, and then none would ever be mailed. Nothing
+in the code says whether e-Boekhouden has one. `scripts/fields-that-change.py` reads one invoice, its relatie and a page
+of bank lines twice, some minutes apart, through an EB MCP that runs, and prints only the names of the fields that were
+not the same. It asks the real books, so it is run by the owner or with the owner's word, once before a release that
+compares invoices:
+
+```sh
+scripts/fields-that-change.py --invoice <id from facturen> --env-file ~/.eb-mcp/server.env --account "Test B.V."
+```
+
 ### The gap that stays
 
 Between the last read and the request lie the comparison and the way to e-Boekhouden. What decides is read last. When the

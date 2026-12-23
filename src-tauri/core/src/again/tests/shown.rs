@@ -354,8 +354,12 @@ async fn a_version_that_cannot_be_made_keeps_what_was_found_before() {
         .await
         .id();
     let second = fake.state.approvals.list().remove(0);
-    let total = "98765.0";
+    let total = "98.765,00";
     assert!(second.lines[0].value.contains(total), "{second:?}");
+    assert_eq!(
+        second.why_it_waits().unwrap(),
+        "\"Factuur F00012 mailen naar info@deeik.example\" is niet uitgevoerd: in e-Boekhouden is intussen veranderd: totaal van de factuur (was 121,00, is nu 98.765,00)."
+    );
     // The yes was to the first version, which was seen.
     assert!(second.lines[0].value.contains("dan wat je eerder zag"));
 

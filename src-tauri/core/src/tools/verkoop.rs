@@ -647,7 +647,7 @@ impl EbMcp {
             let verstuurd = this.fetch(&run, &format!("factuur/haspeppolverzending/{}", args.id), Vec::new()).await?;
             let built = peppol_plan(args.id, &factuur, &relatie, &verstuurd)?;
             // The request names only the id of the invoice: the invoice itself is part of what is approved.
-            run.also("de factuur", &this.whole_invoice(&run, args.id).await?);
+            run.also_factuur("", &this.whole_invoice(&run, args.id).await?);
             this.approve(&run, TOOL, &built, true).await?;
             // An invoice goes over Peppol once: it may have gone while the approval waited.
             let verstuurd = this.fetch(&run, &format!("factuur/haspeppolverzending/{}", args.id), Vec::new()).await?;
@@ -724,7 +724,7 @@ impl EbMcp {
             for o in &ontvangers {
                 run.concerns(MAILS_INVOICE, o.factuur_id, &format!("factuur {}", o.nummer));
                 let factuur = this.whole_invoice(&run, o.factuur_id).await?;
-                run.also(&format!("factuur {}", o.nummer), &factuur);
+                run.also_factuur(&format!(" van {}", o.nummer), &factuur);
                 facturen.push(factuur);
             }
             this.approve(&run, TOOL, &built, true).await?;
