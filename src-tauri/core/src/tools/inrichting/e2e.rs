@@ -528,7 +528,10 @@ async fn booking_depreciations_shows_the_due_lines_and_always_asks() {
         .map(|l| (l.label.as_str(), l.value.as_str()))
         .collect();
     assert!(
-        lines.contains(&("MacBook Pro", "31-12-2020: 833,00 (samen 833,00)")),
+        lines.contains(&(
+            "Activum 1",
+            "MacBook Pro: 31-12-2020: 833,00 (samen 833,00)"
+        )),
         "{lines:?}"
     );
     assert!(
@@ -639,8 +642,8 @@ async fn the_beginbalans_changes_only_in_balance_and_always_asks() {
     let proposal = h.proposal_up();
     assert!(proposal.danger);
     assert!(
-        proposal.lines.iter().any(|l| l.label == "1010 Bank"
-            && l.value == "activa was 1000,00, wordt 1200,00; passiva blijft 0,00"),
+        proposal.lines.iter().any(|l| l.label == "Rekening"
+            && l.value == "1010 Bank: activa was 1000,00, wordt 1200,00; passiva blijft 0,00"),
         "{:?}",
         proposal.lines
     );

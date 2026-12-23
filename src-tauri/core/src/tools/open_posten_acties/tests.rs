@@ -126,9 +126,9 @@ fn a_reminder_names_template_recipients_and_amounts() {
         Some("Beste [NAAM],\nFactuur [FACTNUMMER] staat nog open: [OPENSTAAND].")
     );
     assert_eq!(
-        label(&built, "Relatie Bakkerij Jansen"),
+        label(&built, "Relatie"),
         Some(
-            "bekende e-mailadressen: debiteuren@jansen.example (herinneringen), info@jansen.example (algemeen)"
+            "Bakkerij Jansen: bekende e-mailadressen: debiteuren@jansen.example (herinneringen), info@jansen.example (algemeen)"
         )
     );
     assert!(
@@ -211,9 +211,13 @@ fn a_reminder_without_address_or_debt_is_refused() {
     )
     .unwrap();
     assert!(
-        label(&built, "Relatie Slagerij Pietersen")
-            .unwrap()
-            .contains("verstuurt dan niets")
+        built
+            .lines
+            .iter()
+            .any(|l| l.value.starts_with("Slagerij Pietersen: ")
+                && l.value.contains("verstuurt dan niets")),
+        "{:?}",
+        built.lines
     );
 }
 
@@ -957,6 +961,55 @@ fn a_payment_file_that_pays_something_else_is_known() {
             "niet lezen",
         ),
         (right.replacen("100.00", "honderd", 1), "niet lezen"),
+        // One account for each payment and each batch: with a second one, which of the two is paid is not known.
+        (
+            right.replacen(
+                "</CdtrAcct>",
+                &format!("</CdtrAcct><CdtrAcct><Id><IBAN>{B}</IBAN></Id></CdtrAcct>"),
+                1,
+            ),
+            "niet lezen",
+        ),
+        (
+            right.replacen(
+                "</DbtrAcct>",
+                &format!("</DbtrAcct><DbtrAcct><Id><IBAN>{B}</IBAN></Id></DbtrAcct>"),
+                1,
+            ),
+            "niet lezen",
+        ),
+        (
+            right.replacen(
+                "</IBAN></Id></CdtrAcct>",
+                &format!("</IBAN><IBAN>{B}</IBAN></Id></CdtrAcct>"),
+                1,
+            ),
+            "niet lezen",
+        ),
+        (
+            right.replacen(
+                "</IBAN></Id></CdtrAcct>",
+                "</IBAN><Othr><Id>123</Id></Othr></Id></CdtrAcct>",
+                1,
+            ),
+            "niet lezen",
+        ),
+        // The currency is what `Ccy` says, and not that EUR stands somewhere in the tag.
+        (
+            right.replacen("Ccy=\"EUR\"", "Ccy=\"USD\" x=\"EUR\"", 1),
+            "niet in euro",
+        ),
+        (right.replacen(" Ccy=\"EUR\"", "", 1), "niet in euro"),
+        // A payment that takes away from another one: the sum is right and the payments are not.
+        (
+            pain(OWN, &[(A, "150.00"), (A, "-49.99"), (B, "25.50")]),
+            "€ -49,99 naar NL91ABNA0417164300",
+        ),
+        (
+            pain(OWN, &[(A, "100.01"), (A, "0.00"), (B, "25.50")]),
+            "€ 0,00 naar NL91ABNA0417164300",
+        ),
+        (right.replacen("100.00", "10<!-- -->0.00", 1), "niet lezen"),
         // The bank would pay nothing of what stands in a comment.
         (format!("<!-- {right} -->"), "niet lezen"),
         (String::new(), "niet lezen"),
@@ -1580,8 +1633,8 @@ mod end_to_end {
                 .map(|l| l.value.clone())
         };
         assert_eq!(
-            line("Relatie Bakkerij Jansen").as_deref(),
-            Some("bekende e-mailadressen: info@jansen.example (algemeen)")
+            line("Relatie").as_deref(),
+            Some("Bakkerij Jansen: bekende e-mailadressen: info@jansen.example (algemeen)")
         );
         assert_eq!(
             line("Factuur F001").as_deref(),

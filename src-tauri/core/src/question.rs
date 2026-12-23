@@ -11,8 +11,30 @@ pub const LENGTH: usize = 2500;
 /// How many questions one proposal may take.
 pub const PARTS: usize = 5;
 
-/// Why a proposal cannot be asked, in words the AI client and the user read.
-pub const TOO_LONG: &str = "Dit is te veel om helemaal te laten zien in hoogstens 5 vragen, en een akkoord telt alleen voor wat is getoond. Er is niets gewijzigd. Vraag het in kleinere delen: minder facturen, regels of tekst tegelijk.";
+/// Why a proposal cannot be asked, and what can be done, in words the AI client and the user read.
+pub fn too_long(tool: &str) -> String {
+    // e-Boekhouden does these for everything at once, so there is no smaller part to ask for.
+    let instead = match tool {
+        "importregels_verwerken" => {
+            "Dit gaat altijd over alle onverwerkte bankregels tegelijk, dus kleinere delen kunnen niet. Keur het goed in het venster van de EB MCP-app, of doe het in e-Boekhouden zelf; of boek eerst losse bankregels met mutatie_toevoegen, dan blijven er minder over."
+        }
+        "afschrijvingen_boeken" => {
+            "Dit gaat altijd over alle afschrijvingen die klaarstaan, dus kleinere delen kunnen niet. Keur het goed in het venster van de EB MCP-app, of doe het in e-Boekhouden zelf."
+        }
+        "abonnementen_factureren" => {
+            "Dit gaat altijd over alle abonnementen in de periode. Kies een kortere periode (venster) als dat kan. Anders: keur het goed in het venster van de EB MCP-app, of doe het in e-Boekhouden zelf."
+        }
+        "incassobestand_maken" => {
+            "Dit gaat altijd over alle facturen die klaarstaan voor incasso, dus kleinere delen kunnen niet. Keur het goed in het venster van de EB MCP-app, of doe het in e-Boekhouden zelf."
+        }
+        _ => {
+            "Vraag het in kleinere delen: minder facturen, regels of tekst tegelijk. Kan dat niet, keur het dan goed in het venster van de EB MCP-app, of doe het in e-Boekhouden zelf."
+        }
+    };
+    format!(
+        "Dit is te veel om helemaal te laten zien in hoogstens {PARTS} vragen, en een akkoord telt alleen voor wat is getoond. Er is niets gewijzigd. {instead}"
+    )
+}
 
 /// The questions for a proposal as it is now, in their order. The yes to the last one, after a yes to each before it, is the
 /// yes to the proposal. `None` when it does not fit.
@@ -232,6 +254,43 @@ mod tests {
         ] {
             assert_eq!(count(whole), text.matches(whole).count(), "{whole}");
         }
+    }
+
+    /// Who has more lines in a value reads that they belong to it, also in the next part.
+    #[test]
+    fn a_further_line_has_its_mark_in_every_part() {
+        let text: Vec<String> = (0..300)
+            .map(|n| format!("Account: ander account {n}"))
+            .collect();
+        let asked = parts(&proposal(vec![line("Bericht", text.join("\n"))]), 1).unwrap();
+        assert!(asked.len() > 1);
+        for part in &asked {
+            for one in part.lines().filter(|l| l.contains("ander account")) {
+                assert!(
+                    one.starts_with("  | ") || one.starts_with("Bericht"),
+                    "{one}"
+                );
+            }
+        }
+    }
+
+    /// Where there are no smaller parts to ask for, the refusal does not send anybody there.
+    #[test]
+    fn says_what_can_be_done_when_it_is_too_long() {
+        for tool in [
+            "importregels_verwerken",
+            "afschrijvingen_boeken",
+            "incassobestand_maken",
+        ] {
+            let why = too_long(tool);
+            assert!(
+                !why.contains("Vraag het in kleinere delen")
+                    && why.contains("venster van de EB MCP-app")
+                    && why.contains("e-Boekhouden zelf"),
+                "{why}"
+            );
+        }
+        assert!(too_long("facturen_mailen").contains("Vraag het in kleinere delen"));
     }
 
     #[test]

@@ -46,7 +46,7 @@ pub fn below(value: &str) -> String {
 
 /// A text as it is meant to be read, to look in and never to show: the unseen characters gone, every space a plain one, and
 /// digits and letters that only look like the plain ones made plain.
-fn plain(text: &str) -> String {
+pub fn plain(text: &str) -> String {
     text.chars()
         .filter(|c| {
             !unseen(*c) && !matches!(c, '\u{fe00}'..='\u{fe0f}' | '\u{34f}') || *c == '\u{2028}'
@@ -123,6 +123,21 @@ pub fn links(text: &str) -> Vec<String> {
         }
     }
     found
+}
+
+/// The same where a dot between two words is no address yet, as in a source with styles in it: only what is written as an
+/// address, and every number.
+pub fn sure_destinations(text: &str) -> Vec<String> {
+    destinations(text)
+        .into_iter()
+        .filter(|one| {
+            let lower = one.to_lowercase();
+            lower.contains("//")
+                || lower.starts_with("www.")
+                || lower.contains('@')
+                || !lower.contains('.')
+        })
+        .collect()
 }
 
 fn between_words(c: char) -> bool {

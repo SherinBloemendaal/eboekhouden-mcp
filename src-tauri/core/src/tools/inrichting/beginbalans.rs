@@ -245,15 +245,15 @@ fn beginbalans_gewijzigd(
                 )
             }
         };
-        let label = if old.is_some() {
+        let rekening = if old.is_some() {
             regel_label(regel)
         } else {
             format!("{} (nieuw op de beginbalans)", regel_label(regel))
         };
         lines.push(line(
-            &label,
+            "Rekening",
             format!(
-                "{}; {}",
+                "{rekening}: {}; {}",
                 kolom("activa", old_a, new_a),
                 kolom("passiva", old_p, new_p)
             ),
@@ -519,14 +519,14 @@ mod tests {
         assert_eq!(built.title, "Beginbalans wijzigen");
         let lines = label_values(&built);
         assert!(lines.contains(&(
-            "1010 Bank".into(),
-            "activa was 1000,00, wordt 1250,00; passiva blijft 0,00".into()
+            "Rekening".into(),
+            "1010 Bank: activa was 1000,00, wordt 1250,00; passiva blijft 0,00".into()
         )));
         assert!(lines.contains(&(
-            "0500 Eigen vermogen".into(),
-            "activa blijft 0,00; passiva was 1500,00, wordt 1750,00".into()
+            "Rekening".into(),
+            "0500 Eigen vermogen: activa blijft 0,00; passiva was 1500,00, wordt 1750,00".into()
         )));
-        assert!(!lines.iter().any(|(l, _)| l.starts_with("1300")));
+        assert!(!lines.iter().any(|(_, v)| v.starts_with("1300")));
         assert!(lines.contains(&("Totaal activa".into(), "was 1500,00, wordt 1750,00".into())));
         assert!(lines.contains(&("Totaal passiva".into(), "was 1500,00, wordt 1750,00".into())));
         assert!(lines.contains(&("Debet en credit".into(), "gelijk: allebei 1750,00".into())));
@@ -573,8 +573,8 @@ mod tests {
         assert!(lines.contains(&("Datum was".into(), "01-01-2026".into())));
         assert!(lines.contains(&("Datum wordt".into(), "31-12-2025".into())));
         assert!(lines.contains(&(
-            "1700 Crediteuren (nieuw op de beginbalans)".into(),
-            "activa blijft 0,00; passiva was 0,00, wordt 200,00".into()
+            "Rekening".into(),
+            "1700 Crediteuren (nieuw op de beginbalans): activa blijft 0,00; passiva was 0,00, wordt 200,00".into()
         )));
         let warnings: Vec<&String> = lines
             .iter()

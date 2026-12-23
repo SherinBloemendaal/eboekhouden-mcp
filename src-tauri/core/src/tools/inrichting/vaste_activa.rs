@@ -659,15 +659,15 @@ fn afschrijvingen_boeken_built(
         "Klaar volgens e-Boekhouden",
         format!("{due} afschrijvingen"),
     )];
-    for (naam, regels) in &with_lines {
+    for (at, (naam, regels)) in with_lines.iter().enumerate() {
         let parts: Vec<String> = regels
             .iter()
             .map(|(datum, bedrag)| format!("{}: {}", dutch(*datum), write::euro(*bedrag)))
             .collect();
         let som: f64 = regels.iter().map(|(_, b)| b).sum();
         lines.push(line(
-            naam,
-            format!("{} (samen {})", parts.join("; "), write::euro(som)),
+            &format!("Activum {}", at + 1),
+            format!("{naam}: {} (samen {})", parts.join("; "), write::euro(som)),
         ));
     }
     let found: usize = with_lines.iter().map(|(_, r)| r.len()).sum();
@@ -1481,11 +1481,14 @@ mod tests {
         assert_eq!(built.body, Value::Null);
         let lines = label_values(&built);
         assert!(lines.contains(&(
-            "MacBook Pro".into(),
-            "30-06-2026: 416,50; 12-11-2026: 10,00 (samen 426,50)".into()
+            "Activum 1".into(),
+            "MacBook Pro: 30-06-2026: 416,50; 12-11-2026: 10,00 (samen 426,50)".into()
         )));
-        assert!(lines.contains(&("Bus".into(), "31-01-2026: 300,00 (samen 300,00)".into())));
-        assert!(!lines.iter().any(|(l, _)| l == "Bureau"));
+        assert!(lines.contains(&(
+            "Activum 2".into(),
+            "Bus: 31-01-2026: 300,00 (samen 300,00)".into()
+        )));
+        assert!(!lines.iter().any(|(_, v)| v.contains("Bureau")));
         assert!(lines.contains(&("Totaal".into(), "3 afschrijvingen, samen 726,50".into())));
         assert!(!lines.iter().any(|(l, _)| l == "Let op"));
         // e-Boekhouden counts more than can be named: not proposed.
@@ -1506,7 +1509,7 @@ mod tests {
         let many: Vec<(String, Vec<(Date, f64)>)> = (0..25)
             .map(|i| {
                 (
-                    format!("Activum {i}"),
+                    format!("Bus {i}"),
                     (1..=8).map(|m| ((2026, m, 1), 1.0)).collect(),
                 )
             })
@@ -1516,7 +1519,9 @@ mod tests {
         for i in 0..25 {
             let one = &lines
                 .iter()
-                .find(|(l, _)| *l == format!("Activum {i}"))
+                .find(|(l, v)| {
+                    *l == format!("Activum {}", i + 1) && v.starts_with(&format!("Bus {i}: "))
+                })
                 .unwrap()
                 .1;
             assert!(

@@ -45,21 +45,32 @@ The words of a proposal come from invoices, bank lines, mails and arguments; any
 - A character that does not show or that turns the text around it is shown by its number: `[U+202E]`.
 - A title, a name and a label are one line. The further lines of a value start with a mark (`|`) in the question, so none of
   them reads as a line of the question.
-- Of a mail only what a mail program takes for a tag is left out (`core/src/mail_text.rs`); a loose `<` is text. What stands
-  in an `alt`, a `value`, a `placeholder` and the like is shown as `[alt: ..]`.
-- Links, mail addresses, IBANs and other numbers of nine digits or more stand before the text. They are looked for in the whole
-  source: in every attribute that holds an address (a form, a background, a style), and in what is in no known place.
-  Before looking, unseen characters, other spaces, number codes and digits of other scripts are made plain.
+- A label is ours: a name (of an asset, a relatie, an account) stands in the value, and a colon in an invoice number is left out of a
+  label, so nothing at the start of a line passes for another line.
+- **A mail is read as a browser reads it** (`core/src/mail_text.rs`), by html5ever, which makes the same tree of broken HTML that a
+  browser makes. The text, the attributes and the links come from that tree. There is no parser of our own any more: three reviews
+  each found a way past it.
+  - What stands in an `alt`, a `value` or any other attribute that says something is shown as `[alt: ..]`.
+  - Links stand before the text, and so do the IBANs, addresses and long numbers in it.
+  - What a browser does not show and still holds text stands apart: a comment (Outlook reads some), a style, a script, a title,
+    an element that is hidden.
+  - **A net below it** knows nothing of HTML. It reads the source as plain characters and names every word that is in none of the
+    above, such as an attribute on an end tag, a tag that never ends or a second `title`. Of the attributes that only say how it looks (`class`,
+    `style`, `width`) the words are not told, but an IBAN, an address or a link in one is.
+  - Before looking, unseen characters, other spaces, number codes and digits of other scripts are made plain.
 - **A yes counts only for what was shown, so a question is never cut** (`core/src/question.rs`). A question has room for 2500 characters.
   What does not fit goes in questions after each other: "DEEL 1 VAN 3". Only the yes to the last one, after a yes to each
   before it, is the yes. A no at any of them refuses all of it; no answer at any of them lets it lapse; and nothing of an
   earlier part is kept. A line goes whole to the next part. Only a text longer than a part is spread over parts, between two
   words, never through a link, an address, an IBAN, a long number or an amount.
-- What does not fit in 5 parts is not asked and not done: "vraag het in kleinere delen".
+- What does not fit in 5 parts is not asked and not done: "vraag het in kleinere delen". Where e-Boekhouden does everything at once
+  (`importregels_verwerken`, `afschrijvingen_boeken`, `incassobestand_maken`) there are none, so the refusal says what can be done:
+  approve it in the window of the app, or do it in e-Boekhouden.
 - No tool cuts a text or a list in its proposal. It never shows only how many there are, but each of them by what
   the user knows it by (`core/src/listed.rs`): every bank line and rule of `importregels_verwerken`, every subscription of
   `abonnementen_factureren`, every hour line, every line of a statement. When e-Boekhouden counts another number than EB MCP
-  can name, or it is not certain which subscriptions it will take, nothing is proposed. The test
+  can name, or it is not certain which subscriptions it will take, nothing is proposed. `abonnementen_factureren` proposes only when
+  the count is both the number that surely fall in the period and the number that may; the refusal names them, a stopped one first. The test
   `no_proposal_says_only_how_many` looks at every place in the source where a proposal gives a number.
 - What differs in a long text is shown around the place where it differs.
 
@@ -84,6 +95,11 @@ The 10 seconds hold for each mail of `facturen_mailen`, not only for the first.
 account it is paid from, with what was shown. When it is something else, or the file cannot be read, it is not
 saved and does not go to ING, and the user hears which IBAN and amount, that the file and the note of the payment order do stand at e-Boekhouden, and where. Its manual names no way to take them away, so the sentence says to ask e-Boekhouden. A file that could not be fetched does not go to ING
 either.
+
+The file is read by an XML parser. Each batch has exactly one account it is paid from and each payment exactly one it goes to, an IBAN
+and nothing beside it; the currency is what `Ccy` says; an amount of zero or less is refused, since it could take away from another payment
+while the sum stays right. **Names are not compared**: the bank pays to the IBAN, and e-Boekhouden writes a name its own way (shorter,
+without accents), so another spelling says nothing of where the money goes.
 
 ### Looking changes nothing
 
