@@ -791,12 +791,13 @@ struct Waiting {
     yes: u64,
 }
 
-/// Lines as the user reads them: nothing in them hides, and a label is one line.
+/// Lines as the user reads them: nothing in them hides, and a label is one line that ends at its own colon: an invoice number
+/// with one in it does not read as a value.
 fn presented(lines: Vec<Line>) -> Vec<Line> {
     lines
         .into_iter()
         .map(|l| Line {
-            label: readable::one_line(&l.label),
+            label: readable::one_line(&l.label).replace(':', " "),
             value: readable::shown(&l.value),
         })
         .collect()
@@ -2841,6 +2842,11 @@ mod tests {
             proposal.lines,
             vec![line("Omschrijving / x", "a[U+202E]b[U+200B]")]
         );
+        // The first colon of a line is the one after its label.
+        let mut named = ask(Uuid::new_v4(), "Betaalbestand");
+        named.lines = vec![line("Factuur F1: € 1,00 naar Bakker", "€ 900,00")];
+        let (proposal, _h) = up(&approvals, named, technical(), 2);
+        assert_eq!(proposal.lines[0].label, "Factuur F1  € 1,00 naar Bakker");
     }
 
     #[tokio::test]

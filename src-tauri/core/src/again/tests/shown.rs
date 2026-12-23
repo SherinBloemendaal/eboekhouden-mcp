@@ -68,6 +68,43 @@ async fn a_long_question_goes_in_parts_and_all_of_them_need_a_yes() {
     }
 }
 
+/// The invoice becomes another one while the parts are answered. The yes to the last part is for the version of the first
+/// part, so it sends nothing, and the new version waits for a yes of its own.
+#[tokio::test]
+async fn a_version_that_comes_between_the_parts_is_not_what_the_yes_is_for() {
+    let fake = Fake::new(Rights::ASK).await.serve(true).await;
+    let talk = fake.talk().await;
+    let asked = Arc::new(Mutex::new(0));
+    let said = talk
+        .answered(
+            "factuur_mailen",
+            long_mail(),
+            |_| "accept",
+            || {
+                let mut asked = asked.lock().unwrap();
+                *asked += 1;
+                if *asked == 2 {
+                    let shown = fake.state.approvals.list().remove(0);
+                    let stopped = crate::approvals::Stopped {
+                        why: crate::approvals::Why::Changed,
+                        at: 1,
+                        mutation: None,
+                        differs: Vec::new(),
+                        seen: false,
+                    };
+                    let look = crate::approvals::Turn::Look(shown.revision);
+                    fake.state.approvals.blocked(shown.id, look, stopped);
+                }
+            },
+        )
+        .await;
+    assert!(said.questions.len() >= 3);
+    assert!(said.questions.iter().all(|q| q.contains("versie 1")));
+    assert_eq!(said.json()["status"], "wacht", "{}", said.text);
+    assert!(fake.sent().is_empty(), "{:?}", fake.sent());
+    assert_eq!(fake.state.approvals.list()[0].revision, 2);
+}
+
 /// What five questions cannot show is not asked, and so not done.
 #[tokio::test]
 async fn what_five_questions_cannot_show_is_refused() {
@@ -90,6 +127,40 @@ async fn what_five_questions_cannot_show_is_refused() {
         fake.state.approvals.history(None)[0].status,
         Status::Refused
     );
+}
+
+/// Of what e-Boekhouden does for everything at once there are no smaller parts, and the refusal does not ask for them.
+#[tokio::test]
+async fn what_has_no_smaller_parts_is_refused_with_what_can_be_done() {
+    let fake = Fake::new(Rights::ASK).await.serve(true).await;
+    let rows: Vec<Value> = (0..90)
+        .map(|n| {
+            json!([
+                n,
+                "2026-11-06T00:00:00",
+                -2.0,
+                "Parkeergarage in Groningen ".repeat(8),
+                11
+            ])
+        })
+        .collect();
+    fake.answer("GET import/countImport", json!(rows.len()));
+    fake.answer("GET import/gridtable", bank_lines(json!(rows)));
+    fake.answer("GET importregel/gridtable", grid(&["id"], json!([])));
+    let said = fake
+        .talk()
+        .await
+        .asked("importregels_verwerken", json!({}), "accept", || {})
+        .await;
+    assert!(said.questions.is_empty());
+    assert!(
+        said.error
+            && said.text.contains("venster van de EB MCP-app")
+            && !said.text.contains("Vraag het in kleinere delen"),
+        "{}",
+        said.text
+    );
+    assert!(fake.sent().is_empty());
 }
 
 /// Closing the question of an old version is no answer about the version that came after it.

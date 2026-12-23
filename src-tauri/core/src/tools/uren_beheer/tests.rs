@@ -790,12 +790,12 @@ fn invoicing_hours_shows_per_relatie_what_is_invoiced() {
         "2 (één per relatie), met 2 urenregels"
     );
     assert_eq!(
-        find(&built, "Aan Bakkerij Jansen"),
-        "2 uur en 10 km op 1 factuurregel, 162,30 volgens tarief"
+        find(&built, "Factuur 1"),
+        "aan Bakkerij Jansen: 2 uur en 10 km op 1 factuurregel, 162,30 volgens tarief"
     );
     assert_eq!(
-        find(&built, "Aan Slagerij Smit"),
-        "3 uur en 10 km op 1 factuurregel, 242,30 volgens tarief"
+        find(&built, "Factuur 2"),
+        "aan Slagerij Smit: 3 uur en 10 km op 1 factuurregel, 242,30 volgens tarief"
     );
     // And each of the lines behind those hours.
     for (label, what) in [
@@ -1572,8 +1572,8 @@ async fn invoicing_several_relaties_makes_one_invoice_each_and_finds_inactive_pr
             .map(|l| l.value.clone())
             .unwrap_or_else(|| panic!("no {label} in {:?}", proposal.lines))
     };
-    assert!(line("Aan Bakkerij Jansen").contains("160,00"));
-    assert!(line("Aan Slagerij Smit").contains("100,00"));
+    assert!(line("Factuur 1").contains("160,00"));
+    assert!(line("Factuur 2").contains("100,00"));
     assert_eq!(line("Totaal volgens tarief"), "260,00");
     assert!(h.state.approvals.decide(id, true, 1));
     assert_eq!(settled(&h.state, id).await.status, Status::Done);

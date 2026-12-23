@@ -326,12 +326,13 @@ pub(super) fn aanmaning(
         "e-Boekhouden kiest zelf naar welk e-mailadres van de relatie de herinnering gaat",
     ));
     for ontvanger in ontvangers {
+        let adressen = match ontvanger.adressen() {
+            Some(adressen) => format!("bekende e-mailadressen: {adressen}"),
+            None => "EB MCP kent geen e-mailadres van deze relatie; e-Boekhouden verstuurt dan niets aan haar".to_owned(),
+        };
         lines.push(line(
-            &format!("Relatie {}", known(&ontvanger.naam)),
-            match ontvanger.adressen() {
-                Some(adressen) => format!("bekende e-mailadressen: {adressen}"),
-                None => "EB MCP kent geen e-mailadres van deze relatie; e-Boekhouden verstuurt dan niets aan haar".to_owned(),
-            },
+            "Relatie",
+            format!("{}: {adressen}", known(&ontvanger.naam)),
         ));
     }
     for post in posten {
@@ -976,52 +977,91 @@ pub(super) fn payments(
 /// Whether a SEPA payment file (pain.001) pays what was shown: from the own IBAN, to each IBAN the same amount in
 /// all, in euro, and to no other. e-Boekhouden may take several invoices of one relatie together, so the
 /// amounts are compared per IBAN. A file that cannot be read is not one that is right.
+///
+/// The names in it are not compared: the bank pays to the IBAN, and e-Boekhouden writes a name its own way (shorter, without
+/// accents), so another spelling says nothing of where the money goes.
 pub(super) fn file_pays(bytes: &[u8], eigen: &str, payments: &[Payment]) -> Result<(), String> {
+    use roxmltree::Node;
     use std::collections::BTreeMap;
     let onleesbaar = || "EB MCP kan het bestand niet lezen om het na te kijken".to_owned();
     // An IBAN and an amount are plain ASCII in any encoding of a name beside them.
     let text = String::from_utf8_lossy(bytes);
-    let text = text.as_ref();
-    // Comments and character data can hold what is no payment, and a payment file has neither.
-    if text.contains("<!--") || text.contains("<![CDATA[") || text.contains("<!DOCTYPE") {
+    let xml = roxmltree::Document::parse(text.trim_start_matches('\u{feff}'))
+        .map_err(|_| onleesbaar())?;
+    // Every element with this name directly in another one, whatever its namespace is called.
+    fn within<'a, 'x>(node: Node<'a, 'x>, name: &'static str) -> Vec<Node<'a, 'x>> {
+        node.children()
+            .filter(|n| n.is_element() && n.tag_name().name() == name)
+            .collect()
+    }
+    // The only one, or none.
+    fn only<'a, 'x>(node: Node<'a, 'x>, name: &'static str) -> Option<Node<'a, 'x>> {
+        match within(node, name).as_slice() {
+            [one] => Some(*one),
+            _ => None,
+        }
+    }
+    // What an element says, when it holds nothing but text.
+    fn said(node: Node<'_, '_>) -> Option<String> {
+        node.children()
+            .all(|n| n.is_text())
+            .then(|| node.children().filter_map(|n| n.text()).collect())
+    }
+    // An account is one IBAN and nothing beside it.
+    let account = |node: Node<'_, '_>, name: &'static str| -> Option<String> {
+        let id = only(only(node, name)?, "Id")?;
+        let one = only(id, "IBAN")?;
+        (id.children().filter(Node::is_element).count() == 1)
+            .then(|| said(one).map(|iban| iban_schoon(&iban)))
+            .flatten()
+    };
+    let count = |name: &str| {
+        xml.descendants()
+            .filter(|n| n.is_element() && n.tag_name().name() == name)
+            .count()
+    };
+    let order = only(xml.root_element(), "CstmrCdtTrfInitn").ok_or_else(onleesbaar)?;
+    let batches = within(order, "PmtInf");
+    if batches.is_empty() {
         return Err(onleesbaar());
     }
-    let iban = |inside: &str| -> Option<String> {
-        let ibans = elements(inside, "IBAN")?;
-        let [(_, one)] = ibans.as_slice() else {
-            return None;
-        };
-        Some(iban_schoon(one))
-    };
     let mut in_file: BTreeMap<String, i64> = BTreeMap::new();
-    let batches = elements(text, "PmtInf")
-        .filter(|b| !b.is_empty())
-        .ok_or_else(onleesbaar)?;
-    // Nothing outside the batches is a payment.
-    let all = elements(text, "CdtTrfTxInf").ok_or_else(onleesbaar)?.len();
     let mut read = 0;
-    for (_, batch) in &batches {
-        let from = elements(batch, "DbtrAcct")
-            .and_then(|a| iban(a.first()?.1))
-            .ok_or_else(onleesbaar)?;
+    for batch in &batches {
+        let from = account(*batch, "DbtrAcct").ok_or_else(onleesbaar)?;
         if from != eigen {
             return Err(format!("er wordt betaald van {from}, en niet van {eigen}"));
         }
-        for (_, one) in elements(batch, "CdtTrfTxInf").ok_or_else(onleesbaar)? {
-            let to = elements(one, "CdtrAcct").and_then(|a| iban(a.first()?.1));
-            let amounts = elements(one, "InstdAmt").ok_or_else(onleesbaar)?;
-            let [(attributes, amount)] = amounts.as_slice() else {
-                return Err(onleesbaar());
-            };
-            if !attributes.contains("\"EUR\"") && !attributes.contains("'EUR'") {
+        for one in within(*batch, "CdtTrfTxInf") {
+            let to = account(one, "CdtrAcct").ok_or_else(onleesbaar)?;
+            let amount = only(one, "Amt")
+                .and_then(|amt| only(amt, "InstdAmt"))
+                .ok_or_else(onleesbaar)?;
+            if amount.attribute("Ccy") != Some("EUR") {
                 return Err("er staat een bedrag in dat niet in euro is".into());
             }
-            let cents = crate::cents::of(&json!(amount.trim())).ok_or_else(onleesbaar)?;
-            *in_file.entry(to.ok_or_else(onleesbaar)?).or_default() += cents;
+            let cents = said(amount)
+                .and_then(|text| crate::cents::of(&json!(text.trim())))
+                .ok_or_else(onleesbaar)?;
+            // It would take away from another payment to the same IBAN, and the sum would still be right.
+            if cents <= 0 {
+                return Err(format!(
+                    "er staat een bedrag van € {} naar {to} in",
+                    crate::statement::euro(cents)
+                ));
+            }
+            let sum = in_file.entry(to).or_default();
+            *sum = sum.checked_add(cents).ok_or_else(onleesbaar)?;
             read += 1;
         }
     }
-    if read != all {
+    // Nothing outside those places is a payment, a batch or an account to pay to.
+    if read != count("CdtTrfTxInf")
+        || read != count("CdtrAcct")
+        || read != count("InstdAmt")
+        || batches.len() != count("PmtInf")
+        || batches.len() != count("DbtrAcct")
+    {
         return Err(onleesbaar());
     }
     let mut asked: BTreeMap<String, i64> = BTreeMap::new();
@@ -1057,37 +1097,6 @@ pub(super) fn file_pays(bytes: &[u8], eigen: &str, payments: &[Payment]) -> Resu
     } else {
         Err(wrong.join("; "))
     }
-}
-
-/// Every element with this name in an XML text, whatever its namespace is called: its attributes and what is in it. `None`
-/// when one of them does not end.
-fn elements<'a>(xml: &'a str, name: &str) -> Option<Vec<(&'a str, &'a str)>> {
-    let mut found = Vec::new();
-    let mut at = 0;
-    while let Some(next) = xml[at..].find('<') {
-        let start = at + next + 1;
-        let end = start + xml[start..].find('>')?;
-        at = end + 1;
-        let tag = &xml[start..end];
-        let (full, attributes) = tag
-            .split_once(|c: char| c.is_ascii_whitespace())
-            .unwrap_or((tag, ""));
-        if full.trim_end_matches('/').rsplit(':').next() != Some(name) || full.starts_with('/') {
-            continue;
-        }
-        if tag.ends_with('/') {
-            found.push((attributes, ""));
-            continue;
-        }
-        let close = format!("</{full}");
-        let length = xml[at..]
-            .match_indices(&close)
-            .find(|(i, _)| xml[at + i + close.len()..].trim_start().starts_with('>'))?
-            .0;
-        found.push((attributes, &xml[at..at + length]));
-        at += length;
-    }
-    Some(found)
 }
 
 /// What e-Boekhouden answered on the export: the id of the file to download and how many betaalopdrachten went

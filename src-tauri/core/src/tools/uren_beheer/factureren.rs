@@ -222,11 +222,12 @@ pub(super) fn uren_factureren(
         ),
     )];
     let totaal: f64 = groepen.iter().map(|g| g.bedrag).sum();
-    for g in &groepen {
+    for (at, g) in groepen.iter().enumerate() {
         lines.push(line(
-            &format!("Aan {}", known(g.relatie.clone())),
+            &format!("Factuur {}", at + 1),
             format!(
-                "{} uur en {} km op {} factuurregel{}, {} volgens tarief",
+                "aan {}: {} uur en {} km op {} factuurregel{}, {} volgens tarief",
+                known(g.relatie.clone()),
                 getal(g.uren),
                 getal(g.kilometers),
                 g.factuurregels,

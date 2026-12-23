@@ -1,349 +1,766 @@
-//! What an HTML message says and where it points, for the person who has to say yes to it. A mail program shows more than the
-//! words between the tags: the text of an image that does not load, what stands in a field, the address behind a
-//! link, a form or a background.
+//! What an HTML message says and where it points, for the person who has to say yes to it.
+//!
+//! The message is read by html5ever, which makes the tree of it that a browser makes, also of HTML that is broken. The text,
+//! the attributes and the links come from that tree. What a browser does not show stands apart. Below it is a net that knows
+//! nothing of HTML: every word of the source that is in none of these is named, and so is every IBAN, address and link.
+
+use std::collections::HashSet;
+
+use ego_tree::iter::Edge;
+use html5ever::tendril::TendrilSink;
+use html5ever::tree_builder::TreeBuilderOpts;
+use html5ever::{ParseOpts, QualName, local_name, ns};
+use scraper::{Html, HtmlTreeSink, Node};
 
 use crate::readable;
 
-/// A message in pieces, cut as a mail program cuts it.
-enum Piece<'a> {
-    Text(&'a str),
-    Tag(Tag<'a>),
+/// An HTML message as a person can read it.
+#[derive(Debug, Default, PartialEq)]
+pub struct Message {
+    /// What a mail program shows, with the words of an image and of a field.
+    pub text: String,
+    /// Where it points: behind a link, an image, a form, a background.
+    pub links: Vec<String>,
+    /// What a browser does not show, each with what it is.
+    pub apart: Vec<String>,
+    /// What stands in the source and in none of the above.
+    pub loose: Vec<String>,
 }
 
-struct Tag<'a> {
-    /// In small letters, with its slash: "br", "/p".
-    name: String,
-    /// The names in small letters, the values as they stand.
-    attributes: Vec<(String, &'a str)>,
-}
-
-/// Only what a mail program takes for a tag is one: a `<` before a letter, `/`, `!` or `?`, up to its `>`, where a
-/// `>` between the quotes of a value does not count. A loose one, or one that never ends, is text.
-fn pieces(html: &str) -> Vec<Piece<'_>> {
-    let mut found = Vec::new();
-    let (mut text, mut at) = (0, 0);
-    while let Some(next) = html[at..].find('<') {
-        let start = at + next;
-        match tag(&html[start + 1..]) {
-            Some((tag, length)) => {
-                found.push(Piece::Text(&html[text..start]));
-                found.push(Piece::Tag(tag));
-                at = start + 1 + length;
-                text = at;
-            }
-            None => at = start + 1,
-        }
-    }
-    found.push(Piece::Text(&html[text..]));
-    found
-}
-
-/// The tag whose inside starts here, and how long it is with its `>`.
-fn tag(inside: &str) -> Option<(Tag<'_>, usize)> {
-    if !inside.starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?')) {
-        return None;
-    }
-    let space = |c: char| c.is_ascii_whitespace() || c == '/';
-    let name_end = inside[1..]
-        .find(|c: char| c.is_ascii_whitespace() || matches!(c, '/' | '>'))
-        .map(|end| end + 1)?;
-    let name = inside[..name_end].to_ascii_lowercase();
-    let mut attributes = Vec::new();
-    let mut at = name_end;
-    loop {
-        at += inside[at..].find(|c: char| !space(c))?;
-        if inside[at..].starts_with('>') {
-            return Some((Tag { name, attributes }, at + 1));
-        }
-        // A `=` at the start belongs to the name, as in a browser.
-        let first = inside[at..].chars().next()?.len_utf8();
-        let end =
-            at + first + inside[at + first..].find(|c: char| space(c) || matches!(c, '=' | '>'))?;
-        let attribute = inside[at..end].to_ascii_lowercase();
-        at = end + inside[end..].find(|c: char| !c.is_ascii_whitespace())?;
-        let mut value = "";
-        if inside[at..].starts_with('=') {
-            at += 1;
-            at += inside[at..].find(|c: char| !c.is_ascii_whitespace())?;
-            match inside[at..].chars().next()? {
-                quote @ ('"' | '\'') => {
-                    let length = inside[at + 1..].find(quote)?;
-                    value = &inside[at + 1..at + 1 + length];
-                    at += length + 2;
-                }
-                _ => {
-                    let length =
-                        inside[at..].find(|c: char| c.is_ascii_whitespace() || c == '>')?;
-                    value = &inside[at..at + length];
-                    at += length;
-                }
+impl Message {
+    /// All of it as one text.
+    pub fn whole(&self) -> String {
+        let mut all = self.text.clone();
+        for (what, parts) in [
+            ("links", &self.links),
+            ("niet zichtbaar", &self.apart),
+            ("ook in de bron", &self.loose),
+        ] {
+            if !parts.is_empty() {
+                all.push_str(&format!("\n[{what}: {}]", parts.join("; ")));
             }
         }
-        attributes.push((attribute, value));
+        all.trim().to_owned()
     }
 }
 
-/// The attributes a mail program shows as words, or reads out.
-const SAID: [&str; 8] = [
-    "alt",
-    "value",
-    "placeholder",
-    "title",
-    "label",
-    "aria-label",
-    "summary",
-    "srcdoc",
+/// Elements of which a browser does not show what is in them.
+fn hidden_element(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "title" => "titel",
+        "style" => "stijl",
+        "script" => "script",
+        "meta" | "link" | "base" => "kop",
+        "template" | "noframes" | "noembed" | "iframe" | "datalist" | "canvas" | "audio"
+        | "video" | "metadata" | "desc" | "rp" => "niet getoond",
+        _ => return None,
+    })
+}
+
+/// Whether the element says of itself that it is not to be seen.
+fn hidden_by_style(name: &str, value: &str) -> bool {
+    let value: String = value
+        .to_ascii_lowercase()
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    name == "hidden"
+        || name == "style"
+            && [
+                "display:none",
+                "visibility:hidden",
+                "opacity:0",
+                "mso-hide:all",
+                "max-height:0",
+            ]
+            .iter()
+            .any(|h| value.contains(h))
+}
+
+/// Attributes that hold an address, also one without `https://` before it.
+const POINTS: [&str; 15] = [
+    "href",
+    "src",
+    "action",
+    "formaction",
+    "background",
+    "poster",
+    "cite",
+    "data",
+    "srcset",
+    "xlink:href",
+    "longdesc",
+    "ping",
+    "codebase",
+    "lowsrc",
+    "manifest",
 ];
 
-/// A message as plain words: the user reads what will be sent, not markup.
-pub fn plain(html: &str) -> String {
-    // Line ends in the source are only white space in HTML; the breaks come from the tags.
-    let html = html.replace(['\n', '\r'], " ");
-    let mut out = String::new();
-    for piece in pieces(&html) {
-        match piece {
-            Piece::Text(text) => out.push_str(&entities(text)),
-            Piece::Tag(tag) => {
-                if matches!(
-                    tag.name.as_str(),
-                    "br" | "/p" | "/div" | "/li" | "/tr" | "/h1" | "/h2" | "/h3" | "/h4" | "/table"
-                ) {
-                    out.push('\n');
-                }
-                for (name, value) in &tag.attributes {
-                    if SAID.contains(&name.as_str()) && !value.trim().is_empty() {
-                        out.push_str(&format!(" [{name}: {}] ", entities(value).trim()));
-                    }
-                }
-            }
-        }
-    }
-    let lines: Vec<&str> = out.lines().map(str::trim).collect();
-    let mut text = String::new();
-    for line in lines {
-        if line.is_empty() && (text.is_empty() || text.ends_with("\n\n")) {
-            continue;
-        }
-        text.push_str(line);
-        text.push('\n');
-    }
-    text.trim().to_owned()
+/// Attributes that only say how it looks or what it is called inside. Every other one is shown with its name.
+const LOOKS: [&str; 41] = [
+    "style",
+    "class",
+    "id",
+    "face",
+    "color",
+    "bgcolor",
+    "size",
+    "width",
+    "height",
+    "align",
+    "valign",
+    "border",
+    "bordercolor",
+    "cellpadding",
+    "cellspacing",
+    "colspan",
+    "rowspan",
+    "scope",
+    "span",
+    "nowrap",
+    "noshade",
+    "clear",
+    "hspace",
+    "vspace",
+    "marginwidth",
+    "marginheight",
+    "topmargin",
+    "leftmargin",
+    "link",
+    "vlink",
+    "alink",
+    "text",
+    "rel",
+    "target",
+    "role",
+    "lang",
+    "xml:lang",
+    "xmlns",
+    "loading",
+    "data-mce-style",
+    "hidden",
+];
+
+/// The addresses in a style: `url(..)`.
+fn urls(style: &str) -> Vec<String> {
+    let lower = style.to_ascii_lowercase();
+    lower
+        .match_indices("url(")
+        .map(|(at, _)| {
+            let inside = style[at + 4..].split(')').next().unwrap_or_default();
+            inside.trim().trim_matches(['"', '\'']).trim().to_owned()
+        })
+        .filter(|url| !url.is_empty())
+        .collect()
 }
 
-/// Every address a message points at that its plain words do not have to show: behind a link, an image, a form or a
-/// background, in a style, in a comment. A link's words can say one thing and lead somewhere else, and an image
-/// can report that the mail was opened.
-pub fn links(html: &str) -> Vec<String> {
-    /// Attributes that hold an address, also one without `https://` before it.
-    const POINTS: [&str; 14] = [
-        "href",
-        "src",
-        "action",
-        "formaction",
-        "background",
-        "poster",
-        "cite",
-        "data",
-        "srcset",
-        "xlink:href",
-        "longdesc",
-        "ping",
-        "codebase",
-        "lowsrc",
+/// A style that says more than how it looks: it adds a text or turns one around.
+fn style_that_says(style: &str) -> bool {
+    let lower = style.to_ascii_lowercase();
+    ["content", "direction:", "bidi", "/*"]
+        .iter()
+        .any(|w| lower.contains(w))
+}
+
+fn says(text: &str) -> bool {
+    text.chars().any(char::is_alphanumeric)
+}
+
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn is_block(name: &str) -> bool {
+    matches!(
+        name,
+        "p" | "div"
+            | "li"
+            | "ul"
+            | "ol"
+            | "dl"
+            | "dt"
+            | "dd"
+            | "table"
+            | "caption"
+            | "tr"
+            | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+            | "blockquote"
+            | "pre"
+            | "form"
+            | "fieldset"
+            | "legend"
+            | "section"
+            | "article"
+            | "header"
+            | "footer"
+            | "main"
+            | "nav"
+            | "aside"
+            | "address"
+            | "center"
+            | "hr"
+            | "option"
+    )
+}
+
+/// The document types every mail program writes; another one can hold any text.
+fn known_doctype(name: &str, public: &str, system: &str) -> bool {
+    const PUBLIC: [&str; 7] = [
+        "",
+        "-//W3C//DTD HTML 4.01//EN",
+        "-//W3C//DTD HTML 4.01 Transitional//EN",
+        "-//W3C//DTD HTML 4.0 Transitional//EN",
+        "-//W3C//DTD XHTML 1.0 Strict//EN",
+        "-//W3C//DTD XHTML 1.0 Transitional//EN",
+        "-//W3C//DTD XHTML 1.1//EN",
     ];
-    let mut found: Vec<String> = Vec::new();
-    let mut add = |link: &str| {
+    const SYSTEM: [&str; 9] = [
+        "",
+        "about:legacy-compat",
+        "http://www.w3.org/TR/html4/strict.dtd",
+        "http://www.w3.org/TR/html4/loose.dtd",
+        "http://www.w3.org/TR/REC-html40/loose.dtd",
+        "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd",
+        "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd",
+        "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd",
+        "xhtml11.dtd",
+    ];
+    name.eq_ignore_ascii_case("html") && PUBLIC.contains(&public) && SYSTEM.contains(&system)
+}
+
+/// No mail program runs a script, so what stands for one that does not run is shown.
+fn opts() -> ParseOpts {
+    ParseOpts {
+        tree_builder: TreeBuilderOpts {
+            scripting_enabled: false,
+            ..TreeBuilderOpts::default()
+        },
+        ..ParseOpts::default()
+    }
+}
+
+/// The source with what HTML writes by name or number as the characters they are, and every `<` still in it: read as
+/// what stands in a `<title>`, where there are no tags.
+fn decoded(html: &str) -> String {
+    let title = QualName::new(None, ns!(html), local_name!("title"));
+    let read = html5ever::driver::parse_fragment(
+        HtmlTreeSink::new(Html::new_fragment()),
+        opts(),
+        title,
+        Vec::new(),
+        false,
+    )
+    .one(html);
+    read.tree
+        .values()
+        .filter_map(|node| node.as_text().map(|text| &**text))
+        .collect()
+}
+
+/// Reads a message as a browser does.
+pub fn read(html: &str) -> Message {
+    let dom = html5ever::driver::parse_document(HtmlTreeSink::new(Html::new_document()), opts())
+        .one(html);
+    let mut message = Message::default();
+    let mut out = String::new();
+    // What is in an element that is not shown, and which one that is.
+    let mut hidden: Option<(ego_tree::NodeId, &'static str, String)> = None;
+    // What only says how it looks, and is not told: the net still finds an IBAN or a link in it.
+    let mut looks: Vec<String> = Vec::new();
+    let add = |links: &mut Vec<String>, link: &str| {
         let link = link.trim();
-        if !link.is_empty() && !found.iter().any(|f| f == link) {
-            found.push(link.to_owned());
+        if !link.is_empty() && !links.iter().any(|l| l == link) {
+            links.push(link.to_owned());
         }
     };
-    for piece in pieces(html) {
-        let Piece::Tag(tag) = piece else { continue };
-        for (name, value) in &tag.attributes {
-            let value = entities(value);
-            if POINTS.contains(&name.as_str()) {
-                add(&value);
+    for edge in dom.tree.root().traverse() {
+        match edge {
+            Edge::Open(node) => match node.value() {
+                Node::Text(text) => {
+                    let text = text.replace(['\n', '\r', '\t'], " ");
+                    match &mut hidden {
+                        Some((_, _, apart)) => apart.push_str(&text),
+                        None => out.push_str(&text),
+                    }
+                }
+                Node::Comment(comment) if says(&comment.comment) => {
+                    message
+                        .apart
+                        .push(format!("opmerking: {}", one_line(&comment.comment)));
+                }
+                Node::Doctype(doctype) => {
+                    let (name, public, system) =
+                        (doctype.name(), doctype.public_id(), doctype.system_id());
+                    if known_doctype(name, public, system) {
+                        looks.extend([public.to_owned(), system.to_owned()]);
+                    } else {
+                        message.apart.push(format!(
+                            "documenttype: {}",
+                            one_line(&format!("{name} {public} {system}"))
+                        ));
+                    }
+                }
+                Node::ProcessingInstruction(pi) => {
+                    message.apart.push(format!(
+                        "opmerking: {} {}",
+                        &*pi.target,
+                        one_line(&pi.data)
+                    ));
+                }
+                Node::Element(element) => {
+                    let name = element.name().to_ascii_lowercase();
+                    let attributes: Vec<(String, &str)> = element
+                        .attrs
+                        .iter()
+                        .map(|(key, value)| {
+                            let prefix = key.prefix.as_ref().map(|p| format!("{p}:"));
+                            let key = format!("{}{}", prefix.unwrap_or_default(), &*key.local);
+                            (key.to_ascii_lowercase(), &**value)
+                        })
+                        .collect();
+                    if hidden.is_none() {
+                        let what = hidden_element(&name).or_else(|| {
+                            attributes
+                                .iter()
+                                .any(|(key, value)| hidden_by_style(key, value))
+                                .then_some("verborgen")
+                        });
+                        if let Some(what) = what {
+                            hidden = Some((node.id(), what, String::new()));
+                        }
+                    }
+                    let to = match &mut hidden {
+                        Some((_, _, apart)) => apart,
+                        None => &mut out,
+                    };
+                    if name == "br" {
+                        to.push('\n');
+                    } else if is_block(&name) {
+                        end_line(to);
+                    }
+                    for (key, value) in attributes {
+                        if POINTS.contains(&key.as_str()) {
+                            add(&mut message.links, value);
+                        }
+                        for url in urls(value) {
+                            add(&mut message.links, &url);
+                        }
+                        let points = POINTS.contains(&key.as_str());
+                        let only_looks = LOOKS.contains(&key.as_str()) && !(style_that_says(value));
+                        if only_looks {
+                            looks.push(value.to_owned());
+                        } else if !points && says(value) {
+                            to.push_str(&format!(" [{key}: {}] ", one_line(value)));
+                        }
+                    }
+                }
+                _ => {}
+            },
+            Edge::Close(node) => {
+                if let Node::Element(element) = node.value() {
+                    let to = match &mut hidden {
+                        Some((_, _, apart)) => apart,
+                        None => &mut out,
+                    };
+                    if is_block(element.name()) {
+                        end_line(to);
+                    } else if matches!(element.name(), "td" | "th") {
+                        to.push(' ');
+                    }
+                }
+                if hidden.as_ref().is_some_and(|(id, _, _)| *id == node.id())
+                    && let Some((_, what, text)) = hidden.take()
+                    && says(&text)
+                {
+                    for url in urls(&text) {
+                        add(&mut message.links, &url);
+                    }
+                    message.apart.push(format!("{what}: {}", one_line(&text)));
+                }
             }
         }
     }
-    // The whole source, as one text: whatever carries an address in a place nobody thought of.
-    let source = entities(html);
-    let lower = source.to_ascii_lowercase();
-    for (at, _) in lower.match_indices("url(") {
-        let inside = source[at + 4..].split(')').next().unwrap_or_default();
-        add(inside.trim().trim_matches(['"', '\'']));
+    message.text = tidy(&out);
+    message.loose = loose(&decoded(html), &message, &looks);
+    message
+}
+
+/// A new line, unless there is one already.
+fn end_line(out: &mut String) {
+    if !out.trim_end_matches(' ').ends_with('\n') && !out.trim().is_empty() {
+        out.push('\n');
     }
-    for link in readable::links(&source) {
-        if !found.iter().any(|f| f.contains(&link)) {
-            found.push(link);
+}
+
+/// Lines without white space around them, and never more than one empty line.
+fn tidy(text: &str) -> String {
+    let mut tidy = String::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() && (tidy.is_empty() || tidy.ends_with("\n\n")) {
+            continue;
+        }
+        tidy.push_str(line);
+        tidy.push('\n');
+    }
+    tidy.trim().to_owned()
+}
+
+/// Runs of letters and digits.
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+}
+
+/// The net: what is in the source and in nothing that is told. It does not know what a tag is, so nothing that HTML allows can
+/// make it miss something; at worst it names a word that does no harm.
+fn loose(source: &str, message: &Message, looks: &[String]) -> Vec<String> {
+    // What the parser puts for a character that may not be there.
+    let same = |text: &str| readable::plain(&text.replace('\u{fffd}', "")).to_lowercase();
+    let mut told = message.text.clone();
+    for part in message.links.iter().chain(&message.apart) {
+        told.push('\n');
+        told.push_str(part);
+    }
+    let bare = |text: &str| -> String { text.chars().filter(|c| c.is_alphanumeric()).collect() };
+    let told_bare = bare(&same(&told));
+    let mut found: Vec<String> = Vec::new();
+    // Where money, a click or an answer goes, also when it stands in what is only for the looks.
+    let points = readable::sure_destinations(source);
+    for one in points {
+        if !told_bare.contains(&bare(&same(&one))) && !known_address(&one) {
+            found.push(one);
+        }
+    }
+    let told = same(&told);
+    let mut known: HashSet<&str> = words(&told).collect();
+    let looks = same(&looks.join("\n"));
+    known.extend(words(&looks));
+    let mut run: Vec<&str> = Vec::new();
+    let source = same(source);
+    for word in words(&source).map(Some).chain([None]) {
+        match word {
+            Some(word)
+                if !known.contains(word) && !NAMES.contains(&word) && !told.contains(word) =>
+            {
+                run.push(word);
+            }
+            _ if run.is_empty() => {}
+            _ => {
+                let words = run.join(" ");
+                if !found.iter().any(|f| bare(&same(f)).contains(&bare(&words))) {
+                    found.push(words);
+                }
+                run.clear();
+            }
         }
     }
     found
 }
 
-/// The characters HTML writes by name or by number, as a mail program shows them. One pass, so `&amp;lt;` stays
-/// `&lt;`.
-fn entities(text: &str) -> String {
-    let mut out = String::new();
-    let mut rest = text;
-    while let Some(at) = rest.find('&') {
-        out.push_str(&rest[..at]);
-        rest = &rest[at..];
-        match entity(rest) {
-            Some((c, length)) => {
-                out.push(c);
-                rest = &rest[length..];
-            }
-            None => {
-                out.push('&');
-                rest = &rest[1..];
-            }
-        }
-    }
-    out.push_str(rest);
-    out
+/// The names of XML that Word and others write in every mail.
+fn known_address(address: &str) -> bool {
+    [
+        "http://www.w3.org/",
+        "https://www.w3.org/",
+        "http://schemas.microsoft.com/office/",
+    ]
+    .iter()
+    .any(|known| {
+        address.strip_prefix(known).is_some_and(|rest| {
+            rest.len() <= 40
+                && rest
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '-' | '#'))
+        })
+    })
 }
 
-/// The character the entity at the start of `text` stands for, and how long it is written.
-fn entity(text: &str) -> Option<(char, usize)> {
-    if let Some(number) = text.strip_prefix("&#") {
-        let (digits, radix) = match number.strip_prefix(['x', 'X']) {
-            Some(hex) => (hex, 16),
-            None => (number, 10),
-        };
-        let length = digits
-            .find(|c: char| !c.is_digit(radix))
-            .unwrap_or(digits.len());
-        let c = char::from_u32(u32::from_str_radix(&digits[..length], radix).ok()?)?;
-        // The `;` may be left out after a number.
-        let end = text.len() - digits.len() + length;
-        return Some((c, end + usize::from(text[end..].starts_with(';'))));
-    }
-    let end = text.find(';').filter(|end| *end <= 10)?;
-    let c = match &text[1..end] {
-        "nbsp" => '\u{a0}',
-        "amp" => '&',
-        "lt" => '<',
-        "gt" => '>',
-        "quot" => '"',
-        "apos" => '\'',
-        "euro" => '€',
-        "ensp" | "emsp" | "thinsp" => ' ',
-        "shy" => '\u{ad}',
-        "zwj" => '\u{200d}',
-        "zwnj" => '\u{200c}',
-        "colon" => ':',
-        "sol" => '/',
-        "period" => '.',
-        "commat" => '@',
-        _ => return None,
-    };
-    Some((c, end + 1))
-}
+/// The names of elements and attributes in HTML. Another name can be a word that somebody wrote, so the net tells it.
+const NAMES: [&str; 277] = [
+    "a",
+    "abbr",
+    "accept",
+    "accesskey",
+    "acronym",
+    "action",
+    "address",
+    "align",
+    "alink",
+    "alt",
+    "applet",
+    "area",
+    "aria",
+    "article",
+    "aside",
+    "async",
+    "audio",
+    "autocomplete",
+    "autofocus",
+    "autoplay",
+    "axis",
+    "b",
+    "background",
+    "base",
+    "basefont",
+    "bdi",
+    "bdo",
+    "bgcolor",
+    "big",
+    "blink",
+    "blockquote",
+    "body",
+    "border",
+    "bordercolor",
+    "br",
+    "button",
+    "canvas",
+    "caption",
+    "cdata",
+    "cellpadding",
+    "cellspacing",
+    "center",
+    "char",
+    "charoff",
+    "charset",
+    "checked",
+    "cite",
+    "class",
+    "classid",
+    "clear",
+    "code",
+    "codebase",
+    "codetype",
+    "col",
+    "colgroup",
+    "color",
+    "cols",
+    "colspan",
+    "command",
+    "compact",
+    "content",
+    "contenteditable",
+    "controls",
+    "coords",
+    "data",
+    "datalist",
+    "datetime",
+    "dd",
+    "declare",
+    "defer",
+    "del",
+    "details",
+    "dfn",
+    "dialog",
+    "dir",
+    "disabled",
+    "div",
+    "dl",
+    "doctype",
+    "download",
+    "draggable",
+    "dt",
+    "em",
+    "embed",
+    "enctype",
+    "equiv",
+    "face",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "font",
+    "footer",
+    "for",
+    "form",
+    "formaction",
+    "formmethod",
+    "frame",
+    "frameborder",
+    "frameset",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "head",
+    "header",
+    "headers",
+    "height",
+    "hgroup",
+    "hidden",
+    "high",
+    "hr",
+    "href",
+    "hreflang",
+    "hspace",
+    "html",
+    "http",
+    "i",
+    "id",
+    "iframe",
+    "image",
+    "img",
+    "input",
+    "ins",
+    "ismap",
+    "itemprop",
+    "kbd",
+    "keygen",
+    "label",
+    "lang",
+    "language",
+    "leftmargin",
+    "legend",
+    "li",
+    "link",
+    "list",
+    "listing",
+    "longdesc",
+    "loop",
+    "low",
+    "lowsrc",
+    "main",
+    "map",
+    "marginheight",
+    "marginwidth",
+    "mark",
+    "marquee",
+    "math",
+    "max",
+    "maxlength",
+    "media",
+    "menu",
+    "menuitem",
+    "meta",
+    "meter",
+    "method",
+    "min",
+    "multiple",
+    "muted",
+    "name",
+    "nav",
+    "nobr",
+    "noembed",
+    "noframes",
+    "nohref",
+    "noresize",
+    "noscript",
+    "noshade",
+    "novalidate",
+    "nowrap",
+    "object",
+    "ol",
+    "open",
+    "optgroup",
+    "optimum",
+    "option",
+    "output",
+    "p",
+    "param",
+    "pattern",
+    "picture",
+    "ping",
+    "placeholder",
+    "plaintext",
+    "poster",
+    "pre",
+    "preload",
+    "profile",
+    "progress",
+    "prompt",
+    "public",
+    "q",
+    "rb",
+    "readonly",
+    "rel",
+    "required",
+    "rev",
+    "reversed",
+    "role",
+    "rows",
+    "rowspan",
+    "rp",
+    "rt",
+    "rtc",
+    "ruby",
+    "rules",
+    "s",
+    "samp",
+    "sandbox",
+    "scheme",
+    "scope",
+    "script",
+    "scrolling",
+    "section",
+    "select",
+    "selected",
+    "shape",
+    "size",
+    "sizes",
+    "slot",
+    "small",
+    "source",
+    "span",
+    "spellcheck",
+    "src",
+    "srcdoc",
+    "srclang",
+    "srcset",
+    "standby",
+    "start",
+    "step",
+    "strike",
+    "strong",
+    "style",
+    "sub",
+    "summary",
+    "sup",
+    "svg",
+    "system",
+    "tabindex",
+    "table",
+    "target",
+    "tbody",
+    "td",
+    "template",
+    "text",
+    "textarea",
+    "tfoot",
+    "th",
+    "thead",
+    "time",
+    "title",
+    "topmargin",
+    "tr",
+    "track",
+    "translate",
+    "tt",
+    "type",
+    "u",
+    "ul",
+    "usemap",
+    "valign",
+    "value",
+    "valuetype",
+    "var",
+    "version",
+    "video",
+    "vlink",
+    "vspace",
+    "wbr",
+    "width",
+    "wrap",
+    "xlink",
+    "xml",
+    "xmlns",
+    "xmp",
+];
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Only what a mail program takes for a tag is left out of the text of a mail.
-    #[test]
-    fn a_loose_angle_bracket_hides_nothing() {
-        for (html, text) in [
-            ("1 < 2 en betaal op NL91", "1 < 2 en betaal op NL91"),
-            ("<p>a</p><3 b", "a\n<3 b"),
-            ("a <b>b</b> <!-- c --> <?d?>e", "a b  e"),
-            // A tag that never ends: a mail program may drop the rest, and the user has to know of it.
-            ("a <a href='x' b c", "a <a href='x' b c"),
-            ("a <a href=\"x>b</a> c", "a <a href=\"x>b c"),
-            // A `>` between quotes does not end it.
-            ("a <a rel='1 > 0'>b</a>", "a b"),
-            (
-                "a &lt;b&gt; &#78;L &#78L &#x4e;L &amp;lt; &onzin; &",
-                "a <b> NL NL NL &lt; &onzin; &",
-            ),
-            ("een<br>twee<BR/>drie</DIV>vier", "een\ntwee\ndrie\nvier"),
-        ] {
-            assert_eq!(plain(html), text, "{html}");
-        }
-    }
-
-    #[test]
-    fn says_what_an_image_and_a_field_say() {
-        let html = "<img src='x.png' alt=\"Betaal op NL91 ABNA 0417 1643 00\"><input value='NL20INGB0001234567'>\
-                    <input placeholder=\"bel 0900-12345678\"><a title=\"&#78;ieuw\">hier</a>";
-        let text = plain(html);
-        for says in [
-            "[alt: Betaal op NL91 ABNA 0417 1643 00]",
-            "[value: NL20INGB0001234567]",
-            "[placeholder: bel 0900-12345678]",
-            "[title: Nieuw] hier",
-        ] {
-            assert!(text.contains(says), "{says} in {text}");
-        }
-    }
-
-    #[test]
-    fn finds_every_address_a_message_points_at() {
-        for (html, link) in [
-            (
-                "<a href=\"https://evil.example/x\">https://bank.nl</a>",
-                "https://evil.example/x",
-            ),
-            (
-                "<img SRC='https://t.example/p.gif'>",
-                "https://t.example/p.gif",
-            ),
-            (
-                "<a href=https://evil.example/x>nog eens</a>",
-                "https://evil.example/x",
-            ),
-            (
-                "<form action='https://evil.example/f'>",
-                "https://evil.example/f",
-            ),
-            ("<form action=/betaal>", "/betaal"),
-            ("<a href=\"&#47;betaal/9\">x</a>", "/betaal/9"),
-            (
-                "<button formaction=\"//evil.example/b\">",
-                "//evil.example/b",
-            ),
-            (
-                "<td background=\"https://evil.example/bg.png\">",
-                "https://evil.example/bg.png",
-            ),
-            (
-                "<div style=\"background: url('https://evil.example/c.png')\">",
-                "https://evil.example/c.png",
-            ),
-            ("<style>a{background:URL(/beeld/7)}</style>", "/beeld/7"),
-            (
-                "<style>@import 'https://evil.example/s.css';</style>",
-                "https://evil.example/s.css",
-            ),
-            (
-                "<!-- https://evil.example/comment -->",
-                "https://evil.example/comment",
-            ),
-            (
-                "<a href=\"&#104;ttps&colon;//evil.example/e\">x</a>",
-                "https://evil.example/e",
-            ),
-            (
-                "<a data-later=\"https://evil.example/d\">x</a>",
-                "https://evil.example/d",
-            ),
-            (
-                "<a href=\"mailto:info@evil.example\">x</a>",
-                "mailto:info@evil.example",
-            ),
-        ] {
-            assert!(
-                links(html).iter().any(|l| l == link),
-                "{html}: {:?}",
-                links(html)
-            );
-        }
-        assert!(links("<p style=\"color: red\">Geen links, 3 < 4.</p>").is_empty());
-    }
-}
+mod tests;

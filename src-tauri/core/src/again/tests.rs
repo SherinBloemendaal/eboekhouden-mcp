@@ -1849,4 +1849,51 @@ fn no_proposal_says_only_how_many() {
     ));
 }
 
+/// A label is ours. A name in it, at the start of a line, reads as a line of the question itself: an asset that is called
+/// "Account" would say which account it is.
+#[test]
+fn no_label_begins_with_a_name() {
+    // The first argument is a label of our own, handed over: one of a fixed list.
+    const FIXED: [&str; 13] = [
+        "line(label, ",
+        "line(&format!(\"{label} was\")",
+        "line(&format!(\"{label} wordt\")",
+        "line( &format!(\"{label} wordt\")",
+        "line(&format!(\"{what} was\")",
+        "line(&format!(\"{what} wordt\")",
+        "line(&format!(\"{label} bij elke mail\")",
+        "line(&format!(\"{label}, {what}\")",
+        "line(&format!(\"{} was\", field.label)",
+        "line( &format!(\"{} wordt\", field.label)",
+        "line( &format!(\"{} {} (btw)\", vak.code",
+        "line(args.soort.naam(), ",
+        "line(id)",
+    ];
+    let mut files = vec!["src/write.rs".into(), "src/statement.rs".into()];
+    files.extend(tool_files());
+    let mut named = Vec::new();
+    for file in files {
+        let text = std::fs::read_to_string(&file).unwrap();
+        let code = text.split("#[cfg(test)]\nmod tests {").next().unwrap();
+        for (at, _) in code.match_indices("line(") {
+            // `end_line(` and the like are other functions.
+            if code[..at].ends_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '.')) {
+                continue;
+            }
+            let call = &calls(&code[at..], "line(")[0];
+            let first = call["line(".len()..].trim_start();
+            let ours = |text: &str| text.starts_with(|c: char| c.is_uppercase());
+            let literal = first
+                .strip_prefix("&format!(")
+                .map_or(first, str::trim_start)
+                .strip_prefix('"')
+                .is_some_and(ours);
+            if !literal && !FIXED.iter().any(|f| call.starts_with(f)) {
+                named.push(format!("{}: {call}", file.display()));
+            }
+        }
+    }
+    assert!(named.is_empty(), "{}", named.join("\n"));
+}
+
 mod shown;

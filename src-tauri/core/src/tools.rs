@@ -2370,7 +2370,7 @@ impl EbMcp {
             asked_all = false;
             approvals.end(
                 id,
-                Answer::Refused(crate::question::TOO_LONG.to_owned()),
+                Answer::Refused(crate::question::too_long(&shown.tool)),
                 now_ms(),
             );
         }
@@ -3833,17 +3833,21 @@ fn email(value: &str, what: &str) -> Result<String, String> {
 /// The lines of a message in a proposal: first where it points (the addresses behind its links and images, and the
 /// links, mail addresses and numbers in its words), since the text can be too long to be read whole, and then the text.
 fn message_lines(label: &str, html: &str) -> Vec<Line> {
-    let text = crate::mail_text::plain(html);
-    let links = crate::mail_text::links(html);
-    let mut named = crate::readable::destinations(&text);
-    named.retain(|one| !links.contains(one));
+    let message = crate::mail_text::read(html);
+    let mut named = crate::readable::destinations(&message.text);
+    named.retain(|one| !message.links.contains(one));
     let some = |what: &str, all: &[String]| {
         (!all.is_empty()).then(|| line(&format!("{label}, {what}"), all.join("\n")))
     };
     [
-        some("links en afbeeldingen", &links),
+        some("links en afbeeldingen", &message.links),
         some("adressen en nummers in de tekst", &named),
-        Some(line(label, text)),
+        some("niet zichtbaar in een mailprogramma", &message.apart),
+        some(
+            "let op, staat in de bron en is hier niet te plaatsen",
+            &message.loose,
+        ),
+        Some(line(label, message.text)),
     ]
     .into_iter()
     .flatten()

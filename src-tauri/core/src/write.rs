@@ -2764,7 +2764,7 @@ pub fn opmaak_changes(now: &Value, new: &Value) -> Result<Vec<Line>, String> {
         let words: String = e
             .get("content")
             .and_then(Value::as_str)
-            .map(strip_tags)
+            .map(all_words)
             .unwrap_or_default();
         if words.is_empty() {
             format!("{tag} {}", id(e).unwrap_or(0))
@@ -2792,7 +2792,7 @@ pub fn opmaak_changes(now: &Value, new: &Value) -> Result<Vec<Line>, String> {
                 let words = |e: &Value| {
                     e.get("content")
                         .and_then(Value::as_str)
-                        .map(strip_tags)
+                        .map(all_words)
                         .unwrap_or_default()
                 };
                 let label = format!(
@@ -2815,7 +2815,7 @@ pub fn opmaak_changes(now: &Value, new: &Value) -> Result<Vec<Line>, String> {
                     let links = |e: &Value| {
                         e.get("content")
                             .and_then(Value::as_str)
-                            .map(crate::mail_text::links)
+                            .map(|html| crate::mail_text::read(html).links)
                             .unwrap_or_default()
                     };
                     if links(before) != links(element) {
@@ -2888,6 +2888,17 @@ pub fn opmaak_changes(now: &Value, new: &Value) -> Result<Vec<Line>, String> {
     Ok(lines)
 }
 
+/// All there is to read in the HTML of an element, on one line. Its links are told apart from it.
+fn all_words(html: &str) -> String {
+    let mut message = crate::mail_text::read(html);
+    message.links.clear();
+    message
+        .whole()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// A text for the approval, whole: a yes counts only for what was shown.
 fn whole(text: &str) -> String {
     if text.is_empty() {
@@ -2895,27 +2906,6 @@ fn whole(text: &str) -> String {
     } else {
         text.to_owned()
     }
-}
-
-/// The words of an HTML fragment on one line.
-pub fn strip_tags(html: &str) -> String {
-    let mut out = String::new();
-    let mut in_tag = false;
-    for c in html.chars() {
-        match c {
-            '<' => {
-                in_tag = true;
-                out.push(' ');
-            }
-            '>' => in_tag = false,
-            c if !in_tag => out.push(c),
-            _ => {}
-        }
-    }
-    out.replace("&nbsp;", " ")
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 /// How often a subscription is invoiced.
@@ -3421,16 +3411,16 @@ pub struct AbonnementenFacturerenArgs {
     pub account: Option<String>,
 }
 
-/// The subscriptions e-Boekhouden will take, each in words. It tells only how many there are; they are the ones with the
-/// earliest prolongatiedatum. When the dates in the list do not say which ones, nothing is proposed.
+/// The subscriptions e-Boekhouden will take, each in words. It tells only how many there are, and which ones is for the
+/// dates to say: so only when that number is both the ones that surely fall in the period and the ones that may. Otherwise
+/// nothing is proposed, and the refusal names the ones it is about.
 fn abonnementen_in(
     venster: Venster,
     aantal: u64,
     vandaag: Date,
     abonnementen: &Value,
 ) -> Result<Vec<Line>, String> {
-    use crate::listed::{all_named, cells, column, date, day};
-    const SAID: &str = "abonnementen met een prolongatiedatum in deze periode";
+    use crate::listed::{cells, column, date, day};
     let unknown = || {
         "e-Boekhouden gaf de lijst met abonnementen in een onbekende vorm terug, dus EB MCP kan niet laten zien voor wie en voor welk bedrag er facturen komen. Er is niets gemaakt; doe dit in e-Boekhouden zelf.".to_owned()
     };
@@ -3445,29 +3435,68 @@ fn abonnementen_in(
         by_date.push((day(until) - day(vandaag), row));
     }
     by_date.sort_by_key(|(days, _)| *days);
-    let count = usize::try_from(aantal).unwrap_or(usize::MAX);
     let (least, most) = venster.days();
-    // All that surely fall in it, and none that surely do not.
-    let sure = by_date.iter().filter(|(days, _)| *days < least).count();
-    let may = by_date.iter().filter(|(days, _)| *days <= most).count();
-    if count < sure || count > may {
-        all_named(SAID, aantal, if count < sure { sure } else { may })?;
-    }
-    // Two of the same date on both sides of the end: which of the two is not known.
-    if let (Some((last, _)), Some((next, _))) = (by_date.get(count - 1), by_date.get(count))
-        && last == next
-    {
-        all_named(
-            SAID,
-            aantal,
-            by_date.iter().filter(|(d, _)| d <= last).count(),
-        )?;
-    }
-    Ok(by_date[..count]
+    let sure: Vec<&Value> = by_date
         .iter()
-        .enumerate()
-        .map(|(at, (_, row))| line(&format!("Abonnement {}", at + 1), cells(row, &["id"])))
-        .collect())
+        .filter(|(days, _)| *days < least)
+        .map(|(_, row)| *row)
+        .collect();
+    let edge: Vec<&Value> = by_date
+        .iter()
+        .filter(|(days, _)| (least..=most).contains(days))
+        .map(|(_, row)| *row)
+        .collect();
+    if edge.is_empty() && aantal == sure.len() as u64 {
+        return Ok(sure
+            .iter()
+            .enumerate()
+            .map(|(at, row)| line(&format!("Abonnement {}", at + 1), cells(row, &["id"])))
+            .collect());
+    }
+    let stopped: Vec<&Value> = sure
+        .iter()
+        .chain(&edge)
+        .copied()
+        .filter(|row| abonnement_gestopt(row, vandaag))
+        .collect();
+    let mut why = format!(
+        "e-Boekhouden telt {aantal} abonnementen met {}. In de lijst staan er {} die daar zeker onder vallen en {} op de grens. Welke e-Boekhouden meeneemt is dus niet zeker, en een akkoord telt alleen voor wat is getoond. Er is niets gemaakt.",
+        venster.naam(),
+        sure.len(),
+        edge.len()
+    );
+    for (what, rows) in [
+        ("Gestopt, en misschien daarom niet meegeteld", &stopped),
+        ("Op de grens", &edge),
+        ("Zeker in deze periode", &sure),
+    ] {
+        if !rows.is_empty() {
+            let rows: Vec<String> = rows.iter().map(|row| cells(row, &[])).collect();
+            why.push_str(&format!("\n{what}:\n{}", rows.join("\n")));
+        }
+    }
+    why.push_str("\nPas de prolongatiedatum aan van het abonnement dat niet mee moet, of verwijder het, en probeer het opnieuw; of maak de facturen in e-Boekhouden zelf.");
+    Err(why)
+}
+
+/// Whether a subscription says of itself that it ended. It is only named by this, never left out.
+fn abonnement_gestopt(row: &Value, vandaag: Date) -> bool {
+    use crate::listed::date;
+    row.as_object().into_iter().flatten().any(|(key, value)| {
+        let key = key.to_lowercase();
+        if key == "actief" {
+            return value == &json!(false);
+        }
+        let stopped = ["inactief", "gestopt", "gepauzeerd", "beeindigd", "opgezegd"]
+            .iter()
+            .any(|word| key.contains(word));
+        let ends = stopped || key.contains("eind");
+        match value {
+            Value::Bool(yes) => stopped && *yes,
+            Value::String(_) => ends && date(value).is_some_and(|end| end <= vandaag),
+            _ => false,
+        }
+    })
 }
 
 /// The argument of the hub's `create` (ebapi.rs, `hub_invoke`), as the "Facturen maken" form sends it.
@@ -5298,10 +5327,33 @@ mod tests {
             refused(2, Venster::Verlopen, list(&dates)),
             refused(4, Venster::Verlopen, list(&dates)),
             refused(5, Venster::TweeMaanden, list(&dates)),
-            // Two on the last day, of which one goes along.
-            refused(1, Venster::Week, list(&["2026-11-19", "2026-11-19"])),
+            // On the day the period ends: it may count or not, whatever the number is.
+            refused(1, Venster::Week, list(&["2026-11-19"])),
+            refused(1, Venster::Verlopen, list(&["2026-11-12"])),
+            refused(1, Venster::Maand, list(&["2026-12-12"])),
         ] {
-            assert!(why.contains("Er is niets gewijzigd"), "{why}");
+            assert!(
+                why.contains("Er is niets gemaakt") && why.contains("De Eik"),
+                "{why}"
+            );
+        }
+        // One that is stopped and stands in the list: the others would be named wrong, so the refusal names it.
+        for (column, value) in [
+            ("einddatum", json!("2026-10-31T00:00:00")),
+            ("actief", json!(false)),
+            ("isGestopt", json!(true)),
+        ] {
+            let mut list = list(&dates);
+            list[3][column] = value;
+            list[1][column] = Value::Null;
+            let why = refused(2, Venster::Verlopen, list);
+            let named = why.split("Zeker in deze periode").next().unwrap();
+            assert!(
+                named.contains("Gestopt")
+                    && named.contains("De Eik 3")
+                    && !named.contains("De Eik 1"),
+                "{why}"
+            );
         }
         for column in ["relatie", "bedrag", "prolongatiedatum"] {
             let mut list = list(&dates);

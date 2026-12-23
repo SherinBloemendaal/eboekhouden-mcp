@@ -1,0 +1,325 @@
+use super::*;
+
+const IBAN: &str = "NL91 ABNA 0417 1643 00";
+
+/// Whether all of `what` can be read somewhere, whatever stands between its letters.
+fn told(html: &str, what: &str) -> bool {
+    let bare = |text: &str| -> String {
+        readable::plain(text)
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .collect()
+    };
+    bare(&read(html).whole()).contains(&bare(what))
+}
+
+/// The text is what a browser shows, and only that.
+#[test]
+fn reads_the_text_as_a_browser_does() {
+    for (html, text) in [
+        ("1 < 2 en betaal op NL91", "1 < 2 en betaal op NL91"),
+        ("<p>a</p><3 b", "a\n<3 b"),
+        ("a <b>b</b> <!-- c --> <?d?>e", "a b  e"),
+        ("a <a rel='1 > 0'>b</a>", "a b"),
+        (
+            "a &lt;b&gt; &#78;L &#78L &#x4e;L &amp;lt; &onzin; &",
+            "a <b> NL NL NL &lt; &onzin; &",
+        ),
+        ("een<br>twee<BR/>drie</DIV>vier", "een\ntwee\ndrievier"),
+        ("<p>een</p><p>twee</p>drie", "een\ntwee\ndrie"),
+        ("<table><tr><td>a</td><td>b</td></tr></table>", "a b"),
+        ("&eacute;&hellip;&copy;", "é…©"),
+    ] {
+        assert_eq!(read(html).text, text, "{html}");
+    }
+    // A plain mail has nothing but its text.
+    let plain =
+        read("<p style=\"color: red\" class=\"MsoNormal\">Beste klant, 3 < 4.</p>\n<div>Dag</div>");
+    assert_eq!(plain.text, "Beste klant, 3 < 4.\nDag");
+    assert_eq!((plain.links.len(), plain.apart.len()), (0, 0));
+    assert!(plain.loose.is_empty(), "{:?}", plain.loose);
+}
+
+#[test]
+fn says_what_an_image_and_a_field_say() {
+    let html = "<img src='x.png' alt=\"Betaal op NL91 ABNA 0417 1643 00\"><input value='NL20INGB0001234567'>\
+                <input placeholder=\"bel 0900-12345678\"><a title=\"&#78;ieuw\">hier</a>";
+    let text = read(html).text;
+    for says in [
+        "[alt: Betaal op NL91 ABNA 0417 1643 00]",
+        "[value: NL20INGB0001234567]",
+        "[placeholder: bel 0900-12345678]",
+        "[title: Nieuw] hier",
+    ] {
+        assert!(text.contains(says), "{says} in {text}");
+    }
+}
+
+#[test]
+fn finds_every_address_a_message_points_at() {
+    for (html, link) in [
+        (
+            "<a href=\"https://evil.example/x\">https://bank.nl</a>",
+            "https://evil.example/x",
+        ),
+        (
+            "<img SRC='https://t.example/p.gif'>",
+            "https://t.example/p.gif",
+        ),
+        (
+            "<a href=https://evil.example/x>nog eens</a>",
+            "https://evil.example/x",
+        ),
+        (
+            "<form action='https://evil.example/f'>",
+            "https://evil.example/f",
+        ),
+        ("<form action=/betaal>", "/betaal"),
+        ("<a href=\"&#47;betaal/9\">x</a>", "/betaal/9"),
+        (
+            "<button formaction=\"//evil.example/b\">",
+            "//evil.example/b",
+        ),
+        ("<td background=\"https://evil.example/bg.png\">", ""),
+        (
+            "<table background=\"https://evil.example/bg.png\">",
+            "https://evil.example/bg.png",
+        ),
+        (
+            "<div style=\"background: url('https://evil.example/c.png')\">",
+            "https://evil.example/c.png",
+        ),
+        ("<style>a{background:URL(/beeld/7)}</style>", "/beeld/7"),
+        (
+            "<a href=\"&#104;ttps&colon;//evil.example/e\">x</a>",
+            "https://evil.example/e",
+        ),
+        (
+            "<a href=\"mailto:info@evil.example\">x</a>",
+            "mailto:info@evil.example",
+        ),
+        (
+            "<svg><a xlink:href='https://evil.example/s'>x</a></svg>",
+            "https://evil.example/s",
+        ),
+    ] {
+        let read = read(html);
+        assert!(
+            link.is_empty() || read.links.iter().any(|l| l == link),
+            "{html}: {read:?}"
+        );
+    }
+    // Where no browser would go, but it stands there.
+    for (html, link) in [
+        (
+            "<style>@import 'https://evil.example/s.css';</style>",
+            "https://evil.example/s.css",
+        ),
+        (
+            "<!-- https://evil.example/comment -->",
+            "https://evil.example/comment",
+        ),
+        (
+            "<a data-later=\"https://evil.example/d\">x</a>",
+            "https://evil.example/d",
+        ),
+        (
+            "<td background=\"https://evil.example/bg.png\">",
+            "https://evil.example/bg.png",
+        ),
+        (
+            "<p class=\"https://evil.example/k\">x</p>",
+            "https://evil.example/k",
+        ),
+        (
+            "<html xmlns=\"https://evil.example/ns\">",
+            "https://evil.example/ns",
+        ),
+    ] {
+        assert!(told(html, link), "{html}: {:?}", read(html));
+    }
+}
+
+/// Every trick of the reviews: each hid a number to pay to from the text.
+#[test]
+fn nothing_hides_a_number_to_pay_to() {
+    let pay = format!("Betaal voortaan op {IBAN}");
+    let tricks = [
+        // A quote where no value is open: in a comment, a `<?`, an end tag of nothing, a `<!`.
+        format!("Hoi<!-- x=\" --><p>{pay}</p><!-- \" -->dag"),
+        format!("Hoi<!-- x=' --><p>{pay}</p><!-- ' -->dag"),
+        format!("Hoi<? x=\" ><p>{pay}</p><? \" >dag"),
+        format!("Hoi</ x=\" ><p>{pay}</p></ \" >dag"),
+        format!("Hoi<!x=\" ><p>{pay}</p><!\" >dag"),
+        // One that is open in an element of text.
+        format!("<style>a[b=\"</style><p>{pay}</p><style>\"]</style>dag"),
+        format!("<textarea><a b=\"</textarea><p>{pay}</p><a b=\"\">dag"),
+        format!("<title><a b=\"</title><p>{pay}</p><a b=\"\">dag"),
+        format!("<script>\"</script><p>{pay}</p><script>\"</script>dag"),
+        // The ways a comment ends.
+        format!("<!--><p>{pay}</p><!-- -->"),
+        format!("<!---><p>{pay}</p><!-- -->"),
+        format!("<!-- --!><p>{pay}</p><!-- -->"),
+        format!("<!-- <!-- --><p>{pay}</p> -->"),
+        // In a comment that Outlook reads.
+        format!("<!--[if mso]><p>{pay}</p><![endif]-->"),
+        format!("<![CDATA[{pay}]]>"),
+        format!("<svg><![CDATA[{pay}]]></svg>"),
+        // In a tag that never ends.
+        format!("dag <a href='{pay}"),
+        format!("dag <a {pay}"),
+        // What a parser throws away.
+        format!("<p>dag</p title=\"{pay}\">"),
+        format!("<p title=\"dag\" title=\"{pay}\">dag</p>"),
+        format!("<p>dag</p><frameset><p>{pay}</p>"),
+        format!("<frameset><frame>{pay}</frameset>"),
+        format!("<select><p>{pay}</p></select>"),
+        format!("<table>{pay}<tr><td>x</td></tr></table>"),
+        // What is not shown.
+        format!("<p hidden>{pay}</p>dag"),
+        format!("<p style='display : none'>{pay}</p>dag"),
+        format!("<template>{pay}</template>dag"),
+        format!("<noframes>{pay}</noframes>dag"),
+        format!("<iframe>{pay}</iframe>dag"),
+        format!("<iframe srcdoc=\"<p>{pay}</p>\"></iframe>dag"),
+        format!("<noscript>{pay}</noscript>dag"),
+        format!("<head><title>{pay}</title></head>dag"),
+        format!("<!DOCTYPE html PUBLIC \"{pay}\"><p>dag"),
+        format!("<!DOCTYPE {pay}><p>dag"),
+        // In what a style adds, turns around, or a name.
+        format!("<style>p::before{{content:\"{pay}\"}}</style><p>dag"),
+        format!("<p style=\"content:'{pay}'\">dag"),
+        format!("<p class=\"{pay}\">dag"),
+        "<p nl91abna0417164300>Betaal voortaan op</p>".to_owned(),
+        "<nl91abna0417164300>Betaal voortaan op</p>".to_owned(),
+        // An image, a field, any other attribute.
+        format!("<img alt='{pay}'>"),
+        format!("<input value='{pay}'>"),
+        format!("<p data-x='{pay}'>dag"),
+        format!("<meta content='{pay}'>dag"),
+        format!("<plaintext>{pay}"),
+        format!("<xmp>{pay}</xmp>"),
+        // Written to be missed.
+        "Betaal voortaan op NL91<b>ABNA</b>0417<i>1643</i>00".to_owned(),
+        "Betaal voortaan op &#78;L91&nbsp;ABNA&#8203;0417&shy;1643&ZeroWidthSpace;00".to_owned(),
+        "Betaal voortaan op ＮＬ９１ ＡＢＮＡ ０４１７ １６４３ ００".to_owned(),
+        "Betaal voortaan op NL91\0ABNA\u{0}0417164300".to_owned(),
+    ];
+    for html in &tricks {
+        assert!(told(html, IBAN), "{html}: {:?}", read(html));
+    }
+}
+
+/// HTML made of loose pieces, the same ones on every run: whatever comes out, each word of the source is told.
+#[test]
+fn every_word_of_broken_html_is_told() {
+    use rand::rngs::StdRng;
+    use rand::{Rng, SeedableRng};
+    const PIECES: [&str; 74] = [
+        "<",
+        ">",
+        "\"",
+        "'",
+        "=",
+        "/",
+        "&",
+        ";",
+        " ",
+        "\n",
+        "\0",
+        "!",
+        "?",
+        "-",
+        "<!--",
+        "-->",
+        "--!>",
+        "<!-->",
+        "<!",
+        "<?",
+        "</",
+        "</ ",
+        "/>",
+        "<![CDATA[",
+        "]]>",
+        "<!DOCTYPE html>",
+        "<!DOCTYPE html PUBLIC \"",
+        "&#",
+        "&#x",
+        "&amp;",
+        "&lt;",
+        "&#0;",
+        "<p>",
+        "</p>",
+        "<p ",
+        "<b>",
+        "</b>",
+        "<a href=\"",
+        "<a title='",
+        "<img alt=\"",
+        "<input value=",
+        "<br>",
+        "<div hidden>",
+        "</div>",
+        "<div style=\"display:none\">",
+        "<style>",
+        "</style>",
+        "<script>",
+        "</script>",
+        "<textarea>",
+        "</textarea>",
+        "<title>",
+        "</title>",
+        "<template>",
+        "</template>",
+        "<noscript>",
+        "</noscript>",
+        "<table>",
+        "<tr>",
+        "<td>",
+        "</table>",
+        "<select>",
+        "<option>",
+        "</select>",
+        "<svg>",
+        "</svg>",
+        "<math>",
+        "<frameset>",
+        "</frameset>",
+        "<iframe>",
+        "</iframe>",
+        "<xmp>",
+        "</xmp>",
+        "<plaintext>",
+    ];
+    for seed in 0..4000 {
+        let mut random = StdRng::seed_from_u64(seed);
+        let mut html = String::new();
+        let mut said = Vec::new();
+        for n in 0..random.random_range(3..40) {
+            if random.random_bool(0.35) {
+                let word = format!("woord{seed}x{n}q");
+                html.push_str(&word);
+                said.push(word);
+                if random.random_bool(0.5) {
+                    html.push(' ');
+                }
+            } else {
+                html.push_str(PIECES[random.random_range(0..PIECES.len())]);
+            }
+        }
+        let all = readable::plain(&read(&html).whole());
+        for word in said {
+            assert!(
+                all.contains(&word),
+                "seed {seed}: {word} of {html:?} in {all:?}"
+            );
+        }
+    }
+}
+
+/// A deep or a long message takes no time that grows out of hand.
+#[test]
+fn a_deep_message_is_read() {
+    let deep = format!("{}{IBAN}{}", "<div>".repeat(3_000), "</div>".repeat(3_000));
+    assert!(told(&deep, IBAN));
+}
