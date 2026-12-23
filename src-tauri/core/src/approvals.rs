@@ -31,10 +31,13 @@ use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
 use crate::logstore;
+use crate::readable;
 use crate::reqlog::{APP_VERSION, MASK, Outcome, RequestLog, shorten, without_pay_links};
 use crate::state::now_ms;
 use crate::statement::Statement;
 
+/// How long a change that ended `onbekend` counts as one that may have come through: the same change asks again.
+pub const RECENT: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
 /// How many records the history keeps. Older answered ones go first; waiting and running ones stay.
 pub const CAPACITY: usize = 2000;
 /// The format of the history file. A file with another number is not read.
@@ -68,8 +71,8 @@ pub fn turned_off(rights: crate::accounts::Rights, kind: crate::accounts::Kind) 
 }
 pub const LAPSED_ACCOUNT_CHANGED: &str = "De inloggegevens van het account zijn gewijzigd voordat de gebruiker antwoordde; het voorstel is vervallen. Er is niets gewijzigd.";
 pub const LAPSED_RESTART: &str = "EB MCP is opnieuw gestart voordat de gebruiker antwoordde; het voorstel is vervallen. Er is niets gewijzigd.";
-pub const LAPSED_WHILE_RUNNING: &str =
-    "EB MCP is gestopt terwijl deze wijziging liep. Kijk in e-Boekhouden wat er al is doorgevoerd.";
+/// Why the outcome of a change is not known: EB MCP stopped between its request and the answer.
+pub const STOPPED_WHILE_RUNNING: &str = "EB MCP stopte terwijl deze wijziging liep";
 
 /// One line of a proposal: what will be set and to what, in words the user knows from e-Boekhouden.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -176,7 +179,7 @@ impl Stopped {
                 "de bankregel staat niet meer bij de onverwerkte regels: hij is al geboekt of verwijderd. Er is niets verstuurd.".to_owned()
             }
             (Why::Changed, _) => {
-                "in e-Boekhouden is dit nu anders dan in de vorige versie van dit voorstel. Er is niets verstuurd.".to_owned()
+                "in e-Boekhouden is dit nu anders dan wat je eerder zag. Er is niets verstuurd.".to_owned()
             }
         };
         let differs: Vec<String> = self
@@ -223,6 +226,91 @@ pub struct Source {
     pub bytes: Arc<[u8]>,
     /// For a file from the upload service: the name and the sha256 it gave.
     pub upload: Option<(String, String)>,
+}
+
+/// By what a change is known again, whoever asks it and however its call is written: a hash of what was asked and one of what
+/// the tool built from it. One of the two the same is the same change: the arguments, when what is built takes the
+/// next free number; what is built, when a call only says a default out loud.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Known {
+    asked: Option<String>,
+    built: Option<String>,
+}
+
+impl Known {
+    /// The arguments alone, before anything is built. What says nothing (null, an empty text or list) is as if it
+    /// were not there.
+    pub fn asked(account_id: Uuid, tool: &str, raw: &Value) -> Self {
+        fn said(value: &Value) -> Option<Value> {
+            match value {
+                Value::Null => None,
+                Value::String(text) if text.trim().is_empty() => None,
+                Value::String(text) => Some(Value::String(text.trim().to_owned())),
+                Value::Array(items) if items.is_empty() => None,
+                Value::Array(items) => Some(Value::Array(
+                    items
+                        .iter()
+                        .map(|i| said(i).unwrap_or(Value::Null))
+                        .collect(),
+                )),
+                Value::Object(map) => {
+                    let map: serde_json::Map<String, Value> = map
+                        .iter()
+                        .filter_map(|(k, v)| Some((k.clone(), said(v)?)))
+                        .collect();
+                    (!map.is_empty()).then_some(Value::Object(map))
+                }
+                other => Some(other.clone()),
+            }
+        }
+        Self {
+            // Without arguments kept there is nothing to know it by. An empty call is a call.
+            asked: (!raw.is_null()).then(|| hash(&json!([account_id, tool, said(raw)]))),
+            built: None,
+        }
+    }
+
+    /// With what the tool built: its words, its request and its file. What it depends on beside those
+    /// (`Shown::also`) only counts when there is no request to tell it by: the same mail is the same mail, also when the
+    /// invoice behind it changed.
+    pub fn built(
+        mut self,
+        account_id: Uuid,
+        tool: &str,
+        shown: &Shown,
+        file: Option<&Source>,
+    ) -> Self {
+        let also = shown.body.is_null().then_some(&shown.also);
+        let file = file.map(|f| hex(&f.bytes));
+        self.built = Some(hash(&json!([
+            account_id,
+            tool,
+            shown.title,
+            shown.lines,
+            shown.body,
+            also,
+            file
+        ])));
+        self
+    }
+
+    fn is(&self, other: &Known) -> bool {
+        let same = |a: &Option<String>, b: &Option<String>| a.is_some() && a == b;
+        same(&self.asked, &other.asked) || same(&self.built, &other.built)
+    }
+}
+
+fn hash(value: &Value) -> String {
+    hex(value.to_string().as_bytes())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// What it takes to run the tool of a proposal again.
@@ -376,6 +464,8 @@ pub struct Technical {
     pub body: Value,
     /// The MCP call in the request log that asked for it.
     pub log_id: Option<u64>,
+    /// By what the change is known when it is asked again.
+    pub known: Known,
     pub again: Again,
 }
 
@@ -387,8 +477,15 @@ pub struct Again {
     pub source: Option<Source>,
     /// The MCP session the call came in on. In memory only.
     pub conversation: Option<String>,
-    /// The waiting proposal that asks the very same, when the client said it means another one.
-    pub beside: Option<u64>,
+}
+
+/// Why a change that needs no approval may not simply run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotAlone {
+    /// The very same waits or runs at this moment, as this one.
+    Same(u64),
+    /// The very same went out not long ago and nobody knows whether it came through: it has to be asked.
+    TriedBefore,
 }
 
 /// How a proposal was decided.
@@ -504,6 +601,8 @@ pub struct Detail {
     pub log_id: Option<u64>,
     /// When the change finished running.
     pub finished_at: Option<u64>,
+    #[serde(default)]
+    pub known: Known,
 }
 
 impl Detail {
@@ -545,8 +644,9 @@ pub enum Told {
 
 /// Work for the runner of the changes (again.rs).
 pub enum Work {
-    /// The user said yes to this proposal, which runs from now on.
-    Yes(u64),
+    /// The user said yes to this proposal, which runs from now on. The second number is that yes: a yes that was used
+    /// up or taken over by another one runs nothing.
+    Yes(u64, u64),
     /// Look whether it is still what was shown, and send nothing.
     Look(u64, oneshot::Sender<()>),
 }
@@ -554,9 +654,19 @@ pub enum Work {
 impl Work {
     pub fn id(&self) -> u64 {
         match self {
-            Work::Yes(id) | Work::Look(id, _) => *id,
+            Work::Yes(id, _) | Work::Look(id, _) => *id,
         }
     }
+}
+
+/// On what ground the runner works on a proposal, and may change it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Turn {
+    /// This yes. The proposal runs, and is the runner's until it ends or waits again.
+    Yes(u64),
+    /// A look at this revision. The proposal goes on waiting meanwhile, so the user can say yes to it or change it: then
+    /// what the look found is about something else, and counts for nothing.
+    Look(u64),
 }
 
 /// A proposal as the runner takes it.
@@ -567,6 +677,7 @@ pub struct Job {
     /// The statement as the user left it on the sheet: that is what goes out.
     pub statement: Option<Statement>,
     pub log_id: Option<u64>,
+    pub turn: Turn,
 }
 
 /// Why a yes did not count.
@@ -628,6 +739,24 @@ struct Waiting {
     /// The last look could not build it at all (the bank line is gone, the invoice was processed): what is
     /// shown is still the version before.
     blocked: bool,
+    /// The very same went out before without a clear answer: the user must know that it may be a second time.
+    tried_before: Option<Line>,
+    /// What the user last said yes to, or what it was when it went up. What differs is said against this: a later
+    /// look may not hide what an earlier one found and nobody answered.
+    seen: Shown,
+    /// The yes that has it running.
+    yes: u64,
+}
+
+/// Lines as the user reads them: nothing in them hides, and a label is one line.
+fn presented(lines: Vec<Line>) -> Vec<Line> {
+    lines
+        .into_iter()
+        .map(|l| Line {
+            label: readable::one_line(&l.label),
+            value: readable::shown(&l.value),
+        })
+        .collect()
 }
 
 impl Waiting {
@@ -645,9 +774,21 @@ impl Waiting {
                 format!("na het akkoord kon EB MCP dit niet eerst nakijken in e-Boekhouden, dus er is niets verstuurd: {why}"),
             )
         }));
+        lines.extend(self.tried_before.clone());
         lines.extend(self.beside.clone());
         lines.extend(made);
-        lines
+        presented(lines)
+    }
+
+    /// What is another than what the user last said yes to.
+    fn changed(&self, now: u64) -> Option<Stopped> {
+        let differs = crate::again::differs(&self.seen, &self.kept.shown);
+        (!differs.is_empty()).then_some(Stopped {
+            why: Why::Changed,
+            at: now,
+            mutation: None,
+            differs,
+        })
     }
 }
 
@@ -657,6 +798,8 @@ struct Inner {
     pending: BTreeMap<u64, Waiting>,
     /// The proposals the user said yes to, until their change ended. One may go back to `pending`.
     running: BTreeMap<u64, Waiting>,
+    /// Counts the yeses, so each is one of its own (`Waiting::yes`).
+    yeses: u64,
     /// The calls that stay open for a proposal.
     listeners: BTreeMap<u64, Vec<oneshot::Sender<Told>>>,
     /// Oldest first.
@@ -703,6 +846,7 @@ impl Default for Approvals {
                 next: 1,
                 pending: BTreeMap::new(),
                 running: BTreeMap::new(),
+                yeses: 0,
                 listeners: BTreeMap::new(),
                 records: VecDeque::new(),
             }),
@@ -809,11 +953,11 @@ impl Approvals {
                 proposal: Proposal {
                     id,
                     account_id: ask.account_id,
-                    account: ask.account,
-                    client: ask.client,
+                    account: readable::one_line(&ask.account),
+                    client: readable::one_line(&ask.client),
                     tool: ask.tool,
-                    title: ask.title,
-                    lines: ask.lines,
+                    title: readable::one_line(&ask.title),
+                    lines: presented(ask.lines),
                     danger: ask.danger,
                     asked_at: now,
                     file: ask.file,
@@ -840,15 +984,17 @@ impl Approvals {
             result: None,
             log_id: technical.log_id,
             finished_at: None,
+            known: technical.known,
         }
     }
 
     /// Puts a proposal up for the user. The receiver hears what comes of it (`Told`). `Err` when the very same
-    /// waits already and the client did not say that it means another one: its id.
+    /// waits already: its id. Unless it is `beside`, the one the client says it means another one next to.
     pub fn ask(
         &self,
         ask: Ask,
         technical: Technical,
+        beside: Option<u64>,
         now: u64,
     ) -> Result<(Proposal, oneshot::Receiver<Told>), u64> {
         let (sender, receiver) = oneshot::channel();
@@ -856,24 +1002,35 @@ impl Approvals {
             let mut inner = self.lock();
             let (mut ask, mut technical) = (ask, technical);
             let again = std::mem::take(&mut technical.again);
-            let same = Self::same(&inner, ask.account_id, &ask.tool, &again.raw);
+            let same = Self::open_same(&inner, &technical.known);
             if let Some((first, _)) = same.first()
-                && !again
-                    .beside
-                    .is_some_and(|beside| same.iter().any(|(id, _)| *id == beside))
+                && !beside.is_some_and(|beside| same.iter().any(|(id, _)| *id == beside))
             {
                 return Err(*first);
             }
+            let named = |some: &[(u64, u64)]| {
+                some.iter()
+                    .map(|(id, at)| format!("voorstel {id} (gevraagd op {})", moment(*at)))
+                    .collect::<Vec<_>>()
+                    .join(" en ")
+            };
             let beside = (!same.is_empty()).then(|| {
-                let first: Vec<String> = same
-                    .iter()
-                    .map(|(id, asked_at)| format!("voorstel {id} (gevraagd op {})", moment(*asked_at)))
-                    .collect();
                 line(
                     "Let op, een tweede",
                     format!(
                         "precies dezelfde wijziging wacht al als {}. Na akkoord op allebei wordt het twee keer gedaan",
-                        first.join(" en ")
+                        named(&same)
+                    ),
+                )
+            });
+            let tried = Self::unknown_same(&inner, &technical.known, now);
+            let tried_before = (!tried.is_empty()).then(|| {
+                line(
+                    "Let op, al eerder verstuurd",
+                    format!(
+                        "precies dezelfde wijziging ging al naar e-Boekhouden als {}, en er kwam geen duidelijk antwoord. Zij kan dus al gebeurd zijn, en dan gebeurt het nu twee keer. Kijk eerst {}",
+                        named(&tried),
+                        crate::tools::where_to_look(&ask.tool)
                     ),
                 )
             });
@@ -899,6 +1056,9 @@ impl Approvals {
                 .as_mut()
                 .and_then(|file| file.sent.take());
             let waiting = Waiting {
+                seen: kept.shown.clone(),
+                tried_before,
+                yes: 0,
                 kept,
                 file,
                 statement,
@@ -919,28 +1079,51 @@ impl Approvals {
         Ok((proposal, receiver))
     }
 
-    /// The waiting proposals that ask the very same as a call would: the same tool with the same arguments for
-    /// the same account. The id and when it was asked, oldest first.
-    fn same(inner: &Inner, account_id: Uuid, tool: &str, raw: &Value) -> Vec<(u64, u64)> {
-        if raw.is_null() {
-            return Vec::new();
-        }
+    /// The changes that are the very same and have not ended: they wait, or run at this moment. The id and when each
+    /// was asked, oldest first.
+    fn open_same(inner: &Inner, known: &Known) -> Vec<(u64, u64)> {
+        Self::known_as(inner, known, |d| d.record.status.open())
+    }
+
+    /// The very same changes that went out not long ago without a clear answer.
+    fn unknown_same(inner: &Inner, known: &Known, now: u64) -> Vec<(u64, u64)> {
+        let since = now.saturating_sub(RECENT.as_millis() as u64);
+        Self::known_as(inner, known, |d| {
+            d.record.status == Status::Unknown
+                && d.finished_at.unwrap_or(d.record.proposal.asked_at) >= since
+        })
+    }
+
+    fn known_as(inner: &Inner, known: &Known, which: impl Fn(&Detail) -> bool) -> Vec<(u64, u64)> {
         inner
-            .pending
+            .records
             .iter()
-            .chain(&inner.running)
-            .filter(|(_, waiting)| waiting.kept.raw == *raw)
-            .filter_map(|(id, _)| inner.records.iter().find(|d| d.record.proposal.id == *id))
-            .map(|d| &d.record.proposal)
-            .filter(|p| p.account_id == account_id && p.tool == tool)
-            .map(|p| (p.id, p.asked_at))
+            .filter(|d| which(d) && d.known.is(known))
+            .map(|d| (d.record.proposal.id, d.record.proposal.asked_at))
             .collect()
     }
 
-    /// Records a change that runs without asking, on an account that needs no approval for it. Its id.
-    pub fn record_auto(&self, ask: Ask, technical: Technical, now: u64) -> u64 {
+    /// Records a change that runs without asking, on an account that needs no approval for it. Its id. A change
+    /// that may not run by itself comes back as it was given.
+    #[allow(clippy::result_large_err)]
+    pub fn record_auto(
+        &self,
+        ask: Ask,
+        technical: Technical,
+        beside: Option<u64>,
+        now: u64,
+    ) -> Result<u64, (NotAlone, Ask, Technical)> {
         let id = {
             let mut inner = self.lock();
+            let same = Self::open_same(&inner, &technical.known);
+            if let Some((first, _)) = same.first()
+                && !beside.is_some_and(|beside| same.iter().any(|(id, _)| *id == beside))
+            {
+                return Err((NotAlone::Same(*first), ask, technical));
+            }
+            if !Self::unknown_same(&inner, &technical.known, now).is_empty() {
+                return Err((NotAlone::TriedBefore, ask, technical));
+            }
             let mut detail = Self::new_detail(&mut inner, ask, technical, now, true);
             // Nothing waits, so nothing is previewed: the bytes are not kept.
             if let Some(file) = detail.record.proposal.file.as_mut() {
@@ -951,7 +1134,7 @@ impl Approvals {
             id
         };
         self.changed();
-        id
+        Ok(id)
     }
 
     /// Tells the calls that stay open for a proposal.
@@ -1037,11 +1220,15 @@ impl Approvals {
             log::error!("proposal {id}: nothing runs the changes here, so it goes on waiting");
             return Err(NotApproved::Gone);
         };
-        if runner.send(Work::Yes(id)).is_err() {
+        inner.yeses += 1;
+        let yes = inner.yeses;
+        if runner.send(Work::Yes(id, yes)).is_err() {
             log::error!("proposal {id}: the runner of the changes is gone, so it goes on waiting");
             return Err(NotApproved::Gone);
         }
-        if let Some(waiting) = inner.pending.remove(&id) {
+        if let Some(mut waiting) = inner.pending.remove(&id) {
+            waiting.yes = yes;
+            waiting.seen = waiting.kept.shown.clone();
             inner.running.insert(id, waiting);
         }
         if let Some(detail) = inner.record_mut(id) {
@@ -1093,17 +1280,45 @@ impl Approvals {
         self.approve(&mut inner, id, revision, Some(how), false, now)
     }
 
-    /// The proposal as the runner takes it: one that runs after a yes, or one that waits and is only looked at.
-    pub fn job(&self, id: u64) -> Option<Job> {
+    /// The proposal as the runner takes it for this turn. `None` when that yes no longer has it running, or when
+    /// the revision to look at is no longer the one that waits.
+    pub fn job(&self, id: u64, turn: Turn) -> Option<Job> {
         let inner = self.lock();
-        let waiting = inner.running.get(&id).or_else(|| inner.pending.get(&id))?;
+        let waiting = Self::of_turn(&inner, id, turn)?;
         let detail = inner.records.iter().find(|d| d.record.proposal.id == id)?;
         Some(Job {
             proposal: detail.record.proposal.clone(),
             kept: waiting.kept.clone(),
             statement: waiting.statement.clone(),
             log_id: detail.log_id,
+            turn,
         })
+    }
+
+    fn of_turn(inner: &Inner, id: u64, turn: Turn) -> Option<&Waiting> {
+        match turn {
+            Turn::Yes(yes) => inner.running.get(&id).filter(|w| w.yes == yes),
+            Turn::Look(revision) => inner
+                .pending
+                .get(&id)
+                .filter(|_| Self::revision_of(inner, id) == revision),
+        }
+    }
+
+    /// Whether this turn still holds: asked right before a change leaves.
+    pub fn holds(&self, id: u64, turn: Turn) -> bool {
+        Self::of_turn(&self.lock(), id, turn).is_some()
+    }
+
+    /// The account of a proposal that has not ended, and its revision.
+    pub fn open_of(&self, id: u64) -> Option<(Uuid, u64)> {
+        let inner = self.lock();
+        let open = inner.pending.contains_key(&id) || inner.running.contains_key(&id);
+        inner
+            .records
+            .iter()
+            .find(|d| open && d.record.proposal.id == id)
+            .map(|d| (d.record.proposal.account_id, d.record.proposal.revision))
     }
 
     /// Gives the runner a look at a waiting proposal; resolves when it has looked. `None` when it does not wait.
@@ -1117,15 +1332,26 @@ impl Approvals {
         Some(looked)
     }
 
-    /// Changes an open proposal and, when a yes had it running, puts it back: it waits again, and that yes is
-    /// used up. `change` gets what is kept and the proposal, and says whether it is another revision now.
-    fn reopen(&self, id: u64, change: impl FnOnce(&mut Waiting, &mut Proposal) -> bool) {
+    /// Changes a proposal by what the runner found in this turn. When it was a yes that had it running, it waits
+    /// again and that yes is used up. When the turn does not hold any more (the user said yes to it, or changed it,
+    /// while it was only looked at), nothing changes. `change` says whether it is another revision now.
+    fn reopen(
+        &self,
+        id: u64,
+        turn: Turn,
+        change: impl FnOnce(&mut Waiting, &mut Proposal) -> bool,
+    ) {
         let mut inner = self.lock();
-        let ran = inner.running.remove(&id);
-        let had_yes = ran.is_some();
-        let Some(mut waiting) = ran.or_else(|| inner.pending.remove(&id)) else {
+        if Self::of_turn(&inner, id, turn).is_none() {
             return;
+        }
+        let had_yes = matches!(turn, Turn::Yes(_));
+        let taken = if had_yes {
+            inner.running.remove(&id)
+        } else {
+            inner.pending.remove(&id)
         };
+        let Some(mut waiting) = taken else { return };
         if let Some(detail) = inner.record_mut(id) {
             let record = &mut detail.record;
             let proposal = &mut record.proposal;
@@ -1133,6 +1359,12 @@ impl Approvals {
                 proposal.revision += 1;
             }
             proposal.lines = waiting.lines(proposal.stopped.as_ref());
+            detail.known = std::mem::take(&mut detail.known).built(
+                proposal.account_id,
+                &proposal.tool,
+                &waiting.kept.shown,
+                waiting.kept.source.as_ref(),
+            );
             if had_yes {
                 record.status = Status::Waiting;
                 record.decision = None;
@@ -1153,47 +1385,62 @@ impl Approvals {
         self.changed();
     }
 
-    /// The look found something else than was shown: the proposal says so, and is what `shown` is now, when the
-    /// tool could still build it.
-    pub fn differs(&self, id: u64, shown: Option<Shown>, stopped: Stopped) {
-        self.reopen(id, |waiting, proposal| {
+    /// The tool built something else than what waited. The proposal is that now, and says what differs from what
+    /// the user last said yes to.
+    pub fn differs(&self, id: u64, turn: Turn, shown: Shown, now: u64) {
+        self.reopen(id, turn, |waiting, proposal| {
             waiting.tried = None;
             waiting.differed = true;
-            waiting.blocked = shown.is_none();
-            let same = shown.is_none()
-                && proposal.stopped.as_ref().is_some_and(|before| {
-                    (before.why, &before.mutation, &before.differs)
-                        == (stopped.why, &stopped.mutation, &stopped.differs)
-                });
-            if let Some(shown) = shown {
-                proposal.title = shown.title.clone();
-                proposal.danger = shown.danger;
-                waiting.kept.shown = shown;
-            }
+            waiting.blocked = false;
+            proposal.title = readable::one_line(&shown.title);
+            proposal.danger = shown.danger;
+            waiting.kept.shown = shown;
+            proposal.stopped = waiting.changed(now);
+            true
+        });
+    }
+
+    /// The tool cannot build it any more, for the reason in `stopped`. What waits is still the version before.
+    pub fn blocked(&self, id: u64, turn: Turn, stopped: Stopped) {
+        self.reopen(id, turn, |waiting, proposal| {
+            waiting.tried = None;
+            waiting.differed = true;
+            waiting.blocked = true;
+            let same = proposal.stopped.as_ref().is_some_and(|before| {
+                (before.why, &before.mutation, &before.differs)
+                    == (stopped.why, &stopped.mutation, &stopped.differs)
+            });
             proposal.stopped = Some(stopped);
             !same
         });
     }
 
-    /// The look found what was shown. What an earlier look found is over.
-    pub fn as_shown(&self, id: u64) {
-        self.reopen(id, |waiting, proposal| {
+    /// The look found what waits. When the tool could not build it before, it can again.
+    pub fn as_shown(&self, id: u64, turn: Turn, now: u64) {
+        self.reopen(id, turn, |waiting, proposal| {
             waiting.tried = None;
-            // It can go through again. What an earlier version differed in stays there to read.
             if !std::mem::take(&mut waiting.blocked) {
                 return false;
             }
-            proposal.stopped = None;
+            proposal.stopped = waiting.changed(now);
             true
         });
     }
 
     /// EB MCP could not look, so nothing was sent.
-    pub fn not_looked(&self, id: u64, why: String) {
-        self.reopen(id, |waiting, _| {
+    pub fn not_looked(&self, id: u64, turn: Turn, why: String) {
+        self.reopen(id, turn, |waiting, _| {
             waiting.tried = Some(why);
             false
         });
+    }
+
+    /// The account does not allow the change any more: it ends, when the turn still holds.
+    pub fn refused(&self, id: u64, turn: Turn, why: String, now: u64) {
+        let mut inner = self.lock();
+        if Self::of_turn(&inner, id, turn).is_some() {
+            self.close(&mut inner, id, Answer::Refused(why), now, false);
+        }
     }
 
     /// Makes a proposal look `ms` older, for tests of what an old proposal may not do.
@@ -1342,12 +1589,6 @@ impl Approvals {
         inner.pending.contains_key(&id) && self.close(&mut inner, id, answer, now, false)
     }
 
-    /// Ends one the user said yes to that may not be sent any more: nothing went out.
-    pub fn end_running(&self, id: u64, answer: Answer, now: u64) -> bool {
-        let mut inner = self.lock();
-        inner.running.contains_key(&id) && self.close(&mut inner, id, answer, now, false)
-    }
-
     /// Ends every waiting proposal of an account with `answer`: refused when the account is removed or set to
     /// read-only, lapsed when its sign-in details changed. How many there were.
     pub fn end_account(&self, account_id: Uuid, answer: Answer, now: u64) -> usize {
@@ -1456,32 +1697,23 @@ impl Approvals {
         self.changed();
     }
 
-    /// The proposal that has not ended and asks the very same as a new call would: the same tool with the same
-    /// arguments for the same account. A client that gave up on its call has no voorstel_id and may send the
-    /// call again; that would put the same change in the queue twice. Its id, and whether it was asked in the
-    /// same conversation. `beside`: the client means another one next to that proposal, so there is none.
-    pub fn waiting_same(
-        &self,
-        account_id: Uuid,
-        tool: &str,
-        raw: &Value,
-        conversation: Option<&str>,
-        beside: Option<u64>,
-    ) -> Option<(u64, bool)> {
+    /// The change that has not ended and is the very same: a client that gave up on its call has no voorstel_id and
+    /// may send the call again, which would put the same change in the queue twice. Its id. `beside`: the client
+    /// means another one next to that one, so there is none.
+    pub fn open_as(&self, known: &Known, beside: Option<u64>) -> Option<u64> {
         let inner = self.lock();
-        let same = Self::same(&inner, account_id, tool, raw);
+        let same = Self::open_same(&inner, known);
         if beside.is_some_and(|beside| same.iter().any(|(id, _)| *id == beside)) {
             return None;
         }
-        let mine = |id: &u64| {
-            let asked = inner.pending.get(id).or_else(|| inner.running.get(id));
-            asked.is_some_and(|w| {
-                conversation.is_some() && w.conversation.as_deref() == conversation
-            })
-        };
-        same.iter()
-            .map(|(id, _)| (*id, mine(id)))
-            .max_by_key(|(id, mine)| (*mine, std::cmp::Reverse(*id)))
+        same.first().map(|(id, _)| *id)
+    }
+
+    /// Whether a proposal that has not ended was asked in this conversation.
+    pub fn asked_in(&self, id: u64, conversation: Option<&str>) -> bool {
+        let inner = self.lock();
+        let open = inner.pending.get(&id).or_else(|| inner.running.get(&id));
+        conversation.is_some() && open.is_some_and(|w| w.conversation.as_deref() == conversation)
     }
 
     /// The waiting proposals, oldest first.
@@ -1561,7 +1793,7 @@ impl Approvals {
             Ok(Some(snapshot)) => {
                 let (count, lapsed) = self.restore(snapshot, now_ms());
                 log::info!(
-                    "approvals: {count} records loaded from {}, {lapsed} lapsed",
+                    "approvals: {count} records loaded from {}, {lapsed} ended by the restart",
                     file.display()
                 );
             }
@@ -1604,9 +1836,14 @@ impl Approvals {
                     lapsed += 1;
                 }
                 Status::Running => {
-                    // Approved or auto, and stopped halfway: the decision stays, the outcome is unknown.
-                    record.status = Status::Lapsed;
-                    record.error = Some(LAPSED_WHILE_RUNNING.to_owned());
+                    // Approved or auto, and stopped halfway: the decision stays, and nobody knows whether it
+                    // came through.
+                    let note =
+                        crate::tools::unknown_note(&record.proposal.tool, STOPPED_WHILE_RUNNING);
+                    record.status = Status::Unknown;
+                    record.note = Some(note.clone());
+                    detail.result =
+                        Some(json!({"status": Status::Unknown.dutch(), "let_op": note}));
                     detail.finished_at = Some(now);
                     lapsed += 1;
                 }
@@ -1804,8 +2041,15 @@ mod tests {
 
     /// Puts a proposal up that nothing like it waits for.
     fn up(approvals: &Approvals, ask: Ask, technical: Technical, now: u64) -> (Proposal, Heard) {
-        let (proposal, told) = approvals.ask(ask, technical, now).unwrap();
+        let (proposal, told) = approvals.ask(ask, technical, None, now).unwrap();
         (proposal, Heard(told))
+    }
+
+    fn auto(approvals: &Approvals, ask: Ask, technical: Technical, now: u64) -> u64 {
+        approvals
+            .record_auto(ask, technical, None, now)
+            .map_err(|(why, ..)| why)
+            .unwrap()
     }
 
     /// What a call that stays open for a proposal has heard.
@@ -1840,6 +2084,7 @@ mod tests {
             args: json!({"omschrijving": "Parkeergarage", "account": "Studio Noord"}),
             body: json!({"mutatie": {"omschrijving": "Parkeergarage"}}),
             log_id: Some(4),
+            known: Known::default(),
             again: Again::default(),
         }
     }
@@ -1866,7 +2111,12 @@ mod tests {
         let file = history_file(&dir.0);
         let approvals = Approvals::default();
         approvals.open(file.clone());
-        let id = approvals.record_auto(ask(Uuid::new_v4(), "Betaallink"), technical(), 10);
+        let id = auto(
+            &approvals,
+            ask(Uuid::new_v4(), "Betaallink"),
+            technical(),
+            10,
+        );
         approvals.finish(
             id,
             Ok(&json!({"data": {"betaallink": "https://betalen.example/abc", "periode": "3e kwartaal 2026"}})),
@@ -2048,6 +2298,7 @@ mod tests {
             result: None,
             log_id: Some(4),
             finished_at: Some(3),
+            known: Known::default(),
         })
         .unwrap();
         saved.as_object_mut().unwrap().remove("bulk");
@@ -2075,25 +2326,20 @@ mod tests {
         assert_eq!(approvals.count(), 1);
     }
 
-    /// What was shown, and what a look found instead.
-    fn found(value: &str) -> (Shown, Stopped) {
-        let shown = Shown {
+    /// The yes the runner got last.
+    fn turn(work: &mut mpsc::UnboundedReceiver<Work>) -> Turn {
+        match work.try_recv() {
+            Ok(Work::Yes(_, yes)) => Turn::Yes(yes),
+            _ => panic!("no yes"),
+        }
+    }
+
+    fn shown(lines: &[(&str, &str)]) -> Shown {
+        Shown {
             title: "Mutatie".into(),
-            lines: vec![line("Bedrag", value)],
+            lines: lines.iter().map(|(l, v)| line(l, v)).collect(),
             ..Shown::default()
-        };
-        let stopped = Stopped {
-            why: Why::Changed,
-            at: 5,
-            mutation: None,
-            differs: vec![Differs {
-                label: "Bedrag".into(),
-                was: Some("2,00".into()),
-                now: Some(value.into()),
-                text: None,
-            }],
-        };
-        (shown, stopped)
+        }
     }
 
     /// A yes whose look finds something else is used up: the proposal waits again as its next revision, says
@@ -2104,9 +2350,9 @@ mod tests {
         let (proposal, mut heard) = up(&approvals, ask(Uuid::new_v4(), "Mutatie"), technical(), 1);
         assert_eq!(proposal.revision, 1);
         assert!(approvals.decide(proposal.id, true, 2));
-        assert_eq!(yeses(&mut work), vec![proposal.id]);
-        let (shown, stopped) = found("3,00");
-        approvals.differs(proposal.id, Some(shown.clone()), stopped);
+        let yes = turn(&mut work);
+        let now_shown = shown(&[("Bedrag", "3,00")]);
+        approvals.differs(proposal.id, yes, now_shown.clone(), 5);
 
         assert_eq!(heard.0.try_recv(), Ok(Told::Waits));
         let record = approvals.get(proposal.id).unwrap().record;
@@ -2123,7 +2369,8 @@ mod tests {
             now.lines[0].value
         );
         assert_eq!(now.lines[1], line("Bedrag", "3,00"));
-        assert_eq!(approvals.job(proposal.id).unwrap().kept.shown, shown);
+        let job = approvals.job(proposal.id, Turn::Look(2)).unwrap();
+        assert_eq!(job.kept.shown, now_shown);
 
         // The yes for what was shown before, and a yes that does not say for what: neither counts.
         assert_eq!(
@@ -2144,7 +2391,121 @@ mod tests {
             Err(NotApproved::Gone),
             "two yeses at one moment: one counts"
         );
-        assert_eq!(yeses(&mut work), vec![proposal.id]);
+        // It is another yes than the first, and the first runs nothing any more.
+        let second = turn(&mut work);
+        assert_ne!(second, yes);
+        assert!(approvals.job(proposal.id, yes).is_none());
+        assert!(!approvals.holds(proposal.id, yes));
+        assert!(approvals.holds(proposal.id, second));
+    }
+
+    /// The user says yes while the proposal is only looked at: what the look found then counts for nothing, whether it
+    /// was the same or not, and the yes keeps the proposal and what it was for.
+    #[test]
+    fn a_look_leaves_alone_what_a_yes_has_running() {
+        type End = fn(&Approvals, u64, Turn);
+        let ends: [End; 5] = [
+            |a, id, t| a.as_shown(id, t, 5),
+            |a, id, t| a.differs(id, t, shown(&[("Bedrag", "900,00")]), 5),
+            |a, id, t| {
+                a.blocked(
+                    id,
+                    t,
+                    crate::again::cannot(Why::Changed, "weg".into(), None),
+                )
+            },
+            |a, id, t| a.not_looked(id, t, "bezig".into()),
+            |a, id, t| a.refused(id, t, "uit".into(), 5),
+        ];
+        for end in ends {
+            let (approvals, mut work) = running();
+            let (proposal, mut heard) =
+                up(&approvals, ask(Uuid::new_v4(), "Mutatie"), technical(), 1);
+            let id = proposal.id;
+            let look = Turn::Look(1);
+            assert!(approvals.job(id, look).is_some());
+            assert_eq!(approvals.approve_shown(id, 1, 2), Ok(()));
+            let yes = turn(&mut work);
+            end(&approvals, id, look);
+            let record = approvals.get(id).unwrap().record;
+            assert_eq!(record.status, Status::Running);
+            assert_eq!((record.proposal.revision, approvals.count()), (1, 0));
+            assert_eq!(heard.ended(), None);
+            assert!(!approvals.decide(id, true, 6), "no second yes");
+            let job = approvals.job(id, yes).unwrap();
+            assert_eq!(job.kept.shown.lines, vec![line("Bedrag", "2,00")]);
+            assert!(approvals.job(id, look).is_none());
+        }
+    }
+
+    /// What the user last said yes to is what a difference is told against. A look nobody answered hides nothing
+    /// of what an earlier one found.
+    #[test]
+    fn a_later_look_does_not_hide_what_an_earlier_one_found() {
+        let (approvals, mut work) = running();
+        let mut first = ask(Uuid::new_v4(), "Mutatie");
+        first.lines = vec![line("Totaal", "100,00"), line("Telefoon", "06-1")];
+        let (proposal, _h) = up(&approvals, first, technical(), 1);
+        let id = proposal.id;
+        assert!(approvals.decide(id, true, 2));
+        let yes = turn(&mut work);
+        approvals.differs(
+            id,
+            yes,
+            shown(&[("Totaal", "900,00"), ("Telefoon", "06-1")]),
+            3,
+        );
+        approvals.differs(
+            id,
+            Turn::Look(2),
+            shown(&[("Totaal", "900,00"), ("Telefoon", "06-2")]),
+            4,
+        );
+        let now = approvals.list().remove(0);
+        assert_eq!(now.revision, 3);
+        let labels = |p: &Proposal| -> Vec<String> {
+            p.stopped
+                .iter()
+                .flat_map(|s| &s.differs)
+                .map(|d| d.label.clone())
+                .collect()
+        };
+        assert_eq!(labels(&now), ["Totaal", "Telefoon"]);
+        assert!(
+            now.lines[0].value.contains("was 100,00, is nu 900,00"),
+            "{:?}",
+            now.lines[0]
+        );
+        // The tool could not build it for a while, and can again: the total is still named.
+        approvals.blocked(
+            id,
+            Turn::Look(3),
+            crate::again::cannot(Why::Changed, "even weg".into(), None),
+        );
+        approvals.as_shown(id, Turn::Look(4), 5);
+        assert_eq!(labels(&approvals.list()[0]), ["Totaal", "Telefoon"]);
+        // A yes to it as it is now: from there on it is the measure.
+        assert_eq!(approvals.approve_shown(id, 5, 6), Ok(()));
+        let yes = turn(&mut work);
+        approvals.differs(
+            id,
+            yes,
+            shown(&[("Totaal", "900,00"), ("Telefoon", "06-3")]),
+            7,
+        );
+        assert_eq!(labels(&approvals.list()[0]), ["Telefoon"]);
+        // A look at a revision that is not the one that waits any more says nothing.
+        approvals.differs(id, Turn::Look(5), shown(&[("Totaal", "1,00")]), 8);
+        assert_eq!(approvals.list()[0].revision, 6);
+        // Back to what was said yes to: another revision, with nothing that differs.
+        approvals.differs(
+            id,
+            Turn::Look(6),
+            shown(&[("Totaal", "900,00"), ("Telefoon", "06-2")]),
+            8,
+        );
+        let now = approvals.list().remove(0);
+        assert_eq!((now.revision, now.stopped), (7, None));
     }
 
     /// A look that could not be made changes nothing: the same revision waits, and says why nothing went out.
@@ -2153,12 +2514,12 @@ mod tests {
         let (approvals, mut work) = running();
         let (proposal, _heard) = up(&approvals, ask(Uuid::new_v4(), "Mutatie"), technical(), 1);
         assert!(approvals.decide(proposal.id, true, 2));
-        approvals.not_looked(proposal.id, "Niet ingelogd.".into());
+        let yes = turn(&mut work);
+        approvals.not_looked(proposal.id, yes, "Niet ingelogd.".into());
         let now = &approvals.list()[0];
         assert_eq!(now.revision, 1);
         assert_eq!(now.lines[0].label, "Nog niet verstuurd");
         assert!(now.lines[0].value.contains("Niet ingelogd."));
-        assert_eq!(yeses(&mut work), vec![proposal.id]);
         assert!(yeses(&mut work).is_empty(), "never again by itself");
         assert!(
             approvals.decide(proposal.id, true, 3),
@@ -2166,77 +2527,172 @@ mod tests {
         );
     }
 
-    /// The very same call never makes a second proposal in silence; one that means it names the first, and the
-    /// user reads that there are two.
+    fn known(account: Uuid, raw: Value, words: &str) -> Known {
+        let shown = Shown {
+            body: json!({"bedrag": words}),
+            ..shown(&[("Bedrag", words)])
+        };
+        Known::asked(account, "mutatie_toevoegen", &raw).built(
+            account,
+            "mutatie_toevoegen",
+            &shown,
+            None,
+        )
+    }
+
+    /// The very same change never makes a second proposal in silence, however its call is written; one that means it names
+    /// the first, and the user reads that there are two.
     #[test]
     fn the_same_change_goes_up_twice_only_when_the_client_says_so() {
         let approvals = Approvals::default();
         let account = Uuid::new_v4();
-        let same = |beside: Option<u64>, amount: u64| Technical {
-            again: Again {
-                raw: json!({"bedrag": amount}),
-                conversation: Some("a".into()),
-                beside,
-                ..Again::default()
-            },
+        let of = |known: Known| Technical {
+            known,
             ..technical()
         };
-        let raw = json!({"bedrag": 2});
-        let (first, _h) = up(&approvals, ask(account, "Mutatie"), same(None, 2), 60_000);
-        assert_eq!(
-            approvals
-                .ask(ask(account, "Mutatie"), same(None, 2), 2)
-                .unwrap_err(),
-            first.id
+        let first = known(account, json!({"bedrag": 2}), "2,00");
+        let (first_up, _h) = up(
+            &approvals,
+            ask(account, "Mutatie"),
+            of(first.clone()),
+            60_000,
         );
+        let id = first_up.id;
+        for again in [
+            // The same words.
+            json!({"bedrag": 2}),
+            // What says nothing.
+            json!({"bedrag": 2, "cc": null, "bijlage": "", "regels": [], "extra": {"a": null}}),
+            // A default said out loud: known by what is built.
+            json!({"bedrag": 2, "ubl": false}),
+        ] {
+            let same = known(account, again.clone(), "2,00");
+            assert_eq!(approvals.open_as(&same, None), Some(id), "{again}");
+            let refused = approvals.ask(ask(account, "Mutatie"), of(same.clone()), None, 2);
+            assert_eq!(refused.unwrap_err(), id, "{again}");
+            let auto = approvals.record_auto(ask(account, "Mutatie"), of(same), None, 2);
+            assert_eq!(auto.unwrap_err().0, NotAlone::Same(id));
+        }
         assert_eq!(approvals.count(), 1);
-        let asks = |conversation, beside| {
-            approvals.waiting_same(account, "mutatie_toevoegen", &raw, conversation, beside)
-        };
-        assert_eq!(asks(Some("a"), None), Some((first.id, true)));
-        assert_eq!(asks(Some("b"), None), Some((first.id, false)));
-        assert_eq!(asks(None, None), Some((first.id, false)));
+        // The next free number is another by now, and the arguments say the same.
+        for raw in [
+            json!({"bedrag": 2}),
+            json!({"bedrag": 2, "cc": null, "naam": " "}),
+        ] {
+            let next = known(account, raw, "F00013");
+            assert_eq!(approvals.open_as(&next, None), Some(id));
+        }
+        // Another amount, or another account, is another change.
         assert_eq!(
-            asks(Some("b"), Some(first.id)),
+            approvals.open_as(&known(account, json!({"bedrag": 3}), "3,00"), None),
+            None
+        );
+        assert_eq!(
+            approvals.open_as(&known(Uuid::new_v4(), json!({"bedrag": 2}), "2,00"), None),
+            None
+        );
+        assert_eq!(
+            approvals.open_as(&first, Some(99)),
+            Some(id),
+            "not that one"
+        );
+        assert_eq!(
+            approvals.open_as(&first, Some(id)),
             None,
             "it means another one"
         );
-        assert_eq!(asks(Some("b"), Some(99)), Some((first.id, false)));
-        // Another amount, or another account, is another change.
-        assert_eq!(
-            approvals.waiting_same(
-                account,
-                "mutatie_toevoegen",
-                &json!({"bedrag": 3}),
-                None,
-                None
-            ),
-            None
-        );
-        assert_eq!(
-            approvals.waiting_same(Uuid::new_v4(), "mutatie_toevoegen", &raw, None, None),
-            None
-        );
-        let (second, _h) = up(
-            &approvals,
-            ask(account, "Mutatie"),
-            same(Some(first.id), 2),
-            3,
-        );
+        let (second, _h) = {
+            let up = approvals.ask(ask(account, "Mutatie"), of(first), Some(id), 3);
+            up.unwrap()
+        };
         assert_eq!(second.lines[0].label, "Let op, een tweede");
         assert!(
-            second.lines[0].value.contains(&format!(
-                "voorstel {} (gevraagd op {})",
-                first.id,
-                moment(60_000)
-            )),
+            second.lines[0]
+                .value
+                .contains(&format!("voorstel {id} (gevraagd op {})", moment(60_000))),
             "{}",
             second.lines[0].value
         );
         // What the queue adds is no part of what a look compares.
+        let job = approvals.job(second.id, Turn::Look(1)).unwrap();
+        assert_eq!(job.kept.shown.lines, vec![line("Bedrag", "2,00")]);
+    }
+
+    /// The very same change went out without a clear answer: for a week it asks, also where nothing has to be asked,
+    /// and the proposal says that it may be a second time.
+    #[test]
+    fn a_change_that_may_have_come_through_asks_and_says_so() {
+        let approvals = Approvals::default();
+        let account = Uuid::new_v4();
+        let of = || Technical {
+            known: known(account, json!({"bedrag": 2}), "2,00"),
+            ..technical()
+        };
+        const HOUR: u64 = 60 * 60 * 1000;
+        let now = 1_000 * HOUR;
+        let id = auto(&approvals, ask(account, "Mutatie"), of(), now);
+        // While it runs, a second is no other.
         assert_eq!(
-            approvals.job(second.id).unwrap().kept.shown.lines,
-            vec![line("Bedrag", "2,00")]
+            approvals
+                .record_auto(ask(account, "Mutatie"), of(), None, now)
+                .unwrap_err()
+                .0,
+            NotAlone::Same(id)
+        );
+        approvals.finish_unknown(id, &json!({}), "kijk eerst".into(), now);
+        assert_eq!(
+            approvals
+                .record_auto(ask(account, "Mutatie"), of(), None, now + HOUR)
+                .unwrap_err()
+                .0,
+            NotAlone::TriedBefore
+        );
+        let (asked, _h) = up(&approvals, ask(account, "Mutatie"), of(), now + HOUR);
+        assert_eq!(asked.lines[0].label, "Let op, al eerder verstuurd");
+        assert!(
+            asked.lines[0].value.contains(&format!("voorstel {id} "))
+                && asked.lines[0].value.contains("kan dus al gebeurd zijn")
+                && asked.lines[0].value.contains("bankregels"),
+            "{:?}",
+            asked.lines[0]
+        );
+        approvals
+            .withdraw(asked.id, "test".into(), now + HOUR)
+            .unwrap();
+        // It stands in the history, so a restart does not forget it.
+        let dir = TempDir::new();
+        let file = history_file(&dir.0);
+        let kept = Approvals::default();
+        kept.open(file.clone());
+        let id = auto(&kept, ask(account, "Mutatie"), of(), now);
+        kept.finish_unknown(id, &json!({}), "kijk eerst".into(), now);
+        kept.save().unwrap();
+        let again = Approvals::default();
+        again.open(file);
+        let week = RECENT.as_millis() as u64;
+        assert!(
+            again
+                .record_auto(ask(account, "Mutatie"), of(), None, now + week)
+                .is_err()
+        );
+        assert!(
+            again
+                .record_auto(ask(account, "Mutatie"), of(), None, now + week + 1)
+                .is_ok()
+        );
+    }
+
+    /// Nothing in the words of a proposal hides or passes for another line, whoever wrote them.
+    #[test]
+    fn the_words_of_a_proposal_hide_nothing() {
+        let approvals = Approvals::default();
+        let mut sly = ask(Uuid::new_v4(), "Mutatie\nAccount: Vitrion B.V.");
+        sly.lines = vec![line("Omschrijving\nx", "a\u{202e}b\u{200b}")];
+        let (proposal, _h) = up(&approvals, sly, technical(), 1);
+        assert_eq!(proposal.title, "Mutatie / Account: Vitrion B.V.");
+        assert_eq!(
+            proposal.lines,
+            vec![line("Omschrijving / x", "a[U+202E]b[U+200B]")]
         );
     }
 
@@ -2315,7 +2771,12 @@ mod tests {
     #[test]
     fn a_change_without_approval_is_recorded_as_auto() {
         let approvals = Approvals::default();
-        let id = approvals.record_auto(ask(Uuid::new_v4(), "Zonder akkoord"), technical(), 7);
+        let id = auto(
+            &approvals,
+            ask(Uuid::new_v4(), "Zonder akkoord"),
+            technical(),
+            7,
+        );
         assert_eq!(approvals.count(), 0, "nothing waits");
         let record = approvals.get(id).unwrap().record;
         assert_eq!(record.decision, Some(Decision::Auto));
@@ -2336,7 +2797,7 @@ mod tests {
         let file = history_file(&dir.0);
         let approvals = Approvals::default();
         approvals.open(file.clone());
-        let auto = approvals.record_auto(ask(Uuid::new_v4(), "Eerst"), technical(), 1);
+        let auto = auto(&approvals, ask(Uuid::new_v4(), "Eerst"), technical(), 1);
         approvals.finish(auto, Ok(&json!({"gedaan": "ja"})), 2);
         let (refused, _r) = up(&approvals, ask(Uuid::new_v4(), "Daarna"), technical(), 3);
         approvals.decide(refused.id, false, 4);
@@ -2377,7 +2838,9 @@ mod tests {
         assert_eq!(detail["accountId"].as_str().unwrap().len(), 36);
         assert_eq!(again.history(Some(1)).len(), 1);
         // New ids follow the old ones.
-        assert!(again.record_auto(ask(Uuid::new_v4(), "Nieuw"), technical(), 5) > refused.id);
+        assert!(
+            super::tests::auto(&again, ask(Uuid::new_v4(), "Nieuw"), technical(), 5) > refused.id
+        );
     }
 
     #[test]
@@ -2446,13 +2909,13 @@ mod tests {
     }
 
     #[test]
-    fn what_waited_or_ran_at_the_stop_comes_back_lapsed() {
+    fn what_waited_at_the_stop_lapses_and_what_ran_is_unknown() {
         let dir = TempDir::new();
         let file = history_file(&dir.0);
         let approvals = Approvals::default();
         approvals.open(file.clone());
         let (waiting, _r) = up(&approvals, ask(Uuid::new_v4(), "Wacht"), technical(), 1);
-        let running = approvals.record_auto(ask(Uuid::new_v4(), "Loopt"), technical(), 2);
+        let running = auto(&approvals, ask(Uuid::new_v4(), "Loopt"), technical(), 2);
         approvals.save().unwrap();
 
         let again = Approvals::default();
@@ -2471,9 +2934,10 @@ mod tests {
         let r = again.get(running).unwrap().record;
         assert_eq!(
             (r.decision, r.status),
-            (Some(Decision::Auto), Status::Lapsed)
+            (Some(Decision::Auto), Status::Unknown),
+            "nobody knows whether it came through"
         );
-        assert_eq!(r.error.as_deref(), Some(LAPSED_WHILE_RUNNING));
+        assert!(r.note.unwrap().contains(STOPPED_WHILE_RUNNING));
         assert!(again.dirty(), "written back at the next save");
         again.save().unwrap();
         let third = Approvals::default();
@@ -2491,7 +2955,12 @@ mod tests {
         assert!(approvals.history(None).is_empty());
         let aside = file.with_extension("gz.damaged");
         assert_eq!(std::fs::read(&aside).unwrap(), b"geen gzip");
-        approvals.record_auto(ask(Uuid::new_v4(), "Na de schade"), technical(), 1);
+        auto(
+            &approvals,
+            ask(Uuid::new_v4(), "Na de schade"),
+            technical(),
+            1,
+        );
         assert!(approvals.save().unwrap());
         assert_eq!(Approvals::default().history(None).len(), 0);
         let again = Approvals::default();
@@ -2513,7 +2982,7 @@ mod tests {
         let file = history_file(&dir.0);
         let approvals = Approvals::default();
         approvals.open(file.clone());
-        approvals.record_auto(ask(Uuid::new_v4(), "Prive"), technical(), 1);
+        auto(&approvals, ask(Uuid::new_v4(), "Prive"), technical(), 1);
         approvals.save().unwrap();
         assert_eq!(
             std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
@@ -2533,7 +3002,7 @@ mod tests {
         let account = Uuid::new_v4();
         let (first, _receiver) = up(&approvals, ask(account, "Wacht nog"), technical(), 0);
         for n in 0..CAPACITY + 10 {
-            let id = approvals.record_auto(ask(account, &format!("Nr {n}")), technical(), 1);
+            let id = auto(&approvals, ask(account, &format!("Nr {n}")), technical(), 1);
             approvals.finish(id, Ok(&Value::Null), 2);
         }
         let history = approvals.history(None);
@@ -2549,12 +3018,14 @@ mod tests {
     #[test]
     fn secrets_are_never_kept_and_the_export_masks_who_signs_in() {
         let approvals = Approvals::default();
-        let id = approvals.record_auto(
+        let id = auto(
+            &approvals,
             ask(Uuid::new_v4(), "Opmaak"),
             Technical {
                 args: json!({"opmaak": {"sessionHash": "abc123", "elements": []}, "Password": "hunter2", "nested": [{"auth-token": "jwt"}]}),
                 body: json!({"cookie": "auth-token=jwt", "naam": "jan.devries@example.nl"}),
                 log_id: None,
+                known: Known::default(),
                 again: Again::default(),
             },
             1,
@@ -2681,7 +3152,8 @@ mod tests {
         assert_eq!(approvals.statement_edit(plain.id, Edit::ClearTicks), None);
 
         assert!(approvals.decide(proposal.id, true, 2));
-        let sent = approvals.job(proposal.id).unwrap().statement.unwrap();
+        let yes = Turn::Yes(1);
+        let sent = approvals.job(proposal.id, yes).unwrap().statement.unwrap();
         assert_eq!(
             sent.chosen().iter().map(|c| c.line).collect::<Vec<_>>(),
             [2, 4]

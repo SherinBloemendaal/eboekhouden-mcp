@@ -69,7 +69,7 @@ fn a_quote_mail_takes_the_template_then_the_relatie_and_the_user() {
         Some("offerte OF-00007 als pdf")
     );
     assert_eq!(
-        shown("Links en afbeeldingen in het bericht").as_deref(),
+        shown("Bericht, links en afbeeldingen").as_deref(),
         Some("https://x.example")
     );
     assert!(shown("Let op").unwrap().contains("echte e-mail"));

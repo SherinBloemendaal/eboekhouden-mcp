@@ -240,7 +240,7 @@ pub(super) fn offerte_mail_built(nummer: &str, mail: &Mail, pdf: bool) -> Built 
 }
 
 fn mail_lines(mail: &Mail, bijlage: String) -> Vec<Line> {
-    [
+    let mut lines: Vec<Line> = [
         Some(line("Aan", &mail.aan)),
         mail.cc.as_ref().map(|cc| line("Cc", cc)),
         mail.bcc.as_ref().map(|bcc| line("Bcc", bcc)),
@@ -249,8 +249,6 @@ fn mail_lines(mail: &Mail, bijlage: String) -> Vec<Line> {
             format!("{} <{}>", mail.van_naam, mail.van_email),
         )),
         Some(line("Onderwerp", &mail.onderwerp)),
-        Some(line("Bericht", plain_text(&mail.bericht))),
-        targets(&mail.bericht).map(|t| line("Links en afbeeldingen in het bericht", t)),
         Some(line("Bijlage", bijlage)),
         Some(line(
             "Let op",
@@ -259,7 +257,9 @@ fn mail_lines(mail: &Mail, bijlage: String) -> Vec<Line> {
     ]
     .into_iter()
     .flatten()
-    .collect()
+    .collect();
+    lines.extend(message_lines("Bericht", &mail.bericht));
+    lines
 }
 
 /// What e-Boekhouden answers on a mail: a failure it reports is a failure of the tool.
@@ -878,7 +878,7 @@ pub(super) fn voortgang_nieuw(
         line("Onderwerp", &onderwerp),
     ];
     if let Some(bericht) = given(&args.bericht) {
-        lines.push(line("Bericht", plain_text(&bericht)));
+        lines.extend(message_lines("Bericht", &bericht));
         body["body"] = json!(bericht);
     }
     Ok(Built {
@@ -932,7 +932,7 @@ pub(super) fn voortgang_gewijzigd(
         }
     }
     if let Some(nieuw) = &args.bericht {
-        lines.push(line("Bericht wordt", plain_text(nieuw)));
+        lines.extend(message_lines("Bericht wordt", nieuw));
         bericht = json!(nieuw.trim());
     }
     if lines.len() == 2 {
@@ -1064,7 +1064,7 @@ pub(super) fn agenda_nieuw(
         line("Onderwerp", &onderwerp),
     ];
     if let Some(bericht) = given(&args.bericht) {
-        lines.push(line("Bericht", plain_text(&bericht)));
+        lines.extend(message_lines("Bericht", &bericht));
         body["body"] = json!(bericht);
     }
     if let Some(klaar) = given(&args.afgehandeld) {
@@ -1134,7 +1134,7 @@ pub(super) fn agenda_gewijzigd(
     }
     let mut bericht = now.get("body").cloned().unwrap_or(Value::Null);
     if let Some(nieuw) = &args.bericht {
-        lines.push(line("Bericht wordt", plain_text(nieuw)));
+        lines.extend(message_lines("Bericht wordt", nieuw));
         bericht = json!(nieuw.trim());
     }
     let old_gebruiker = id_of(now, "gebruikerId");
@@ -1547,12 +1547,11 @@ pub(super) fn facturen_mail_built(ontvangers: &[Ontvanger], ubl: bool) -> Built 
                 lines.push(line(&format!("Factuur {}, {label}", o.nummer), value));
             }
         }
-        if let Some(links) = targets(&o.mail.bericht) {
-            lines.push(line(
-                &format!("Factuur {}, links en afbeeldingen", o.nummer),
-                links,
-            ));
-        }
+        // Where each message points, before any of their texts.
+        let label = format!("Factuur {}", o.nummer);
+        let mut points = message_lines(&label, &o.mail.bericht);
+        points.pop();
+        lines.extend(points);
     }
     lines.extend(shared);
     lines.push(line(
@@ -1587,6 +1586,7 @@ pub(super) fn certainly_not_done(error: &str) -> bool {
         "Geen toegang",
         "Dit bestaat niet (meer) bij e-Boekhouden",
         "e-Boekhouden vraagt om rustiger",
+        crate::ebapi::TOO_LATE,
     ]
     .iter()
     .any(|start| error.starts_with(start))

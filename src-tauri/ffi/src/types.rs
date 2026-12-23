@@ -828,6 +828,8 @@ impl From<approvals::Detail> for ApprovalDetail {
             result,
             log_id,
             finished_at,
+            // Only for the core, to know the same change again.
+            known: _,
         } = detail;
         Self {
             record: record.into(),

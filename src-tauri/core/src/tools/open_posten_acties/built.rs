@@ -1,7 +1,7 @@
 //! The request bodies and approval summaries of this part, built from what the tools read first. Pure functions,
 //! so the tests can check every body and every line without e-Boekhouden.
 
-use super::super::{email, plain_text, targets};
+use super::super::{email, message_lines};
 use crate::approvals::line;
 use crate::write::{Built, euro};
 use serde_json::{Value, json};
@@ -313,11 +313,8 @@ pub(super) fn aanmaning(
         line("Verzendwijze", "per e-mail, vanuit e-Boekhouden"),
         line("Sjabloon", &sjabloon.naam),
         line("Onderwerp", &sjabloon.onderwerp),
-        line("Tekst", plain_text(&sjabloon.tekst)),
     ];
-    if let Some(links) = targets(&sjabloon.tekst) {
-        lines.push(line("Links en afbeeldingen in de tekst", links));
-    }
+    lines.extend(message_lines("Tekst", &sjabloon.tekst));
     lines.push(line(
         "Codes",
         "e-Boekhouden vult codes als [NAAM], [FACTNUMMER] en [OPENSTAAND] per relatie en factuur in",
@@ -761,6 +758,7 @@ pub(super) fn zeker_niet_gedaan(error: &str) -> bool {
         "Geen toegang",
         "Dit bestaat niet (meer) bij e-Boekhouden",
         "e-Boekhouden vraagt om rustiger",
+        crate::ebapi::TOO_LATE,
     ]
     .iter()
     .any(|start| error.starts_with(start))
@@ -1215,11 +1213,19 @@ pub(super) fn bericht(
         lines.push(line("Antwoord op", original));
     }
     lines.push(line("Onderwerp", onderwerp));
-    lines.push(line("Bericht", tekst.trim()));
     lines.push(line(
         "Let op",
         "dit verstuurt een bericht aan de accountant via e-Boekhouden en is niet terug te draaien",
     ));
+    // Plain text, and shown as it is; where it points goes before it.
+    let points = crate::readable::destinations(tekst);
+    if !points.is_empty() {
+        lines.push(line(
+            "Bericht, adressen en nummers in de tekst",
+            points.join("\n"),
+        ));
+    }
+    lines.push(line("Bericht", tekst.trim()));
     Ok(Built {
         body: json!({"onderwerp": onderwerp, "body": tekst.trim()}),
         title: format!("Bericht versturen aan {aan}: {onderwerp}"),

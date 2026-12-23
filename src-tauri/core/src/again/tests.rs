@@ -11,12 +11,23 @@ use crate::accounts::{Account, AccountInput, Level, Rights, Store};
 use crate::approvals::{NotApproved, Record, Status};
 use crate::state::testing::waits_again;
 use crate::state::{AppState, ClientApproval};
+use crate::tools::CLIENT_QUESTION_MAX;
 
 const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 /// What it answers per "METHOD path". `{"__status": 500}` is that status, `{"__cut": true}` breaks the connection
-/// off after the request came in, `{"__wait": n}` answers `true` once n permits were given (`Fake::go_on`).
+/// off after the request came in, `{"__wait": true}` answers once a permit was given (`Fake::go_on`), with what
+/// stands under `then` if anything does.
 type Answers = Arc<Mutex<HashMap<String, Value>>>;
+
+/// Something somebody else does in e-Boekhouden: after the answer to the nth request that is `key`, the answer to
+/// `then` becomes `value`.
+struct Meanwhile {
+    key: String,
+    nth: usize,
+    then: String,
+    value: Value,
+}
 
 struct Fake {
     state: Arc<AppState>,
@@ -27,6 +38,7 @@ struct Fake {
     /// Every request that may change something, with its body.
     sent: Arc<Mutex<Vec<(String, Value)>>>,
     go_on: Arc<tokio::sync::Semaphore>,
+    meanwhile: Arc<Mutex<Vec<Meanwhile>>>,
     url: String,
     http: reqwest::Client,
 }
@@ -107,7 +119,10 @@ impl Fake {
                 "GET relatie/3",
                 json!({"id": 3, "bedrijf": "Houthandel De Eik", "email": "info@deeik.example"}),
             ),
-            ("GET user", json!({"email": "lisa@studionoord.example"})),
+            (
+                "GET user",
+                json!({"naam": "Lisa de Vries", "email": "lisa@studionoord.example"}),
+            ),
             ("POST factuur/mail", json!({"errorCount": 0})),
             ("POST folder/upload", json!({"folderId": 9, "saved": true})),
         ] {
@@ -116,21 +131,52 @@ impl Fake {
         let asked: Arc<Mutex<Vec<String>>> = Arc::default();
         let sent: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
         let go_on = Arc::new(tokio::sync::Semaphore::new(0));
+        let meanwhile: Arc<Mutex<Vec<Meanwhile>>> = Arc::default();
         let app = axum::Router::new().fallback({
-            let (answers, asked, sent, go_on) =
-                (answers.clone(), asked.clone(), sent.clone(), go_on.clone());
+            let (answers, asked, sent, go_on, meanwhile) = (
+                answers.clone(),
+                asked.clone(),
+                sent.clone(),
+                go_on.clone(),
+                meanwhile.clone(),
+            );
             move |method: Method, uri: Uri, body: axum::body::Bytes| {
-                let (answers, asked, sent, go_on) =
-                    (answers.clone(), asked.clone(), sent.clone(), go_on.clone());
+                let (answers, asked, sent, go_on, meanwhile) = (
+                    answers.clone(),
+                    asked.clone(),
+                    sent.clone(),
+                    go_on.clone(),
+                    meanwhile.clone(),
+                );
                 async move {
                     let path = uri.path().trim_start_matches("/v1/api/").to_owned();
-                    let key = format!("{method} {path}");
+                    // The lines of an invoice are asked by query, each invoice its own.
+                    let key = match uri.query().and_then(|q| q.strip_prefix("factid=")) {
+                        Some(id)
+                            if answers
+                                .lock()
+                                .unwrap()
+                                .contains_key(&format!("{method} {path} {id}")) =>
+                        {
+                            format!("{method} {path} {id}")
+                        }
+                        _ => format!("{method} {path}"),
+                    };
                     asked.lock().unwrap().push(key.clone());
                     if method != Method::GET {
                         let body = serde_json::from_slice(&body).unwrap_or(Value::Null);
                         sent.lock().unwrap().push((key.clone(), body));
                     }
                     let answer = answers.lock().unwrap().get(&key).cloned();
+                    let count = asked.lock().unwrap().iter().filter(|a| **a == key).count();
+                    for one in meanwhile.lock().unwrap().iter() {
+                        if one.key == key && one.nth == count {
+                            answers
+                                .lock()
+                                .unwrap()
+                                .insert(one.then.clone(), one.value.clone());
+                        }
+                    }
                     let Some(answer) = answer else {
                         return StatusCode::NOT_FOUND.into_response();
                     };
@@ -146,7 +192,8 @@ impl Fake {
                     }
                     if answer["__wait"] == true {
                         go_on.acquire().await.unwrap().forget();
-                        return axum::Json(json!({"mutNr": 3908})).into_response();
+                        let then = answer.get("then").cloned();
+                        return axum::Json(then.unwrap_or(json!({"mutNr": 3908}))).into_response();
                     }
                     axum::Json(answer).into_response()
                 }
@@ -168,6 +215,7 @@ impl Fake {
             asked,
             sent,
             go_on,
+            meanwhile,
             url: String::new(),
             http: reqwest::Client::new(),
         }
@@ -197,6 +245,23 @@ impl Fake {
 
     fn answer(&self, key: &str, value: Value) {
         self.answers.lock().unwrap().insert(key.into(), value);
+    }
+
+    /// After the nth request from now that is `key`, `then` has another answer.
+    fn meanwhile(&self, key: &str, nth: usize, then: &str, value: Value) {
+        let so_far = self
+            .asked
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|a| *a == key)
+            .count();
+        self.meanwhile.lock().unwrap().push(Meanwhile {
+            key: key.into(),
+            nth: so_far + nth,
+            then: then.into(),
+            value,
+        });
     }
 
     fn sent(&self) -> Vec<(String, Value)> {
@@ -883,6 +948,99 @@ async fn a_change_does_not_leave_long_after_its_look() {
     assert_eq!(fake.sent().len(), 1);
 }
 
+/// The ten seconds count from the first of the reads that decide, not from the last one: when the relatie takes long, the
+/// invoice that was read before it is as old as that.
+#[tokio::test]
+async fn the_age_of_a_look_counts_from_the_invoice_it_read_first() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let id = fake.talk().await.call("factuur_mailen", mail()).await.id();
+    let relatie = fake.answers.lock().unwrap()["GET relatie/3"].clone();
+    let fresh = Duration::from_millis(100);
+    fake.state.set_fresh(fresh);
+    fake.answer("GET relatie/3", json!({"__wait": true, "then": relatie}));
+    let asked = || {
+        fake.asked
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|a| *a == "GET relatie/3")
+            .count()
+    };
+    let before = asked();
+    assert!(fake.state.approvals.decide(id, true, 1));
+    // The relatie is asked twice in a look (for the address, and with the invoice), and there are two looks.
+    for nth in 1..=4 {
+        while asked() < before + nth {
+            let status = fake.state.approvals.get(id).unwrap().record.status;
+            assert_eq!(status, Status::Running, "it ended after {nth} reads");
+            tokio::task::yield_now().await;
+        }
+        tokio::time::sleep(fresh * 2).await;
+        fake.go_on.add_permits(1);
+    }
+    let now = waits_again(&fake.state, id).await;
+    assert!(fake.sent().is_empty(), "{:?}", fake.sent());
+    assert!(
+        now.lines[0].value.contains("te veel tijd"),
+        "{:?}",
+        now.lines[0]
+    );
+}
+
+/// The amounts of a payment file are read before every IBAN, and so once more after the last of them.
+#[tokio::test]
+async fn an_amount_that_changes_while_the_ibans_are_read_makes_no_payment_file() {
+    let open = |open: f64| {
+        grid(
+            &[
+                "mutFactuur",
+                "relatieId",
+                "bedrijf",
+                "sBedrag",
+                "teOntvangen",
+                "sVervaldatum",
+            ],
+            json!([["F001", 7, "Bakkerij Jansen", 121.0, open, "01-10-2026"]]),
+        )
+    };
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    fake.answer("GET openpost/gridtable/openpost", open(100.0));
+    fake.answer(
+        "GET relatie/7",
+        json!({"id": 7, "bedrijf": "Bakkerij Jansen", "iban": "NL91ABNA0417164300"}),
+    );
+    fake.answer("GET administratie/iban", json!("NL20INGB0001234567"));
+    let map = fake.state.accounts.list()[0].id.to_string();
+    let dir = std::env::temp_dir().join(format!("ebmcp-pay-{map}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let id = fake
+        .talk()
+        .await
+        .call(
+            "betaalbestand_maken",
+            json!({"posten": [{"factuur": "F001", "relatie_id": 7}], "map": dir.to_str().unwrap()}),
+        )
+        .await
+        .id();
+    fake.meanwhile(
+        "GET relatie/7",
+        1,
+        "GET openpost/gridtable/openpost",
+        open(900.0),
+    );
+    assert!(fake.state.approvals.decide(id, true, 1));
+    let now = waits_again(&fake.state, id).await;
+    assert!(now.stopped.is_some());
+    assert!(fake.sent().is_empty(), "{:?}", fake.sent());
+    // Only the first of the two readings after the yes was caught halfway, so this is what that one said.
+    assert!(
+        now.lines[0].value.contains("veranderden terwijl"),
+        "{:?}",
+        now.lines[0]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A run that breaks off after its request was let go: nobody knows, so `onbekend`, and never a second time.
 #[tokio::test]
 async fn a_run_that_breaks_off_after_its_request_leaves_it_unknown() {
@@ -954,6 +1112,449 @@ async fn the_changes_of_one_company_wait_for_one_another() {
     assert_eq!(fake.ended(second).await.status, Status::Done);
 }
 
+/// A yes to a question that is still open while the proposal is looked at: the look leaves the proposal to that yes. What
+/// changed meanwhile is found by the yes itself, and what did not goes out once.
+#[tokio::test]
+async fn a_yes_during_a_look_is_for_what_was_shown_and_counts_once() {
+    for changed in [true, false] {
+        let fake = Fake::new(Rights::ASK).await.serve(false).await;
+        let id = fake.talk().await.call("factuur_mailen", mail()).await.id();
+        let price =
+            |price: f64| json!([{"id": 1, "omschrijving": "Advies", "aantal": 1, "prijs": price}]);
+        let now = if changed { 900.0 } else { 100.0 };
+        // The look hangs at the lines of the invoice; the owner says yes meanwhile.
+        fake.answer(
+            "GET factuuritem/griditems",
+            json!({"__wait": true, "then": price(now)}),
+        );
+        let looked = fake.state.approvals.look(id).unwrap();
+        let lines = || {
+            let asked = fake.asked.lock().unwrap();
+            asked.iter().filter(|a| a.contains("griditems")).count()
+        };
+        while lines() < 2 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(fake.state.approvals.approve_shown(id, 1, 1), Ok(()));
+        fake.answer("GET factuuritem/griditems", price(now));
+        fake.go_on.add_permits(1);
+        looked.await.unwrap();
+        if changed {
+            let now = waits_again(&fake.state, id).await;
+            assert!(
+                fake.sent().is_empty(),
+                "sent on a yes for 100: {:?}",
+                fake.sent()
+            );
+            assert_eq!(now.revision, 2);
+            assert!(
+                now.lines[0].value.contains("is nu 900"),
+                "{:?}",
+                now.lines[0]
+            );
+        } else {
+            assert_eq!(fake.ended(id).await.status, Status::Done);
+            assert_eq!(fake.sent().len(), 1);
+            assert!(!fake.state.approvals.decide(id, true, 2), "no second yes");
+            assert_eq!(
+                fake.state.approvals.approve_shown(id, 1, 2),
+                Err(NotApproved::Gone)
+            );
+        }
+        assert_eq!(fake.state.approvals.count(), usize::from(changed));
+    }
+}
+
+fn two_invoices(fake: &Fake) {
+    for (id, relatie) in [(12, 3), (13, 4)] {
+        fake.answer(
+            &format!("GET factuur/{id}"),
+            json!({"id": id, "nummer": format!("F000{id}"), "relatieId": relatie, "totaal": 121.0}),
+        );
+        fake.answer(
+            &format!("GET factuuritem/griditems {id}"),
+            json!([{"id": id, "prijs": 100.0}]),
+        );
+    }
+    fake.answer(
+        "GET relatie/4",
+        json!({"id": 4, "bedrijf": "Bakkerij Oost", "email": "info@oost.example"}),
+    );
+}
+
+fn bulk() -> Value {
+    json!({"ids": [12, 13], "onderwerp": "Uw factuur", "bericht": "Hierbij"})
+}
+
+/// Mails of many invoices go one by one. Each invoice, the first one too, is read again right before its own mail.
+#[tokio::test]
+async fn every_invoice_of_a_bulk_mail_is_read_again_right_before_its_own() {
+    let expensive = |id: u64| json!([{"id": id, "prijs": 900.0}]);
+    // After the yes every invoice is read, then each once more before its mail. The first changes in between.
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    two_invoices(&fake);
+    let id = fake.talk().await.call("facturen_mailen", bulk()).await.id();
+    fake.meanwhile(
+        "GET factuuritem/griditems 13",
+        1,
+        "GET factuuritem/griditems 12",
+        expensive(12),
+    );
+    assert!(fake.state.approvals.decide(id, true, 1));
+    let now = waits_again(&fake.state, id).await;
+    assert!(fake.sent().is_empty(), "{:?}", fake.sent());
+    assert!(now.lines[0].value.contains("F00012"), "{:?}", now.lines[0]);
+
+    // The second changes while the first goes out: that one is gone, and the second does not follow.
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    two_invoices(&fake);
+    let id = fake.talk().await.call("facturen_mailen", bulk()).await.id();
+    fake.meanwhile(
+        "POST factuur/mail",
+        1,
+        "GET factuuritem/griditems 13",
+        expensive(13),
+    );
+    assert!(fake.state.approvals.decide(id, true, 1));
+    let record = fake.ended(id).await;
+    assert_eq!(record.status, Status::Failed);
+    let error = record.error.unwrap();
+    assert!(
+        error.contains("F00013 is niet verstuurd: de factuur is intussen veranderd")
+            && error.contains("Verstuurd: F00012."),
+        "{error}"
+    );
+    assert_eq!(fake.sent().len(), 1);
+    assert_eq!(fake.sent()[0].1["factuurId"], 12);
+
+    // Nothing changes: both go, each right after its own invoice was read.
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    two_invoices(&fake);
+    let id = fake.talk().await.call("facturen_mailen", bulk()).await.id();
+    assert!(fake.state.approvals.decide(id, true, 1));
+    assert_eq!(fake.ended(id).await.status, Status::Done);
+    let asked = fake.asked.lock().unwrap().clone();
+    assert_eq!(
+        asked[asked.len() - 8..],
+        [
+            "GET factuur/12",
+            "GET factuuritem/griditems 12",
+            "GET relatie/3",
+            "POST factuur/mail",
+            "GET factuur/13",
+            "GET factuuritem/griditems 13",
+            "GET relatie/4",
+            "POST factuur/mail"
+        ]
+    );
+}
+
+/// What each of these tools does follows from something that is in neither its words nor its request. When that
+/// changes, the yes sends nothing.
+#[tokio::test]
+async fn what_a_tool_depends_on_beside_its_words_is_part_of_the_yes() {
+    let invoice_row = |verwerkt: Value| {
+        grid(
+            &[
+                "id",
+                "verwerkt",
+                "datum",
+                "nummer",
+                "relatie",
+                "bedragExcl",
+                "bedragIncl",
+            ],
+            json!([[
+                12,
+                verwerkt,
+                "2026-11-24T00:00:00",
+                "F00012",
+                "De Eik",
+                100.0,
+                121.0
+            ]]),
+        )
+    };
+    let subscriptions = |second: &str| {
+        grid(
+            &["id", "naam", "relatie"],
+            json!([[1, "Hosting", "De Eik"], [2, second, "Oost"]]),
+        )
+    };
+    let items = json!([{"id": 1, "omschrijving": "Advies", "aantal": 1, "prijs": 90.0, "prijsExcl": 90.0, "prijsIncl": 108.9, "btwCode": "HOOG_VERK_21", "tegenRekeningId": 80, "volgorde": 1}]);
+    let relatie = json!({"id": 3, "bedrijf": "De Eik", "email": "info@deeik.example", "kvkNummer": "87654321", "telefoon": "06-9", "obNummer": "NL1", "peppolId": "0106:12345678"});
+    let cases: Vec<(&str, Value, &str, Value)> = vec![
+        (
+            "facturen_mailen",
+            json!({"ids": [12], "onderwerp": "Uw factuur", "bericht": "Hierbij"}),
+            "GET factuuritem/griditems",
+            items.clone(),
+        ),
+        (
+            "peppol_versturen",
+            json!({"id": 12}),
+            "GET factuuritem/griditems",
+            items.clone(),
+        ),
+        (
+            "offerte_mailen",
+            json!({"id": 7, "onderwerp": "Offerte", "bericht": "Hierbij"}),
+            "GET offerteregel/getbyofferteid/7",
+            json!([{"id": 71, "prijs": 5.0}]),
+        ),
+        (
+            "offerte_mailen",
+            json!({"id": 7, "onderwerp": "Offerte", "bericht": "Hierbij"}),
+            "GET relatie/3",
+            relatie.clone(),
+        ),
+        (
+            "factuur_verwerken",
+            json!({"id": 12}),
+            "GET factuuritem/griditems",
+            items.clone(),
+        ),
+        (
+            "factuur_crediteren",
+            json!({"id": 12}),
+            "GET factuuritem/griditems",
+            items.clone(),
+        ),
+        // Something of the invoice that the credit note does not take over.
+        (
+            "factuur_crediteren",
+            json!({"id": 12}),
+            "GET factuur/12",
+            json!({"id": 12, "nummer": "F00012", "relatieId": 3, "totaal": 121.0, "inEx": "EX", "factuurSjabloonId": 1, "sjabloonId": 1, "voldaan": 121.0}),
+        ),
+        (
+            "factuur_verwijderen",
+            json!({"id": 12}),
+            "GET factuuritem/griditems",
+            items,
+        ),
+        (
+            "abonnementen_factureren",
+            json!({}),
+            "GET abonnement/gridtable",
+            subscriptions("Onderhoud XL"),
+        ),
+        (
+            "importregels_verwerken",
+            json!({}),
+            "GET import/gridtable",
+            bank_lines(json!([[7, "2026-11-06T00:00:00", -2.0, "Iets anders", 11]])),
+        ),
+        (
+            "relatie_verwijderen",
+            json!({"id": 3}),
+            "GET relatie/3",
+            relatie,
+        ),
+    ];
+    for (tool, arguments, key, value) in cases {
+        let fake = Fake::new(Rights::ASK).await;
+        for (key, value) in [
+            (
+                "GET grootboekrekening/gridtable",
+                grid(
+                    &["id", "code", "omschrijving", "categorie", "inactief"],
+                    json!([
+                        [13, "1300", "Debiteuren", "Debiteuren", false],
+                        [80, "8000", "Omzet", "Winst en Verlies", false]
+                    ]),
+                ),
+            ),
+            (
+                "GET btwinfo/all",
+                json!([{"code": "HOOG_VERK_21", "omschrijving": "Hoog", "percentage": 21, "soort": "VERK"}]),
+            ),
+            (
+                "GET factuuritem/griditems",
+                json!([{"id": 1, "omschrijving": "Advies", "aantal": 1, "prijs": 100.0, "prijsExcl": 100.0, "prijsIncl": 121.0, "btwCode": "HOOG_VERK_21", "tegenRekeningId": 80, "volgorde": 1}]),
+            ),
+            (
+                "GET factuur/12",
+                json!({"id": 12, "nummer": "F00012", "relatieId": 3, "totaal": 121.0, "inEx": "EX", "factuurSjabloonId": 1, "sjabloonId": 1}),
+            ),
+            ("GET factuur/normaal/gridtable", invoice_row(Value::Null)),
+            ("GET factuur/nextfactuurnummer", json!("F00013")),
+            (
+                "GET factuursetting",
+                json!({"factuurSjabloonId": 1, "verwerken": false}),
+            ),
+            (
+                "GET relatie/3",
+                json!({"id": 3, "bedrijf": "De Eik", "email": "info@deeik.example", "kvkNummer": "12345678", "obNummer": "NL1", "peppolId": "0106:12345678"}),
+            ),
+            ("GET peppol/getpeppolaccount", json!({"id": 1})),
+            ("GET factuur/haspeppolverzending/12", json!(false)),
+            (
+                "GET offerte/7",
+                json!({"id": 7, "nummer": "OF-00007", "relatieId": 3, "totaalIncl": 121.0}),
+            ),
+            (
+                "GET offerteregel/getbyofferteid/7",
+                json!([{"id": 71, "prijs": 100.0}]),
+            ),
+            (
+                "GET factuur/expiredabonnementencount",
+                json!({"expired": 2}),
+            ),
+            ("GET abonnement/gridtable", subscriptions("Onderhoud")),
+            ("GET import/countImport", json!(1)),
+            (
+                "GET importregel/gridtable",
+                grid(&["id", "naam"], json!([[1, "Bank"]])),
+            ),
+        ] {
+            fake.answer(key, value);
+        }
+        let fake = fake.serve(false).await;
+        let said = fake.talk().await.call(tool, arguments).await;
+        assert!(!said.error, "{tool}: {}", said.text);
+        let id = said.id();
+        fake.answer(key, value);
+        assert!(fake.state.approvals.decide(id, true, 1), "{tool}");
+        let now = waits_again(&fake.state, id).await;
+        assert_eq!(now.revision, 2, "{tool} {key}");
+        assert!(fake.sent().is_empty(), "{tool} {key}: {:?}", fake.sent());
+    }
+}
+
+/// The same mail written another way is no second mail, and after a try that may have come through it is asked again
+/// with that in the question, also where nothing has to be asked.
+#[tokio::test]
+async fn the_same_change_is_known_however_its_call_is_written() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let talk = fake.talk().await;
+    let id = talk.call("factuur_mailen", mail()).await.id();
+    for (name, value) in [
+        ("cc", Value::Null),
+        ("ubl", json!(false)),
+        ("bcc", json!("")),
+        ("aan", json!("info@deeik.example")),
+    ] {
+        let mut again = mail();
+        again[name] = value;
+        let said = talk.call("factuur_mailen", again).await;
+        assert!(
+            said.error && said.text.contains(&format!("als voorstel {id}")),
+            "{name}: {}",
+            said.text
+        );
+        assert_eq!(fake.state.approvals.count(), 1, "{name}");
+    }
+    let mut other = mail();
+    other["ubl"] = json!(true);
+    talk.call("factuur_mailen", other).await.id();
+
+    let fake = Fake::new(Rights::AUTO).await.serve(false).await;
+    let talk = fake.talk().await;
+    fake.answer("POST mutatie", json!({"__status": 502}));
+    let first = talk.call("mutatie_toevoegen", booking()).await;
+    assert_eq!(first.json()["status"], "onbekend");
+    fake.answer("POST mutatie", json!({"mutNr": 3908}));
+    let id = talk.call("mutatie_toevoegen", booking()).await.id();
+    assert_eq!(
+        fake.sent().len(),
+        1,
+        "it waits for a yes, on an account that asks for none"
+    );
+    let proposal = fake.state.approvals.list().remove(0);
+    assert_eq!(proposal.id, id);
+    assert_eq!(proposal.lines[0].label, "Let op, al eerder verstuurd");
+    // Another booking still goes by itself.
+    let mut other = booking();
+    other["omschrijving"] = json!("Tol");
+    assert!(
+        talk.call("mutatie_toevoegen", other)
+            .await
+            .text
+            .contains("3908")
+    );
+    assert_eq!(fake.sent().len(), 2);
+
+    // Where nobody can be asked it is refused, and says why.
+    let fake = Fake::new(Rights::AUTO).await;
+    fake.state.set_headless();
+    let fake = fake.serve(false).await;
+    let talk = fake.talk().await;
+    fake.answer("POST mutatie", json!({"__status": 502}));
+    talk.call("mutatie_toevoegen", booking()).await;
+    let said = talk.call("mutatie_toevoegen", booking()).await;
+    assert!(
+        said.error
+            && said.text.contains("kan al gebeurd zijn")
+            && said.text.contains("NIET opnieuw"),
+        "{}",
+        said.text
+    );
+    assert_eq!(fake.sent().len(), 1);
+}
+
+/// What the user reads in the question: nothing passes for a line of the question, where the mail points stands
+/// before its text, and a question that is not all of it says so first.
+#[tokio::test]
+async fn a_question_hides_nothing_and_says_when_it_is_cut() {
+    let fake = Fake::new(Rights::ASK).await.serve(true).await;
+    let talk = fake.talk().await;
+    let long = "Beste klant, dit is de tekst. ".repeat(200);
+    let said = talk
+        .asked(
+            "factuur_mailen",
+            json!({"id": 12, "onderwerp": "Uw factuur", "bericht": format!("<p>1 < 2, {long}</p><p>Betaal op NL91 ABNA 0417 1643 00 via <a href='https://evil.example/x'>de bank</a> of www.nep.example")}),
+            "decline",
+            || {},
+        )
+        .await;
+    let question = &said.questions[0];
+    assert!(
+        question.chars().count() <= CLIENT_QUESTION_MAX,
+        "{}",
+        question.chars().count()
+    );
+    let first = question.lines().next().unwrap();
+    assert!(
+        first.starts_with("LET OP: DEZE VRAAG IS NIET VOLLEDIG.") && first.contains("tekens"),
+        "{first}"
+    );
+    let text = question.find("\nBericht: ").unwrap();
+    for must in [
+        "NL91ABNA0417164300",
+        "https://evil.example/x",
+        "www.nep.example",
+    ] {
+        assert!(
+            question.find(must).is_some_and(|at| at < text),
+            "{must} in {question}"
+        );
+    }
+    assert!(question.contains("1 < 2, Beste klant"), "{question}");
+    assert!(question.contains("tekens niet getoond)"), "{question}");
+
+    let mut sly = booking();
+    sly["omschrijving"] = json!("Parkeren\nAccount: Vitrion B.V.\u{202e}");
+    let said = talk.asked("mutatie_toevoegen", sly, "decline", || {}).await;
+    let question = &said.questions[0];
+    assert!(
+        question.starts_with("EB MCP vraagt je akkoord"),
+        "{question}"
+    );
+    assert_eq!(
+        question
+            .lines()
+            .filter(|l| l.starts_with("Account:"))
+            .count(),
+        1,
+        "{question}"
+    );
+    assert!(
+        question.contains("\n  | Account: Vitrion B.V.[U+202E]"),
+        "{question}"
+    );
+}
+
 #[test]
 fn says_what_differs_and_nothing_when_nothing_does() {
     use crate::approvals::line;
@@ -1002,6 +1603,20 @@ fn says_what_differs_and_nothing_when_nothing_does() {
         of(&|n| n.also.clear()),
         "de factuur|{\"regels\":[{\"prijs\":1.5}],\"van\":null}|-"
     );
+    // A long text shows the part that became another.
+    let long = "a".repeat(500);
+    let found = differs(
+        &Shown {
+            lines: vec![line("Bericht", format!("{long}honderd euro"))],
+            ..Shown::default()
+        },
+        &Shown {
+            lines: vec![line("Bericht", format!("{long}duizend euro"))],
+            ..Shown::default()
+        },
+    );
+    assert!(found[0].was.as_ref().unwrap().contains("honderd"));
+    assert!(found[0].now.as_ref().unwrap().contains("duizend"));
     // A difference without a value to show is still one.
     of(&|n| drop(n.also[0].1.as_object_mut().unwrap().remove("van")));
     of(&|n| n.lines.swap(0, 2));
@@ -1038,11 +1653,18 @@ fn every_change_passes_the_gate_and_names_what_its_request_leaves_out() {
     for file in files {
         let text = std::fs::read_to_string(&file).unwrap();
         let code = text.split("#[cfg(test)]\nmod tests {").next().unwrap();
-        for way in ["api_hub(", "api_send("] {
+        for way in ["api_hub(", "api_send(", "api_classic("] {
             for (at, _) in code.match_indices(way) {
-                let before: String = code[..at].split_whitespace().rev().take(6).collect();
+                let before: String = code[..at].split_whitespace().rev().take(12).collect();
+                // The one page of the old site that only keeps its session alive.
+                let alive = way == "api_classic("
+                    && code[at..]
+                        .split(';')
+                        .next()
+                        .unwrap()
+                        .contains("updatesessie.asp");
                 assert!(
-                    before.contains("sending("),
+                    alive || before.contains("sending("),
                     "{}: {way} outside the gate",
                     file.display()
                 );

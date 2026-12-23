@@ -872,8 +872,8 @@ impl EbMcp {
                 let aantal = regels.get("rowCount").and_then(Value::as_u64);
                 let built = importregels_verwerken_built(niet_verwerkt, aantal)?;
                 // e-Boekhouden runs every rule over every line it finds at that moment; the request has neither.
-                run.also("de onverwerkte bankregels", &this.alle_rijen_van(&run, "import/gridtable").await?);
-                run.also("de importregels", &this.alle_rijen_van(&run, "importregel/gridtable").await?);
+                run.also("de onverwerkte bankregels", &this.all_rows_of(&run, "import/gridtable").await?);
+                run.also("de importregels", &this.all_rows_of(&run, "importregel/gridtable").await?);
                 this.approve(&run, TOOL, &built, true).await?;
                 this.change(&run, "POST", "import/verwerk", None).await
             },

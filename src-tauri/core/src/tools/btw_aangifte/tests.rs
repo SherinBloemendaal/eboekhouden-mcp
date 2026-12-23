@@ -163,10 +163,10 @@ fn the_source_names_no_filing_path_and_reaches_e_boekhouden_only_through_the_gua
         "btwaangifte_send",
         "btwaangifte_rows",
         "btwaangifte_sent",
-        "btwaangifte_openen",
+        "btwaangifte_open",
         "icp_opgave_van",
-        "icp_opgave_openen_na_akkoord",
-        "icp_regel_bestaat",
+        "open_icp_return",
+        "icp_line_exists",
         "icp_regels",
         "icp_eigen_regel",
         "icp_opgave_inhoud",
@@ -217,7 +217,7 @@ fn the_source_names_no_filing_path_and_reaches_e_boekhouden_only_through_the_gua
             rest.starts_with("btwaangifte_omzet_router()")
                 || rest.starts_with("btwaangifte_icp_router()")
                 || rest.starts_with("btwaangifte_betaal_router()")
-                || rest.starts_with("icp_opgave_uit(")
+                || rest.starts_with("icp_return_from(")
                 || rest.starts_with("new(")
                 || rest.chars().next().is_some_and(char::is_uppercase),
             "Self::{}",

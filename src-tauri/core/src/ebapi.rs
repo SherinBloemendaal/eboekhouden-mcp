@@ -895,6 +895,7 @@ impl EbClient {
                 None
             }
             Ok(response) => {
+                call.went = true;
                 call.status = response.status().as_u16();
                 let cookies = set_cookies(response.headers());
                 let location = response
@@ -1856,6 +1857,68 @@ mod tests {
         assert_eq!(count_rows(&json!([1, 2, 3])), Some(3));
         assert_eq!(count_rows(&json!({"data": [1]})), Some(1));
         assert_eq!(count_rows(&json!({"naam": "x"})), None);
+    }
+
+    /// Whether a change can have come through, by how its request ended.
+    #[tokio::test]
+    async fn knows_whether_a_change_can_have_come_through() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        const CUT: &str = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"mut";
+        for (answer, went, unclear) in [
+            (
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}",
+                true,
+                false,
+            ),
+            // It breaks off halfway its answer, or before it said anything.
+            (CUT, true, true),
+            ("", true, true),
+            (
+                "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\n<ht>",
+                true,
+                true,
+            ),
+            (
+                "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n",
+                true,
+                true,
+            ),
+            (
+                "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n",
+                true,
+                false,
+            ),
+            (
+                "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n",
+                true,
+                false,
+            ),
+        ] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let base = format!("http://{}/v1/api/", listener.local_addr().unwrap());
+            tokio::spawn(async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = [0; 4096];
+                let _ = socket.read(&mut request).await;
+                let _ = socket.write_all(answer.as_bytes()).await;
+                let _ = socket.shutdown().await;
+            });
+            let call = EbClient::new(&base)
+                .send(&[], "POST", "mutatie", &[], None)
+                .await;
+            assert_eq!(
+                (call.went, call.unclear),
+                (went, unclear),
+                "{answer:?}: {call:?}"
+            );
+            assert_eq!(call.ok(), !unclear && call.status == 200, "{answer:?}");
+        }
+        // Nobody there: the request itself never left.
+        let call = EbClient::new("http://127.0.0.1:9/v1/api/")
+            .send(&[], "POST", "mutatie", &[], None)
+            .await;
+        assert_eq!((call.went, call.unclear), (false, false));
+        assert!(call.unread());
     }
 
     #[tokio::test(start_paused = true)]
