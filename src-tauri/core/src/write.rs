@@ -5329,6 +5329,7 @@ mod tests {
             refused(5, Venster::TweeMaanden, list(&dates)),
             // On the day the period ends: it may count or not, whatever the number is.
             refused(1, Venster::Week, list(&["2026-11-19"])),
+            refused(1, Venster::Week, list(&["2026-11-13", "2026-11-19"])),
             refused(1, Venster::Verlopen, list(&["2026-11-12"])),
             refused(1, Venster::Maand, list(&["2026-12-12"])),
         ] {
