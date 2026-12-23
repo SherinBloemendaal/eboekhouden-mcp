@@ -14,7 +14,7 @@ import {
 } from '../lib/approvals'
 
 const props = defineProps<{ proposal: Proposal; busy: 'approve' | 'refuse' | 'return' | null }>()
-const emit = defineEmits<{ close: []; decide: [approve: boolean]; giveBack: [remark: string] }>()
+const emit = defineEmits<{ close: []; decide: [approve: boolean, revision?: number]; giveBack: [remark: string] }>()
 
 const panel = ref<HTMLElement | null>(null)
 useDialogLayer(panel, () => (adding.value ? (adding.value = false) : returning.value ? (returning.value = false) : emit('close')), (el) => el.querySelector<HTMLElement>('.close'))
@@ -333,7 +333,7 @@ const period = computed(() => {
           <span class="actions">
             <button type="button" class="btn refuse" :disabled="!!props.busy" :aria-busy="props.busy === 'refuse'" @click="emit('decide', false)"><span class="btn-label">Weigeren</span></button>
             <button type="button" class="btn give-back" :disabled="!!props.busy || returning" @click="(adding = false), (returning = true)"><Icon name="reply" :size="14" />Terug naar {{ client }}</button>
-            <button type="button" class="btn primary approve" :disabled="!!props.busy || saving || !view || !view.totals.included" :aria-busy="props.busy === 'approve'" @click="emit('decide', true)">
+            <button type="button" class="btn primary approve" :disabled="!!props.busy || saving || !view || !view.totals.included" :aria-busy="props.busy === 'approve'" @click="emit('decide', true, view?.revision)">
               <span class="btn-label">Inlezen ({{ view?.totals.included ?? 0 }})</span>
             </button>
           </span>

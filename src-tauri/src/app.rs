@@ -273,8 +273,13 @@ fn approvals_list(service: Shared<'_, Service>) -> Vec<approvals::Proposal> {
 
 /// The user's answer to one of them.
 #[tauri::command]
-fn approval_decide(service: Shared<'_, Service>, id: u64, approve: bool) -> Result<(), String> {
-    service.approval_decide(id, approve)
+fn approval_decide(
+    service: Shared<'_, Service>,
+    id: u64,
+    approve: bool,
+    revision: Option<u64>,
+) -> Result<(), String> {
+    service.approval_decide(id, approve, revision)
 }
 
 /// Akkoord, "Terug naar de AI-client": a waiting proposal goes back with a remark.
@@ -299,14 +304,21 @@ fn approval_statement_edit(
     service.approval_statement_edit(id, edit)
 }
 
-/// One answer for several proposals: exactly the ids the user saw.
+/// One answer for several proposals: exactly the ids the user saw, and the revision of each in the same order.
 #[tauri::command]
 fn approvals_decide_all(
     service: Shared<'_, Service>,
     ids: Vec<u64>,
+    revisions: Option<Vec<u64>>,
     approve: bool,
 ) -> approvals::DecideAll {
-    service.approvals_decide_all(&ids, approve)
+    let revisions = revisions.unwrap_or_default();
+    let shown: Vec<(u64, Option<u64>)> = ids
+        .iter()
+        .enumerate()
+        .map(|(at, id)| (*id, revisions.get(at).copied()))
+        .collect();
+    service.approvals_decide_all(&shown, approve)
 }
 
 /// What AI clients changed or asked to change, newest first, without the technical data.
@@ -1376,6 +1388,8 @@ mod tests {
 
     fn proposal(id: u64, title: &str) -> approvals::Proposal {
         approvals::Proposal {
+            revision: 1,
+            stopped: None,
             id,
             account_id: Uuid::nil(),
             account: "Studio Noord".into(),

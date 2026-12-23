@@ -1,0 +1,405 @@
+//! What happens after a yes: the change is looked at anew, and goes out only when it is still what was shown.
+//!
+//! A proposal can wait for days, and e-Boekhouden goes on meanwhile: an invoice is edited, a bank line is
+//! booked by somebody else, the next free number is taken. So a yes does not send what was built back then. The
+//! runner here runs the tool of the proposal again from the arguments it was called with, through the same
+//! router as a call of an AI client (`Redo` travels along in the call's context). The tool reads and builds as
+//! it did the first time, up to `EbMcp::approve` (tools.rs), and there, in one place for every tool, what it built is
+//! compared with what was shown (`differs`):
+//!
+//! - the same: `approve` lets it go on, and it sends its change;
+//! - something else: nothing goes out. The proposal goes on waiting as its next revision, with what differs;
+//! - it could not look (nobody signed in, no answer, too busy): nothing goes out, and the proposal goes on
+//!   waiting as it is. That yes is used up.
+//!
+//! What a tool reads that is in neither its words nor its request, but decides what happens, it names itself
+//! (`Run::also`): the invoice a mail takes along, the lines of what is deleted.
+//!
+//! One company at a time: the changes of one account run one after the other, in the order of their yeses, so
+//! two invoices that would take the same number do not both find it free.
+//!
+//! The gap that stays is the one between the last read and the request itself: comparing, and the way to
+//! e-Boekhouden. When its turn under the rate limit takes longer than `FRESH`, the change does not leave and
+//! is looked at once more. e-Boekhouden's requests carry nothing that makes them refuse when something changed
+//! in between, as far as this program knows them, so this gap cannot be closed from here.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::Duration;
+
+use rmcp::RoleServer;
+use rmcp::service::Peer;
+use serde_json::Value;
+use tokio::sync::mpsc;
+use uuid::Uuid;
+
+use crate::approvals::{Answer, Booked, Differs, Job, Shown, Stopped, Why, Work};
+use crate::ebapi::TOO_LATE;
+use crate::state::{AppEvent, AppState, now_ms};
+use crate::tools::EbMcp;
+
+/// How long after its look a change may leave at the latest.
+pub const FRESH: Duration = Duration::from_secs(10);
+
+/// How many things that differ a proposal names; the rest is counted.
+const DIFFERS_MAX: usize = 12;
+
+/// How long a value in what differs is at most, in characters.
+const VALUE_MAX: usize = 200;
+
+/// One run of a tool for a proposal that is there already. It travels in the context of the call.
+pub(crate) struct Redo {
+    pub job: Job,
+    /// The user said yes: when it is still what was shown, it goes out. Otherwise this run only looks.
+    pub send: bool,
+    /// The first request of the change was let go.
+    pub sent: AtomicBool,
+    pub report: Mutex<Option<Report>>,
+}
+
+/// How such a run ended.
+#[derive(Debug)]
+pub(crate) enum Report {
+    /// It went out, or it needed nothing sent: how it ended is in the history already.
+    Ended { error: bool, text: String },
+    /// It is what was shown; nothing was sent, since this was only a look.
+    Same,
+    /// It is something else now: `shown`, or nothing the tool can build any more.
+    Differs(Option<Shown>, Stopped),
+    /// EB MCP could not look, or could not send right after it. Nothing was sent.
+    NotLooked(String),
+    /// The account does not allow it any more. Nothing was sent.
+    Refused(String),
+}
+
+impl Redo {
+    pub fn report(&self, report: Report) {
+        *self.report.lock().unwrap_or_else(|e| e.into_inner()) = Some(report);
+    }
+
+    fn take(&self) -> Option<Report> {
+        self.report.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
+}
+
+/// Starts what looks and sends after a yes, on the runtime of the caller. Once per state; again does nothing.
+pub fn start(state: &Arc<AppState>) {
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    let (yes, mut work) = mpsc::unbounded_channel::<Work>();
+    if !state.approvals.run_with(yes) {
+        return;
+    }
+    let state = Arc::downgrade(state);
+    runtime.spawn(async move {
+        let peer = nobody();
+        let mut lanes: HashMap<Uuid, mpsc::UnboundedSender<Work>> = HashMap::new();
+        while let Some(next) = work.recv().await {
+            let Some(app) = state.upgrade() else { break };
+            let Some(job) = app.approvals.job(next.id()) else {
+                continue;
+            };
+            let lane = lanes.entry(job.proposal.account_id).or_insert_with(|| {
+                let (sender, receiver) = mpsc::unbounded_channel();
+                tokio::spawn(lane(state.clone(), peer.clone(), receiver));
+                sender
+            });
+            let _ = lane.send(next);
+        }
+    });
+}
+
+/// The work of one account, one after the other.
+async fn lane(
+    state: Weak<AppState>,
+    peer: Peer<RoleServer>,
+    mut work: mpsc::UnboundedReceiver<Work>,
+) {
+    while let Some(next) = work.recv().await {
+        let Some(state) = state.upgrade() else { break };
+        match next {
+            Work::Yes(id) => one(&state, &peer, id, true).await,
+            Work::Look(id, done) => {
+                one(&state, &peer, id, false).await;
+                let _: Result<(), ()> = done.send(());
+            }
+        }
+        let _ = state.events.send(AppEvent::ApprovalsChanged);
+        let _ = state.events.send(AppEvent::LogChanged);
+    }
+}
+
+/// Runs the tool of one proposal again and brings what came of it to the queue.
+async fn one(state: &Arc<AppState>, peer: &Peer<RoleServer>, id: u64, send: bool) {
+    // A second look only when the change could not leave right after the first.
+    for last in [false, true] {
+        let Some(job) = state.approvals.job(id) else {
+            return;
+        };
+        let log_id = job.log_id;
+        if send && let Some(entry) = log_id {
+            state.log.resume_mcp(entry);
+            let _ = state.events.send(AppEvent::LogChanged);
+        }
+        let redo = Arc::new(Redo {
+            job,
+            send,
+            sent: AtomicBool::new(false),
+            report: Mutex::new(None),
+        });
+        let tools = EbMcp::new(state.clone());
+        // In a task of its own: a tool that panics takes neither the queue nor the runner with it.
+        let run = tokio::spawn({
+            let (redo, peer) = (redo.clone(), peer.clone());
+            async move { tools.run_again(redo, peer).await }
+        });
+        let ran = run.await;
+        let sent = redo.sent.load(Ordering::SeqCst);
+        let approvals = &state.approvals;
+        match (redo.take(), ran) {
+            (Some(Report::Ended { error, text }), _) => approvals.ended(id, error, text),
+            (Some(Report::Same), _) => approvals.as_shown(id),
+            (Some(Report::Differs(shown, stopped)), _) => {
+                log::info!("proposal {id} is not what was shown any more; nothing was sent");
+                approvals.differs(id, shown, stopped);
+            }
+            (Some(Report::NotLooked(why)), _) => {
+                if why == TOO_LATE && !last {
+                    continue;
+                }
+                approvals.not_looked(id, why);
+            }
+            (Some(Report::Refused(why)), _) => {
+                let refused = Answer::Refused(why);
+                if !approvals.end_running(id, refused.clone(), now_ms()) {
+                    approvals.end(id, refused, now_ms());
+                }
+            }
+            // It stopped halfway after its request was let go.
+            (None, _) if sent => EbMcp::new(state.clone()).cut_off(id, log_id),
+            (None, ran) => {
+                log::error!("proposal {id}: the look at it did not end: {ran:?}");
+                approvals.not_looked(id, "het nakijken brak af door een fout in EB MCP".into());
+            }
+        }
+        return;
+    }
+}
+
+/// A look at a waiting proposal as it is now, before its question is put again. `false` when it does not wait.
+pub(crate) async fn look(state: &AppState, id: u64) -> bool {
+    match state.approvals.look(id) {
+        Some(looked) => looked.await.is_ok(),
+        None => false,
+    }
+}
+
+/// The other side of a call nobody made: a run for a proposal has no AI client to talk to.
+fn nobody() -> Peer<RoleServer> {
+    struct Silent;
+    impl rmcp::ServerHandler for Silent {}
+    let (ours, _) = tokio::io::duplex(1);
+    let (read, write) = tokio::io::split(ours);
+    rmcp::service::serve_directly::<RoleServer, _, _, std::io::Error, _>(
+        Silent,
+        (read, write),
+        None,
+    )
+    .peer()
+    .clone()
+}
+
+fn short(text: &str) -> String {
+    if text.chars().count() > VALUE_MAX {
+        text.chars().take(VALUE_MAX).chain(['…']).collect()
+    } else {
+        text.to_owned()
+    }
+}
+
+fn changed(label: &str, was: Option<&str>, now: Option<&str>) -> Differs {
+    Differs {
+        label: label.to_owned(),
+        was: was.map(short),
+        now: now.map(short),
+        text: None,
+    }
+}
+
+/// What `now` is that `was` was not: nothing only when the two are the very same change.
+pub(crate) fn differs(was: &Shown, now: &Shown) -> Vec<Differs> {
+    let mut found = Vec::new();
+    if was.title != now.title {
+        found.push(changed("Wijziging", Some(&was.title), Some(&now.title)));
+    }
+    if was.danger != now.danger {
+        let word = |danger| {
+            if danger {
+                "ingrijpend"
+            } else {
+                "boeken en wijzigen"
+            }
+        };
+        found.push(changed(
+            "Soort",
+            Some(word(was.danger)),
+            Some(word(now.danger)),
+        ));
+    }
+    // Lines are paired by their label, and by their place among the lines with that label.
+    fn numbered(lines: &[crate::approvals::Line]) -> Vec<((&str, usize), &str)> {
+        let mut seen: HashMap<&str, usize> = HashMap::new();
+        lines
+            .iter()
+            .map(|l| {
+                let nth = seen.entry(&l.label).or_default();
+                *nth += 1;
+                ((l.label.as_str(), *nth), l.value.as_str())
+            })
+            .collect()
+    }
+    let (before, after) = (numbered(&was.lines), numbered(&now.lines));
+    for (key, value) in &before {
+        match after.iter().find(|(k, _)| k == key) {
+            Some((_, new)) if new == value => {}
+            Some((_, new)) => found.push(changed(key.0, Some(value), Some(new))),
+            None => found.push(changed(key.0, Some(value), None)),
+        }
+    }
+    for (key, value) in &after {
+        if !before.iter().any(|(k, _)| k == key) {
+            found.push(changed(key.0, None, Some(value)));
+        }
+    }
+    let mut names: Vec<&str> = was.also.iter().map(|(name, _)| name.as_str()).collect();
+    for (name, _) in &now.also {
+        if !names.contains(&name.as_str()) {
+            names.push(name);
+        }
+    }
+    for name in names {
+        let of = |shown: &Shown| {
+            shown
+                .also
+                .iter()
+                .find(|(n, _)| n == name)
+                .map_or(Value::Null, |(_, v)| v.clone())
+        };
+        leaves(name, &of(was), &of(now), &mut found);
+    }
+    // The request itself, when nothing above says what is different in it.
+    if found.is_empty() {
+        leaves("Het verzoek", &was.body, &now.body, &mut found);
+    }
+    // The order of the lines is all that is left.
+    if found.is_empty() && was != now {
+        found.push(Differs {
+            label: "Volgorde".into(),
+            was: None,
+            now: None,
+            text: Some("de regels staan in een andere volgorde".into()),
+        });
+    }
+    if found.len() > DIFFERS_MAX {
+        let more = found.len() - DIFFERS_MAX;
+        found.truncate(DIFFERS_MAX);
+        found.push(Differs {
+            label: "En verder".into(),
+            was: None,
+            now: None,
+            text: Some(format!("nog {more} andere verschillen")),
+        });
+    }
+    found
+}
+
+/// Every value in which two answers of e-Boekhouden differ, named by the way to it: "de factuur, regel 2, prijs".
+fn leaves(name: &str, was: &Value, now: &Value, found: &mut Vec<Differs>) {
+    if was == now {
+        return;
+    }
+    match (was, now) {
+        (Value::Object(a), Value::Object(b)) => {
+            for (key, value) in a {
+                leaves(
+                    &format!("{name}, {key}"),
+                    value,
+                    b.get(key).unwrap_or(&Value::Null),
+                    found,
+                );
+            }
+            for (key, value) in b {
+                if !a.contains_key(key) {
+                    leaves(&format!("{name}, {key}"), &Value::Null, value, found);
+                }
+            }
+            // A field that is null on one side and not there on the other: something, and no value to show.
+            if !found.iter().any(|d| d.label.starts_with(name)) {
+                found.push(Differs {
+                    label: name.to_owned(),
+                    was: None,
+                    now: None,
+                    text: Some(format!("{name}: andere velden")),
+                });
+            }
+        }
+        (Value::Array(a), Value::Array(b)) => {
+            for at in 0..a.len().max(b.len()) {
+                leaves(
+                    &format!("{name}, regel {}", at + 1),
+                    a.get(at).unwrap_or(&Value::Null),
+                    b.get(at).unwrap_or(&Value::Null),
+                    found,
+                );
+            }
+        }
+        _ => {
+            let word = |v: &Value| match v {
+                Value::Null => None,
+                Value::String(text) => Some(text.clone()),
+                other => Some(other.to_string()),
+            };
+            found.push(changed(name, word(was).as_deref(), word(now).as_deref()));
+        }
+    }
+}
+
+/// The mutation in `rows` (a day's list of mutaties) that seems to be the booking of a bank line: the only one with its
+/// amount. With two of them, or none, there is nothing to say.
+pub(crate) fn booked(rows: &[Value], day: &str, amount: &Value) -> Option<Booked> {
+    let cents = crate::cents::of(amount)?;
+    let mut fits = rows.iter().filter(|row| {
+        row.get("bedrag")
+            .and_then(crate::cents::of)
+            .is_some_and(|c| c.unsigned_abs() == cents.unsigned_abs())
+    });
+    let (Some(row), None) = (fits.next(), fits.next()) else {
+        return None;
+    };
+    Some(Booked {
+        number: row.get("mutatieNr")?.as_u64()?,
+        day: day.to_owned(),
+        total: crate::cents::of(row.get("bedrag")?)?.to_string(),
+    })
+}
+
+/// A stop because the tool cannot build it any more, with the tool's own words.
+pub(crate) fn cannot(why: Why, said: String, mutation: Option<Booked>) -> Stopped {
+    Stopped {
+        why,
+        at: now_ms(),
+        mutation,
+        differs: vec![Differs {
+            label: "e-Boekhouden".into(),
+            was: None,
+            now: None,
+            // The tool's own words, whole: they say what to do.
+            text: Some(said),
+        }],
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -6,6 +6,7 @@
 //! to `<hub>?id=<token>` takes `{"protocol":"json","version":1}` and answers `{}`; then one invocation goes out
 //! and the hub calls back `init`, `progress` and `done` (or an error by name). Every message ends in 0x1e.
 
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use base64::Engine;
@@ -29,8 +30,11 @@ const STEP: Duration = Duration::from_secs(30);
 pub enum Outcome {
     /// The argument of `done`.
     Done(Value),
-    /// A refusal the hub put into words (`validationError`, `badRequestError`, `unhandledError`).
+    /// A refusal the hub put into words (`validationError`, `badRequestError`): it did not do the job.
     Refused(String),
+    /// The job was handed over and nothing says how it ended: a fault inside the hub (`unhandledError`), a
+    /// connection that broke off, or no end within `JOB`.
+    Unclear(String),
 }
 
 /// One message of the hub, already cut at the record separator.
@@ -47,7 +51,7 @@ pub fn outcome_of(message: &str) -> Option<Outcome> {
         json.get("target").and_then(Value::as_str),
     ) {
         (Some(1), Some("done")) => Some(Outcome::Done(argument())),
-        (Some(1), Some("validationError" | "badRequestError" | "unhandledError")) => {
+        (Some(1), Some(target @ ("validationError" | "badRequestError" | "unhandledError"))) => {
             let said = argument();
             let text = said
                 .as_str()
@@ -58,10 +62,14 @@ pub fn outcome_of(message: &str) -> Option<Outcome> {
                         .map(str::to_owned)
                 })
                 .unwrap_or_else(|| "e-Boekhouden gaf een fout zonder uitleg".into());
-            Some(Outcome::Refused(text))
+            Some(if target == "unhandledError" {
+                Outcome::Unclear(text)
+            } else {
+                Outcome::Refused(text)
+            })
         }
         // The hub closed the connection, or completed the call with an error of its own.
-        (Some(7), _) => Some(Outcome::Refused(
+        (Some(7), _) => Some(Outcome::Unclear(
             json.get("error")
                 .and_then(Value::as_str)
                 .unwrap_or("e-Boekhouden sloot de verbinding")
@@ -70,12 +78,13 @@ pub fn outcome_of(message: &str) -> Option<Outcome> {
         (Some(3), _) => json
             .get("error")
             .and_then(Value::as_str)
-            .map(|e| Outcome::Refused(e.to_owned())),
+            .map(|e| Outcome::Unclear(e.to_owned())),
         _ => None,
     }
 }
 
-/// Calls `target` on the hub at `<base>hub/<hub>` with one argument and waits for the job to end.
+/// Calls `target` on the hub at `<base>hub/<hub>` with one argument and waits for the job to end. An error means
+/// the job was not handed over; once it was, the end is an `Outcome`, also when nobody knows it.
 pub async fn invoke(
     base: &Url,
     cookies: &[(String, String)],
@@ -156,13 +165,13 @@ pub async fn invoke(
     let upgraded = answer.upgrade().await.map_err(|_| lost())?;
     let mut socket = WebSocketStream::from_raw_socket(upgraded, Role::Client, None).await;
 
+    let handed_over = std::sync::atomic::AtomicBool::new(false);
     let job = async {
         let send = |text: String| Message::Text(format!("{text}{RS}").into());
         socket
             .send(send(json!({"protocol": "json", "version": 1}).to_string()))
             .await
             .map_err(|_| lost())?;
-        let mut invoked = false;
         while let Some(frame) = socket.next().await {
             let frame = frame.map_err(|_| lost())?;
             let text = match frame {
@@ -171,7 +180,7 @@ pub async fn invoke(
                 _ => continue,
             };
             for message in text.split(RS).filter(|m| !m.is_empty()) {
-                if !invoked {
+                if !handed_over.load(Ordering::Relaxed) {
                     // The answer to the handshake: `{}`, or `{"error": "..."}`.
                     if let Some(error) = serde_json::from_str::<Value>(message)
                         .ok()
@@ -180,11 +189,12 @@ pub async fn invoke(
                         return Err(format!("e-Boekhouden weigerde de verbinding: {error}"));
                     }
                     let call = json!({"type": 1, "invocationId": "0", "target": target, "arguments": [argument]});
+                    // From the first byte of this on, the hub may have it.
+                    handed_over.store(true, Ordering::Relaxed);
                     socket
                         .send(send(call.to_string()))
                         .await
                         .map_err(|_| lost())?;
-                    invoked = true;
                     continue;
                 }
                 if let Some(outcome) = outcome_of(message) {
@@ -196,9 +206,16 @@ pub async fn invoke(
     };
     let result = tokio::time::timeout(JOB, job).await;
     let _ = socket.close(None).await;
-    result.map_err(|_| {
-        "De taak duurde langer dan 5 minuten. Kijk in e-Boekhouden wat er is gedaan.".to_owned()
-    })?
+    let ended = result.unwrap_or_else(|_| {
+        Err(
+            "De taak duurde langer dan 5 minuten. Kijk in e-Boekhouden wat er is gedaan."
+                .to_owned(),
+        )
+    });
+    match ended {
+        Err(why) if handed_over.load(Ordering::Relaxed) => Ok(Outcome::Unclear(why)),
+        ended => ended,
+    }
 }
 
 #[cfg(test)]

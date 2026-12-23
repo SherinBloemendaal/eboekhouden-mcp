@@ -427,6 +427,7 @@ fn record(clock: &Clock, spec: RecordSpec) -> ApprovalDetail {
                 asked_at,
                 file: None,
                 statement: None,
+                revision: 1,
             },
             decided_at,
             decision: spec.decision,

@@ -897,6 +897,7 @@ impl EbMcp {
                     .await
                     .unwrap_or_default();
                 let built = uur_weg(args.id, &now, &namen);
+                run.also("de urenregel", &now);
                 this.approve(&run, TOOL, &built, true).await?;
                 this.change_done(&run, "DELETE", &format!("uur/{}", args.id), None)
                     .await
@@ -1066,6 +1067,7 @@ impl EbMcp {
                         ),
                     ],
                 };
+                run.also("het project", &project);
                 this.approve(&run, TOOL, &built, true).await?;
                 this.change_done(&run, "DELETE", &format!("project/{}", args.id), None)
                     .await
@@ -1240,6 +1242,7 @@ impl EbMcp {
                         ),
                     ],
                 };
+                run.also("de activiteit", &activiteit);
                 this.approve(&run, TOOL, &built, true).await?;
                 this.change_done(&run, "DELETE", &format!("activiteit/{}", args.id), None)
                     .await
@@ -1301,6 +1304,7 @@ impl EbMcp {
                     None => String::new(),
                 };
                 let built = factureren::uren_factureren(&rows, &projecten, &instellingen, &sjabloon)?;
+                run.also("de urenregels", &json!(rows));
                 this.approve(&run, TOOL, &built, true).await?;
                 // The approval can wait for hours: the hours go out only as the user saw them.
                 let nu = this.uren_alle_rijen(&run, &filters).await?;
@@ -1438,6 +1442,8 @@ impl EbMcp {
                     &projecten,
                     &namen,
                 )?;
+                run.also("de factuur", &factuur);
+                run.also("de urenregels", &json!(uren));
                 this.approve(&run, TOOL, &built, true).await?;
                 this.change_done(&run, "POST", "uur/bestaand/factureren", Some(&built.body))
                     .await

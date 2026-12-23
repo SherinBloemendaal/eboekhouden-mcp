@@ -38,6 +38,7 @@ function statement(over: Partial<StatementView> = {}): StatementView {
       row(5, 'totaal', 0, { date: null, cents: null, included: false, out: { kind: 'unreadable', what: 'geen datum' } }),
     ],
     totals: { lines: 3, included: 2, skipped: 1, unreadable: 1, cents: -7971, first: '2026-10-12', last: '2026-10-14', perRule: [1] },
+    revision: 4,
     ...over,
   }
 }
@@ -46,7 +47,7 @@ function proposal(over: Partial<Proposal> = {}): Proposal {
   return {
     id: 21, accountId: 'a1', account: 'Studio Noord', client: 'Claude', tool: 'afschrift_inlezen', title: 'Afschrift inlezen: kaart.csv',
     lines: [{ label: 'Gaat mee', value: '2 regels' }], danger: true, askedAt: Date.now() - 60_000,
-    statement: { fileName: 'kaart.csv', lines: 3, included: 2 }, ...over,
+    statement: { fileName: 'kaart.csv', lines: 3, included: 2 }, revision: 1, ...over,
   }
 }
 
@@ -203,7 +204,7 @@ describe('a statement on Akkoord', () => {
     await openSheet()
     button(sheet()!, 'Inlezen (2)')!.click()
     await flushPromises()
-    expect(calls('approval_decide')).toEqual([{ id: 21, approve: true }])
+    expect(calls('approval_decide')).toEqual([{ id: 21, approve: true, revision: 4 }])
     expect(sheet()).toBeNull()
   })
 })

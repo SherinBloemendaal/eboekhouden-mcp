@@ -823,6 +823,7 @@ impl EbMcp {
                 }
                 let ctx = this.regel_context(&run).await?;
                 let built = importregel_weg(&now, &ctx)?;
+                run.also("de importregel", &now);
                 this.approve(&run, TOOL, &built, true).await?;
                 this.change_done(&run, "DELETE", &format!("importregel/{}", args.id), None)
                     .await
@@ -870,6 +871,9 @@ impl EbMcp {
                     .await?;
                 let aantal = regels.get("rowCount").and_then(Value::as_u64);
                 let built = importregels_verwerken_built(niet_verwerkt, aantal)?;
+                // e-Boekhouden runs every rule over every line it finds at that moment; the request has neither.
+                run.also("de onverwerkte bankregels", &this.alle_rijen_van(&run, "import/gridtable").await?);
+                run.also("de importregels", &this.alle_rijen_van(&run, "importregel/gridtable").await?);
                 this.approve(&run, TOOL, &built, true).await?;
                 this.change(&run, "POST", "import/verwerk", None).await
             },

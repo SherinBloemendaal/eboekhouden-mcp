@@ -817,17 +817,15 @@ async fn changing_the_own_details_always_asks_and_sends_only_after_approval() {
     let proposal = proposal_up("Bedrijfsgegevens wijzigen: Studio Noord B.V.");
     stub.administratie.lock().unwrap()["telefoon"] = json!("030 765 4321");
     assert!(state.approvals.decide(proposal.id, true, 6));
-    let record = settled(&state, proposal.id).await;
-    assert_eq!(record.status, approvals::Status::Failed, "{record:?}");
-    let error = record.error.unwrap_or_default();
-    assert!(
-        error.contains("intussen gewijzigd in e-Boekhouden")
-            && error.contains("vraag de wijziging opnieuw aan"),
-        "{error}"
-    );
+    let now = crate::state::testing::stopped(&state, proposal.id).await;
+    let differs = &now.stopped.as_ref().unwrap().differs;
+    assert_eq!(differs.len(), 1, "{differs:?}");
+    assert_eq!(differs[0].label, "Het verzoek, telefoon");
+    assert_eq!(differs[0].now.as_deref(), Some("030 765 4321"));
     assert_eq!(made().len(), 2);
 
-    // Only the requested field changed meanwhile: the approved change still goes out, built on the fresh read.
+    // The very field changed meanwhile: what it was is not what the user saw, so that is shown again, and the
+    // yes for that revision sends it.
     *stub.administratie.lock().unwrap() = administratie();
     let (_, text, _) = call(
         "bedrijfsgegevens_wijzigen",
@@ -838,6 +836,16 @@ async fn changing_the_own_details_always_asks_and_sends_only_after_approval() {
     let proposal = proposal_up("Bedrijfsgegevens wijzigen: Studio Noord B.V.");
     stub.administratie.lock().unwrap()["website"] = json!("iets-anders.example");
     assert!(state.approvals.decide(proposal.id, true, 7));
+    let now = crate::state::testing::waits_again(&state, proposal.id).await;
+    assert!(
+        lines(&now).contains(&("Website was".to_owned(), "iets-anders.example".to_owned())),
+        "{now:?}"
+    );
+    assert_eq!(made().len(), 2);
+    assert_eq!(
+        state.approvals.approve_shown(proposal.id, now.revision, 7),
+        Ok(())
+    );
     assert_eq!(
         settled(&state, proposal.id).await.status,
         approvals::Status::Done

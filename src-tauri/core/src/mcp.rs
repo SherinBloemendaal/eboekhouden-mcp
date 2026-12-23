@@ -52,6 +52,8 @@ pub fn router_with(
     hosts: &[String],
     streams: bool,
 ) -> Router {
+    // What looks and sends after a yes, next to the calls that ask for it.
+    crate::again::start(&state);
     let mut config = StreamableHttpServerConfig::default()
         .with_allowed_hosts(hosts.iter().cloned())
         // An empty allow list plus enforcement: any request with an Origin header is refused.
@@ -772,13 +774,20 @@ mod tests {
             matches!(state.log.get(*call), Some(crate::reqlog::Entry::Eb(e)) if e.method == "POST" && e.path == "mutatie")
         });
         assert!(posted, "the POST is linked to the MCP call");
-        // The reads came before the wait, the POST after the approval.
+        // The reads came before the wait and again after the yes, and the POST after all of them.
         let (started, ended) = (entry.wait_started_at.unwrap(), entry.wait_ended_at.unwrap());
         assert_eq!(entry.waited_ms, ended - started);
+        let (mut read, mut looked) = (Vec::new(), Vec::new());
         for call in &entry.calls {
             let Some(crate::reqlog::Entry::Eb(e)) = state.log.get(*call) else {
                 panic!("call {call} is not in the log")
             };
+            assert!(
+                e.at <= started || e.at >= ended,
+                "{} at {} while the change waited",
+                e.path,
+                e.at
+            );
             if e.method == "POST" {
                 assert!(
                     e.at >= ended,
@@ -786,15 +795,17 @@ mod tests {
                     e.path,
                     e.at
                 );
+                assert_eq!(entry.calls.last(), Some(call), "the last of all");
+            } else if e.at >= ended {
+                looked.push(e.path.clone());
             } else {
-                assert!(
-                    e.at <= started,
-                    "{} at {} after the wait began {started}",
-                    e.path,
-                    e.at
-                );
+                read.push(e.path.clone());
             }
         }
+        assert_eq!(
+            looked, read,
+            "everything it read is read again after the yes"
+        );
         let detail = state.approvals.get(id).unwrap();
         assert_eq!(detail.body, request);
         assert_eq!(detail.args["omschrijving"], "Parkeergarage");
@@ -847,26 +858,36 @@ mod tests {
         );
         set_write(Rights::AUTO);
 
-        // Approved after the account signed out: it fails as "Niet ingelogd", and nothing went out.
+        // Approved after the account signed out: EB MCP cannot look, so nothing goes out and it waits as it was. The
+        // yes is used up: signing in again sends nothing by itself.
         set_write(Rights::ASK);
         let (_, text) = book(6).await;
         let id = waiting_id(&text);
         state.sign_out(account.id, "test");
         assert!(state.approvals.decide(id, true, 3));
-        let record = settled(&state, id).await;
-        assert_eq!(record.status, crate::approvals::Status::Failed);
-        assert!(
-            record
-                .error
-                .as_deref()
-                .unwrap_or_default()
-                .starts_with("Niet ingelogd"),
-            "{record:?}"
+        let now = crate::state::testing::waits_again(&state, id).await;
+        assert_eq!(
+            (now.revision, now.lines[0].label.as_str()),
+            (1, "Nog niet verstuurd")
         );
-        assert_eq!(mcp_entry(&state, id).outcome, crate::reqlog::Outcome::Error);
+        assert!(now.lines[0].value.contains("Niet ingelogd"), "{now:?}");
+        assert_eq!(
+            mcp_entry(&state, id).outcome,
+            crate::reqlog::Outcome::Waiting
+        );
         assert_eq!(seen.lock().unwrap().len(), 2);
         let (_, status) = ask_status(id).await;
-        assert!(status.contains("\"status\":\"mislukt\""), "{status}");
+        assert!(status.contains("\"status\":\"wacht\""), "{status}");
+        // The same call again makes no second one.
+        let (is_error, text) = book(6).await;
+        assert!(
+            is_error && text.contains(&format!("als voorstel {id}")),
+            "{text}"
+        );
+        state
+            .approvals
+            .withdraw(id, "Ingetrokken door Claude".into(), 3)
+            .unwrap();
 
         // Writing turned off while a change waits: it is refused, and can no longer be approved.
         state.add_session(account.id, &account.label, "sessie");
@@ -912,7 +933,7 @@ mod tests {
             states,
             [
                 "geweigerd",
-                "mislukt",
+                "ingetrokken",
                 "uitgevoerd",
                 "uitgevoerd",
                 "geweigerd",
@@ -1098,25 +1119,29 @@ mod tests {
 
         // The user's words cannot be checked on a server, so the chat approves adding and changing only: a
         // deletion, something that goes out or a far-reaching change stays where it is.
-        let (danger, _answer) = state.approvals.ask(
-            crate::approvals::Ask {
-                account_id: account.id,
-                account: account.label.clone(),
-                client: "Claude".into(),
-                tool: "mutatie_verwijderen".into(),
-                title: "Mutatie 3908 verwijderen".into(),
-                lines: Vec::new(),
-                danger: true,
-                file: None,
-                statement: None,
-            },
-            crate::approvals::Technical {
-                args: serde_json::Value::Null,
-                body: serde_json::Value::Null,
-                log_id: None,
-            },
-            crate::state::now_ms(),
-        );
+        let (danger, _answer) = state
+            .approvals
+            .ask(
+                crate::approvals::Ask {
+                    account_id: account.id,
+                    account: account.label.clone(),
+                    client: "Claude".into(),
+                    tool: "mutatie_verwijderen".into(),
+                    title: "Mutatie 3908 verwijderen".into(),
+                    lines: Vec::new(),
+                    danger: true,
+                    file: None,
+                    statement: None,
+                },
+                crate::approvals::Technical {
+                    args: serde_json::Value::Null,
+                    body: serde_json::Value::Null,
+                    log_id: None,
+                    again: Default::default(),
+                },
+                crate::state::now_ms(),
+            )
+            .unwrap();
         let (is_error, text) = call(
             9,
             "akkoord_geven",
@@ -1836,6 +1861,8 @@ mod tests {
 
         // Waiting off: the call answers at once, as before.
         state.set_approval_wait(None);
+        let bridged = state.approvals.list()[0].id;
+        state.approvals.withdraw(bridged, "test".into(), 9).unwrap();
         let call = book(5);
         let (_, text) = answer_of(call.await.unwrap());
         assert!(
@@ -2173,6 +2200,16 @@ mod tests {
                 }),
             )
             .route(
+                "/v1/api/factuur/{id}",
+                get(|axum::extract::Path(id): axum::extract::Path<u64>| async move {
+                    axum::Json(serde_json::json!({"id": id, "relatieId": 7, "totaal": 121.0}))
+                }),
+            )
+            .route(
+                "/v1/api/factuuritem/griditems",
+                get(|| async { axum::Json(serde_json::json!([{"id": 1, "aantal": 1, "prijs": 100.0}])) }),
+            )
+            .route(
                 "/v1/api/factuur/bulkverwerk",
                 on_post(move |axum::Json(body): axum::Json<serde_json::Value>| {
                     let (posted, sets_done) = (posted.clone(), sets_done.clone());
@@ -2337,9 +2374,11 @@ mod tests {
         let id = waiting_id(&text);
         elsewhere.store(true, Ordering::SeqCst);
         assert!(state.approvals.decide(id, true, crate::state::now_ms()));
-        assert_eq!(
-            settled(&state, id).await.status,
-            crate::approvals::Status::Failed
+        let now = crate::state::testing::waits_again(&state, id).await;
+        assert!(
+            now.lines[0].value.contains("Factuur F00076 is al verwerkt"),
+            "{:?}",
+            now.lines[0]
         );
         assert!(seen.lock().unwrap().is_empty(), "nothing went out");
     }

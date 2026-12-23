@@ -111,7 +111,7 @@ function changes(n: number): string {
 /** "Relatie verwijderen" and "EB MCP proef wachtrij" from "Relatie verwijderen: EB MCP proef wachtrij". */
 const parts = (p: Proposal) => splitTitle(p.title)
 
-async function decide(proposal: Proposal, approve: boolean) {
+async function decide(proposal: Proposal, approve: boolean, revision = proposal.revision) {
   if (busy.has(proposal.id) || bulk.value) return
   // Focus on the detail's button would be lost with the detail it sits in: it goes to the proposal selected next.
   const focused = document.activeElement
@@ -119,7 +119,7 @@ async function decide(proposal: Proposal, approve: boolean) {
   busy.set(proposal.id, approve ? 'approve' : 'refuse')
   feedback.value = null
   try {
-    await decideApproval(proposal.id, approve)
+    await decideApproval(proposal.id, approve, revision)
   } catch (error) {
     // Shown above the list: the row itself leaves when the proposal is gone.
     feedback.value = { tone: 'bad', text: `${proposal.title}: ${String(error)}` }
@@ -161,13 +161,13 @@ async function giveBack(proposal: Proposal, remark: string) {
 }
 
 /** The answer from the sheet: the same as the detail's buttons, and the sheet closes with its proposal. */
-async function decideFromSheet(proposal: Proposal, approve: boolean) {
-  await decide(proposal, approve)
+async function decideFromSheet(proposal: Proposal, approve: boolean, revision?: number) {
+  await decide(proposal, approve, revision)
   if (!queue.value.some((p) => p.id === proposal.id)) checking.value = null
 }
 
 /** What Alles goedkeuren asks about: the proposals on screen when it was clicked, and only those. */
-interface Pending { ids: number[]; accounts: string[]; danger: number; signedOut: string[]; items: { id: number; title: string; account: string; danger: boolean }[] }
+interface Pending { ids: number[]; shown: { id: number; revision: number }[]; accounts: string[]; danger: number; signedOut: string[]; items: { id: number; title: string; account: string; danger: boolean }[] }
 /** How many of them the confirmation names; the rest as "en nog N". */
 const NAMED = 8
 const confirming = ref<Pending | null>(null)
@@ -179,7 +179,7 @@ const arrived = computed(() => {
 function askApproveAll() {
   const list = queue.value
   if (!list.length || bulk.value) return
-  confirming.value = { ids: list.map((p) => p.id), accounts: list.map((p) => p.account), danger: list.filter((p) => p.danger).length, signedOut: list.filter((p) => signedOut.value.has(p.accountId)).map((p) => p.account), items: list.map((p) => ({ id: p.id, title: p.title, account: p.account, danger: p.danger })) }
+  confirming.value = { ids: list.map((p) => p.id), shown: list.map((p) => ({ id: p.id, revision: p.revision })), accounts: list.map((p) => p.account), danger: list.filter((p) => p.danger).length, signedOut: list.filter((p) => signedOut.value.has(p.accountId)).map((p) => p.account), items: list.map((p) => ({ id: p.id, title: p.title, account: p.account, danger: p.danger })) }
 }
 
 function report(result: DecideAllResult, approve: boolean): { tone: 'ok' | 'warn'; text: string } {
@@ -187,7 +187,7 @@ function report(result: DecideAllResult, approve: boolean): { tone: 'ok' | 'warn
   const done = result.decided.length
   const gone = result.gone.length
   if (done) parts.push(`${changes(done)} ${approve ? 'goedgekeurd: EB MCP voert ze nu uit, de uitkomst staat in Geschiedenis.' : 'geweigerd.'}`)
-  if (gone) parts.push(`${gone === 1 ? '1 wijziging was' : `${gone} wijzigingen waren`} al beantwoord of vervallen en ${gone === 1 ? 'is' : 'zijn'} overgeslagen.`)
+  if (gone) parts.push(`${gone === 1 ? '1 wijziging was' : `${gone} wijzigingen waren`} al beantwoord, vervallen of intussen veranderd en ${gone === 1 ? 'is' : 'zijn'} overgeslagen.`)
   return { tone: gone ? 'warn' : 'ok', text: parts.join(' ') }
 }
 
@@ -197,7 +197,7 @@ async function approveAll() {
   bulk.value = 'approve'
   feedback.value = null
   try {
-    feedback.value = report(await decideAll(pending.ids, true), true)
+    feedback.value = report(await decideAll(pending.shown, true), true)
   } catch (error) {
     feedback.value = { tone: 'bad', text: String(error) }
   } finally {
@@ -207,12 +207,12 @@ async function approveAll() {
 }
 
 async function refuseAll() {
-  const ids = queue.value.map((p) => p.id)
-  if (!ids.length || bulk.value) return
+  const shown = queue.value.map((p) => ({ id: p.id, revision: p.revision }))
+  if (!shown.length || bulk.value) return
   bulk.value = 'refuse'
   feedback.value = null
   try {
-    feedback.value = report(await decideAll(ids, false), false)
+    feedback.value = report(await decideAll(shown, false), false)
   } catch (error) {
     feedback.value = { tone: 'bad', text: String(error) }
   } finally {
@@ -473,7 +473,7 @@ function outcome(record: ApprovalRecord): { tone: 'ok' | 'warn' | 'bad' | 'info'
                   </header>
                   <div class="q-body">
                     <p v-if="chosen.danger" class="note bad danger-note" role="note"><Icon name="alert" :size="14" class="note-icon" />Dit is niet terug te draaien vanuit EB MCP.</p>
-                    <p v-if="signedOut.has(chosen.accountId)" class="note warn signed-out" role="note"><Icon name="alert" :size="14" class="note-icon" />{{ chosen.account }} is niet ingelogd in EB MCP. Log eerst in bij Accounts, anders mislukt deze wijziging.</p>
+                    <p v-if="signedOut.has(chosen.accountId)" class="note warn signed-out" role="note"><Icon name="alert" :size="14" class="note-icon" />{{ chosen.account }} is niet ingelogd in EB MCP. Log eerst in bij Accounts: EB MCP kijkt een wijziging eerst na in e-Boekhouden en verstuurt haar anders niet.</p>
                     <div class="q-changes">
                       <h3 class="section-label">Wat er verandert</h3>
                       <dl class="q-lines selectable">
@@ -642,7 +642,7 @@ function outcome(record: ApprovalRecord): { tone: 'ok' | 'warn' | 'bad' | 'info'
       <p v-if="confirming.danger" class="alert-danger">
         {{ confirming.danger === confirming.ids.length ? (confirming.danger === 1 ? 'Deze is' : 'Ze zijn allemaal') : `${confirming.danger} daarvan ${confirming.danger === 1 ? 'is' : 'zijn'}` }} niet terug te draaien.
       </p>
-      <p v-if="confirming.signedOut.length">{{ nameList(confirming.signedOut) }} {{ new Set(confirming.signedOut).size === 1 ? 'is' : 'zijn' }} niet ingelogd in EB MCP: die wijzigingen mislukken tot je daar weer inlogt.</p>
+      <p v-if="confirming.signedOut.length">{{ nameList(confirming.signedOut) }} {{ new Set(confirming.signedOut).size === 1 ? 'is' : 'zijn' }} niet ingelogd in EB MCP: EB MCP kan die niet eerst nakijken en verstuurt ze dus niet: ze blijven wachten tot je daar bent ingelogd en ze opnieuw goedkeurt.</p>
       <p v-if="arrived">Intussen {{ arrived === 1 ? 'kwam er 1 wijziging' : `kwamen er ${arrived} wijzigingen` }} bij; die {{ arrived === 1 ? 'blijft' : 'blijven' }} wachten.</p>
       <template #buttons>
         <button type="button" class="btn" @click="confirming = null">Annuleren</button>
@@ -655,7 +655,7 @@ function outcome(record: ApprovalRecord): { tone: 'ok' | 'warn' | 'bad' | 'info'
   <Transition name="modal">
     <StatementSheet
       v-if="checked" :key="checked.id" :proposal="checked" :busy="busy.get(checked.id) ?? null"
-      @close="checking = null" @decide="decideFromSheet(checked, $event)" @give-back="giveBack(checked, $event)"
+      @close="checking = null" @decide="(approve, revision) => checked && decideFromSheet(checked, approve, revision)" @give-back="giveBack(checked, $event)"
     />
   </Transition>
 </template>

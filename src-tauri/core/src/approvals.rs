@@ -2,10 +2,14 @@
 //!
 //! A tool that would change an account's books puts its proposal here (`ask`) and its MCP call answers that
 //! the change waits (tools.rs, `write_tool`): at once, or, with Wacht op akkoord in de aanroep on, only when the
-//! user did not answer within the set time; an answer before that gives the call the outcome itself. The change itself waits in a background task on the
-//! receiver `ask` returns, and only "Goedkeuren" lets its requests go to e-Boekhouden. A proposal waits until
-//! the user answers, the account is removed or set to read-only (refused), the account's sign-in details
-//! change or EB MCP stops (lapsed). There is no time limit.
+//! user did not answer within the set time; an answer before that gives the call the outcome itself. No task
+//! waits with it: what is kept is what it takes to run the tool again (`Kept`). A yes makes the tool run anew up
+//! to the point where it was put up, and only when that builds the very same does its request go to
+//! e-Boekhouden (again.rs). When it builds something else, nothing goes out: the proposal goes on waiting as its
+//! next revision and says what differs (`Stopped`). A yes is for one revision, the one that was shown.
+//!
+//! A proposal waits until the user answers, the account is removed or set to read-only (refused), the
+//! account's sign-in details change or EB MCP stops (lapsed). There is no time limit.
 //!
 //! Every proposal stays in the history once it is answered, with what was asked, the request body, the tool
 //! and its arguments, the client, the account, the times, the decision (and whether the user gave it to all
@@ -23,11 +27,11 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
 use crate::logstore;
-use crate::reqlog::{APP_VERSION, MASK, shorten, without_pay_links};
+use crate::reqlog::{APP_VERSION, MASK, Outcome, RequestLog, shorten, without_pay_links};
 use crate::state::now_ms;
 use crate::statement::Statement;
 
@@ -66,7 +70,6 @@ pub const LAPSED_ACCOUNT_CHANGED: &str = "De inloggegevens van het account zijn 
 pub const LAPSED_RESTART: &str = "EB MCP is opnieuw gestart voordat de gebruiker antwoordde; het voorstel is vervallen. Er is niets gewijzigd.";
 pub const LAPSED_WHILE_RUNNING: &str =
     "EB MCP is gestopt terwijl deze wijziging liep. Kijk in e-Boekhouden wat er al is doorgevoerd.";
-pub const LAPSED_NOBODY_WAITS: &str = "De taak die op dit antwoord wachtte bestaat niet meer; het voorstel is vervallen. Er is niets gewijzigd.";
 
 /// One line of a proposal: what will be set and to what, in words the user knows from e-Boekhouden.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,6 +109,129 @@ pub struct Proposal {
     /// lines themselves the sheet asks for (`Approvals::statement`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub statement: Option<crate::statement::Info>,
+    /// Which version of the proposal this is. It goes up with everything that changes in it: what the user sets
+    /// on the sheet of a statement, and what turns out to be different in e-Boekhouden. A yes names it.
+    #[serde(default = "first_revision")]
+    pub revision: u64,
+    /// Why it cannot go through as it was shown before: what the last look found (again.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<Stopped>,
+}
+
+fn first_revision() -> u64 {
+    1
+}
+
+/// What a look at a waiting proposal found: it is not any more what was shown.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Stopped {
+    pub why: Why,
+    pub at: u64,
+    /// The mutation that is there already, when exactly one fits the bank line (`Why::AlreadyBooked`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mutation: Option<Booked>,
+    /// What was shown and what it is now, only what differs.
+    pub differs: Vec<Differs>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Why {
+    /// The bank line is not among the unprocessed ones any more.
+    AlreadyBooked,
+    Changed,
+}
+
+/// A mutation that seems to be the booking of a bank line: the only one of its day with its amount.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Booked {
+    pub number: u64,
+    /// `YYYY-MM-DD`.
+    pub day: String,
+    /// Whole cents, as text.
+    pub total: String,
+}
+
+/// One thing that is not what was shown: was and now, or a sentence when it cannot be said that way.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Differs {
+    pub label: String,
+    pub was: Option<String>,
+    pub now: Option<String>,
+    pub text: Option<String>,
+}
+
+impl Stopped {
+    /// In one line, for the proposal's own lines.
+    fn words(&self) -> String {
+        let start = match (&self.why, &self.mutation) {
+            (Why::AlreadyBooked, Some(m)) => format!(
+                "de bankregel is al verwerkt, waarschijnlijk als mutatie {} van {}. Er is niets verstuurd.",
+                m.number, m.day
+            ),
+            (Why::AlreadyBooked, None) => {
+                "de bankregel staat niet meer bij de onverwerkte regels: hij is al geboekt of verwijderd. Er is niets verstuurd.".to_owned()
+            }
+            (Why::Changed, _) => {
+                "in e-Boekhouden is dit nu anders dan in de vorige versie van dit voorstel. Er is niets verstuurd.".to_owned()
+            }
+        };
+        let differs: Vec<String> = self
+            .differs
+            .iter()
+            .map(|d| match (&d.text, &d.was, &d.now) {
+                (Some(text), _, _) => text.clone(),
+                (None, was, now) => format!(
+                    "{}: was {}, is nu {}",
+                    d.label,
+                    was.as_deref().unwrap_or("er niet"),
+                    now.as_deref().unwrap_or("er niet meer")
+                ),
+            })
+            .collect();
+        if differs.is_empty() {
+            start
+        } else {
+            format!("{start} {}", differs.join("; "))
+        }
+    }
+}
+
+/// Everything a change is, as it was put to the user: what a look compares (again.rs).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Shown {
+    pub title: String,
+    /// The lines the tool made, without what the queue adds to them (`Waiting::lines`).
+    pub lines: Vec<Line>,
+    pub danger: bool,
+    pub body: Value,
+    /// What decides what happens and is in neither the words nor the request: the invoice a mail takes along,
+    /// the lines of a quote that go in requests of their own (`Run::also`).
+    pub also: Vec<(String, Value)>,
+}
+
+/// A file a tool took along, with the bytes it read: the same bytes go out after the yes, wherever they came
+/// from and whether that is still there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Source {
+    pub name: String,
+    pub path: Option<PathBuf>,
+    pub bytes: Arc<[u8]>,
+    /// For a file from the upload service: the name and the sha256 it gave.
+    pub upload: Option<(String, String)>,
+}
+
+/// What it takes to run the tool of a proposal again.
+#[derive(Clone, Debug, Default)]
+pub struct Kept {
+    /// The arguments as the AI client sent them, whole. Never in a log, the history or an answer.
+    pub raw: Value,
+    pub shown: Shown,
+    pub source: Option<Source>,
 }
 
 /// What a tool hands in; the registry adds the id and the time.
@@ -250,6 +376,19 @@ pub struct Technical {
     pub body: Value,
     /// The MCP call in the request log that asked for it.
     pub log_id: Option<u64>,
+    pub again: Again,
+}
+
+/// What `Technical` holds for a proposal that waits: how to run its tool again, and who asked it.
+#[derive(Default)]
+pub struct Again {
+    pub raw: Value,
+    pub also: Vec<(String, Value)>,
+    pub source: Option<Source>,
+    /// The MCP session the call came in on. In memory only.
+    pub conversation: Option<String>,
+    /// The waiting proposal that asks the very same, when the client said it means another one.
+    pub beside: Option<u64>,
 }
 
 /// How a proposal was decided.
@@ -381,10 +520,9 @@ impl Detail {
     }
 }
 
-/// The user's answer, or why there is none, as the waiting change hears it.
+/// Why a waiting proposal ended without a yes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Answer {
-    Approved,
     Refused(String),
     Lapsed(String),
     /// An AI client took the request back; the text says who and why.
@@ -394,8 +532,50 @@ pub enum Answer {
         remark: String,
         message: String,
     },
-    /// Approved, with the statement as the user left it on the sheet: that is what goes out.
-    ApprovedStatement(Box<Statement>),
+}
+
+/// What a call that stays open for its proposal hears (`Approvals::listen`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Told {
+    /// It ended, with the tool's answer.
+    Ended { error: bool, text: String },
+    /// There was a yes, and it still waits: the look found something else, or could not look.
+    Waits,
+}
+
+/// Work for the runner of the changes (again.rs).
+pub enum Work {
+    /// The user said yes to this proposal, which runs from now on.
+    Yes(u64),
+    /// Look whether it is still what was shown, and send nothing.
+    Look(u64, oneshot::Sender<()>),
+}
+
+impl Work {
+    pub fn id(&self) -> u64 {
+        match self {
+            Work::Yes(id) | Work::Look(id, _) => *id,
+        }
+    }
+}
+
+/// A proposal as the runner takes it.
+#[derive(Clone, Debug)]
+pub struct Job {
+    pub proposal: Proposal,
+    pub kept: Kept,
+    /// The statement as the user left it on the sheet: that is what goes out.
+    pub statement: Option<Statement>,
+    pub log_id: Option<u64>,
+}
+
+/// Why a yes did not count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotApproved {
+    /// It does not wait (any more), or nothing here can carry it out.
+    Gone,
+    /// It is not any more what the yes was for: this is its revision now.
+    Changed(u64),
 }
 
 /// Why `withdraw` did nothing.
@@ -430,14 +610,55 @@ struct Snapshot {
     records: Vec<Detail>,
 }
 
+/// What the queue holds of a proposal that has not ended, beside its record.
+#[derive(Clone)]
+struct Waiting {
+    kept: Kept,
+    /// The bytes of the file it sends along, for its preview.
+    file: Option<Arc<[u8]>>,
+    /// The statement it reads in, as the user has it on the sheet.
+    statement: Option<Statement>,
+    conversation: Option<String>,
+    /// The user must know that the same waits already.
+    beside: Option<Line>,
+    /// A yes that led to nothing because EB MCP could not look, and why.
+    tried: Option<String>,
+    /// A look found it different once: a yes that does not say for which revision it is no longer counts.
+    differed: bool,
+    /// The last look could not build it at all (the bank line is gone, the invoice was processed): what is
+    /// shown is still the version before.
+    blocked: bool,
+}
+
+impl Waiting {
+    /// The lines of the proposal as the user reads them: what the queue has to say first, then the tool's own.
+    fn lines(&self, stopped: Option<&Stopped>) -> Vec<Line> {
+        let made = match &self.statement {
+            Some(statement) => statement.lines(),
+            None => self.kept.shown.lines.clone(),
+        };
+        let mut lines = Vec::new();
+        lines.extend(stopped.map(|s| line("Let op, veranderd", s.words())));
+        lines.extend(self.tried.as_ref().map(|why| {
+            line(
+                "Nog niet verstuurd",
+                format!("na het akkoord kon EB MCP dit niet eerst nakijken in e-Boekhouden, dus er is niets verstuurd: {why}"),
+            )
+        }));
+        lines.extend(self.beside.clone());
+        lines.extend(made);
+        lines
+    }
+}
+
 struct Inner {
     next: u64,
-    /// The waiting proposals and the channel to the change that waits on each.
-    pending: BTreeMap<u64, oneshot::Sender<Answer>>,
-    /// The bytes of the file a waiting proposal sends along, for its preview. Gone once it is answered.
-    files: BTreeMap<u64, Arc<[u8]>>,
-    /// The statement a waiting proposal reads in, as the user has it on the sheet. Gone once it is answered.
-    statements: BTreeMap<u64, Statement>,
+    /// The proposals that wait for the user.
+    pending: BTreeMap<u64, Waiting>,
+    /// The proposals the user said yes to, until their change ended. One may go back to `pending`.
+    running: BTreeMap<u64, Waiting>,
+    /// The calls that stay open for a proposal.
+    listeners: BTreeMap<u64, Vec<oneshot::Sender<Told>>>,
     /// Oldest first.
     records: VecDeque<Detail>,
 }
@@ -469,6 +690,10 @@ pub struct Approvals {
     file: OnceLock<PathBuf>,
     /// Held by `save` from the copy to the rename, so an older copy never lands after a newer one.
     saving: Mutex<()>,
+    /// Where a yes goes: what looks and sends (again.rs). Without it nothing can be approved.
+    runner: OnceLock<mpsc::UnboundedSender<Work>>,
+    /// The request log, whose entry of the call ends with its proposal.
+    log: Option<Arc<RequestLog>>,
 }
 
 impl Default for Approvals {
@@ -477,14 +702,16 @@ impl Default for Approvals {
             inner: Mutex::new(Inner {
                 next: 1,
                 pending: BTreeMap::new(),
-                files: BTreeMap::new(),
-                statements: BTreeMap::new(),
+                running: BTreeMap::new(),
+                listeners: BTreeMap::new(),
                 records: VecDeque::new(),
             }),
             changes: AtomicU64::new(0),
             saved: AtomicU64::new(0),
             file: OnceLock::new(),
             saving: Mutex::new(()),
+            runner: OnceLock::new(),
+            log: None,
         }
     }
 }
@@ -537,7 +764,29 @@ fn kept(value: &Value) -> Value {
     shorten(&scrub(value)).0
 }
 
+/// A moment in the user's own time, "23-12-2026 19:40".
+pub fn moment(ms: u64) -> String {
+    i64::try_from(ms)
+        .ok()
+        .and_then(DateTime::from_timestamp_millis)
+        .map(|t| t.with_timezone(&Local).format("%d-%m-%Y %H:%M").to_string())
+        .unwrap_or_default()
+}
+
 impl Approvals {
+    /// The queue of an app or server whose calls are in `log`.
+    pub fn with_log(log: Arc<RequestLog>) -> Self {
+        Self {
+            log: Some(log),
+            ..Self::default()
+        }
+    }
+
+    /// Hands every yes to `runner` from now on. `false` when there is one already.
+    pub fn run_with(&self, runner: mpsc::UnboundedSender<Work>) -> bool {
+        self.runner.set(runner).is_ok()
+    }
+
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -569,6 +818,8 @@ impl Approvals {
                     asked_at: now,
                     file: ask.file,
                     statement: ask.statement.as_ref().map(Statement::info),
+                    revision: 1,
+                    stopped: None,
                 },
                 decided_at: auto.then_some(now),
                 decision: auto.then_some(Decision::Auto),
@@ -592,40 +843,98 @@ impl Approvals {
         }
     }
 
-    /// Puts a proposal up for the user. The receiver hears the answer, or why there is none.
+    /// Puts a proposal up for the user. The receiver hears what comes of it (`Told`). `Err` when the very same
+    /// waits already and the client did not say that it means another one: its id.
     pub fn ask(
         &self,
         ask: Ask,
         technical: Technical,
         now: u64,
-    ) -> (Proposal, oneshot::Receiver<Answer>) {
+    ) -> Result<(Proposal, oneshot::Receiver<Told>), u64> {
         let (sender, receiver) = oneshot::channel();
         let proposal = {
             let mut inner = self.lock();
-            let mut ask = ask;
+            let (mut ask, mut technical) = (ask, technical);
+            let again = std::mem::take(&mut technical.again);
+            let same = Self::same(&inner, ask.account_id, &ask.tool, &again.raw);
+            if let Some((first, _)) = same.first()
+                && !again
+                    .beside
+                    .is_some_and(|beside| same.iter().any(|(id, _)| *id == beside))
+            {
+                return Err(*first);
+            }
+            let beside = (!same.is_empty()).then(|| {
+                let first: Vec<String> = same
+                    .iter()
+                    .map(|(id, asked_at)| format!("voorstel {id} (gevraagd op {})", moment(*asked_at)))
+                    .collect();
+                line(
+                    "Let op, een tweede",
+                    format!(
+                        "precies dezelfde wijziging wacht al als {}. Na akkoord op allebei wordt het twee keer gedaan",
+                        first.join(" en ")
+                    ),
+                )
+            });
+            let kept = Kept {
+                raw: again.raw,
+                shown: Shown {
+                    title: ask.title.clone(),
+                    lines: ask.lines.clone(),
+                    danger: ask.danger,
+                    body: technical.body.clone(),
+                    also: again.also,
+                },
+                source: again.source,
+            };
             let statement = ask.statement.take();
             let mut detail = Self::new_detail(&mut inner, ask, technical, now, false);
             detail.record.proposal.statement = statement.as_ref().map(Statement::info);
             // The bytes stay apart from the record: the history and the windows get the proposal without them.
-            let sent = detail
+            let file = detail
                 .record
                 .proposal
                 .file
                 .as_mut()
                 .and_then(|file| file.sent.take());
+            let waiting = Waiting {
+                kept,
+                file,
+                statement,
+                conversation: again.conversation,
+                beside,
+                tried: None,
+                differed: false,
+                blocked: false,
+            };
+            detail.record.proposal.lines = waiting.lines(None);
             let proposal = detail.record.proposal.clone();
             inner.push(detail);
-            inner.pending.insert(proposal.id, sender);
-            if let Some(sent) = sent {
-                inner.files.insert(proposal.id, sent);
-            }
-            if let Some(statement) = statement {
-                inner.statements.insert(proposal.id, statement);
-            }
+            inner.pending.insert(proposal.id, waiting);
+            inner.listeners.insert(proposal.id, vec![sender]);
             proposal
         };
         self.changed();
-        (proposal, receiver)
+        Ok((proposal, receiver))
+    }
+
+    /// The waiting proposals that ask the very same as a call would: the same tool with the same arguments for
+    /// the same account. The id and when it was asked, oldest first.
+    fn same(inner: &Inner, account_id: Uuid, tool: &str, raw: &Value) -> Vec<(u64, u64)> {
+        if raw.is_null() {
+            return Vec::new();
+        }
+        inner
+            .pending
+            .iter()
+            .chain(&inner.running)
+            .filter(|(_, waiting)| waiting.kept.raw == *raw)
+            .filter_map(|(id, _)| inner.records.iter().find(|d| d.record.proposal.id == *id))
+            .map(|d| &d.record.proposal)
+            .filter(|p| p.account_id == account_id && p.tool == tool)
+            .map(|p| (p.id, p.asked_at))
+            .collect()
     }
 
     /// Records a change that runs without asking, on an account that needs no approval for it. Its id.
@@ -645,86 +954,246 @@ impl Approvals {
         id
     }
 
-    /// Ends the wait of one proposal with `answer`. `false` when it was not waiting (any more), or when the
-    /// change that waited on it is gone; the record then says the proposal lapsed. `bulk`: the user gave the
-    /// answer to all waiting proposals at once; the record keeps that when the answer arrived.
+    /// Tells the calls that stay open for a proposal.
+    fn tell(inner: &mut Inner, id: u64, told: &Told) {
+        for listener in inner.listeners.remove(&id).unwrap_or_default() {
+            let _ = listener.send(told.clone());
+        }
+    }
+
+    /// Hears what comes of a proposal that has not ended. `None` when it has.
+    pub fn listen(&self, id: u64) -> Option<oneshot::Receiver<Told>> {
+        let mut inner = self.lock();
+        if !inner.pending.contains_key(&id) && !inner.running.contains_key(&id) {
+            return None;
+        }
+        let (sender, receiver) = oneshot::channel();
+        inner.listeners.entry(id).or_default().push(sender);
+        Some(receiver)
+    }
+
+    /// Ends a proposal without its change: one that waits, or one the runner found it may not send any more.
+    /// `false` when it was neither.
     fn close(&self, inner: &mut Inner, id: u64, answer: Answer, now: u64, bulk: bool) -> bool {
-        let Some(sender) = inner.pending.remove(&id) else {
+        if inner.pending.remove(&id).is_none() && inner.running.remove(&id).is_none() {
             return false;
+        }
+        let (decision, status, message, remark) = match answer {
+            Answer::Refused(message) => (Decision::Refused, Status::Refused, message, None),
+            Answer::Lapsed(message) => (Decision::Lapsed, Status::Lapsed, message, None),
+            Answer::Withdrawn(message) => (Decision::Withdrawn, Status::Withdrawn, message, None),
+            Answer::Returned { remark, message } => {
+                (Decision::Returned, Status::Returned, message, Some(remark))
+            }
         };
-        inner.files.remove(&id);
-        // What goes out of a statement is what the sheet shows at this moment, so the answer carries it.
-        let answer = match (answer, inner.statements.remove(&id)) {
-            (Answer::Approved, Some(statement)) => Answer::ApprovedStatement(Box::new(statement)),
-            (answer, _) => answer,
-        };
-        let delivered = sender.send(answer.clone()).is_ok();
         if let Some(detail) = inner.record_mut(id) {
             let record = &mut detail.record;
             record.decided_at = Some(now);
-            record.bulk = bulk && delivered;
-            match (&answer, delivered) {
-                (Answer::Approved | Answer::ApprovedStatement(_), true) => {
-                    record.decision = Some(Decision::Approved);
-                    record.status = Status::Running;
-                }
-                (Answer::Returned { remark, message }, true) => {
-                    record.decision = Some(Decision::Returned);
-                    record.status = Status::Returned;
-                    record.remark = Some(remark.clone());
-                    record.error = Some(message.clone());
-                }
-                (Answer::Refused(message), true) => {
-                    record.decision = Some(Decision::Refused);
-                    record.status = Status::Refused;
-                    record.error = Some(message.clone());
-                }
-                (Answer::Lapsed(message), true) => {
-                    record.decision = Some(Decision::Lapsed);
-                    record.status = Status::Lapsed;
-                    record.error = Some(message.clone());
-                }
-                (Answer::Withdrawn(message), true) => {
-                    record.decision = Some(Decision::Withdrawn);
-                    record.status = Status::Withdrawn;
-                    record.error = Some(message.clone());
-                }
-                (_, false) => {
-                    record.decision = Some(Decision::Lapsed);
-                    record.status = Status::Lapsed;
-                    record.error = Some(LAPSED_NOBODY_WAITS.to_owned());
-                }
+            record.bulk = bulk;
+            record.decision = Some(decision);
+            record.status = status;
+            record.remark = remark;
+            record.error = Some(message.clone());
+            if let (Some(log), Some(entry)) = (&self.log, detail.log_id) {
+                log.finish_mcp(entry, Outcome::Refused, None, Some(message.clone()));
             }
         }
+        Self::tell(
+            inner,
+            id,
+            &Told::Ended {
+                error: true,
+                text: message,
+            },
+        );
         self.changed();
-        delivered
+        true
     }
 
-    /// The user's answer. `false` when the proposal is not waiting any more.
-    pub fn decide(&self, id: u64, approve: bool, now: u64) -> bool {
-        let answer = if approve {
-            Answer::Approved
-        } else {
-            Answer::Refused(REFUSED_BY_USER.to_owned())
+    /// A yes to one proposal: from here its change is the runner's, and a second yes finds nothing. `revision`:
+    /// the one the user saw; without it the yes counts only for a proposal no look ever found different. `how`:
+    /// for a yes that did not come from EB MCP's own windows.
+    fn approve(
+        &self,
+        inner: &mut Inner,
+        id: u64,
+        revision: Option<u64>,
+        how: Option<String>,
+        bulk: bool,
+        now: u64,
+    ) -> Result<(), NotApproved> {
+        let Some(waiting) = inner.pending.get(&id) else {
+            return Err(NotApproved::Gone);
         };
-        let mut inner = self.lock();
-        self.close(&mut inner, id, answer, now, false)
+        let is_now = inner
+            .records
+            .iter()
+            .find(|d| d.record.proposal.id == id)
+            .map_or(1, |d| d.record.proposal.revision);
+        if revision.map_or(waiting.differed, |seen| seen != is_now) {
+            return Err(NotApproved::Changed(is_now));
+        }
+        let Some(runner) = self.runner.get() else {
+            log::error!("proposal {id}: nothing runs the changes here, so it goes on waiting");
+            return Err(NotApproved::Gone);
+        };
+        if runner.send(Work::Yes(id)).is_err() {
+            log::error!("proposal {id}: the runner of the changes is gone, so it goes on waiting");
+            return Err(NotApproved::Gone);
+        }
+        if let Some(waiting) = inner.pending.remove(&id) {
+            inner.running.insert(id, waiting);
+        }
+        if let Some(detail) = inner.record_mut(id) {
+            let record = &mut detail.record;
+            record.decided_at = Some(now);
+            record.bulk = bulk;
+            record.decision = Some(Decision::Approved);
+            record.status = Status::Running;
+            record.approved_in_chat = how;
+        }
+        self.changed();
+        Ok(())
     }
 
-    /// Approves a waiting proposal for the user who said yes in the chat (`akkoord_geven`); `how` says which
-    /// client passed it on and the user's words, as the history shows them. `false` when it does not wait.
-    pub fn approve_in_chat(&self, id: u64, how: String, now: u64) -> bool {
+    /// The user's answer. `false` when the proposal is not waiting any more, or is not what it was when it was
+    /// put up (`approve_shown` takes a yes for what it is now).
+    pub fn decide(&self, id: u64, approve: bool, now: u64) -> bool {
         let mut inner = self.lock();
-        if !inner.pending.contains_key(&id) {
-            return false;
+        if approve {
+            self.approve(&mut inner, id, None, None, false, now).is_ok()
+        } else {
+            inner.pending.contains_key(&id)
+                && self.close(
+                    &mut inner,
+                    id,
+                    Answer::Refused(REFUSED_BY_USER.to_owned()),
+                    now,
+                    false,
+                )
         }
-        let approved = self.close(&mut inner, id, Answer::Approved, now, false);
-        if approved && let Some(detail) = inner.record_mut(id) {
-            detail.record.approved_in_chat = Some(how);
+    }
+
+    /// A yes to the proposal as it was shown in `revision`.
+    pub fn approve_shown(&self, id: u64, revision: u64, now: u64) -> Result<(), NotApproved> {
+        let mut inner = self.lock();
+        self.approve(&mut inner, id, Some(revision), None, false, now)
+    }
+
+    /// A yes that came another way than through EB MCP's windows (`akkoord_geven`, the question in the AI
+    /// client); `how` says which, as the history shows it.
+    pub fn approve_in_chat(
+        &self,
+        id: u64,
+        revision: Option<u64>,
+        how: String,
+        now: u64,
+    ) -> Result<(), NotApproved> {
+        let mut inner = self.lock();
+        self.approve(&mut inner, id, revision, Some(how), false, now)
+    }
+
+    /// The proposal as the runner takes it: one that runs after a yes, or one that waits and is only looked at.
+    pub fn job(&self, id: u64) -> Option<Job> {
+        let inner = self.lock();
+        let waiting = inner.running.get(&id).or_else(|| inner.pending.get(&id))?;
+        let detail = inner.records.iter().find(|d| d.record.proposal.id == id)?;
+        Some(Job {
+            proposal: detail.record.proposal.clone(),
+            kept: waiting.kept.clone(),
+            statement: waiting.statement.clone(),
+            log_id: detail.log_id,
+        })
+    }
+
+    /// Gives the runner a look at a waiting proposal; resolves when it has looked. `None` when it does not wait.
+    pub fn look(&self, id: u64) -> Option<oneshot::Receiver<()>> {
+        let inner = self.lock();
+        if !inner.pending.contains_key(&id) {
+            return None;
+        }
+        let (done, looked) = oneshot::channel();
+        self.runner.get()?.send(Work::Look(id, done)).ok()?;
+        Some(looked)
+    }
+
+    /// Changes an open proposal and, when a yes had it running, puts it back: it waits again, and that yes is
+    /// used up. `change` gets what is kept and the proposal, and says whether it is another revision now.
+    fn reopen(&self, id: u64, change: impl FnOnce(&mut Waiting, &mut Proposal) -> bool) {
+        let mut inner = self.lock();
+        let ran = inner.running.remove(&id);
+        let had_yes = ran.is_some();
+        let Some(mut waiting) = ran.or_else(|| inner.pending.remove(&id)) else {
+            return;
+        };
+        if let Some(detail) = inner.record_mut(id) {
+            let record = &mut detail.record;
+            let proposal = &mut record.proposal;
+            if change(&mut waiting, proposal) {
+                proposal.revision += 1;
+            }
+            proposal.lines = waiting.lines(proposal.stopped.as_ref());
+            if had_yes {
+                record.status = Status::Waiting;
+                record.decision = None;
+                record.decided_at = None;
+                record.approved_in_chat = None;
+                record.bulk = false;
+            }
+            detail.body = kept(&waiting.kept.shown.body);
+            if had_yes && let (Some(log), Some(entry)) = (&self.log, detail.log_id) {
+                log.wait_mcp(entry);
+            }
+        }
+        inner.pending.insert(id, waiting);
+        if had_yes {
+            Self::tell(&mut inner, id, &Told::Waits);
         }
         drop(inner);
         self.changed();
-        approved
+    }
+
+    /// The look found something else than was shown: the proposal says so, and is what `shown` is now, when the
+    /// tool could still build it.
+    pub fn differs(&self, id: u64, shown: Option<Shown>, stopped: Stopped) {
+        self.reopen(id, |waiting, proposal| {
+            waiting.tried = None;
+            waiting.differed = true;
+            waiting.blocked = shown.is_none();
+            let same = shown.is_none()
+                && proposal.stopped.as_ref().is_some_and(|before| {
+                    (before.why, &before.mutation, &before.differs)
+                        == (stopped.why, &stopped.mutation, &stopped.differs)
+                });
+            if let Some(shown) = shown {
+                proposal.title = shown.title.clone();
+                proposal.danger = shown.danger;
+                waiting.kept.shown = shown;
+            }
+            proposal.stopped = Some(stopped);
+            !same
+        });
+    }
+
+    /// The look found what was shown. What an earlier look found is over.
+    pub fn as_shown(&self, id: u64) {
+        self.reopen(id, |waiting, proposal| {
+            waiting.tried = None;
+            // It can go through again. What an earlier version differed in stays there to read.
+            if !std::mem::take(&mut waiting.blocked) {
+                return false;
+            }
+            proposal.stopped = None;
+            true
+        });
+    }
+
+    /// EB MCP could not look, so nothing was sent.
+    pub fn not_looked(&self, id: u64, why: String) {
+        self.reopen(id, |waiting, _| {
+            waiting.tried = Some(why);
+            false
+        });
     }
 
     /// Makes a proposal look `ms` older, for tests of what an old proposal may not do.
@@ -739,18 +1208,38 @@ impl Approvals {
     /// The same answer for exactly the proposals in `ids`, the ones the user saw. A proposal that came up
     /// meanwhile is not among them and keeps waiting.
     pub fn decide_all(&self, ids: &[u64], approve: bool, now: u64) -> DecideAll {
+        let shown: Vec<(u64, Option<u64>)> = ids.iter().map(|id| (*id, None)).collect();
+        self.decide_all_shown(&shown, approve, now)
+    }
+
+    /// As `decide_all`, each with the revision the user saw. One that is another by now goes on waiting and
+    /// counts as gone.
+    pub fn decide_all_shown(
+        &self,
+        shown: &[(u64, Option<u64>)],
+        approve: bool,
+        now: u64,
+    ) -> DecideAll {
         let mut done = DecideAll::default();
         let mut inner = self.lock();
-        for &id in ids {
+        for &(id, revision) in shown {
             if done.decided.contains(&id) || done.gone.contains(&id) {
                 continue;
             }
-            let answer = if approve {
-                Answer::Approved
+            let answered = if approve {
+                self.approve(&mut inner, id, revision, None, true, now)
+                    .is_ok()
             } else {
-                Answer::Refused(REFUSED_BY_USER.to_owned())
+                inner.pending.contains_key(&id)
+                    && self.close(
+                        &mut inner,
+                        id,
+                        Answer::Refused(REFUSED_BY_USER.to_owned()),
+                        now,
+                        true,
+                    )
             };
-            if self.close(&mut inner, id, answer, now, true) {
+            if answered {
                 done.decided.push(id);
             } else {
                 done.gone.push(id);
@@ -769,12 +1258,8 @@ impl Approvals {
                 None => NotWithdrawn::Unknown,
             });
         }
-        if self.close(&mut inner, id, Answer::Withdrawn(reason), now, false) {
-            Ok(())
-        } else {
-            // Nobody waited for the answer any more: `close` wrote it down as lapsed.
-            Err(NotWithdrawn::NotWaiting(Status::Lapsed))
-        }
+        self.close(&mut inner, id, Answer::Withdrawn(reason), now, false);
+        Ok(())
     }
 
     /// The user sends a waiting proposal back to the AI client with `remark`. `answer` makes the text the
@@ -791,7 +1276,8 @@ impl Approvals {
         if !inner.pending.contains_key(&id) {
             return None;
         }
-        let message = answer(remark, inner.statements.get(&id));
+        let statement = inner.pending.get(&id).and_then(|w| w.statement.as_ref());
+        let message = answer(remark, statement);
         let returned = Answer::Returned {
             remark: remark.to_owned(),
             message,
@@ -802,10 +1288,10 @@ impl Approvals {
     /// The statement of a proposal that still waits, as the sheet shows it.
     pub fn statement(&self, id: u64) -> Option<crate::statement::View> {
         let inner = self.lock();
-        if !inner.pending.contains_key(&id) {
-            return None;
-        }
-        inner.statements.get(&id).map(Statement::view)
+        let statement = inner.pending.get(&id)?.statement.as_ref()?;
+        let mut view = statement.view();
+        view.revision = Self::revision_of(&inner, id);
+        Some(view)
     }
 
     /// One change from the sheet to the statement of a waiting proposal. The proposal's lines follow, so the
@@ -816,27 +1302,50 @@ impl Approvals {
         edit: crate::statement::Edit,
     ) -> Option<Result<crate::statement::View, String>> {
         let mut inner = self.lock();
-        if !inner.pending.contains_key(&id) {
-            return None;
-        }
-        let statement = inner.statements.get_mut(&id)?;
+        let waiting = inner.pending.get_mut(&id)?;
+        let statement = waiting.statement.as_mut()?;
         if let Err(message) = statement.apply(edit) {
             return Some(Err(message));
         }
-        let (view, lines, info) = (statement.view(), statement.lines(), statement.info());
-        if let Some(detail) = inner.record_mut(id) {
-            detail.record.proposal.lines = lines;
-            detail.record.proposal.statement = Some(info);
-        }
+        let (mut view, info) = (statement.view(), statement.info());
+        let waiting = inner.pending.get(&id)?;
+        let plain = waiting.lines(None);
+        let at = inner
+            .records
+            .iter()
+            .position(|d| d.record.proposal.id == id)?;
+        let lines = match &inner.records[at].record.proposal.stopped {
+            Some(stopped) => waiting.lines(Some(stopped)),
+            None => plain,
+        };
+        let proposal = &mut inner.records[at].record.proposal;
+        proposal.lines = lines;
+        proposal.statement = Some(info);
+        proposal.revision += 1;
+        view.revision = proposal.revision;
         drop(inner);
         self.changed();
         Some(Ok(view))
     }
 
+    fn revision_of(inner: &Inner, id: u64) -> u64 {
+        inner
+            .records
+            .iter()
+            .find(|d| d.record.proposal.id == id)
+            .map_or(1, |d| d.record.proposal.revision)
+    }
+
     /// Ends one waiting proposal without the user's answer: refused (`Answer::Refused`) or lapsed.
     pub fn end(&self, id: u64, answer: Answer, now: u64) -> bool {
         let mut inner = self.lock();
-        self.close(&mut inner, id, answer, now, false)
+        inner.pending.contains_key(&id) && self.close(&mut inner, id, answer, now, false)
+    }
+
+    /// Ends one the user said yes to that may not be sent any more: nothing went out.
+    pub fn end_running(&self, id: u64, answer: Answer, now: u64) -> bool {
+        let mut inner = self.lock();
+        inner.running.contains_key(&id) && self.close(&mut inner, id, answer, now, false)
     }
 
     /// Ends every waiting proposal of an account with `answer`: refused when the account is removed or set to
@@ -884,6 +1393,7 @@ impl Approvals {
         now: u64,
     ) {
         let mut inner = self.lock();
+        inner.running.remove(&id);
         let Some(detail) = inner.record_mut(id) else {
             return;
         };
@@ -906,10 +1416,32 @@ impl Approvals {
         self.changed();
     }
 
+    /// Ends the record of a change whose own task broke off (a change without approval): unknown when its
+    /// request was let go, failed when not. A proposal that waits or that the runner has is left alone.
+    pub fn stopped_halfway(&self, id: u64, sent: bool, why: &str, now: u64) {
+        {
+            let inner = self.lock();
+            if inner.pending.contains_key(&id) || inner.running.contains_key(&id) {
+                return;
+            }
+        }
+        if sent {
+            self.finish_unknown(id, &Value::Null, why.to_owned(), now);
+        } else {
+            self.finish(id, Err(why.to_owned()), now);
+        }
+    }
+
+    /// Tells the calls that stay open for a proposal how its change ended.
+    pub fn ended(&self, id: u64, error: bool, text: String) {
+        Self::tell(&mut self.lock(), id, &Told::Ended { error, text });
+    }
+
     /// The end of a change whose outcome is not known (`Status::Unknown`): the tool's answer is kept, and `note`
     /// says what to look at before anyone tries again. Only a running record takes it.
     pub fn finish_unknown(&self, id: u64, result: &Value, note: String, now: u64) {
         let mut inner = self.lock();
+        inner.running.remove(&id);
         let Some(detail) = inner.record_mut(id) else {
             return;
         };
@@ -924,23 +1456,32 @@ impl Approvals {
         self.changed();
     }
 
-    /// The waiting proposal that asks the very same as a new call would: the same tool with the same arguments
-    /// for the same account. A client that gave up on a call that waited in it (Wacht op akkoord in de aanroep)
-    /// has no voorstel_id and may send the call again; that would put the same change in the queue twice.
-    pub fn waiting_same(&self, account_id: Uuid, tool: &str, args: &Value) -> Option<u64> {
-        let args = kept(args);
+    /// The proposal that has not ended and asks the very same as a new call would: the same tool with the same
+    /// arguments for the same account. A client that gave up on its call has no voorstel_id and may send the
+    /// call again; that would put the same change in the queue twice. Its id, and whether it was asked in the
+    /// same conversation. `beside`: the client means another one next to that proposal, so there is none.
+    pub fn waiting_same(
+        &self,
+        account_id: Uuid,
+        tool: &str,
+        raw: &Value,
+        conversation: Option<&str>,
+        beside: Option<u64>,
+    ) -> Option<(u64, bool)> {
         let inner = self.lock();
-        inner
-            .records
-            .iter()
-            .find(|d| {
-                let proposal = &d.record.proposal;
-                inner.pending.contains_key(&proposal.id)
-                    && proposal.account_id == account_id
-                    && proposal.tool == tool
-                    && d.args == args
+        let same = Self::same(&inner, account_id, tool, raw);
+        if beside.is_some_and(|beside| same.iter().any(|(id, _)| *id == beside)) {
+            return None;
+        }
+        let mine = |id: &u64| {
+            let asked = inner.pending.get(id).or_else(|| inner.running.get(id));
+            asked.is_some_and(|w| {
+                conversation.is_some() && w.conversation.as_deref() == conversation
             })
-            .map(|d| d.record.proposal.id)
+        };
+        same.iter()
+            .map(|(id, _)| (*id, mine(id)))
+            .max_by_key(|(id, mine)| (*mine, std::cmp::Reverse(*id)))
     }
 
     /// The waiting proposals, oldest first.
@@ -963,10 +1504,7 @@ impl Approvals {
     /// none or no longer waits. The preview shows only this, never a path from elsewhere.
     pub fn waiting_file(&self, id: u64) -> Option<(Attachment, Arc<[u8]>)> {
         let inner = self.lock();
-        if !inner.pending.contains_key(&id) {
-            return None;
-        }
-        let sent = inner.files.get(&id)?.clone();
+        let sent = inner.pending.get(&id)?.file.clone()?;
         inner
             .records
             .iter()
@@ -1050,8 +1588,8 @@ impl Approvals {
         let mut lapsed = 0;
         let mut inner = self.lock();
         inner.pending.clear();
-        inner.files.clear();
-        inner.statements.clear();
+        inner.running.clear();
+        inner.listeners.clear();
         inner.records.clear();
         let mut highest = 0;
         for mut detail in snapshot.records {
@@ -1212,7 +1750,8 @@ mod tests {
         assert_eq!(media_type("zonder-extensie"), None);
 
         let approvals = Approvals::default();
-        let (with_file, _answer) = approvals.ask(
+        let (with_file, _answer) = up(
+            &approvals,
             Ask {
                 file: Some(file.clone()),
                 ..ask(Uuid::nil(), "Bestand uploaden: Factuur 42.PDF")
@@ -1220,7 +1759,7 @@ mod tests {
             technical(),
             1,
         );
-        let (without, _other) = approvals.ask(ask(Uuid::nil(), "Mutatie"), technical(), 1);
+        let (without, _other) = up(&approvals, ask(Uuid::nil(), "Mutatie"), technical(), 1);
         // The queue shows the file, without its bytes: those stay in the app.
         let listed = approvals.list()[0].file.clone().unwrap();
         assert_eq!(listed.sent, None);
@@ -1263,11 +1802,45 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Puts a proposal up that nothing like it waits for.
+    fn up(approvals: &Approvals, ask: Ask, technical: Technical, now: u64) -> (Proposal, Heard) {
+        let (proposal, told) = approvals.ask(ask, technical, now).unwrap();
+        (proposal, Heard(told))
+    }
+
+    /// What a call that stays open for a proposal has heard.
+    struct Heard(oneshot::Receiver<Told>);
+
+    impl Heard {
+        fn ended(&mut self) -> Option<String> {
+            match self.0.try_recv() {
+                Ok(Told::Ended { error: true, text }) => Some(text),
+                Ok(other) => panic!("heard {other:?}"),
+                Err(_) => None,
+            }
+        }
+    }
+
+    /// A queue where a yes counts, and the yeses the runner got.
+    fn running() -> (Approvals, mpsc::UnboundedReceiver<Work>) {
+        let approvals = Approvals::default();
+        let (yes, work) = mpsc::unbounded_channel();
+        assert!(approvals.run_with(yes));
+        (approvals, work)
+    }
+
+    fn yeses(work: &mut mpsc::UnboundedReceiver<Work>) -> Vec<u64> {
+        std::iter::from_fn(|| work.try_recv().ok())
+            .map(|w| w.id())
+            .collect()
+    }
+
     fn technical() -> Technical {
         Technical {
             args: json!({"omschrijving": "Parkeergarage", "account": "Studio Noord"}),
             body: json!({"mutatie": {"omschrijving": "Parkeergarage"}}),
             log_id: Some(4),
+            again: Again::default(),
         }
     }
 
@@ -1322,10 +1895,10 @@ mod tests {
 
     #[tokio::test]
     async fn an_answer_reaches_the_waiting_change_once() {
-        let approvals = Approvals::default();
+        let (approvals, mut work) = running();
         let account = Uuid::new_v4();
-        let (first, yes) = approvals.ask(ask(account, "Eerste"), technical(), 1);
-        let (second, no) = approvals.ask(ask(account, "Tweede"), technical(), 2);
+        let (first, mut yes) = up(&approvals, ask(account, "Eerste"), technical(), 1);
+        let (second, mut no) = up(&approvals, ask(account, "Tweede"), technical(), 2);
         assert_eq!(
             approvals.list().iter().map(|p| p.id).collect::<Vec<_>>(),
             vec![first.id, second.id],
@@ -1333,10 +1906,12 @@ mod tests {
         );
         assert!(approvals.decide(first.id, true, 10));
         assert!(approvals.decide(second.id, false, 11));
-        assert_eq!(yes.await, Ok(Answer::Approved));
-        assert_eq!(no.await, Ok(Answer::Refused(REFUSED_BY_USER.into())));
+        assert_eq!(yeses(&mut work), vec![first.id], "one yes, one run");
+        assert_eq!(yes.ended(), None, "it runs");
+        assert_eq!(no.ended().as_deref(), Some(REFUSED_BY_USER));
         assert_eq!(approvals.count(), 0);
         assert!(!approvals.decide(first.id, true, 12), "answered already");
+        assert!(yeses(&mut work).is_empty(), "a second yes runs nothing");
 
         let approved = approvals.get(first.id).unwrap().record;
         assert_eq!(approved.decision, Some(Decision::Approved));
@@ -1367,8 +1942,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_change_nobody_knows_the_outcome_of_is_neither_done_nor_failed() {
-        let approvals = Approvals::default();
-        let (proposal, _answer) = approvals.ask(ask(Uuid::new_v4(), "A"), technical(), 1);
+        let (approvals, _work) = running();
+        let (proposal, _answer) = up(&approvals, ask(Uuid::new_v4(), "A"), technical(), 1);
         assert_eq!(
             approvals.decide_all(&[proposal.id], true, 10).decided,
             vec![proposal.id]
@@ -1400,12 +1975,12 @@ mod tests {
 
     #[tokio::test]
     async fn approve_all_answers_exactly_the_ids_it_was_given() {
-        let approvals = Approvals::default();
+        let (approvals, mut work) = running();
         let account = Uuid::new_v4();
-        let (a, ra) = approvals.ask(ask(account, "A"), technical(), 1);
-        let (b, rb) = approvals.ask(ask(account, "B"), technical(), 2);
+        let (a, _ra) = up(&approvals, ask(account, "A"), technical(), 1);
+        let (b, mut rb) = up(&approvals, ask(account, "B"), technical(), 2);
         // The user saw A and B; C came up after the list was drawn.
-        let (c, mut rc) = approvals.ask(ask(account, "C"), technical(), 3);
+        let (c, mut rc) = up(&approvals, ask(account, "C"), technical(), 3);
         assert!(
             approvals.decide(b.id, false, 4),
             "B answered on its own first"
@@ -1413,16 +1988,16 @@ mod tests {
         let done = approvals.decide_all(&[a.id, b.id, a.id, 999], true, 5);
         assert_eq!(done.decided, vec![a.id]);
         assert_eq!(done.gone, vec![b.id, 999]);
-        assert_eq!(ra.await, Ok(Answer::Approved));
-        assert_eq!(rb.await, Ok(Answer::Refused(REFUSED_BY_USER.into())));
-        assert!(rc.try_recv().is_err(), "C was not approved unseen");
+        assert_eq!(yeses(&mut work), vec![a.id]);
+        assert_eq!(rb.ended().as_deref(), Some(REFUSED_BY_USER));
+        assert!(rc.ended().is_none(), "C was not approved unseen");
         assert_eq!(
             approvals.list().iter().map(|p| p.id).collect::<Vec<_>>(),
             vec![c.id]
         );
         let refused = approvals.decide_all(&[c.id], false, 6);
         assert_eq!(refused.decided, vec![c.id]);
-        assert_eq!(rc.await, Ok(Answer::Refused(REFUSED_BY_USER.into())));
+        assert_eq!(rc.ended().as_deref(), Some(REFUSED_BY_USER));
         assert_eq!(
             serde_json::to_value(&done).unwrap(),
             json!({"decided": [a.id], "gone": [b.id, 999]})
@@ -1437,20 +2012,6 @@ mod tests {
             serde_json::to_value(&approvals.history(None)[0]).unwrap()["bulk"],
             true
         );
-    }
-
-    #[tokio::test]
-    async fn a_bulk_answer_nobody_waits_for_lapses_without_the_bulk_mark() {
-        let approvals = Approvals::default();
-        let (proposal, receiver) = approvals.ask(ask(Uuid::new_v4(), "Weg"), technical(), 1);
-        drop(receiver);
-        assert_eq!(
-            approvals.decide_all(&[proposal.id], true, 2).gone,
-            vec![proposal.id]
-        );
-        let record = approvals.get(proposal.id).unwrap().record;
-        assert_eq!(record.decision, Some(Decision::Lapsed));
-        assert!(!record.bulk);
     }
 
     #[test]
@@ -1469,6 +2030,8 @@ mod tests {
                     asked_at: 1,
                     file: None,
                     statement: None,
+                    revision: 1,
+                    stopped: None,
                 },
                 decided_at: Some(2),
                 decision: Some(Decision::Approved),
@@ -1493,15 +2056,188 @@ mod tests {
         assert_eq!(detail.record.proposal.title, "Oud");
     }
 
-    #[tokio::test]
-    async fn an_answer_nobody_waits_for_lapses() {
+    /// Without what looks and sends, a yes leads nowhere: it does not count, and nothing is lost.
+    #[test]
+    fn a_yes_that_nothing_can_carry_out_leaves_the_proposal_waiting() {
         let approvals = Approvals::default();
-        let (proposal, receiver) = approvals.ask(ask(Uuid::new_v4(), "Weg"), technical(), 1);
-        drop(receiver);
+        let (proposal, _heard) = up(&approvals, ask(Uuid::new_v4(), "Weg"), technical(), 1);
         assert!(!approvals.decide(proposal.id, true, 2));
+        assert_eq!(
+            approvals.decide_all(&[proposal.id], true, 2).gone,
+            vec![proposal.id]
+        );
+        let (yes, work) = mpsc::unbounded_channel();
+        assert!(approvals.run_with(yes));
+        drop(work);
+        assert!(!approvals.decide(proposal.id, true, 3));
         let record = approvals.get(proposal.id).unwrap().record;
-        assert_eq!(record.status, Status::Lapsed);
-        assert_eq!(approvals.count(), 0);
+        assert_eq!((record.status, record.decision), (Status::Waiting, None));
+        assert_eq!(approvals.count(), 1);
+    }
+
+    /// What was shown, and what a look found instead.
+    fn found(value: &str) -> (Shown, Stopped) {
+        let shown = Shown {
+            title: "Mutatie".into(),
+            lines: vec![line("Bedrag", value)],
+            ..Shown::default()
+        };
+        let stopped = Stopped {
+            why: Why::Changed,
+            at: 5,
+            mutation: None,
+            differs: vec![Differs {
+                label: "Bedrag".into(),
+                was: Some("2,00".into()),
+                now: Some(value.into()),
+                text: None,
+            }],
+        };
+        (shown, stopped)
+    }
+
+    /// A yes whose look finds something else is used up: the proposal waits again as its next revision, says
+    /// what differs, and takes only a yes that names that revision.
+    #[test]
+    fn a_change_found_after_the_yes_makes_a_new_revision_with_a_yes_of_its_own() {
+        let (approvals, mut work) = running();
+        let (proposal, mut heard) = up(&approvals, ask(Uuid::new_v4(), "Mutatie"), technical(), 1);
+        assert_eq!(proposal.revision, 1);
+        assert!(approvals.decide(proposal.id, true, 2));
+        assert_eq!(yeses(&mut work), vec![proposal.id]);
+        let (shown, stopped) = found("3,00");
+        approvals.differs(proposal.id, Some(shown.clone()), stopped);
+
+        assert_eq!(heard.0.try_recv(), Ok(Told::Waits));
+        let record = approvals.get(proposal.id).unwrap().record;
+        assert_eq!(
+            (record.status, record.decision, record.decided_at),
+            (Status::Waiting, None, None)
+        );
+        let now = &approvals.list()[0];
+        assert_eq!(now.revision, 2);
+        assert_eq!(now.lines[0].label, "Let op, veranderd");
+        assert!(
+            now.lines[0].value.contains("Bedrag: was 2,00, is nu 3,00"),
+            "{}",
+            now.lines[0].value
+        );
+        assert_eq!(now.lines[1], line("Bedrag", "3,00"));
+        assert_eq!(approvals.job(proposal.id).unwrap().kept.shown, shown);
+
+        // The yes for what was shown before, and a yes that does not say for what: neither counts.
+        assert_eq!(
+            approvals.approve_shown(proposal.id, 1, 3),
+            Err(NotApproved::Changed(2))
+        );
+        assert!(!approvals.decide(proposal.id, true, 3));
+        assert_eq!(
+            approvals
+                .decide_all_shown(&[(proposal.id, Some(1))], true, 3)
+                .gone,
+            vec![proposal.id]
+        );
+        assert!(yeses(&mut work).is_empty());
+        assert_eq!(approvals.approve_shown(proposal.id, 2, 4), Ok(()));
+        assert_eq!(
+            approvals.approve_shown(proposal.id, 2, 4),
+            Err(NotApproved::Gone),
+            "two yeses at one moment: one counts"
+        );
+        assert_eq!(yeses(&mut work), vec![proposal.id]);
+    }
+
+    /// A look that could not be made changes nothing: the same revision waits, and says why nothing went out.
+    #[test]
+    fn a_look_that_failed_keeps_the_revision_and_uses_up_the_yes() {
+        let (approvals, mut work) = running();
+        let (proposal, _heard) = up(&approvals, ask(Uuid::new_v4(), "Mutatie"), technical(), 1);
+        assert!(approvals.decide(proposal.id, true, 2));
+        approvals.not_looked(proposal.id, "Niet ingelogd.".into());
+        let now = &approvals.list()[0];
+        assert_eq!(now.revision, 1);
+        assert_eq!(now.lines[0].label, "Nog niet verstuurd");
+        assert!(now.lines[0].value.contains("Niet ingelogd."));
+        assert_eq!(yeses(&mut work), vec![proposal.id]);
+        assert!(yeses(&mut work).is_empty(), "never again by itself");
+        assert!(
+            approvals.decide(proposal.id, true, 3),
+            "it is what was shown"
+        );
+    }
+
+    /// The very same call never makes a second proposal in silence; one that means it names the first, and the
+    /// user reads that there are two.
+    #[test]
+    fn the_same_change_goes_up_twice_only_when_the_client_says_so() {
+        let approvals = Approvals::default();
+        let account = Uuid::new_v4();
+        let same = |beside: Option<u64>, amount: u64| Technical {
+            again: Again {
+                raw: json!({"bedrag": amount}),
+                conversation: Some("a".into()),
+                beside,
+                ..Again::default()
+            },
+            ..technical()
+        };
+        let raw = json!({"bedrag": 2});
+        let (first, _h) = up(&approvals, ask(account, "Mutatie"), same(None, 2), 60_000);
+        assert_eq!(
+            approvals
+                .ask(ask(account, "Mutatie"), same(None, 2), 2)
+                .unwrap_err(),
+            first.id
+        );
+        assert_eq!(approvals.count(), 1);
+        let asks = |conversation, beside| {
+            approvals.waiting_same(account, "mutatie_toevoegen", &raw, conversation, beside)
+        };
+        assert_eq!(asks(Some("a"), None), Some((first.id, true)));
+        assert_eq!(asks(Some("b"), None), Some((first.id, false)));
+        assert_eq!(asks(None, None), Some((first.id, false)));
+        assert_eq!(
+            asks(Some("b"), Some(first.id)),
+            None,
+            "it means another one"
+        );
+        assert_eq!(asks(Some("b"), Some(99)), Some((first.id, false)));
+        // Another amount, or another account, is another change.
+        assert_eq!(
+            approvals.waiting_same(
+                account,
+                "mutatie_toevoegen",
+                &json!({"bedrag": 3}),
+                None,
+                None
+            ),
+            None
+        );
+        assert_eq!(
+            approvals.waiting_same(Uuid::new_v4(), "mutatie_toevoegen", &raw, None, None),
+            None
+        );
+        let (second, _h) = up(
+            &approvals,
+            ask(account, "Mutatie"),
+            same(Some(first.id), 2),
+            3,
+        );
+        assert_eq!(second.lines[0].label, "Let op, een tweede");
+        assert!(
+            second.lines[0].value.contains(&format!(
+                "voorstel {} (gevraagd op {})",
+                first.id,
+                moment(60_000)
+            )),
+            "{}",
+            second.lines[0].value
+        );
+        // What the queue adds is no part of what a look compares.
+        assert_eq!(
+            approvals.job(second.id).unwrap().kept.shown.lines,
+            vec![line("Bedrag", "2,00")]
+        );
     }
 
     #[tokio::test]
@@ -1510,8 +2246,13 @@ mod tests {
         let account = Uuid::new_v4();
         let mut delete = ask(account, "Mutatie 12 verwijderen");
         delete.tool = "mutatie_verwijderen".into();
-        let (gone, answer) = approvals.ask(delete, technical(), 1);
-        let (kept, _waits) = approvals.ask(ask(account, "Mutatie toevoegen"), technical(), 2);
+        let (gone, mut answer) = up(&approvals, delete, technical(), 1);
+        let (kept, _waits) = up(
+            &approvals,
+            ask(account, "Mutatie toevoegen"),
+            technical(),
+            2,
+        );
         let refusal = refused_turned_off("verwijderen");
         assert_eq!(
             refusal,
@@ -1528,7 +2269,7 @@ mod tests {
             ),
             1
         );
-        assert_eq!(answer.await, Ok(Answer::Refused(refusal.clone())));
+        assert_eq!(answer.ended(), Some(refusal));
         assert_eq!(
             approvals.get(gone.id).unwrap().record.status,
             Status::Refused
@@ -1543,13 +2284,13 @@ mod tests {
     async fn an_account_that_goes_or_changes_ends_what_it_had_waiting() {
         let approvals = Approvals::default();
         let (gone, other) = (Uuid::new_v4(), Uuid::new_v4());
-        let (refused, r1) = approvals.ask(ask(gone, "Van het account"), technical(), 1);
-        let (kept, _r2) = approvals.ask(ask(other, "Van een ander"), technical(), 2);
+        let (refused, mut r1) = up(&approvals, ask(gone, "Van het account"), technical(), 1);
+        let (kept, _r2) = up(&approvals, ask(other, "Van een ander"), technical(), 2);
         assert_eq!(
             approvals.end_account(gone, Answer::Refused(REFUSED_READ_ONLY.into()), 3),
             1
         );
-        assert_eq!(r1.await, Ok(Answer::Refused(REFUSED_READ_ONLY.into())));
+        assert_eq!(r1.ended().as_deref(), Some(REFUSED_READ_ONLY));
         assert_eq!(
             approvals.list().iter().map(|p| p.id).collect::<Vec<_>>(),
             vec![kept.id]
@@ -1597,7 +2338,7 @@ mod tests {
         approvals.open(file.clone());
         let auto = approvals.record_auto(ask(Uuid::new_v4(), "Eerst"), technical(), 1);
         approvals.finish(auto, Ok(&json!({"gedaan": "ja"})), 2);
-        let (refused, _r) = approvals.ask(ask(Uuid::new_v4(), "Daarna"), technical(), 3);
+        let (refused, _r) = up(&approvals, ask(Uuid::new_v4(), "Daarna"), technical(), 3);
         approvals.decide(refused.id, false, 4);
         assert!(approvals.dirty());
         assert!(approvals.save().unwrap());
@@ -1641,18 +2382,26 @@ mod tests {
 
     #[test]
     fn an_ai_client_can_take_back_only_what_still_waits() {
-        let approvals = Approvals::default();
+        let (approvals, _work) = running();
         let account = Uuid::new_v4();
-        let (waiting, mut answer) =
-            approvals.ask(ask(account, "Mutatie toevoegen"), technical(), 10);
-        let (approved, _approved_answer) =
-            approvals.ask(ask(account, "Factuur toevoegen"), technical(), 11);
+        let (waiting, mut answer) = up(
+            &approvals,
+            ask(account, "Mutatie toevoegen"),
+            technical(),
+            10,
+        );
+        let (approved, _approved_answer) = up(
+            &approvals,
+            ask(account, "Factuur toevoegen"),
+            technical(),
+            11,
+        );
         assert!(approvals.decide(approved.id, true, 12));
 
         // Taken back: out of the queue, the waiting tool hears why, and the history says so.
         let why = "Ingetrokken door Claude: verkeerd bedrag. Er is niets gewijzigd.";
         assert_eq!(approvals.withdraw(waiting.id, why.into(), 13), Ok(()));
-        assert_eq!(answer.try_recv().unwrap(), Answer::Withdrawn(why.into()));
+        assert_eq!(answer.ended().as_deref(), Some(why));
         assert_eq!(approvals.count(), 0);
         let record = approvals.get(waiting.id).unwrap().record;
         assert_eq!(
@@ -1685,18 +2434,6 @@ mod tests {
             Err(NotWithdrawn::Unknown)
         );
 
-        // A tool that stopped waiting leaves nothing to take back: the proposal lapses, as for any answer.
-        let (orphan, gone) = approvals.ask(ask(account, "Relatie toevoegen"), technical(), 15);
-        drop(gone);
-        assert_eq!(
-            approvals.withdraw(orphan.id, why.into(), 16),
-            Err(NotWithdrawn::NotWaiting(Status::Lapsed))
-        );
-        assert_eq!(
-            approvals.get(orphan.id).unwrap().record.status,
-            Status::Lapsed
-        );
-
         // The outcome survives a restart as it is, and reads back from a file.
         let text = serde_json::to_string(&approvals.get(waiting.id).unwrap().record).unwrap();
         assert!(
@@ -1714,7 +2451,7 @@ mod tests {
         let file = history_file(&dir.0);
         let approvals = Approvals::default();
         approvals.open(file.clone());
-        let (waiting, _r) = approvals.ask(ask(Uuid::new_v4(), "Wacht"), technical(), 1);
+        let (waiting, _r) = up(&approvals, ask(Uuid::new_v4(), "Wacht"), technical(), 1);
         let running = approvals.record_auto(ask(Uuid::new_v4(), "Loopt"), technical(), 2);
         approvals.save().unwrap();
 
@@ -1792,9 +2529,9 @@ mod tests {
 
     #[tokio::test]
     async fn keeps_the_last_two_thousand_but_never_drops_what_waits() {
-        let approvals = Approvals::default();
+        let (approvals, _work) = running();
         let account = Uuid::new_v4();
-        let (first, _receiver) = approvals.ask(ask(account, "Wacht nog"), technical(), 0);
+        let (first, _receiver) = up(&approvals, ask(account, "Wacht nog"), technical(), 0);
         for n in 0..CAPACITY + 10 {
             let id = approvals.record_auto(ask(account, &format!("Nr {n}")), technical(), 1);
             approvals.finish(id, Ok(&Value::Null), 2);
@@ -1818,6 +2555,7 @@ mod tests {
                 args: json!({"opmaak": {"sessionHash": "abc123", "elements": []}, "Password": "hunter2", "nested": [{"auth-token": "jwt"}]}),
                 body: json!({"cookie": "auth-token=jwt", "naam": "jan.devries@example.nl"}),
                 log_id: None,
+                again: Again::default(),
             },
             1,
         );
@@ -1883,8 +2621,9 @@ mod tests {
     #[tokio::test]
     async fn a_statement_is_edited_while_it_waits_and_goes_out_as_the_user_left_it() {
         use crate::statement::{Edit, Test};
-        let approvals = Approvals::default();
-        let (proposal, answer) = approvals.ask(
+        let (approvals, _work) = running();
+        let (proposal, _heard) = up(
+            &approvals,
             Ask {
                 statement: Some(statement()),
                 ..ask(Uuid::nil(), "Afschrift inlezen: kaart.csv")
@@ -1892,7 +2631,7 @@ mod tests {
             technical(),
             1,
         );
-        let (plain, _other) = approvals.ask(ask(Uuid::nil(), "Mutatie"), technical(), 1);
+        let (plain, _other) = up(&approvals, ask(Uuid::nil(), "Mutatie"), technical(), 1);
         assert_eq!(
             proposal.statement,
             Some(crate::statement::Info {
@@ -1916,6 +2655,13 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!((edited.totals.included, edited.totals.skipped), (2, 1));
+        // An edit makes another revision of it: a yes for the sheet as it was does not count.
+        assert_eq!(edited.revision, 2);
+        assert_eq!(approvals.statement(proposal.id).unwrap().revision, 2);
+        assert_eq!(
+            approvals.approve_shown(proposal.id, 1, 2),
+            Err(NotApproved::Changed(2))
+        );
         // The queue and the history say what the sheet says.
         let listed = &approvals.list()[0];
         assert_eq!(listed.statement.as_ref().unwrap().included, 2);
@@ -1935,9 +2681,7 @@ mod tests {
         assert_eq!(approvals.statement_edit(plain.id, Edit::ClearTicks), None);
 
         assert!(approvals.decide(proposal.id, true, 2));
-        let Ok(Answer::ApprovedStatement(sent)) = answer.await else {
-            panic!("the answer carries the statement");
-        };
+        let sent = approvals.job(proposal.id).unwrap().statement.unwrap();
         assert_eq!(
             sent.chosen().iter().map(|c| c.line).collect::<Vec<_>>(),
             [2, 4]
@@ -1959,7 +2703,8 @@ mod tests {
     #[tokio::test]
     async fn a_proposal_goes_back_to_the_client_with_the_users_remark() {
         let approvals = Approvals::default();
-        let (proposal, answer) = approvals.ask(
+        let (proposal, mut heard) = up(
+            &approvals,
             Ask {
                 statement: Some(statement()),
                 ..ask(Uuid::nil(), "Afschrift inlezen: kaart.csv")
@@ -1980,11 +2725,8 @@ mod tests {
         );
         assert_eq!(said, Some(true));
         assert_eq!(
-            answer.await,
-            Ok(Answer::Returned {
-                remark: "De bakker is privé".into(),
-                message: "terug: De bakker is privé; rekening \"1820\"".into()
-            })
+            heard.ended().as_deref(),
+            Some("terug: De bakker is privé; rekening \"1820\"")
         );
         let record = approvals.get(proposal.id).unwrap().record;
         assert_eq!(

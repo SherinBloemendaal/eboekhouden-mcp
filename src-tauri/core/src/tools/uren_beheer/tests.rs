@@ -1578,7 +1578,6 @@ async fn invoicing_several_relaties_makes_one_invoice_each_and_finds_inactive_pr
 
 #[tokio::test]
 async fn hours_changed_while_the_approval_waits_are_not_invoiced() {
-    use crate::approvals::Status;
     let h = Harness::new(Rights::ASK).await;
     let (_, text) = h
         .call(
@@ -1593,15 +1592,14 @@ async fn hours_changed_while_the_approval_waits_are_not_invoiced() {
         Some(factureren_lijst(&[(7, 10, "Website", 2.0, 95.0)])),
     );
     assert!(h.state.approvals.decide(id, true, 1));
-    let record = settled(&h.state, id).await;
-    assert_ne!(record.status, Status::Done);
+    let now = crate::state::testing::waits_again(&h.state, id).await;
+    assert_eq!(now.revision, 2);
     assert!(
-        record
-            .error
-            .as_deref()
-            .unwrap_or_default()
-            .contains("intussen gewijzigd"),
-        "{record:?}"
+        now.stopped.as_ref().is_some_and(|s| s
+            .differs
+            .iter()
+            .any(|d| d.now.as_deref().is_some_and(|n| n.contains("95")))),
+        "{now:?}"
     );
     assert!(h.sent().is_empty(), "nothing was invoiced");
 
@@ -1616,7 +1614,8 @@ async fn hours_changed_while_the_approval_waits_are_not_invoiced() {
     let id = waiting_id(&text);
     h.answer("uur/factureren/gridtable", Some(factureren_lijst(&[])));
     assert!(h.state.approvals.decide(id, true, 1));
-    assert_ne!(settled(&h.state, id).await.status, Status::Done);
+    let now = crate::state::testing::waits_again(&h.state, id).await;
+    assert!(now.stopped.is_some(), "{now:?}");
     assert!(h.sent().is_empty());
 }
 

@@ -496,6 +496,7 @@ impl EbMcp {
                     .await?;
                 let categorieen = this.categorieen(&run, true).await?;
                 let built = build::grootboekrekening_weg(&now, &categorieen);
+                run.also("de rekening", &now);
                 this.approve(&run, TOOL, &built, true).await?;
                 this.change_done(&run, "DELETE", &format!("grootboekrekening/{id}"), None)
                     .await
@@ -608,6 +609,7 @@ impl EbMcp {
                     .await?;
                 let rekeningen = this.alle_rekeningen(&run).await?;
                 let built = build::rekeninggroep_weg(args.id, &now, &rekeningen)?;
+                run.also("de groep", &now);
                 this.approve(&run, TOOL, &built, true).await?;
                 this.change_done(&run, "DELETE", &format!("rekeninggroep/{}", args.id), None)
                     .await

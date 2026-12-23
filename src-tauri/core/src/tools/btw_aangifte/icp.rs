@@ -438,10 +438,27 @@ struct Opgave {
 
 impl EbMcp {
     /// The opgave of a period as the screen opens it (`icpopgave/{jaar}/{periodType}/{periodId}`).
+    ///
+    /// Opening a period without an opgave may make an empty one. So before the approval this is only for a period
+    /// whose opgave is known to be there; anything else opens it with `icp_opgave_openen_na_akkoord`.
     async fn icp_opgave_van(&self, run: &Run, periode: IcpPeriode) -> Result<Opgave, String> {
         let record = self
             .btwaangifte_get(run, &periode.path(), Vec::new())
             .await?;
+        Self::icp_opgave_uit(periode, record)
+    }
+
+    /// The same after the approval, for a period that may not have an opgave yet.
+    async fn icp_opgave_openen_na_akkoord(
+        &self,
+        run: &Run,
+        periode: IcpPeriode,
+    ) -> Result<Opgave, Halt> {
+        let record = self.btwaangifte_openen(run, &periode.path()).await?;
+        Ok(Self::icp_opgave_uit(periode, record)?)
+    }
+
+    fn icp_opgave_uit(periode: IcpPeriode, record: Value) -> Result<Opgave, String> {
         if record.is_null() {
             return Err(format!(
                 "e-Boekhouden heeft geen ICP-opgave over {}",
@@ -462,6 +479,20 @@ impl EbMcp {
     async fn icp_regels(&self, run: &Run, ea: &str, rubriek: &str) -> Result<Vec<Value>, String> {
         let path = format!("icpopgave/regels/{ea}/{rubriek}/gridtable");
         self.btwaangifte_rows(run, &path, &[]).await
+    }
+
+    /// Refuses a line that is not there (any more), without opening the period it was in.
+    async fn icp_regel_bestaat(&self, run: &Run, id: u64) -> Result<(), String> {
+        let regel = self
+            .btwaangifte_get(run, &format!("icpopgave/regels/{id}"), Vec::new())
+            .await?;
+        if regel.is_object() {
+            Ok(())
+        } else {
+            Err(format!(
+                "Regel {id} bestaat niet (meer) in een ICP-opgave; zie icp_opgave_openen"
+            ))
+        }
     }
 
     /// A line the user keeps himself, found in the rubrieken of the opgave, with its rubriek and its own record.
@@ -497,8 +528,8 @@ impl EbMcp {
 
 impl EbMcp {
     /// An opened opgave with its lines per rubriek and the sendings of its period, every row of them.
-    async fn icp_opgave_inhoud(&self, run: &Run, periode: IcpPeriode) -> Result<Value, String> {
-        let opgave = self.icp_opgave_van(run, periode).await?;
+    async fn icp_opgave_inhoud(&self, run: &Run, opgave: Opgave) -> Result<Value, String> {
+        let periode = opgave.periode;
         let mut regels = serde_json::Map::new();
         for rubriek in ICP_RUBRIEKEN {
             let rows = self.icp_regels(run, &opgave.ea_segment, rubriek).await?;
@@ -650,7 +681,9 @@ impl EbMcp {
                     ],
                 };
                 this.approve(&run, TOOL, &built, false).await?;
-                Ok(this.icp_opgave_inhoud(&run, periode).await?)
+                // Opening the period may make an opgave: it goes through the gate of the changes.
+                let record = this.icp_opgave_openen_na_akkoord(&run, periode).await?;
+                Ok(this.icp_opgave_inhoud(&run, record).await?)
             },
         )
         .await
@@ -684,7 +717,7 @@ impl EbMcp {
                 let built = opgave_wijzigen(periode, &velden);
                 this.approve(&run, TOOL, &built, true).await?;
                 // Only now: opening the period may make an opgave.
-                let opgave = this.icp_opgave_van(&run, periode).await?;
+                let opgave = this.icp_opgave_openen_na_akkoord(&run, periode).await?;
                 let (body, gewijzigd) = opgave_body(&opgave.record, &velden)?;
                 let antwoord = this
                     .btwaangifte_send(&run, "PUT", "icpopgave", Some(&body))
@@ -749,7 +782,7 @@ impl EbMcp {
                 };
                 this.approve(&run, TOOL, &built, true).await?;
                 // Only now: opening the period may make an opgave.
-                let opgave = this.icp_opgave_van(&run, periode).await?;
+                let opgave = this.icp_opgave_openen_na_akkoord(&run, periode).await?;
                 let body = regel_body(None, args.rubriek, &opgave.ea_periode, &code, &btw_nummer, bedrag, gecorrigeerd);
                 this.btwaangifte_send(&run, "POST", "icpopgave/regels", Some(&body)).await
             },
@@ -782,7 +815,10 @@ impl EbMcp {
             move |this, run, args| async move {
                 let periode = IcpPeriode::opgave(args.jaar, Some(args.periode_type), args.periode)?;
                 // Before the approval: the line, and so the opgave, exists already (from icp_opgave_openen), so
-                // opening its period makes nothing; a period without the line ends here with a refusal.
+                // opening its period makes nothing; a period without the line ends here with a refusal. The line
+                // is read first, by its own id: in a look at a proposal the opgave may be gone by now, and
+                // opening its period would then make an empty one.
+                this.icp_regel_bestaat(&run, args.id).await?;
                 let opgave = this.icp_opgave_van(&run, periode).await?;
                 let (rubriek, regel) = this.icp_eigen_regel(&run, &opgave, args.id).await?;
                 let was_land = text_of(&regel, "land");
@@ -832,6 +868,7 @@ impl EbMcp {
                     title: format!("ICP-regel wijzigen: {land_naam}"),
                     lines,
                 };
+                run.also("de regel", &regel);
                 this.approve(&run, TOOL, &built, true).await?;
                 this.btwaangifte_send(&run, "PUT", "icpopgave/regels", Some(&built.body))
                     .await
@@ -865,7 +902,10 @@ impl EbMcp {
             move |this, run, args| async move {
                 let periode = IcpPeriode::opgave(args.jaar, Some(args.periode_type), args.periode)?;
                 // Before the approval: the line, and so the opgave, exists already (from icp_opgave_openen), so
-                // opening its period makes nothing; a period without the line ends here with a refusal.
+                // opening its period makes nothing; a period without the line ends here with a refusal. The line
+                // is read first, by its own id: in a look at a proposal the opgave may be gone by now, and
+                // opening its period would then make an empty one.
+                this.icp_regel_bestaat(&run, args.id).await?;
                 let opgave = this.icp_opgave_van(&run, periode).await?;
                 let (rubriek, regel) = this.icp_eigen_regel(&run, &opgave, args.id).await?;
                 let bedrag = number(regel.get("bedrag"))?;
@@ -885,6 +925,7 @@ impl EbMcp {
                     title: format!("ICP-regel verwijderen: {}", periode.naam()),
                     lines,
                 };
+                run.also("de regel", &regel);
                 this.approve(&run, TOOL, &built, true).await?;
                 this.btwaangifte_send(&run, "DELETE", &format!("icpopgave/regels/{}", args.id), None)
                     .await

@@ -197,7 +197,7 @@ import Testing
         #expect(ApprovalTexts.names(["A", "B", "A", "C"]) == "A, B en C")
         #expect(ApprovalTexts.size(3_482) == "3,4 kB")
         #expect(ApprovalTexts.report(DecideAll(decided: [41, 42], gone: [43]), approve: false).text
-            == "2 wijzigingen geweigerd. 1 wijziging was al beantwoord of vervallen en is overgeslagen.")
+            == "2 wijzigingen geweigerd. 1 wijziging was al beantwoord, vervallen of intussen veranderd en is overgeslagen.")
     }
 
     @Test func theDemoHistoryFiltersAndReads() {

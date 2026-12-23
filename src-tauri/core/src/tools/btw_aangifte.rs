@@ -146,15 +146,22 @@ impl EbMcp {
         self.change_done(run, method, path, body).await
     }
 
+    /// A GET that may make something (opening a period may make an empty opgave): only after its approval, through
+    /// the gate of the changes, and never one that files.
+    async fn btwaangifte_openen(&self, run: &Run, path: &str) -> Result<Value, Halt> {
+        refuse_filing(path)?;
+        self.change_query(run, "GET", path, &[], None).await
+    }
+
     // pay-link:start
     /// The one exception to `refuse_filing`, asked for by the user: `GET aangifte/pay/{id}`, which makes
     /// e-Boekhouden start an iDEAL payment for a sent return and answer with its link (`startPaymentUrl`). It
     /// pays nothing: the user pays only by opening the link in their own bank. The id is a number, so the path
     /// is exactly this one and no other. Used only by `btwaangifte_betaallink`, after the user approved.
     async fn btwaangifte_betaling_starten(&self, run: &Run, id: u64) -> Result<Value, Halt> {
-        self.fetch(run, &format!("aangifte/pay/{id}"), Vec::new())
+        // A GET that makes something: it goes through the gate of the changes.
+        self.change_query(run, "GET", &format!("aangifte/pay/{id}"), &[], None)
             .await
-            .map_err(Halt::Error)
     }
     // pay-link:end
 }

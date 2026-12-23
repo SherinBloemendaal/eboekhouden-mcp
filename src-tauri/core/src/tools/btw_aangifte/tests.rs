@@ -163,7 +163,10 @@ fn the_source_names_no_filing_path_and_reaches_e_boekhouden_only_through_the_gua
         "btwaangifte_send",
         "btwaangifte_rows",
         "btwaangifte_sent",
+        "btwaangifte_openen",
         "icp_opgave_van",
+        "icp_opgave_openen_na_akkoord",
+        "icp_regel_bestaat",
         "icp_regels",
         "icp_eigen_regel",
         "icp_opgave_inhoud",
@@ -214,6 +217,7 @@ fn the_source_names_no_filing_path_and_reaches_e_boekhouden_only_through_the_gua
             rest.starts_with("btwaangifte_omzet_router()")
                 || rest.starts_with("btwaangifte_icp_router()")
                 || rest.starts_with("btwaangifte_betaal_router()")
+                || rest.starts_with("icp_opgave_uit(")
                 || rest.starts_with("new(")
                 || rest.chars().next().is_some_and(char::is_uppercase),
             "Self::{}",
@@ -240,9 +244,8 @@ fn the_pay_request_builds_one_path_and_runs_only_after_approval_in_its_tool() {
         code,
         [
             "async fn btwaangifte_betaling_starten(&self, run: &Run, id: u64) -> Result<Value, Halt> {",
-            "self.fetch(run, &format!(\"aangifte/pay/{id}\"), Vec::new())",
+            "self.change_query(run, \"GET\", &format!(\"aangifte/pay/{id}\"), &[], None)",
             ".await",
-            ".map_err(Halt::Error)",
             "}",
         ],
         "the pay request changed: check it still asks for exactly one numeric path"

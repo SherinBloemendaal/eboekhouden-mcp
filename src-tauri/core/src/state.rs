@@ -82,7 +82,7 @@ type SessionCookies = (Vec<(String, String)>, String);
 pub struct AppState {
     pub accounts: AccountStore,
     pub client: EbClient,
-    pub log: RequestLog,
+    pub log: Arc<RequestLog>,
     /// Changes AI clients asked for that wait for the user's word (approvals.rs).
     pub approvals: crate::approvals::Approvals,
     jar: Arc<dyn CookieJar>,
@@ -107,6 +107,8 @@ pub struct AppState {
     /// Akkoord via de client (`eb-mcp-server`): which changes the AI client asks the user about, as a
     /// `ClientApproval`.
     client_approval: std::sync::atomic::AtomicU8,
+    /// How long after its look a change may still leave (`again::FRESH`), in milliseconds.
+    fresh: AtomicU64,
     /// When EB MCP last signed an account in again by itself after its session expired (`revive`).
     revived: Mutex<HashMap<Uuid, Instant>>,
 }
@@ -163,11 +165,12 @@ pub fn now_ms() -> u64 {
 impl AppState {
     pub fn new(accounts: AccountStore, client: EbClient, jar: Arc<dyn CookieJar>) -> Self {
         let (events, _) = broadcast::channel(64);
+        let log = Arc::new(RequestLog::default());
         Self {
             accounts,
             client,
-            log: RequestLog::default(),
-            approvals: crate::approvals::Approvals::default(),
+            log: log.clone(),
+            approvals: crate::approvals::Approvals::with_log(log),
             jar,
             sessions: RwLock::new(HashMap::new()),
             events,
@@ -178,6 +181,7 @@ impl AppState {
             chat_approval: AtomicBool::new(false),
             headless: AtomicBool::new(false),
             client_approval: std::sync::atomic::AtomicU8::new(ClientApproval::Off as u8),
+            fresh: AtomicU64::new(crate::again::FRESH.as_millis() as u64),
             revived: Mutex::default(),
         }
     }
@@ -243,6 +247,17 @@ impl AppState {
         danger.then_some(
             "Verwijderen, versturen en ingrijpende wijzigingen vragen akkoord in een venster van EB MCP, en dat heeft deze server niet: akkoord in de chat geldt alleen voor boeken en wijzigen. Er is niets gewijzigd. Probeer het niet opnieuw; de gebruiker doet dit in e-Boekhouden zelf of met de EB MCP-app.",
         )
+    }
+
+    /// How long after the look at it a change may still leave for e-Boekhouden.
+    pub fn fresh(&self) -> Duration {
+        Duration::from_millis(self.fresh.load(Ordering::Relaxed))
+    }
+
+    #[cfg(test)]
+    pub fn set_fresh(&self, fresh: Duration) {
+        self.fresh
+            .store(fresh.as_millis() as u64, Ordering::Relaxed);
     }
 
     /// How long a tool call waits for the user's approval; `None`: it does not wait.
@@ -947,6 +962,8 @@ fn not_signed_in(path: &str, query: &[(String, String)], label: &str, headless: 
         bytes: 0,
         rows: None,
         json: None,
+        went: false,
+        unclear: false,
         // On a server there is no menu-bar app to point at.
         error: Some(if headless {
             format!("Niet ingelogd bij {label}. Log in met de tool inloggen.")
@@ -992,7 +1009,34 @@ pub mod testing {
 
     pub fn state_with(jar: Arc<FakeJar>, base: &str) -> AppState {
         let dir = std::env::temp_dir().join(format!("ebmcp-state-{}", Uuid::new_v4()));
-        AppState::new(AccountStore::open(&dir).unwrap(), EbClient::new(base), jar)
+        AppState::new(
+            AccountStore::open(&dir).unwrap(),
+            EbClient::new(base).unhurried(),
+            jar,
+        )
+    }
+
+    /// Waits until a proposal the user said yes to waits again, and gives it as it is now. Panics when its change
+    /// ended instead.
+    pub async fn waits_again(state: &AppState, id: u64) -> crate::approvals::Proposal {
+        use crate::approvals::Status;
+        for _ in 0..500 {
+            let record = state.approvals.get(id).unwrap().record;
+            match record.status {
+                Status::Waiting => return record.proposal,
+                Status::Running => tokio::time::sleep(Duration::from_millis(10)).await,
+                _ => panic!("proposal {id} ended: {record:?}"),
+            }
+        }
+        panic!("proposal {id} still runs");
+    }
+
+    /// As `waits_again`, and takes it back, so the same change can be asked anew.
+    pub async fn stopped(state: &AppState, id: u64) -> crate::approvals::Proposal {
+        let proposal = waits_again(state, id).await;
+        assert!(proposal.stopped.is_some(), "{proposal:?}");
+        state.approvals.withdraw(id, "test".into(), 9).unwrap();
+        proposal
     }
 }
 

@@ -1014,6 +1014,7 @@ impl EbMcp {
                 let ctx = this.activa_context(&run).await?;
                 let schema = this.schema_lezen(&run, args.id).await?;
                 let built = vastactief_weg(&now, &schema, &ctx)?;
+                run.also("het vast actief", &json!(now));
                 this.approve(&run, TOOL, &built, true).await?;
                 this.change_done(&run, "DELETE", &format!("vasteactiva/{}", args.id), None)
                     .await
@@ -1053,6 +1054,7 @@ impl EbMcp {
                 }
                 let per_activum = this.klaarstaand(&run).await?;
                 let built = afschrijvingen_boeken_built(due, &per_activum)?;
+                run.also("de afschrijvingen die klaarstaan", &json!(per_activum));
                 this.approve(&run, TOOL, &built, true).await?;
                 this.change(&run, "POST", "vasteactiva/boeken", None).await
             },

@@ -23,6 +23,8 @@ export interface Proposal {
   file?: Attachment
   /** The statement the change reads in (afschrift_inlezen): checked line by line on its own sheet before Goedkeuren. */
   statement?: StatementInfo
+  /** Which version of the proposal this is; a yes names it. It goes up when EB MCP finds something else in e-Boekhouden. */
+  revision: number
 }
 
 /** What a proposal says of its statement without the lines (statement.rs, `Info`). */
@@ -164,17 +166,21 @@ export async function connectApprovals(): Promise<void> {
   await refreshApprovals()
 }
 
-/** The user's answer to one waiting change. Only `approve` lets it go to e-Boekhouden. Rejects when it is gone. */
-export const decideApproval = (id: number, approve: boolean): Promise<void> =>
-  invoke<void>('approval_decide', { id, approve }).finally(refreshApprovals)
+/**
+ * The user's answer to one waiting change, as it was shown in `revision`. Only `approve` lets it go to e-Boekhouden.
+ * Rejects when it is gone, or is not any more what was shown.
+ */
+export const decideApproval = (id: number, approve: boolean, revision: number): Promise<void> =>
+  invoke<void>('approval_decide', { id, approve, revision }).finally(refreshApprovals)
 
 /** Sends a waiting proposal back to the AI client with a remark: nothing goes to e-Boekhouden. Rejects with a Dutch sentence. */
 export const returnApproval = (id: number, remark: string): Promise<void> =>
   invoke<void>('approval_return', { id, remark }).finally(refreshApprovals)
 
-/** Answers exactly these proposals, and no others that came in meanwhile. */
-export const decideAll = (ids: number[], approve: boolean): Promise<DecideAllResult> =>
-  invoke<DecideAllResult>('approvals_decide_all', { ids, approve }).finally(refreshApprovals)
+/** Answers exactly these proposals as they were shown, and no others that came in or changed meanwhile. */
+export const decideAll = (shown: { id: number; revision: number }[], approve: boolean): Promise<DecideAllResult> =>
+  invoke<DecideAllResult>('approvals_decide_all', { ids: shown.map((p) => p.id), revisions: shown.map((p) => p.revision), approve })
+    .finally(refreshApprovals)
 
 export const approvalDetail = (id: number): Promise<ApprovalDetail> => invoke<ApprovalDetail>('approval_get', { id })
 
@@ -407,6 +413,8 @@ export interface StatementView {
     last: string | null
     perRule: number[]
   }
+  /** The version of the proposal with the sheet as it is here; a yes on the sheet names it. */
+  revision: number
 }
 
 export type StatementEdit =

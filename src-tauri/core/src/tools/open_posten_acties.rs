@@ -1084,6 +1084,7 @@ impl EbMcp {
                     .fetch(&run, &format!("controleopdracht/{}", args.id), Vec::new())
                     .await?;
                 let built = controle_beoordeling(args.id, &opdracht, args.goedkeuren, &opmerking)?;
+                run.also("de controleopdracht", &opdracht);
                 this.approve(&run, TOOL, &built, true).await?;
                 this.change(
                     &run,

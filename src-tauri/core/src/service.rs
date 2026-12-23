@@ -521,16 +521,32 @@ impl Service {
         self.state.approvals.list()
     }
 
-    /// The user's answer to one of them. Only Goedkeuren (`approve`) lets the request go to e-Boekhouden; the
-    /// change then runs in the background, in the task of the tool that asked (tools.rs, `write_tool`).
-    pub fn approval_decide(&self, id: u64, approve: bool) -> Result<(), String> {
-        let answered = self.state.approvals.decide(id, approve, state::now_ms());
+    /// The user's answer to one of them. Only Goedkeuren (`approve`) lets the request go to e-Boekhouden, and
+    /// only after a look whether it is still what was shown (again.rs). `revision`: the one the user saw. Without
+    /// it a yes counts only for a proposal no look ever found different.
+    pub fn approval_decide(
+        &self,
+        id: u64,
+        approve: bool,
+        revision: Option<u64>,
+    ) -> Result<(), String> {
+        let now = state::now_ms();
+        let approvals = &self.state.approvals;
+        let answered = match revision {
+            Some(revision) if approve => approvals.approve_shown(id, revision, now),
+            _ if approvals.decide(id, approve, now) => Ok(()),
+            _ => Err(match approvals.get(id) {
+                Some(d) if d.record.status == approvals::Status::Waiting => {
+                    approvals::NotApproved::Changed(d.record.proposal.revision)
+                }
+                _ => approvals::NotApproved::Gone,
+            }),
+        };
         let _ = self.state.events.send(AppEvent::ApprovalsChanged);
-        if answered {
-            Ok(())
-        } else {
-            Err(NOT_WAITING.into())
-        }
+        answered.map_err(|why| match why {
+            approvals::NotApproved::Gone => NOT_WAITING.into(),
+            approvals::NotApproved::Changed(_) => CHANGED_MEANWHILE.into(),
+        })
     }
 
     /// Akkoord, "Terug naar de AI-client": the user sends a waiting proposal back with a remark instead of
@@ -575,13 +591,17 @@ impl Service {
         Ok(view)
     }
 
-    /// One answer for several proposals: exactly the ids the user saw, so one that came up meanwhile is never
-    /// approved unseen. Says which were answered now and which were not waiting any more.
-    pub fn approvals_decide_all(&self, ids: &[u64], approve: bool) -> approvals::DecideAll {
+    /// One answer for several proposals: exactly the ones the user saw, each with its revision, so one that came
+    /// up or changed meanwhile is never approved unseen. Says which were answered now and which were not.
+    pub fn approvals_decide_all(
+        &self,
+        shown: &[(u64, Option<u64>)],
+        approve: bool,
+    ) -> approvals::DecideAll {
         let done = self
             .state
             .approvals
-            .decide_all(ids, approve, state::now_ms());
+            .decide_all_shown(shown, approve, state::now_ms());
         let _ = self.state.events.send(AppEvent::ApprovalsChanged);
         done
     }
@@ -882,6 +902,7 @@ impl Service {
     }
 }
 
+const CHANGED_MEANWHILE: &str = "Dit voorstel is intussen veranderd; er is niets goedgekeurd. Bekijk wat er nu staat en keur het dan goed.";
 const NOT_WAITING: &str = "Dit voorstel wacht niet meer: het is al beantwoord of vervallen";
 const NO_STATEMENT: &str = "Dit voorstel wacht niet meer of heeft geen afschrift.";
 const NO_FILE: &str = "Dit voorstel wacht niet meer of heeft geen bestand.";
@@ -1012,6 +1033,8 @@ mod tests {
 
     fn proposal(id: u64, title: &str) -> approvals::Proposal {
         approvals::Proposal {
+            revision: 1,
+            stopped: None,
             id,
             account_id: Uuid::nil(),
             account: "Studio Noord".into(),

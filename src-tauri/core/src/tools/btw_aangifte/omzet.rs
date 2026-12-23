@@ -931,6 +931,7 @@ impl EbMcp {
                     .btwaangifte_get(&run, "btw-aangifte/aangifte", periode.query())
                     .await?;
                 let built = aangifte_verwerken(&model, periode, args.bedragen_van, &args.btw, today())?;
+                run.also("de aangifte", &model);
                 this.approve(&run, TOOL, &built, true).await?;
                 this.btwaangifte_send(&run, "POST", "btw-aangifte/verwerk", Some(&built.body))
                     .await
@@ -1025,6 +1026,7 @@ impl EbMcp {
                     .btwaangifte_get(&run, &format!("suppletie/getSuppletie/{id}"), Vec::new())
                     .await?;
                 let built = suppletie_verwerken(&model, &args.btw)?;
+                run.also("de suppletie", &model);
                 this.approve(&run, TOOL, &built, true).await?;
                 this.btwaangifte_send(&run, "POST", "suppletie/verwerk", Some(&built.body))
                     .await
