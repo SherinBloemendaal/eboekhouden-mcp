@@ -464,7 +464,15 @@ impl EbMcp {
     /// Goedkeuren or Weigeren. Only an approval lets the change go to e-Boekhouden.
     pub fn approval_decide(&self, id: u64, approve: bool) -> Result<(), EbError> {
         match &self.backend {
-            Backend::Live(live) => Ok(live.service.approval_decide(id, approve)?),
+            Backend::Live(live) => Ok(live.service.approval_decide(id, approve, None)?),
+            Backend::Demo(_) => Ok(()),
+        }
+    }
+
+    /// Goedkeuren of the proposal as it was shown in `revision` (`Proposal::revision`).
+    pub fn approval_approve(&self, id: u64, revision: u64) -> Result<(), EbError> {
+        match &self.backend {
+            Backend::Live(live) => Ok(live.service.approval_decide(id, true, Some(revision))?),
             Backend::Demo(_) => Ok(()),
         }
     }
@@ -503,9 +511,27 @@ impl EbMcp {
     /// One answer for exactly these proposals, the ones the user saw.
     pub fn approvals_decide_all(&self, ids: Vec<u64>, approve: bool) -> DecideAll {
         match &self.backend {
-            Backend::Live(live) => live.service.approvals_decide_all(&ids, approve).into(),
+            Backend::Live(live) => {
+                let shown: Vec<(u64, Option<u64>)> = ids.iter().map(|id| (*id, None)).collect();
+                live.service.approvals_decide_all(&shown, approve).into()
+            }
             Backend::Demo(_) => DecideAll {
                 decided: ids,
+                gone: Vec::new(),
+            },
+        }
+    }
+
+    /// Alles goedkeuren: these proposals, each as it was shown in its revision.
+    pub fn approvals_approve_all(&self, shown: Vec<ShownProposal>) -> DecideAll {
+        match &self.backend {
+            Backend::Live(live) => {
+                let shown: Vec<(u64, Option<u64>)> =
+                    shown.iter().map(|p| (p.id, Some(p.revision))).collect();
+                live.service.approvals_decide_all(&shown, true).into()
+            }
+            Backend::Demo(_) => DecideAll {
+                decided: shown.iter().map(|p| p.id).collect(),
                 gone: Vec::new(),
             },
         }

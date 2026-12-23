@@ -197,7 +197,7 @@ struct QueuePane: View {
         feedback = nil
         Task {
             do {
-                try await app.decide(proposal.id, approve: approve)
+                try await app.decide(proposal, approve: approve)
             } catch {
                 feedback = (.bad, "\(proposal.title): \(message(of: error))")
             }
@@ -231,7 +231,7 @@ struct QueuePane: View {
         bulk = .approve
         feedback = nil
         Task {
-            let result = await app.decideAll(pending.ids, approve: true)
+            let result = await app.decideAll(pending.proposals, approve: true)
             let report = ApprovalTexts.report(result, approve: true)
             bulk = nil
             confirming = nil
@@ -240,12 +240,12 @@ struct QueuePane: View {
     }
 
     private func refuseAll() {
-        let ids = queue.map(\.id)
-        guard !ids.isEmpty, bulk == nil else { return }
+        let shown = queue
+        guard !shown.isEmpty, bulk == nil else { return }
         bulk = .refuse
         feedback = nil
         Task {
-            let result = await app.decideAll(ids, approve: false)
+            let result = await app.decideAll(shown, approve: false)
             let report = ApprovalTexts.report(result, approve: false)
             feedback = (report.warns ? .warn : .ok, report.text)
             bulk = nil
@@ -325,7 +325,7 @@ private struct ProposalDetail: View {
                         Note(text: "Dit is niet terug te draaien vanuit EB MCP.", tone: .bad)
                     }
                     if app.signedOut.contains(proposal.accountId) {
-                        Note(text: "\(proposal.account) is niet ingelogd in EB MCP. Log eerst in bij Accounts, anders mislukt deze wijziging.", tone: .warn)
+                        Note(text: "\(proposal.account) is niet ingelogd in EB MCP. Log eerst in bij Accounts: EB MCP kijkt een wijziging eerst na in e-Boekhouden en verstuurt haar anders niet.", tone: .warn)
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         SectionLabel("Wat er verandert")
@@ -859,7 +859,7 @@ private struct ApproveAllSheet: View {
         }
         if !pending.signedOut.isEmpty {
             let one = Set(pending.signedOut).count == 1
-            notes.append(("\(ApprovalTexts.names(pending.signedOut)) \(one ? "is" : "zijn") niet ingelogd in EB MCP: die wijzigingen mislukken tot je daar weer inlogt.", false))
+            notes.append(("\(ApprovalTexts.names(pending.signedOut)) \(one ? "is" : "zijn") niet ingelogd in EB MCP: EB MCP kan die niet eerst nakijken en verstuurt ze dus niet: ze blijven wachten tot je daar bent ingelogd en ze opnieuw goedkeurt.", false))
         }
         if arrived > 0 {
             notes.append(("Intussen \(arrived == 1 ? "kwam er 1 wijziging" : "kwamen er \(arrived) wijzigingen") bij; die \(arrived == 1 ? "blijft" : "blijven") wachten.", false))

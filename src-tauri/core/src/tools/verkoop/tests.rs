@@ -1318,6 +1318,14 @@ fn answer(
             )
                 .into_response(),
         ),
+        ("GET", "factuuritem/griditems") => {
+            let tarief = if flags.contains("factuur_gewijzigd") {
+                90.0
+            } else {
+                100.0
+            };
+            json(json!([{"id": 1, "omschrijving": "Advies", "aantal": 1, "prijs": tarief}]))
+        }
         ("GET", "factuur/12") => {
             json(json!({"id": 12, "nummer": "F00012", "relatieId": 3, "totaal": 121.0}))
         }
@@ -1533,6 +1541,12 @@ impl Harness {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         panic!("proposal {id} did not settle");
+    }
+
+    /// A yes to a proposal that is not what it was any more: what it is now. It is taken back after that.
+    async fn stopped(&self, id: u64) -> crate::approvals::Proposal {
+        assert!(self.state.approvals.decide(id, true, 1));
+        crate::state::testing::stopped(&self.state, id).await
     }
 
     fn changes(&self) -> Vec<(String, String, Value)> {
@@ -1899,7 +1913,9 @@ async fn invoice_mail_sends_the_filled_text_that_was_shown() {
             json!({"ids": [16, 14], "onderwerp": "Uw factuur", "bericht": "Hierbij"}),
         )
         .await;
-    let error = h.decide(proposal.id, true).await.error.unwrap_or_default();
+    let record = h.decide(proposal.id, true).await;
+    assert_eq!(record.status, Status::Unknown);
+    let error = record.note.unwrap_or_default();
     assert!(
         error.contains("Factuur F00016: onbekend, mogelijk verstuurd")
             && error.contains("Niet geprobeerd: F00014."),
@@ -1926,13 +1942,11 @@ async fn peppol_and_incasso_ask_always_and_check_again_after_approval() {
     // Sent meanwhile: nothing goes out after the approval.
     let proposal = h.waits("peppol_versturen", json!({"id": 12})).await;
     h.flag("peppol_al_verstuurd", true);
-    let record = h.decide(proposal.id, true).await;
-    assert_eq!(record.status, Status::Failed);
+    let now = h.stopped(proposal.id).await;
     assert!(
-        record
-            .error
-            .unwrap_or_default()
-            .contains("intussen al via Peppol verstuurd")
+        now.lines[0].value.contains("al eens via Peppol verstuurd"),
+        "{:?}",
+        now.lines[0]
     );
     assert_eq!(h.changes().len(), 1);
     // An administration without Peppol is refused plainly, before anything else is read.
@@ -1972,13 +1986,9 @@ async fn peppol_and_incasso_ask_always_and_check_again_after_approval() {
         )
         .await;
     h.flag("incasso_extra", true);
-    let record = h.decide(proposal.id, true).await;
-    assert_eq!(record.status, Status::Failed);
-    let error = record.error.unwrap_or_default();
-    assert!(
-        error.contains("Er is geen incassobestand gemaakt") && error.contains("erbij: F00013"),
-        "{error}"
-    );
+    let now = h.stopped(proposal.id).await;
+    assert_eq!(now.revision, 2);
+    assert!(now.lines[0].value.contains("F00013"), "{:?}", now.lines[0]);
     assert_eq!(h.changes().len(), 1);
     h.flag("incasso_extra", false);
     // A failure after the request went out: the outcome is unknown, and the user is told where to look.
@@ -1989,9 +1999,13 @@ async fn peppol_and_incasso_ask_always_and_check_again_after_approval() {
         )
         .await;
     h.flag("incasso_timeout", true);
-    let error = h.decide(proposal.id, true).await.error.unwrap_or_default();
+    let record = h.decide(proposal.id, true).await;
+    assert_eq!(record.status, Status::Unknown);
+    let error = record.note.unwrap_or_default();
     assert!(
-        error.contains("niet zeker") && error.contains("Oude incassobestanden"),
+        error.contains("niet zeker")
+            && error.contains("NIET opnieuw")
+            && error.contains("Oude incassobestanden"),
         "{error}"
     );
     h.flag("incasso_timeout", false);

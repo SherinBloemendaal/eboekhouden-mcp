@@ -343,6 +343,8 @@ mod tests {
             method: "GET",
             path: path.into(),
             query: vec![("q".into(), "bakker".into())],
+            went: true,
+            unclear: false,
             status,
             duration_ms: 120,
             bytes: 100,

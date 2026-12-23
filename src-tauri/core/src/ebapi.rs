@@ -44,11 +44,25 @@ pub struct ApiCall {
     #[serde(skip)]
     pub json: Option<Value>,
     pub error: Option<String>,
+    /// The request left for e-Boekhouden. `false`: it stopped before that (nobody signed in, no turn under the
+    /// limit, no connection), so nothing can have changed there.
+    #[serde(skip)]
+    pub went: bool,
+    /// It left, and no answer says whether it was carried out: none came, it broke off, or it was a server
+    /// fault. A change that ends so is neither done nor failed.
+    #[serde(skip)]
+    pub unclear: bool,
 }
 
 impl ApiCall {
     pub fn ok(&self) -> bool {
         self.error.is_none() && (200..300).contains(&self.status)
+    }
+
+    /// The call says nothing about what e-Boekhouden has: it did not get there, or no answer of use came back.
+    /// Anything else (a 400, a 403, a 404) is an answer, and says something.
+    pub fn unread(&self) -> bool {
+        self.error.is_some() && matches!(self.status, 0..=399 | 401 | 408 | 429 | 500..)
     }
 }
 
@@ -101,6 +115,13 @@ impl EbClient {
         }
     }
 
+    /// For tests, which ask a stand-in far more than sixty things a minute.
+    #[cfg(test)]
+    pub fn unhurried(mut self) -> Self {
+        self.limiter.per_minute = usize::MAX;
+        self
+    }
+
     pub fn production() -> Self {
         Self::with_hosts(API_BASE, CLASSIC_BASE, EDITOR_BASE)
     }
@@ -134,6 +155,8 @@ impl EbClient {
             rows: None,
             json: None,
             error: None,
+            went: false,
+            unclear: false,
         };
         let url = match self.url(path, &[]) {
             Ok(url) => url,
@@ -233,11 +256,17 @@ impl EbClient {
             rows: None,
             json: None,
             error: None,
+            went: false,
+            unclear: false,
         };
         let Ok(url) = self.editor.join(path) else {
             call.error = Some("Ongeldig pad".into());
             return call;
         };
+        if let Err(late) = in_time() {
+            call.error = Some(late);
+            return call;
+        }
         let started = Instant::now();
         let verb = if method == "POST" {
             reqwest::Method::POST
@@ -265,6 +294,8 @@ impl EbClient {
         }
         match request.send().await {
             Err(e) => {
+                call.went = !e.is_connect();
+                call.unclear = call.went;
                 call.error = Some(if e.is_timeout() {
                     "De sjabloon-editor van e-Boekhouden antwoordde niet binnen 30 s".into()
                 } else {
@@ -273,6 +304,8 @@ impl EbClient {
             }
             Ok(response) => {
                 call.status = response.status().as_u16();
+                call.went = true;
+                call.unclear = call.status >= 500;
                 let bytes = response.bytes().await.unwrap_or_default();
                 call.bytes = bytes.len();
                 match call.status {
@@ -314,6 +347,8 @@ impl EbClient {
             rows: None,
             json: None,
             error: None,
+            went: false,
+            unclear: false,
         };
         let url = match self.url(path, query) {
             Ok(url) => url,
@@ -396,16 +431,30 @@ impl EbClient {
             rows: None,
             json: None,
             error: None,
+            went: false,
+            unclear: false,
         };
+        if let Err(late) = in_time() {
+            call.error = Some(late);
+            return call;
+        }
         match crate::hub::invoke(&self.base, cookies, hub, target, argument).await {
             Ok(crate::hub::Outcome::Done(result)) => {
+                call.went = true;
                 call.status = 200;
                 call.json = Some(result);
             }
             Ok(crate::hub::Outcome::Refused(said)) => {
+                call.went = true;
                 call.status = 400;
                 call.error = Some(format!("e-Boekhouden weigert dit: {said}"));
             }
+            Ok(crate::hub::Outcome::Unclear(said)) => {
+                call.went = true;
+                call.unclear = true;
+                call.error = Some(said);
+            }
+            // The job was never handed over.
             Err(error) => {
                 if error.contains("ingelogd") {
                     call.status = 401;
@@ -438,6 +487,8 @@ impl EbClient {
             rows: None,
             json: None,
             error: None,
+            went: false,
+            unclear: false,
         };
         let url = match self.url(path, query) {
             Ok(url) => url,
@@ -451,7 +502,14 @@ impl EbClient {
         } else {
             CHANGE_WAIT
         };
-        let _permit = match self.limiter.acquire(patience).await {
+        // A change that must leave soon after the look it follows does not wait longer than that for its turn.
+        let patience = left().map_or(patience, |left| patience.min(left));
+        let permit = self.limiter.acquire(patience).await;
+        if let Err(late) = in_time() {
+            call.error = Some(late);
+            return call;
+        }
+        let _permit = match permit {
             Ok(permit) => permit,
             Err(busy) => {
                 call.error = Some(busy.message());
@@ -492,6 +550,9 @@ impl EbClient {
         match result {
             Err(e) => {
                 self.limiter.failed(None).await;
+                // No connection was made: the request itself never left. Anything later may have arrived.
+                call.went = !e.is_connect();
+                call.unclear = call.went;
                 call.error = Some(if e.is_timeout() {
                     "e-Boekhouden antwoordde niet binnen 30 s".into()
                 } else {
@@ -500,13 +561,26 @@ impl EbClient {
             }
             Ok(response) => {
                 call.status = response.status().as_u16();
+                call.went = true;
+                call.unclear = call.status >= 500 || call.status == 408;
                 let retry = response
                     .headers()
                     .get(reqwest::header::RETRY_AFTER)
                     .and_then(|v| v.to_str().ok())
                     .and_then(|v| v.parse::<u64>().ok())
                     .map(Duration::from_secs);
-                let body = response.bytes().await.unwrap_or_default();
+                let body = match response.bytes().await {
+                    Ok(body) => body,
+                    // It was taken in and the answer broke off halfway: what it said is not known.
+                    Err(_) => {
+                        self.limiter.failed(retry).await;
+                        call.duration_ms = started.elapsed().as_millis() as u64;
+                        call.unclear = true;
+                        call.error =
+                            Some("Het antwoord van e-Boekhouden brak halverwege af".into());
+                        return call;
+                    }
+                };
                 call.duration_ms = started.elapsed().as_millis() as u64;
                 call.bytes = body.len();
                 if call.status == 429 || call.status >= 500 {
@@ -522,7 +596,10 @@ impl EbClient {
                             call.rows = count_rows(&json);
                             call.json = Some(json);
                         }
-                        Err(_) => call.error = Some("e-Boekhouden gaf geen JSON terug".into()),
+                        Err(_) => {
+                            call.unclear = true;
+                            call.error = Some("e-Boekhouden gaf geen JSON terug".into());
+                        }
                     },
                     300..=399 | 401 => {
                         call.error = Some("Niet (meer) ingelogd bij e-Boekhouden".into())
@@ -740,6 +817,8 @@ impl EbClient {
                 rows: None,
                 json: None,
                 error: Some("Ongeldig pad".into()),
+                went: false,
+                unclear: false,
             };
             return (call, None);
         };
@@ -778,6 +857,8 @@ impl EbClient {
             rows: None,
             json: None,
             error: None,
+            went: false,
+            unclear: false,
         };
         let origin = url.origin().ascii_serialization();
         let mut request = match form {
@@ -858,6 +939,8 @@ impl EbClient {
             rows: None,
             json: None,
             error: None,
+            went: false,
+            unclear: false,
         };
         let url = self.base.join("auth").expect("auth URL");
         let started = Instant::now();
@@ -1394,6 +1477,68 @@ tokio::task_local! {
     static LANE: uuid::Uuid;
 }
 
+/// What the calls of one run said, whoever made them: every call passes by the request log, which notes it here
+/// (`saw`). So a tool that shrugs off a read that failed (a name it can do without) is not taken for one that
+/// read everything.
+#[derive(Default)]
+pub struct Seen {
+    /// The first call that said nothing about what e-Boekhouden has (`ApiCall::unread`), in its own words.
+    pub unread: std::sync::Mutex<Option<String>>,
+    /// When the last call ended.
+    pub last: std::sync::Mutex<Option<TokioInstant>>,
+}
+
+tokio::task_local! {
+    static SEEN: Arc<Seen>;
+}
+
+/// Runs `run` with its calls noted in `seen`.
+pub async fn watching<T>(seen: Arc<Seen>, run: impl Future<Output = T>) -> T {
+    SEEN.scope(seen, run).await
+}
+
+/// Notes a call for the run that made it, if anyone watches it.
+pub fn saw(call: &ApiCall) {
+    let _ = SEEN.try_with(|seen| {
+        *seen.last.lock().unwrap_or_else(|e| e.into_inner()) = Some(TokioInstant::now());
+        if call.unread() {
+            seen.unread
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_or_insert_with(|| call.error.clone().unwrap_or_default());
+        }
+    });
+}
+
+tokio::task_local! {
+    /// The moment by which the running task's call must have left (`leaving_by`).
+    static LEAVE_BY: TokioInstant;
+}
+
+/// Runs `call`, which stops before it leaves when that is not possible by `by`: a change that follows a look at
+/// what is there now goes right after it or not at all, however long the rate limit or a new sign-in takes.
+pub async fn leaving_by<T>(by: TokioInstant, call: impl Future<Output = T>) -> T {
+    LEAVE_BY.scope(by, call).await
+}
+
+/// How long the running task's call has left; `None` when nothing limits it.
+fn left() -> Option<Duration> {
+    LEAVE_BY
+        .try_with(|by| by.saturating_duration_since(TokioInstant::now()))
+        .ok()
+}
+
+/// Whether the running task's call may still leave.
+fn in_time() -> Result<(), String> {
+    match left() {
+        Some(left) if left.is_zero() => Err(TOO_LATE.into()),
+        _ => Ok(()),
+    }
+}
+
+/// Why a change did not leave: the look before it was too long ago by the time its turn came.
+pub const TOO_LATE: &str = "Er is niets verstuurd: tussen het nakijken en het versturen zat te veel tijd, omdat EB MCP op zijn beurt bij e-Boekhouden wachtte.";
+
 /// Runs `calls` in the lane of `account`: its calls to e-Boekhouden count against that account's own minute and its
 /// own places at a time. Calls made outside any lane (a sign-in, which has no account's session yet) share one lane.
 pub async fn in_lane<T>(account: uuid::Uuid, calls: impl Future<Output = T>) -> T {
@@ -1403,6 +1548,7 @@ pub async fn in_lane<T>(account: uuid::Uuid, calls: impl Future<Output = T>) -> 
 /// 60 starts per minute and 2 at a time per account, and one growing pause after errors for all of them: an error
 /// says something about e-Boekhouden, not about one account.
 struct Limiter {
+    per_minute: usize,
     lanes: std::sync::Mutex<HashMap<uuid::Uuid, Arc<Lane>>>,
     state: Mutex<LimiterState>,
 }
@@ -1421,6 +1567,7 @@ struct LimiterState {
 impl Limiter {
     fn new() -> Self {
         Self {
+            per_minute: PER_MINUTE,
             lanes: Default::default(),
             state: Mutex::new(LimiterState {
                 failures: 0,
@@ -1481,7 +1628,7 @@ impl Limiter {
                 {
                     starts.pop_front();
                 }
-                let window = (starts.len() >= PER_MINUTE)
+                let window = (starts.len() >= self.per_minute)
                     .then(|| Duration::from_secs(60) - now.duration_since(starts[0]));
                 match pause.max(window) {
                     Some(wait) => wait,
@@ -1833,6 +1980,8 @@ mod tests {
             rows: None,
             json,
             error: None,
+            went: false,
+            unclear: false,
         };
         assert!(valid_session(&call(
             200,

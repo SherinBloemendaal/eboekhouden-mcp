@@ -657,6 +657,16 @@ pub struct Proposal {
     pub asked_at: u64,
     pub file: Option<Attachment>,
     pub statement: Option<StatementInfo>,
+    /// Which version of the proposal this is: a yes names it (`Core::approval_approve`). It goes up when a look
+    /// finds something else in e-Boekhouden, and with every change on the sheet of a statement.
+    pub revision: u64,
+}
+
+/// A proposal the user saw, as it was then.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ShownProposal {
+    pub id: u64,
+    pub revision: u64,
 }
 
 impl From<approvals::Proposal> for Proposal {
@@ -673,6 +683,9 @@ impl From<approvals::Proposal> for Proposal {
             asked_at,
             file,
             statement,
+            revision,
+            // Its lines say it too.
+            stopped: _,
         } = proposal;
         Self {
             id,
@@ -689,6 +702,7 @@ impl From<approvals::Proposal> for Proposal {
             asked_at,
             file: file.map(Into::into),
             statement: statement.map(Into::into),
+            revision,
         }
     }
 }
@@ -1183,6 +1197,8 @@ impl From<statement::View> for StatementView {
             ledger,
             rows,
             totals,
+            // The proposal has it too, and follows every change on the sheet.
+            revision: _,
         } = view;
         Self {
             file_name,

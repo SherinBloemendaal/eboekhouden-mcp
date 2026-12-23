@@ -135,7 +135,7 @@ public enum ApprovalTexts {
             parts.append("\(changes(done)) \(approve ? "goedgekeurd: EB MCP voert ze nu uit, de uitkomst staat in Geschiedenis." : "geweigerd.")")
         }
         if gone > 0 {
-            parts.append("\(gone == 1 ? "1 wijziging was" : "\(gone) wijzigingen waren") al beantwoord of vervallen en \(gone == 1 ? "is" : "zijn") overgeslagen.")
+            parts.append("\(gone == 1 ? "1 wijziging was" : "\(gone) wijzigingen waren") al beantwoord, vervallen of intussen veranderd en \(gone == 1 ? "is" : "zijn") overgeslagen.")
         }
         return (gone > 0, parts.joined(separator: " "))
     }

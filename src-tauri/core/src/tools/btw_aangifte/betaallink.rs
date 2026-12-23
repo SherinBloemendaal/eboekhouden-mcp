@@ -186,6 +186,7 @@ impl EbMcp {
                     return Ok(antwoord(&row, bedrag, &bestaand, true));
                 }
                 let built = voorstel(&row, bedrag);
+                run.also("de aangifte", &row);
                 this.approve(&run, TOOL, &built, true).await?;
                 let gestart = this.btwaangifte_betaling_starten(&run, id).await?;
                 let nieuw = link(gestart.get("startPaymentUrl")).ok_or_else(|| {

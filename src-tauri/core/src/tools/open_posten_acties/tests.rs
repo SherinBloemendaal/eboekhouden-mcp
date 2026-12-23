@@ -146,7 +146,10 @@ fn a_reminder_names_template_recipients_and_amounts() {
         Some("Bakkerij Jansen: nog open € 100,00 van € 121,00, vervaldatum 01-10-2026")
     );
     assert_eq!(label(&built, "Totaal openstaand"), Some("€ 150,00"));
-    assert_eq!(label(&built, "Bijlage"), Some("de facturen als pdf"));
+    assert_eq!(
+        label(&built, "Bijlage"),
+        Some("de facturen als pdf; e-Boekhouden maakt die pas op het moment van versturen")
+    );
     assert_eq!(
         label(&built, "Kopie naar"),
         Some("boekhouding@studio.example")
@@ -1146,7 +1149,15 @@ mod end_to_end {
             .unwrap()
             .insert("GET relatie/7".to_owned(), relatie("NL02ABNA0123456789"));
         assert!(state.approvals.decide(id, true, 1));
-        assert_eq!(settled(&state, id).await, Status::Failed);
+        let now = crate::state::testing::stopped(&state, id).await;
+        assert_eq!(now.revision, 2);
+        assert!(
+            now.lines[0]
+                .value
+                .contains("is nu € 100,00 naar Bakkerij Jansen, NL02ABNA0123456789"),
+            "{:?}",
+            now.lines[0]
+        );
         assert!(changes().is_empty(), "{:?}", changes());
         answers
             .lock()
@@ -1605,15 +1616,17 @@ mod end_to_end {
             .unwrap()
             .insert("GET openpost/gridtable/openpost".to_owned(), grid(-90.0));
         assert!(state.approvals.decide(id, true, 1));
-        assert_eq!(settled(&state, id).await, Status::Failed);
+        let now = crate::state::testing::waits_again(&state, id).await;
+        assert!(now.stopped.is_some());
         assert!(changes().is_empty(), "{:?}", changes());
         let (_, text) = client
             .call("akkoord_status", json!({"voorstel_id": id}))
             .await;
         assert!(
-            text.contains("C001") && text.contains("niets verrekend"),
+            text.contains("C001") && text.contains("Er is niets verstuurd"),
             "{text}"
         );
+        state.approvals.withdraw(id, "test".into(), 9).unwrap();
         answers.lock().unwrap().clear();
         seen.lock().unwrap().clear();
 

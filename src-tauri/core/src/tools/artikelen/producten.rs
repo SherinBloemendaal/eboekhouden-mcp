@@ -979,6 +979,7 @@ impl EbMcp {
                 let kostenplaats = this.artikelen_kostenplaats(&run, args.id).await?;
                 let keuzes = this.artikelen_keuzes(&run).await?;
                 let wijziging = artikel_gewijzigd(&args, &now, kostenplaats, &keuzes)?;
+                run.also("wat er met het product meegaat", &json!(wijziging.query));
                 this.approve(&run, TOOL, &wijziging.built, wijziging.danger)
                     .await?;
                 this.change_query_done(
@@ -1037,6 +1038,7 @@ impl EbMcp {
                         ),
                     ],
                 };
+                run.also("het product", &now);
                 this.approve(&run, TOOL, &built, true).await?;
                 this.change_done(&run, "DELETE", &format!("artikel/{}", args.id), None)
                     .await
@@ -1153,6 +1155,7 @@ impl EbMcp {
                         ),
                     ],
                 };
+                run.also("de eenheid", &now);
                 this.approve(&run, TOOL, &built, true).await?;
                 this.change_done(&run, "DELETE", &format!("eenheid/{}", args.id), None)
                     .await
@@ -1269,6 +1272,7 @@ impl EbMcp {
                         ),
                     ],
                 };
+                run.also("de groep", &now);
                 this.approve(&run, TOOL, &built, true).await?;
                 this.change_done(&run, "DELETE", &format!("artikelgroep/{}", args.id), None)
                     .await

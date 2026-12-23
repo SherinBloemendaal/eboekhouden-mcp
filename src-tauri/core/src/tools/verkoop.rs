@@ -131,6 +131,12 @@ impl EbMcp {
             let mail = offerte_mail(&args, template.as_ref(), &relatie, &user)?;
             let pdf = args.pdf.unwrap_or(true);
             let built = offerte_mail_built(&nummer, &mail, pdf);
+            // The mail names only the id of the quote: the quote itself is part of what is approved.
+            let regels = this.fetch(&run, &format!("offerteregel/getbyofferteid/{}", args.id), Vec::new()).await?;
+            let offerte = this.fetch(&run, &format!("offerte/{}", args.id), Vec::new()).await?;
+            run.also("de offerte", &offerte);
+            run.also("de offerteregels", &regels);
+            run.also("de relatie", &relatie);
             this.approve(&run, TOOL, &built, true).await?;
             let sent = this
                 .change(&run, "POST", &format!("offerte/verstuur/{}/{pdf}", args.id), Some(&built.body))
@@ -219,6 +225,8 @@ impl EbMcp {
                     relatie: &relatie,
                 };
                 let built = offerte_factuur(&args, &deel, &bron, &factuur_context, &books)?;
+                run.also("de offerte", &offerte);
+                run.also("de offerteregels", &regels);
                 this.approve(&run, TOOL, &built, false).await?;
                 this.change(&run, "POST", "factuur/model", Some(&built.body))
                     .await
@@ -377,6 +385,7 @@ impl EbMcp {
                     line("Gevolg", "de regel verdwijnt uit de voortgang van de offerte; niet terug te draaien"),
                 ],
             };
+            run.also("wat er verdwijnt", &now);
             this.approve(&run, TOOL, &built, true).await?;
             this.change_done(&run, "DELETE", &format!("offertevoortgang/{}", args.id), None).await
         })
@@ -525,6 +534,7 @@ impl EbMcp {
                     line("Gevolg", "de afspraak verdwijnt uit de agenda van de offerte; niet terug te draaien"),
                 ],
             };
+            run.also("wat er verdwijnt", &now);
             this.approve(&run, TOOL, &built, true).await?;
             this.change_done(&run, "DELETE", &format!("offerteagenda/{}", args.id), None).await
         })
@@ -560,6 +570,7 @@ impl EbMcp {
             let info = this.fetch(&run, "factuur/incassoinfo", Vec::new()).await?;
             let facturen = named_rows(this.fetch(&run, "factuur/machtiginggrid", grid(Some(MAX_ROWS), None)?).await?);
             let (built, query, lijst) = incasso_plan(uitvoer, vandaag, &admin, &info, &facturen)?;
+            run.also("de facturen die klaarstaan", &facturen);
             this.approve(&run, TOOL, &built, true).await?;
             // The file takes every invoice ready at the moment it is made, and the approval may have waited for
             // hours: the list must still be the one the user saw.
@@ -635,6 +646,8 @@ impl EbMcp {
             let relatie = this.fetch(&run, &format!("relatie/{relatie_id}"), Vec::new()).await?;
             let verstuurd = this.fetch(&run, &format!("factuur/haspeppolverzending/{}", args.id), Vec::new()).await?;
             let built = peppol_plan(args.id, &factuur, &relatie, &verstuurd)?;
+            // The request names only the id of the invoice: the invoice itself is part of what is approved.
+            run.also("de factuur", &this.factuur_heel(&run, args.id).await?);
             this.approve(&run, TOOL, &built, true).await?;
             // An invoice goes over Peppol once: it may have gone while the approval waited.
             let verstuurd = this.fetch(&run, &format!("factuur/haspeppolverzending/{}", args.id), Vec::new()).await?;
@@ -706,8 +719,26 @@ impl EbMcp {
                 )));
             }
             let built = facturen_mail_built(&ontvangers, args.ubl.unwrap_or(false));
+            // As factuur_mailen: the invoices themselves are part of what is approved.
+            let mut facturen = Vec::new();
+            for o in &ontvangers {
+                let factuur = this.factuur_heel(&run, o.factuur_id).await?;
+                run.also(&format!("factuur {}", o.nummer), &factuur);
+                facturen.push(factuur);
+            }
             this.approve(&run, TOOL, &built, true).await?;
             for (at, mail) in rows(&built.body["mails"]).iter().enumerate() {
+                // The mails go one by one, and by a later one the look at its invoice is long ago: once more.
+                if at > 0 {
+                    let why = match this.factuur_heel(&run, ontvangers[at].factuur_id).await {
+                        Ok(nu) if nu == facturen[at] => None,
+                        Ok(_) => Some("de factuur is intussen veranderd".to_owned()),
+                        Err(e) => Some(format!("de factuur is niet opnieuw na te kijken: {e}")),
+                    };
+                    if let Some(why) = why {
+                        return Err(Halt::Error(bulk_mail_stopped(&ontvangers, at, &why, true)));
+                    }
+                }
                 let stopped = match this.change(&run, "POST", "factuur/mail", Some(mail)).await {
                     // e-Boekhouden answered and said it did not send: certain.
                     Ok(sent) => mail_failed(&sent).map(|why| (why, true)),
@@ -806,6 +837,7 @@ impl EbMcp {
             }
             let links = this.fetch(&run, &format!("folder/{}/koppel", args.bestand_id), Vec::new()).await?;
             let (built, ids, danger) = ontkoppel_plan(&naam, &links, args.mutatie_nr, args.alles.unwrap_or(false))?;
+            run.also("waar het bestand aan gekoppeld is", &links);
             this.approve(&run, TOOL, &built, danger).await?;
             for (n, id) in ids.iter().enumerate() {
                 if let Err(Halt::Error(e) | Halt::Refused(e)) = this.change_done(&run, "DELETE", &format!("folderkoppel/{id}"), None).await {

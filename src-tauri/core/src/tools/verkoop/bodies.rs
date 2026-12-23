@@ -1558,9 +1558,9 @@ pub(super) fn facturen_mail_built(ontvangers: &[Ontvanger], ubl: bool) -> Built 
     lines.push(line(
         "Bijlage",
         if ubl {
-            "de eigen factuur als pdf en als UBL"
+            "de eigen factuur als pdf en als UBL; e-Boekhouden maakt de pdf pas op het moment van versturen"
         } else {
-            "de eigen factuur als pdf"
+            "de eigen factuur als pdf; e-Boekhouden maakt de pdf pas op het moment van versturen"
         },
     ));
     lines.push(line(

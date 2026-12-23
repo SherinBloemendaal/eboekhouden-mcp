@@ -210,16 +210,27 @@ final class AppModel {
     }
 
     /// Approves or refuses one proposal; EB MCP then runs it in e-Boekhouden by itself.
-    func decide(_ id: UInt64, approve: Bool) async throws {
+    /// A yes is for the proposal as it was shown (`revision`): one that changed meanwhile is not approved.
+    func decide(_ proposal: Proposal, approve: Bool) async throws {
         let core = core
-        try await Task.detached { try core.approvalDecide(id: id, approve: approve) }.value
+        let (id, revision) = (proposal.id, proposal.revision)
+        try await Task.detached {
+            if approve {
+                try core.approvalApprove(id: id, revision: revision)
+            } else {
+                try core.approvalDecide(id: id, approve: false)
+            }
+        }.value
         reload()
     }
 
     /// Answers the proposals that were on screen, and only those.
-    func decideAll(_ ids: [UInt64], approve: Bool) async -> DecideAll {
+    func decideAll(_ proposals: [Proposal], approve: Bool) async -> DecideAll {
         let core = core
-        let result = await Task.detached { core.approvalsDecideAll(ids: ids, approve: approve) }.value
+        let shown = proposals.map { ShownProposal(id: $0.id, revision: $0.revision) }
+        let result = await Task.detached {
+            approve ? core.approvalsApproveAll(shown: shown) : core.approvalsDecideAll(ids: shown.map(\.id), approve: false)
+        }.value
         reload()
         return result
     }

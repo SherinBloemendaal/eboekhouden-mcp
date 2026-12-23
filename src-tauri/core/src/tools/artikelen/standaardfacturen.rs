@@ -493,6 +493,8 @@ impl EbMcp {
                         ),
                     ],
                 };
+                run.also("de standaard factuur", &now);
+                run.also("de regels", &items);
                 this.approve(&run, TOOL, &built, true).await?;
                 this.change_done(
                     &run,

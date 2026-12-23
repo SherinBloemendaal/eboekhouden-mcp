@@ -314,7 +314,7 @@ function record(spec: RecordSpec): ApprovalDetail {
     lines: spec.lines.map(([label, value]) => ({ label, value })), danger: spec.danger ?? false, askedAt,
     decidedAt: spec.decision === null ? null : askedAt + (spec.decidedAfterMs ?? spec.entry?.waitedMs ?? 0),
     decision: spec.decision, status: spec.status, error: spec.error ?? null, note: null, remark: spec.remark ?? null,
-    version: VERSION, bulk: spec.bulk ?? false,
+    version: VERSION, bulk: spec.bulk ?? false, revision: 1,
     args: spec.entry?.args ?? {}, body: spec.body ?? null, result: spec.result ?? spec.entry?.result ?? null,
   }
 }
@@ -415,7 +415,7 @@ export const history: ApprovalRecord[] = [...records].reverse().map(withoutTech)
 
 /** The waiting ones, oldest first. */
 export const queue: Proposal[] = records.filter((r) => r.status === 'waiting').map((r) => ({
-  id: r.id, accountId: r.accountId, account: r.account, client: r.client, tool: r.tool, title: r.title, lines: r.lines, danger: r.danger, askedAt: r.askedAt,
+  id: r.id, accountId: r.accountId, account: r.account, client: r.client, tool: r.tool, title: r.title, lines: r.lines, danger: r.danger, askedAt: r.askedAt, revision: r.revision,
 }))
 
 // ---------------------------------------------------------------- the dashboard's counts, from the same log

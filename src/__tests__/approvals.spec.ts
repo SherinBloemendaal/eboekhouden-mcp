@@ -26,7 +26,7 @@ function proposal(over: Partial<Proposal> = {}): Proposal {
     id: 7, accountId: 'a1', account: 'Studio Noord', client: 'Claude', tool: 'mutatie_toevoegen',
     title: 'Mutatie toevoegen: Geld uitgegeven',
     lines: [{ label: 'Rekening', value: '1010 Bank' }, { label: 'Omschrijving', value: 'Regel een\nRegel twee' }],
-    danger: false, askedAt: Date.now() - 5 * 60_000, ...over,
+    danger: false, askedAt: Date.now() - 5 * 60_000, revision: 1, ...over,
   }
 }
 
@@ -286,7 +286,7 @@ describe('the queue', () => {
     expect(decideCalls()).toEqual([])
     buttons(detail(), 'Goedkeuren')[0]!.click()
     await flushPromises()
-    expect(decideCalls()).toEqual([['approval_decide', { id: 7, approve: true }]])
+    expect(decideCalls()).toEqual([['approval_decide', { id: 7, approve: true, revision: 1 }]])
     expect(rowNumbers()).toEqual(['#8'])
     expect(selectedRows()).toEqual([row(8)])
     expect(detailTitle()).toBe('Factuur F00012 verwijderen')
@@ -307,7 +307,7 @@ describe('the queue', () => {
     waiting = []
     refuse.resolve()
     await flushPromises()
-    expect(decideCalls()).toEqual([['approval_decide', { id: 7, approve: false }]])
+    expect(decideCalls()).toEqual([['approval_decide', { id: 7, approve: false, revision: 1 }]])
     expect(invoke).not.toHaveBeenCalledWith('approval_decide', expect.objectContaining({ approve: true }))
     expect(document.querySelector('.empty h2')?.textContent).toBe('Niets wacht op je akkoord')
   })
@@ -318,7 +318,7 @@ describe('the queue', () => {
     await choose(9)
     buttons(detail(), 'Weigeren')[0]!.click()
     await flushPromises()
-    expect(decideCalls()).toEqual([['approval_decide', { id: 9, approve: false }]])
+    expect(decideCalls()).toEqual([['approval_decide', { id: 9, approve: false, revision: 1 }]])
     expect(rowNumbers()).toEqual(['#7', '#8'])
     expect(selectedRows()).toEqual([row(8)])
     expect(detailPosition()).toBe('Voorstel #8, 2 van 2 in de wachtrij')
@@ -476,11 +476,11 @@ describe('Alles goedkeuren', () => {
     }
     buttons(alertDialog()!, 'Goedkeuren')[0]!.click()
     await flushPromises()
-    expect(decideCalls()).toEqual([['approvals_decide_all', { ids: [7, 8, 9], approve: true }]])
+    expect(decideCalls()).toEqual([['approvals_decide_all', { ids: [7, 8, 9], revisions: [1, 1, 1], approve: true }]])
     expect(alertDialog()).toBeNull()
     const note = document.querySelector('.feedback[role="status"]')!
     expect(note.textContent).toContain('2 wijzigingen goedgekeurd')
-    expect(note.textContent).toContain('1 wijziging was al beantwoord of vervallen')
+    expect(note.textContent).toContain('1 wijziging was al beantwoord, vervallen of intussen veranderd')
     expect(rowNumbers()).toEqual(['#10'])
     expect(detailTitle()).toBe('Mutatie toevoegen: Nieuw')
   })
@@ -511,7 +511,7 @@ describe('Alles goedkeuren', () => {
     expect(detail().querySelector('.signed-out')).toBeNull()
     buttons(document, 'Alles goedkeuren (2)')[0]!.click()
     await flushPromises()
-    expect(alertDialog()!.textContent).toContain('Studio Noord is niet ingelogd in EB MCP: die wijzigingen mislukken tot je daar weer inlogt.')
+    expect(alertDialog()!.textContent).toContain('Studio Noord is niet ingelogd in EB MCP: EB MCP kan die niet eerst nakijken en verstuurt ze dus niet')
     store.accounts = []
   })
 
@@ -532,7 +532,7 @@ describe('Alles goedkeuren', () => {
     await mountAt('/akkoord')
     buttons(document, 'Alles weigeren')[0]!.click()
     await flushPromises()
-    expect(decideCalls()).toEqual([['approvals_decide_all', { ids: [7, 8], approve: false }]])
+    expect(decideCalls()).toEqual([['approvals_decide_all', { ids: [7, 8], revisions: [1, 1], approve: false }]])
     expect(document.querySelector('.feedback')?.textContent).toContain('2 wijzigingen geweigerd.')
   })
 })

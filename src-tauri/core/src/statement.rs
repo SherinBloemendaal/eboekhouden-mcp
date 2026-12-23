@@ -627,6 +627,8 @@ pub struct View {
     pub ledger: usize,
     pub rows: Vec<Row>,
     pub totals: Totals,
+    /// Which version of its proposal this is (`Proposal::revision`): a yes on the sheet names it.
+    pub revision: u64,
 }
 
 /// What the user changes on the sheet.
@@ -804,6 +806,7 @@ impl Statement {
             ledger: self.ledger,
             rows,
             totals,
+            revision: 1,
         }
     }
 

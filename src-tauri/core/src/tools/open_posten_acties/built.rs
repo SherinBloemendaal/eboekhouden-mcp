@@ -345,7 +345,7 @@ pub(super) fn aanmaning(
     lines.push(line(
         "Bijlage",
         if bijlage {
-            "de facturen als pdf"
+            "de facturen als pdf; e-Boekhouden maakt die pas op het moment van versturen"
         } else {
             "geen"
         },

@@ -574,12 +574,16 @@ impl RequestLog {
 
     /// The call's change waits for the user's approval: the call no longer counts as running, and
     /// the wait starts now.
+    ///
+    /// It can wait again: a yes whose look found something else, or could not look, leaves the change waiting.
+    /// The new wait then counts on from what it waited before.
     pub fn wait_mcp(&self, id: u64) {
         let now = now_ms();
         self.set_mcp(id, |e| {
-            if e.outcome == Outcome::Running && e.wait_started_at.is_none() {
+            if e.outcome == Outcome::Running {
                 e.outcome = Outcome::Waiting;
-                e.wait_started_at = Some(now.max(e.at));
+                e.wait_started_at = Some(now.saturating_sub(e.waited_ms).max(e.at));
+                e.wait_ended_at = None;
             }
         });
     }
@@ -653,6 +657,7 @@ impl RequestLog {
         account: Option<(Uuid, String)>,
         had_session: bool,
     ) -> u64 {
+        crate::ebapi::saw(call);
         self.record(call, parent, client, account, had_session, false)
     }
 
@@ -1094,6 +1099,8 @@ mod tests {
 
     fn call(path: &str, status: u16, ms: u64) -> ApiCall {
         ApiCall {
+            went: true,
+            unclear: false,
             method: "GET",
             path: path.into(),
             query: vec![],

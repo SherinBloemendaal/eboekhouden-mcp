@@ -70,18 +70,21 @@ pub struct AfschriftInlezenArgs {
 }
 
 /// The bytes of the statement and its name: from a path, or sent along in the call.
+#[cfg(test)]
 fn read_statement(
     pad: Option<&str>,
     inhoud: Option<&str>,
     naam: Option<&str>,
 ) -> Result<(String, Vec<u8>), String> {
-    let (name, bytes, _) = super::file_in_call(
-        pad,
-        inhoud,
-        naam,
-        crate::statement::MAX_BYTES,
-        "Het bestand is groter dan 5 MB; splits het in delen",
-    )?;
+    let (name, bytes, _) =
+        super::file_in_call(pad, inhoud, naam, crate::statement::MAX_BYTES, TOO_BIG)?;
+    checked(name, bytes)
+}
+
+const TOO_BIG: &str = "Het bestand is groter dan 5 MB; splits het in delen";
+
+/// The bytes of a statement, when they can be one.
+fn checked(name: String, bytes: Vec<u8>) -> Result<(String, Vec<u8>), String> {
     if bytes.starts_with(b"%PDF") || bytes.starts_with(b"PK") || bytes.contains(&0) {
         return Err(format!(
             "{name} is geen csv: EB MCP leest een afschrift als tekst met een regel per boeking. Exporteer het bij de bank als csv."
@@ -332,15 +335,7 @@ impl EbMcp {
                     args.inhoud_base64.as_deref(),
                     args.upload_id.as_deref(),
                 )?;
-                let uploaded = match args
-                    .upload_id
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
-                    Some(id) => Some(crate::upload::fetch(id).await?),
-                    None => None,
-                };
+                let uploaded = run.upload(args.upload_id.as_deref()).await?.map(|(_, f)| f);
                 let (inhoud, naam) = match &uploaded {
                     Some(f) => (
                         Some(f.base64.as_str()),
@@ -348,12 +343,20 @@ impl EbMcp {
                     ),
                     None => (args.inhoud_base64.as_deref(), args.naam.as_deref()),
                 };
-                let (name, bytes) = read_statement(args.pad.as_deref(), inhoud, naam)?;
-                let ledgers = ledgers_of(
-                    &this
-                        .fetch(&run, "grootboekrekening/bankgiro", Vec::new())
-                        .await?,
-                );
+                let (name, bytes, _) = run.file_in_call(
+                    args.pad.as_deref(),
+                    inhoud,
+                    naam,
+                    uploaded.as_ref(),
+                    crate::statement::MAX_BYTES,
+                    TOO_BIG,
+                )?;
+                let (name, bytes) = checked(name, bytes)?;
+                let rekeningen = this
+                    .fetch(&run, "grootboekrekening/bankgiro", Vec::new())
+                    .await?;
+                run.also("de rekeningen voor een afschrift", &rekeningen);
+                let ledgers = ledgers_of(&rekeningen);
                 let proposed = statement_of(&args, &name, &bytes, ledgers)?;
                 let built = Built {
                     body: proposed.as_args(),
@@ -445,16 +448,18 @@ impl EbMcp {
         let request = import_request(&handed, file_id, custom_id, ledger, statement.dedupe)?;
         // From here lines may be in while the answer is not: an error no longer means that nothing happened.
         let job = self
-            .state
-            .api_hub(
-                run.account.id,
-                "ImportFile",
-                "import",
-                &request,
-                Some(run.id),
-                &run.client,
+            .sending(
+                run,
+                self.state.api_hub(
+                    run.account.id,
+                    "ImportFile",
+                    "import",
+                    &request,
+                    Some(run.id),
+                    &run.client,
+                ),
             )
-            .await;
+            .await?;
         if !job.ok() {
             return Err(Halt::Error(format!(
                 "{} Onbekend of er regels zijn ingelezen: kijk bij bankregels, en lees het bestand niet opnieuw in voordat je dat weet.",
