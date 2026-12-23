@@ -89,11 +89,7 @@ fn started(dir: &std::path::Path, base: &str) -> Arc<AppState> {
         Arc::<crate::state::testing::FakeJar>::default(),
     ));
     state.approvals.open_in(dir).unwrap();
-    state.approvals.check_accounts(&state.accounts, now_ms());
-    state.log.open_with(
-        crate::logstore::log_file(dir),
-        &state.approvals.waiting_log_ids(),
-    );
+    state.take_up(dir);
     if let Some(account) = state.accounts.list().first() {
         state.jar_put("sessie", vec![("auth-token".into(), "jwt".into())]);
         state.add_session(account.id, &account.label, "sessie");

@@ -53,7 +53,7 @@ use crate::accounts::AccountStore;
 use crate::ebapi::EbClient;
 use crate::signin::{SessionJar, SigninEvent, SigninView};
 use crate::state::{AppEvent, AppState, now_ms};
-use crate::{approvals, creds, logstore, mcp, signin};
+use crate::{approvals, creds, mcp, signin};
 
 /// How the server was asked to run.
 pub struct Config {
@@ -444,11 +444,7 @@ pub async fn run(config: Config, accounts: AccountStore) -> Result<(), String> {
     ));
     // The proposals first: the log then knows which of its calls still wait. The folder is this server's alone.
     open_approvals(&state.approvals, &config.data).await?;
-    state.approvals.check_accounts(&state.accounts, now_ms());
-    state.log.open_with(
-        logstore::log_file(&config.data),
-        &state.approvals.waiting_log_ids(),
-    );
+    state.take_up(&config.data);
     // A call through a gateway may not stay open for minutes: a change that needs approval answers at once.
     state.set_approval_wait(None);
     state.set_headless();

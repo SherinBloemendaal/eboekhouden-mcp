@@ -677,6 +677,21 @@ async fn an_invoice_of_a_bulk_mail_that_was_cut_off_is_remembered() {
             "{lines:?}"
         );
     }
+    // Also when its lines are made anew, since the invoice became another one.
+    fake.answer(
+        "GET factuuritem/griditems 13",
+        json!([{"id": 13, "prijs": 900.0}]),
+    );
+    third.state.approvals.look(one).unwrap().await.unwrap();
+    let now = third.state.approvals.get(one).unwrap().record.proposal;
+    assert_eq!(now.revision, 2);
+    assert!(
+        now.lines
+            .iter()
+            .any(|l| l.label == "Let op, al eerder verstuurd"),
+        "{:?}",
+        now.lines
+    );
 }
 
 /// Whose word may approve it has to be on the disk. When that cannot be written the proposal does not outlive the program,
@@ -691,13 +706,9 @@ async fn a_question_that_cannot_be_noted_does_not_outlive_the_program() {
         .await
         .id();
     fake.state.approvals.save().unwrap();
-    let json = fake.on_disk(&format!("{id}.json"));
-    // Nothing can be renamed over a folder, and it can be removed.
-    std::fs::remove_file(&json).unwrap();
-    std::fs::create_dir(&json).unwrap();
+    fake.state.approvals.disk_full_for_test(true);
     fake.state.approvals.put_by_question(id);
     assert_eq!(fake.status(id), Status::Waiting, "as long as it runs");
-    std::fs::remove_dir(&json).unwrap();
     let again = fake.killed_and_started().await;
     assert_eq!(again.status(id), Status::Lapsed);
 }

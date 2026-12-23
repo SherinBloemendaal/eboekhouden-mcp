@@ -201,6 +201,17 @@ impl AppState {
         self.headless.load(Ordering::Relaxed)
     }
 
+    /// Goes on with what was kept in the data folder, once the approvals are open: what the account list does not allow any
+    /// more ends, and the request log hears which of its calls still wait. The one way a program starts, with windows or
+    /// without.
+    pub fn take_up(&self, data: &std::path::Path) {
+        self.approvals.check_accounts(&self.accounts, now_ms());
+        self.log.open_with(
+            crate::logstore::log_file(data),
+            &self.approvals.waiting_log_ids(),
+        );
+    }
+
     /// Says EB MCP runs without a window; set once at the start, before the server takes calls.
     pub fn set_headless(&self) {
         self.headless.store(true, Ordering::Relaxed);

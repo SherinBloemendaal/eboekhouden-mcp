@@ -154,13 +154,7 @@ impl Service {
         // What waits, the approval history, and the request log with its statistics of earlier runs, before the
         // server takes its first call. What still waited when EB MCP stopped goes on waiting.
         open_approvals(&app_state.approvals, &dir)?;
-        app_state
-            .approvals
-            .check_accounts(&app_state.accounts, state::now_ms());
-        app_state.log.open_with(
-            logstore::log_file(&dir),
-            &app_state.approvals.waiting_log_ids(),
-        );
+        app_state.take_up(&dir);
         app_state.set_approval_wait(approval_wait(&settings.get()));
         // Calls logged by 0.4.0 carry no wait yet: their proposals' records know when it began and ended.
         for detail in app_state.approvals.since(0) {
