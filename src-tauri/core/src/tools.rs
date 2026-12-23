@@ -3832,7 +3832,7 @@ fn email(value: &str, what: &str) -> Result<String, String> {
 
 /// The lines of a message in a proposal: first where it points (the addresses behind its links and images, and the
 /// links, mail addresses and numbers in its words), since the text can be too long to be read whole, and then the text.
-fn message_lines(label: &str, html: &str) -> Vec<Line> {
+pub(crate) fn message_lines(label: &str, html: &str) -> Vec<Line> {
     let message = crate::mail_text::read(html);
     let mut named = crate::readable::destinations(&message.text);
     named.retain(|one| !message.links.contains(one));
