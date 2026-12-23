@@ -27,7 +27,7 @@ use tokio::sync::oneshot;
 
 use crate::accounts::{Account, Kind, Level, Rights};
 use crate::again::{self, Redo, Report};
-use crate::approvals::{self, Answer, Ask, NotApproved, Shown, Technical, Told, line};
+use crate::approvals::{self, Answer, Ask, Line, NotApproved, Shown, Technical, Told, line};
 use crate::reqlog::Outcome;
 use crate::state::{AppEvent, AppState, now_ms};
 use crate::write::{self, Books, Built};
@@ -995,6 +995,8 @@ struct WriteRun {
     args: Value,
     /// The arguments as the client sent them, whole: what runs the tool again after a yes.
     raw: Value,
+    /// By what the change is known when it is asked again, as far as its arguments say.
+    known: approvals::Known,
     /// The waiting proposal the client means another one next to (`ook_naast_voorstel`).
     beside: Option<u64>,
     gate: Arc<Gate>,
@@ -1021,6 +1023,8 @@ struct Progress {
     proposal: Option<u64>,
     /// The proposal went up and waits: this run is over, and its call hears here what comes of it.
     told: Option<oneshot::Receiver<Told>>,
+    /// Once it was built it turned out to be the very same as this one, which has not ended.
+    same: Option<u64>,
     /// `approve` let the change go: what kind it is.
     allowed: Option<Kind>,
     /// Its first request was let go.
@@ -1029,6 +1033,8 @@ struct Progress {
     unclear: bool,
     /// The bank line this change would book is not among the unprocessed ones.
     line_gone: bool,
+    /// When the reading of what decides the next request began (`Run::deciding`).
+    deciding: Option<tokio::time::Instant>,
 }
 
 impl WriteRun {
@@ -1046,6 +1052,26 @@ impl WriteRun {
 }
 
 impl Run {
+    /// What is read from here on decides the next request: that leaves within `AppState::fresh` of this moment, or not
+    /// at all. Without it the moment of the last read counts, whatever that was about.
+    fn deciding(&self) {
+        if let Some(write) = &self.write {
+            write.progress().deciding = Some(tokio::time::Instant::now());
+        }
+    }
+
+    /// EB MCP could not find out what it has to know before it sends: then a look is no look.
+    fn could_not_look(&self, why: &str) {
+        if let Some(write) = &self.write {
+            write
+                .seen
+                .unread
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_or_insert_with(|| why.to_owned());
+        }
+    }
+
     /// Names something this change depends on that is in neither its words nor its request: `value` as
     /// e-Boekhouden gave it. After the yes it is read again, and nothing goes out when it is another by then.
     /// `name` is what the user reads when it differs: "de factuur".
@@ -1217,6 +1243,16 @@ impl Gate {
 /// The answer of a write tool whose MCP call was abandoned before anything was asked or sent.
 const ABANDONED: &str =
     "De AI-client heeft de aanroep afgebroken; er is niets gevraagd of gewijzigd.";
+/// How the first run of a tool that changes something ended.
+enum Went {
+    /// With an answer of its own.
+    Ended(CallToolResult),
+    /// Its proposal waits.
+    Up(oneshot::Receiver<Told>),
+    /// It is what this proposal is, which has not ended.
+    Same(u64),
+}
+
 /// Why a run ends at `approve`: its change waits for the user, or the look at it is done. Never seen by anyone.
 const WENT_UP: &str = "Deze wijziging wacht op het akkoord van de gebruiker.";
 /// Why the gate held a request back that `approve` never let go: a fault in EB MCP.
@@ -1239,16 +1275,21 @@ fn ago(then: u64, now: u64) -> String {
     }
 }
 
-/// The answer to a call that asks the very same as `first`, which still waits (`Approvals::waiting_same`).
-fn repeated(first: &approvals::Proposal, again: bool, now: u64) -> String {
-    let id = first.id;
+/// The answer to a call that asks the very same as `first`, which has not ended.
+fn repeated(first: &approvals::Record, again: bool, now: u64) -> String {
+    let id = first.proposal.id;
+    let how = if first.status == approvals::Status::Running {
+        "loopt op dit moment, als voorstel"
+    } else {
+        "wacht al op het akkoord van de gebruiker in EB MCP, als voorstel"
+    };
     format!(
-        "Dezelfde wijziging wacht al op het akkoord van de gebruiker in EB MCP, als voorstel {id}: {} geleden gevraagd \
-         door {}, misschien in een ander gesprek. Er is geen tweede voorstel gemaakt en er is niets gewijzigd. Vraag \
-         de uitkomst op met akkoord_status (voorstel_id {id}){}. Is echt een tweede, gelijke wijziging bedoeld, doe de \
-         aanroep dan opnieuw met {BESIDE}: {id}; het voorstel zegt de gebruiker dan dat de eerste er ook nog staat.",
-        ago(first.asked_at, now),
-        first.client,
+        "Dezelfde wijziging {how} {id}: {} geleden gevraagd door {}, misschien in een ander gesprek. Er is geen \
+         tweede voorstel gemaakt en er is niets gewijzigd. Vraag de uitkomst op met akkoord_status (voorstel_id \
+         {id}){}. Is echt een tweede, gelijke wijziging bedoeld, doe de aanroep dan opnieuw met {BESIDE}: {id}; het \
+         voorstel zegt de gebruiker dan dat de eerste er ook nog staat.",
+        ago(first.proposal.asked_at, now),
+        first.proposal.client,
         if again {
             ", of leg het de gebruiker opnieuw voor met akkoord_opnieuw_vragen"
         } else {
@@ -1261,7 +1302,7 @@ fn repeated(first: &approvals::Proposal, again: bool, now: u64) -> String {
 const NOT_AGAIN: &str = "Doe deze aanroep NIET opnieuw: het kan al gebeurd zijn, en dan gebeurt het twee keer. Kijk eerst";
 
 /// Where to look whether the change of `tool` came through, after "Kijk eerst".
-fn where_to_look(tool: &str) -> &'static str {
+pub(crate) fn where_to_look(tool: &str) -> &'static str {
     let starts = |names: &[&str]| names.iter().any(|name| tool.starts_with(name));
     if tool.contains("mailen") || starts(&["bericht_versturen", "aanmaning_versturen", "peppol"]) {
         "in e-Boekhouden bij wat er is verstuurd, of vraag de gebruiker of de ontvanger het kreeg"
@@ -1347,48 +1388,89 @@ const CLIENT_CLOSED: &str = "De vraag om akkoord is gesloten zonder ja van de ge
 const CLIENT_GONE: &str = "De client stopte met wachten voordat de gebruiker antwoordde; het voorstel is vervallen. Er is niets gewijzigd.";
 
 /// The longest the question of Akkoord via de client is, in characters: a client shows it in one card.
-const CLIENT_QUESTION_MAX: usize = 2500;
+pub(crate) const CLIENT_QUESTION_MAX: usize = 2500;
 
 /// What the user reads in the question of Akkoord via de client: the title and the lines of the proposal, as
 /// the app shows them, with the account it is for and which proposal and version this is. The yes is for that
 /// version.
+///
+/// A question has only so much room. Then the long values are cut, never a whole line and never where a message points; and its
+/// first line says that this is not all of it.
 fn client_question(proposal: &approvals::Proposal, now: u64) -> String {
-    let mut text = format!(
+    let mut head = format!(
         "EB MCP vraagt je akkoord voor een wijziging in e-Boekhouden.\n\n{}\nAccount: {}\nVoorstel: {}, versie {}",
         proposal.title, proposal.account, proposal.id, proposal.revision
     );
     if now.saturating_sub(proposal.asked_at) >= 60_000 {
-        text.push_str(&format!(
+        head.push_str(&format!(
             ", gevraagd op {} ({} geleden)",
             approvals::moment(proposal.asked_at),
             ago(proposal.asked_at, now)
         ));
     }
-    let danger = if proposal.danger {
-        "\n\nLet op: dit verwijdert iets, verlaat e-Boekhouden of grijpt diep in, en is niet terug te draaien."
-    } else {
-        ""
-    };
-    let lines: String = proposal
+    if proposal.danger {
+        head.push_str(
+            "\nLet op: dit verwijdert iets, verlaat e-Boekhouden of grijpt diep in, en is niet terug te draaien.",
+        );
+    }
+    // Room for the first line about what is not here.
+    let room = CLIENT_QUESTION_MAX.saturating_sub(head.chars().count() + 200);
+    let values: Vec<String> = proposal
         .lines
         .iter()
-        .map(|line| format!("\n{}: {}", line.label, line.value))
+        .map(|l| crate::readable::below(&l.value))
         .collect();
-    // Never cut in silence, and never the warning: what is left out is said, and where all of it stands.
-    let room = CLIENT_QUESTION_MAX.saturating_sub(text.chars().count() + danger.chars().count());
-    let count = lines.chars().count();
-    if count > room {
-        text.extend(lines.chars().take(room));
-        text.push_str(&format!(
-            "\n(ingekort: {} tekens staan hier niet; akkoord_status met voorstel_id {} geeft alles)",
-            count - room,
-            proposal.id
-        ));
-    } else {
-        text.push_str(&lines);
+    let length = |text: &str| text.chars().count();
+    // "\nLabel: " and, for a value that is cut, "… (12345 tekens niet getoond)".
+    let labels: usize = proposal.lines.iter().map(|l| length(&l.label) + 35).sum();
+    let first = |l: &Line| {
+        l.label.starts_with("Let op")
+            || l.label.ends_with("links en afbeeldingen")
+            || l.label.ends_with("adressen en nummers in de tekst")
+    };
+    let whole: usize = proposal
+        .lines
+        .iter()
+        .zip(&values)
+        .filter(|(l, _)| first(l))
+        .map(|(_, v)| length(v))
+        .sum();
+    let left = room.saturating_sub(labels);
+    // What must be read goes whole, unless that alone is more than half of the room.
+    let spared = whole <= left / 2;
+    let lengths: Vec<usize> = proposal
+        .lines
+        .iter()
+        .zip(&values)
+        .filter(|(l, _)| !(spared && first(l)))
+        .map(|(_, v)| length(v))
+        .collect();
+    let keep = crate::readable::cap(&lengths, if spared { left - whole } else { left });
+    let (mut text, mut missing) = (String::new(), 0);
+    for (l, value) in proposal.lines.iter().zip(&values) {
+        let (shown, less) = if spared && first(l) {
+            (value.clone(), 0)
+        } else {
+            crate::readable::cut(value, keep)
+        };
+        text.push_str(&format!("\n{}: {shown}", l.label));
+        if less > 0 {
+            text.push_str(&format!("… ({less} tekens niet getoond)"));
+            missing += less;
+        }
     }
-    text.push_str(danger);
-    text
+    // More lines than fit even without their values.
+    let (text, less) = crate::readable::cut(&text, room);
+    missing += less;
+    let start = if missing > 0 {
+        format!(
+            "LET OP: DEZE VRAAG IS NIET VOLLEDIG. {missing} tekens van het voorstel staan er niet in; akkoord_status met voorstel_id {} geeft alles.\n\n",
+            proposal.id
+        )
+    } else {
+        String::new()
+    };
+    format!("{start}{head}{text}")
 }
 
 fn client_name(context: &RequestContext<RoleServer>) -> String {
@@ -1995,33 +2077,15 @@ impl EbMcp {
         let called = context.extensions.get::<Called>().cloned();
         let beside = called.as_ref().and_then(|c| c.beside);
         let raw = called.map_or(Value::Null, |c| c.raw);
-        if let Some((first, mine)) = self.state.approvals.waiting_same(
-            run.account.id,
-            tool,
-            &raw,
-            run.conversation.as_deref(),
-            beside,
-        ) {
-            return Ok(self.waits_already(context, run, first, mine).await);
-        }
-        if let Some(beside) = beside
-            && self
-                .state
-                .approvals
-                .waiting_same(run.account.id, tool, &raw, None, None)
-                .is_none()
-        {
-            return Ok(self.refuse(
-                run,
-                format!(
-                    "Voorstel {beside} wacht niet (meer) of is niet precies deze wijziging, dus {BESIDE} hoort hier niet. Er is niets gevraagd of gewijzigd. Kijk met akkoord_status wat ermee gebeurde, en doe de aanroep zonder {BESIDE} als de wijziging nog nodig is."
-                ),
-            ));
+        let known = approvals::Known::asked(run.account.id, tool, &raw);
+        if let Some(first) = self.state.approvals.open_as(&known, beside) {
+            return Ok(self.waits_already(context, &run, first).await);
         }
         let gate = Arc::new(Gate::default());
         run.write = Some(WriteRun {
             args: serde_json::to_value(&args).unwrap_or(Value::Null),
             raw,
+            known,
             beside,
             gate: gate.clone(),
             redo: None,
@@ -2043,9 +2107,14 @@ impl EbMcp {
                 };
                 let result = work(this.clone(), run.clone(), args).await;
                 unfinished.armed = false;
-                match run.write.as_ref().and_then(|w| w.progress().told.take()) {
-                    Some(told) => Err(told),
-                    None => Ok(this.end_write(&run, tool, done, result)),
+                let (told, same) = run.write.as_ref().map_or((None, None), |w| {
+                    let mut progress = w.progress();
+                    (progress.told.take(), progress.same)
+                });
+                match (told, same) {
+                    (Some(told), _) => Went::Up(told),
+                    (None, Some(first)) => Went::Same(first),
+                    (None, None) => Went::Ended(this.end_write(&run, tool, done, result)),
                 }
             }
         });
@@ -2057,8 +2126,9 @@ impl EbMcp {
         let ended = (&mut task).await;
         stop.armed = false;
         let told = match ended {
-            Ok(Ok(answer)) => return Ok(answer),
-            Ok(Err(told)) => told,
+            Ok(Went::Ended(answer)) => return Ok(answer),
+            Ok(Went::Same(first)) => return Ok(self.waits_already(context, &run, first).await),
+            Ok(Went::Up(told)) => told,
             Err(e) => {
                 log::error!("{tool}: the task of the change stopped: {e}");
                 return Ok(CallToolResult::error(vec![ContentBlock::text(
@@ -2088,50 +2158,51 @@ impl EbMcp {
         })
     }
 
-    /// The answer to a call that asks what proposal `first` asks already. In the same conversation (`mine`), or
-    /// where the client asks the user itself, that is a client that gave up on its call and sends it again: the
-    /// question of the proposal is put again. Nothing ever makes a second proposal in silence.
+    /// The answer to a call that asks what proposal `first` asks already. In the same conversation, where the
+    /// client asks the user itself, that is a client that gave up on its call and sends it again: the question of
+    /// the proposal is put again. Nothing ever makes a second proposal in silence.
     async fn waits_already(
         &self,
         context: &RequestContext<RoleServer>,
-        run: Run,
+        run: &Run,
         first: u64,
-        mine: bool,
     ) -> CallToolResult {
-        if mine
-            && self.asks_client(run.can_ask, first)
+        let end = |outcome: Outcome, error: Option<String>| {
+            self.state.log.finish_mcp(run.id, outcome, None, error);
+            let _ = self.state.events.send(AppEvent::LogChanged);
+        };
+        let detail = self.state.approvals.get(first);
+        let waits = detail
+            .as_ref()
+            .is_some_and(|d| d.record.status == approvals::Status::Waiting);
+        if waits
             && self
                 .state
                 .approvals
-                .get(first)
-                .is_some_and(|d| d.record.status == approvals::Status::Waiting)
+                .asked_in(first, run.conversation.as_deref())
+            && self.asks_client(run.can_ask, first)
         {
-            let (can_ask, client) = (run.can_ask, run.client.clone());
             self.state.log.link_proposal(run.id, first);
-            let answer = self.ask_again(context, can_ask, &client, first).await;
-            let refused = answer.is_error == Some(true);
-            self.state.log.finish_mcp(
-                run.id,
-                if refused {
-                    Outcome::Refused
-                } else {
-                    Outcome::Ok
-                },
-                None,
-                refused.then(|| text_of_answer(&answer)),
-            );
-            let _ = self.state.events.send(AppEvent::LogChanged);
+            let answer = self
+                .ask_again(context, run.can_ask, &run.client, first)
+                .await;
+            if answer.is_error == Some(true) {
+                end(Outcome::Refused, Some(text_of_answer(&answer)));
+            } else {
+                end(Outcome::Ok, None);
+            }
             return answer;
         }
-        let text = match self.state.approvals.get(first) {
+        let text = match detail {
             Some(detail) => repeated(
-                &detail.record.proposal,
+                &detail.record,
                 self.asks_client(run.can_ask, first),
                 now_ms(),
             ),
-            None => format!("Dezelfde wijziging wacht al als voorstel {first}."),
+            None => format!("Dezelfde wijziging staat al als voorstel {first}."),
         };
-        self.refuse(run, text)
+        end(Outcome::Refused, Some(text.clone()));
+        CallToolResult::error(vec![ContentBlock::text(text)])
     }
 
     /// Runs a tool for a proposal that is there already (again.rs), and reports what came of it.
@@ -2169,6 +2240,7 @@ impl EbMcp {
             write: Some(WriteRun {
                 args: serde_json::to_value(&args).unwrap_or(Value::Null),
                 raw: Value::Null,
+                known: approvals::Known::default(),
                 beside: None,
                 gate: Arc::default(),
                 redo: Some(redo.clone()),
@@ -2203,7 +2275,7 @@ impl EbMcp {
         let message = match result {
             Err(Halt::Refused(message) | Halt::Error(message)) if !sent => message,
             // It was sent, or the tool found that nothing has to be sent any more.
-            result if redo.send => {
+            result if redo.send() => {
                 let answer = self.end_write(&run, tool, done, result);
                 redo.report(Report::Ended {
                     error: answer.is_error == Some(true),
@@ -2228,7 +2300,7 @@ impl EbMcp {
         } else {
             (approvals::Why::Changed, None)
         };
-        redo.report(Report::Differs(None, again::cannot(why, message, mutation)));
+        redo.report(Report::Blocked(again::cannot(why, message, mutation)));
     }
 
     /// The mutation that seems to have used up the bank line of a proposal: the only one of that day with that
@@ -2646,6 +2718,7 @@ impl EbMcp {
         const PAGE: u64 = 2000;
         let mut offset = 0;
         loop {
+            run.deciding();
             let query = vec![
                 ("offset".to_owned(), offset.to_string()),
                 ("limit".to_owned(), PAGE.to_string()),
@@ -2714,7 +2787,6 @@ impl EbMcp {
         if !write.gate.commit() {
             return Err(Halt::Refused(ABANDONED.into()));
         }
-        let taken = |slot: &Mutex<Option<_>>| slot.lock().unwrap_or_else(|e| e.into_inner()).take();
         let shown = Shown {
             title: built.title.clone(),
             lines: built.lines.clone(),
@@ -2736,7 +2808,24 @@ impl EbMcp {
         if let Some(message) = refusal(&run.account.label, rights, kind, self.state.headless()) {
             return Err(Halt::Refused(message));
         }
-        let ask = Ask {
+        let source = write
+            .source
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        let known = write
+            .known
+            .clone()
+            .built(run.account.id, tool, &shown, source.as_ref());
+        // Named to go next to, and no such one is the very same: the client is mistaken about what waits.
+        if let Some(beside) = write.beside
+            && self.state.approvals.open_as(&known, None).is_none()
+        {
+            return Err(Halt::Refused(format!(
+                "Voorstel {beside} wacht niet (meer) of is niet precies deze wijziging, dus {BESIDE} hoort hier niet. Er is niets gevraagd of gewijzigd. Kijk met akkoord_status wat ermee gebeurde, en doe de aanroep zonder {BESIDE} als de wijziging nog nodig is."
+            )));
+        }
+        let mut ask = Ask {
             account_id: run.account.id,
             account: run.account.label.clone(),
             client: run.client.clone(),
@@ -2745,25 +2834,52 @@ impl EbMcp {
             lines: shown.lines,
             danger,
             file: write.file.lock().unwrap_or_else(|e| e.into_inner()).take(),
-            statement: taken(&write.statement),
+            statement: write
+                .statement
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take(),
         };
         let mut technical = Technical {
             args: write.args.clone(),
             body: shown.body,
             log_id: Some(run.id),
+            known,
             again: approvals::Again::default(),
+        };
+        let same = |first: u64| {
+            write.progress().same = Some(first);
+            Err(Halt::Refused(WENT_UP.into()))
         };
         let now = now_ms();
         if rights.level(kind) == Level::Auto {
-            let id = self.state.approvals.record_auto(ask, technical, now);
+            match self
+                .state
+                .approvals
+                .record_auto(ask, technical, write.beside, now)
             {
-                let mut progress = write.progress();
-                progress.proposal = Some(id);
-                progress.allowed = Some(kind);
+                Ok(id) => {
+                    {
+                        let mut progress = write.progress();
+                        progress.proposal = Some(id);
+                        progress.allowed = Some(kind);
+                    }
+                    self.state.log.link_proposal(run.id, id);
+                    let _ = self.state.events.send(AppEvent::ApprovalsChanged);
+                    return Ok(());
+                }
+                Err((approvals::NotAlone::Same(first), ..)) => return same(first),
+                // It may have come through the time before, so this one is asked, whatever the account allows.
+                Err((approvals::NotAlone::TriedBefore, back_ask, back)) => {
+                    (ask, technical) = (back_ask, back);
+                    if let Some(message) = self.state.cannot_approve(danger, run.can_ask) {
+                        return Err(Halt::Refused(format!(
+                            "Precies deze wijziging ging kort geleden al naar e-Boekhouden zonder duidelijk antwoord, dus zij kan al gebeurd zijn. Daarom vraagt zij nu akkoord. {NOT_AGAIN} {}. {message}",
+                            where_to_look(tool)
+                        )));
+                    }
+                }
             }
-            self.state.log.link_proposal(run.id, id);
-            let _ = self.state.events.send(AppEvent::ApprovalsChanged);
-            return Ok(());
         }
         if let Some(message) = self.state.cannot_approve(danger, run.can_ask) {
             return Err(Halt::Refused(message.into()));
@@ -2771,23 +2887,13 @@ impl EbMcp {
         technical.again = approvals::Again {
             raw: write.raw.clone(),
             also: shown.also,
-            source: write
-                .source
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .take(),
+            source,
             conversation: run.conversation.clone(),
-            beside: write.beside,
         };
-        let (proposal, told) = match self.state.approvals.ask(ask, technical, now) {
+        let (proposal, told) = match self.state.approvals.ask(ask, technical, write.beside, now) {
             Ok(up) => up,
-            // The same call twice at one moment: the other one was first.
-            Err(first) => {
-                return Err(Halt::Refused(match self.state.approvals.get(first) {
-                    Some(detail) => repeated(&detail.record.proposal, false, now),
-                    None => ABANDONED.into(),
-                }));
-            }
+            // Written another way, or twice at one moment: the other one was first.
+            Err(first) => return same(first),
         };
         {
             let mut progress = write.progress();
@@ -2840,19 +2946,10 @@ impl EbMcp {
         if let Err(message) = self.still_allowed(run, kind) {
             return stop(Report::Refused(message));
         }
-        let differs = again::differs(&redo.job.kept.shown, &shown);
-        if !differs.is_empty() {
-            return stop(Report::Differs(
-                Some(shown),
-                approvals::Stopped {
-                    why: approvals::Why::Changed,
-                    at: now_ms(),
-                    mutation: None,
-                    differs,
-                },
-            ));
+        if !again::differs(&redo.job.kept.shown, &shown).is_empty() {
+            return stop(Report::Differs(shown));
         }
-        if !redo.send {
+        if !redo.send() {
             return stop(Report::Same);
         }
         // What goes out of a statement is what the user left on the sheet, not what this run made.
@@ -2885,22 +2982,32 @@ impl EbMcp {
             log::error!("a change of a run that was not approved was held back");
             return Err(Halt::Error(NOT_APPROVED.into()));
         };
+        // Read right before this request (`Run::deciding`): then this request goes right after that, or not.
+        let deciding = progress.deciding.take();
+        let by = |since: tokio::time::Instant| Some(since + self.state.fresh());
         if progress.sent {
-            return Ok(None);
+            return Ok(write.redo.as_ref().and(deciding).and_then(by));
         }
         self.still_allowed(run, kind).map_err(Halt::Refused)?;
-        progress.sent = true;
         let Some(redo) = &write.redo else {
+            progress.sent = true;
             return Ok(None);
         };
+        // The very yes that has it running, asked under the lock of the queue.
+        if !self
+            .state
+            .approvals
+            .holds(redo.job.proposal.id, redo.job.turn)
+        {
+            log::error!("a change whose yes was over was held back");
+            return Err(Halt::Error(NOT_APPROVED.into()));
+        }
+        progress.sent = true;
         redo.sent.store(true, std::sync::atomic::Ordering::SeqCst);
-        let looked = write
-            .seen
-            .last
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .unwrap_or_else(tokio::time::Instant::now);
-        Ok(Some(looked + self.state.fresh()))
+        let last = *write.seen.last.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(by(deciding
+            .or(last)
+            .unwrap_or_else(tokio::time::Instant::now)))
     }
 
     /// Notes what became of a request that was let go: one that never left was not sent after all, and one
@@ -3127,8 +3234,7 @@ impl EbMcp {
             );
             let mut report = redo.report.lock().unwrap_or_else(|e| e.into_inner());
             report.get_or_insert_with(|| {
-                Report::Differs(
-                    None,
+                Report::Blocked(
                     again::cannot(
                         approvals::Why::Changed,
                         "deze versie van EB MCP kan dit voorstel niet meer uitvoeren; trek het in en doe de aanroep opnieuw".into(),
@@ -3530,7 +3636,8 @@ impl EbMcp {
 
     /// An invoice with everything that is on it: its own fields (totals, number, dates), its lines and its
     /// relatie. What a mail of it, or sending it over Peppol, takes along.
-    async fn factuur_heel(&self, run: &Run, id: u64) -> Result<Value, String> {
+    async fn whole_invoice(&self, run: &Run, id: u64) -> Result<Value, String> {
+        run.deciding();
         let (factuur, regels) = self.with_items(run, "factuur", id).await?;
         let relatie_id = factuur
             .get("relatieId")
@@ -3543,7 +3650,7 @@ impl EbMcp {
     }
 
     /// Every row of a list, page by page, as named rows.
-    async fn alle_rijen_van(&self, run: &Run, path: &str) -> Result<Value, String> {
+    async fn all_rows_of(&self, run: &Run, path: &str) -> Result<Value, String> {
         /// Far more than an administration has of anything this is used for.
         const PAGES: u32 = 50;
         let mut all = Vec::new();
@@ -3796,30 +3903,39 @@ fn targets(html: &str) -> Option<String> {
     (!found.is_empty()).then(|| found.join("\n"))
 }
 
-/// An HTML message as plain words, for the approval window: the user reads what will be sent, not markup.
+/// An HTML message as plain words, for the approval window: the user reads what will be sent, not markup. Only
+/// what a mail program takes for a tag is left out: a `<` before a letter, `/`, `!` or `?`, up to its `>`. A loose
+/// one, or one that never ends, is text.
 fn plain_text(html: &str) -> String {
-    let mut out = String::new();
-    let mut in_tag = false;
     // Line ends in the source are only white space in HTML; the breaks come from the tags.
-    for c in html
-        .replace(['\n', '\r'], " ")
-        .replace("<br", "\n<br")
-        .replace("</div>", "\n</div>")
-        .replace("</p>", "\n</p>")
-        .chars()
-    {
-        match c {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            c if !in_tag => out.push(c),
-            _ => {}
+    let html = html.replace(['\n', '\r'], " ");
+    let mut out = String::new();
+    let mut rest = html.as_str();
+    while let Some(at) = rest.find('<') {
+        out.push_str(&rest[..at]);
+        let tag = &rest[at + 1..];
+        let opens =
+            tag.starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?'));
+        let Some(end) = tag.find('>').filter(|_| opens) else {
+            out.push('<');
+            rest = tag;
+            continue;
+        };
+        let name: String = tag
+            .chars()
+            .take_while(|c| *c == '/' || c.is_ascii_alphanumeric())
+            .collect::<String>()
+            .to_ascii_lowercase();
+        if matches!(
+            name.trim_end_matches('/'),
+            "br" | "/p" | "/div" | "/li" | "/tr" | "/h1" | "/h2" | "/h3" | "/h4" | "/table"
+        ) {
+            out.push('\n');
         }
+        rest = &tag[end + 1..];
     }
-    let out = out
-        .replace("&nbsp;", " ")
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">");
+    out.push_str(rest);
+    let out = entities(&out);
     let lines: Vec<&str> = out.lines().map(str::trim).collect();
     let mut text = String::new();
     for line in lines {
@@ -3830,6 +3946,74 @@ fn plain_text(html: &str) -> String {
         text.push('\n');
     }
     text.trim().to_owned()
+}
+
+/// The characters HTML writes by name or by number, as a mail program shows them. One pass, so `&amp;lt;` stays
+/// `&lt;`.
+fn entities(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let end = rest.find(';').filter(|end| *end <= 10);
+        let one = end.and_then(|end| {
+            let name = &rest[1..end];
+            match name {
+                "nbsp" => Some(' '),
+                "amp" => Some('&'),
+                "lt" => Some('<'),
+                "gt" => Some('>'),
+                "quot" => Some('"'),
+                "apos" => Some('\''),
+                "euro" => Some('€'),
+                _ => {
+                    let number = name.strip_prefix('#')?;
+                    let code = match number.strip_prefix(['x', 'X']) {
+                        Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+                        None => number.parse().ok()?,
+                    };
+                    char::from_u32(code)
+                }
+            }
+        });
+        match (one, end) {
+            (Some(c), Some(end)) => {
+                out.push(c);
+                rest = &rest[end + 1..];
+            }
+            _ => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The lines of a message in a proposal: first where it points (the addresses behind its links and images, and the
+/// links, mail addresses and numbers in its words), since the text can be too long to be read whole, and then the text.
+fn message_lines(label: &str, html: &str) -> Vec<Line> {
+    let text = plain_text(html);
+    let behind = targets(html);
+    let mut named = crate::readable::destinations(&text);
+    if let Some(behind) = &behind {
+        named.retain(|one| !behind.lines().any(|b| b == one));
+    }
+    [
+        behind.map(|t| line(&format!("{label}, links en afbeeldingen"), t)),
+        (!named.is_empty()).then(|| {
+            line(
+                &format!("{label}, adressen en nummers in de tekst"),
+                named.join("\n"),
+            )
+        }),
+        Some(line(label, text)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// What did not come of a change that is done, for the history (`Record::note`): a booking whose attachment
@@ -3866,7 +4050,7 @@ fn outcome_unknown(data: &Value) -> Option<String> {
 }
 
 /// What the history and the AI client read of a change that went out without a clear answer.
-fn unknown_note(tool: &str, message: &str) -> String {
+pub(crate) fn unknown_note(tool: &str, message: &str) -> String {
     format!(
         "De wijziging is naar e-Boekhouden gestuurd, maar er kwam geen duidelijk antwoord, dus of zij is uitgevoerd is onbekend ({message}). {NOT_AGAIN} {}.",
         where_to_look(tool)
@@ -6243,7 +6427,7 @@ impl EbMcp {
             let books = this.books(&run).await?;
             let built = write::abonnementen_factureren(&args, aantal, today(), &books)?;
             // e-Boekhouden picks the subscriptions itself at that moment; the request has only how many there are.
-            run.also("de abonnementen", &this.alle_rijen_van(&run, "abonnement/gridtable").await?);
+            run.also("de abonnementen", &this.all_rows_of(&run, "abonnement/gridtable").await?);
             this.approve(&run, TOOL, &built, true).await?;
             let call = this
                 .sending(
@@ -6516,27 +6700,22 @@ impl EbMcp {
             let mail = factuur_mail(&eigen, filled.as_ref(), &aan, &user, run.account.administration.as_deref())?;
             let FactuurMail { aan, cc, bcc, van_naam, van_email, onderwerp: subject, bericht: body } = mail.clone();
             let ubl = args.ubl.unwrap_or(false);
+            let mut lines = vec![line("Aan", &aan)];
+            lines.extend(cc.as_ref().map(|cc| line("Cc", cc)));
+            lines.extend(bcc.as_ref().map(|bcc| line("Bcc", bcc)));
+            lines.push(line("Van", format!("{van_naam} <{van_email}>")));
+            lines.push(line("Onderwerp", &subject));
+            lines.push(line("Bijlage", format!("factuur {nummer} als pdf{}; {PDF_LATER}", if ubl { " en als UBL" } else { "" })));
+            lines.push(line("Let op", "dit verstuurt echte e-mail en is niet terug te draaien"));
+            lines.extend(message_lines("Bericht", &body));
             let built = Built {
                 body: factuur_mail_body(&mail, ubl, args.id),
                 title: format!("Factuur {nummer} mailen naar {aan}"),
-                lines: [
-                    Some(line("Aan", &aan)),
-                    cc.as_ref().map(|cc| line("Cc", cc)),
-                    bcc.as_ref().map(|bcc| line("Bcc", bcc)),
-                    Some(line("Van", format!("{van_naam} <{van_email}>"))),
-                    Some(line("Onderwerp", &subject)),
-                    Some(line("Bericht", plain_text(&body))),
-                    targets(&body).map(|t| line("Links en afbeeldingen in het bericht", t)),
-                    Some(line("Bijlage", format!("factuur {nummer} als pdf{}; {PDF_LATER}", if ubl { " en als UBL" } else { "" }))),
-                    Some(line("Let op", "dit verstuurt echte e-mail en is niet terug te draaien")),
-                ]
-                .into_iter()
-                .flatten()
-                .collect(),
+                lines,
             };
             // The mail names only the id of the invoice, and e-Boekhouden makes the pdf while it sends. So the
             // invoice itself is part of what is approved; it is read last, right before it goes out.
-            run.also("de factuur", &this.factuur_heel(&run, args.id).await?);
+            run.also("de factuur", &this.whole_invoice(&run, args.id).await?);
             this.approve(&run, TOOL, &built, true).await?;
             let sent = this.change(&run, "POST", "factuur/mail", Some(&built.body)).await?;
             let failed = sent.get("errorCount").and_then(Value::as_u64).unwrap_or(0) > 0;
@@ -6607,13 +6786,12 @@ impl EbMcp {
                 body: json!({"naam": naam, "vanNaam": van_naam, "vanEmail": van_email, "cc": cc, "bcc": bcc, "subject": subject, "body": body,
                              "useOfferte": offerte, "useFactuur": factuur, "useNB": false}),
                 title: format!("E-mailsjabloon toevoegen: {naam}"),
-                lines: vec![
+                lines: [vec![
                     line("Naam", &naam),
                     line("Te kiezen bij", match (factuur, offerte) { (true, true) => "facturen en offertes", (true, false) => "facturen", _ => "offertes" }),
                     line("Van", format!("{van_naam} <{van_email}>")),
                     line("Onderwerp", &subject),
-                    line("Bericht", plain_text(&body)),
-                ],
+                ], message_lines("Bericht", &body)].concat(),
             };
             this.approve(&run, TOOL, &built, false).await?;
             this.change(&run, "POST", "emailsjabloonab", Some(&built.body)).await
@@ -6656,33 +6834,34 @@ impl EbMcp {
                     Halt::Error("e-Boekhouden gaf dit sjabloon in een onbekende vorm terug".into())
                 })?;
                 let mut lines = vec![line("Sjabloon", &old_name)];
-                let mut set = |key: &str,
-                               label: &str,
-                               value: &Option<String>,
-                               shown: fn(&str) -> String|
-                 -> Result<(), Halt> {
-                    if let Some(value) = value {
-                        let value = value.trim();
-                        if value.is_empty()
-                            && matches!(key, "naam" | "subject" | "body" | "vanNaam")
-                        {
-                            return Err(Halt::Error(format!("{label} mag niet leeg zijn")));
+                let mut set =
+                    |key: &str, label: &str, value: &Option<String>| -> Result<(), Halt> {
+                        if let Some(value) = value {
+                            let value = value.trim();
+                            if value.is_empty()
+                                && matches!(key, "naam" | "subject" | "body" | "vanNaam")
+                            {
+                                return Err(Halt::Error(format!("{label} mag niet leeg zijn")));
+                            }
+                            if matches!(key, "vanEmail" | "cc" | "bcc") && !value.is_empty() {
+                                email(value, label)?;
+                            }
+                            object.insert(key.to_owned(), json!(value));
+                            if key == "body" {
+                                lines.extend(message_lines(&format!("{label} wordt"), value));
+                            } else {
+                                lines.push(line(&format!("{label} wordt"), value));
+                            }
                         }
-                        if matches!(key, "vanEmail" | "cc" | "bcc") && !value.is_empty() {
-                            email(value, label)?;
-                        }
-                        object.insert(key.to_owned(), json!(value));
-                        lines.push(line(&format!("{label} wordt"), shown(value)));
-                    }
-                    Ok(())
-                };
-                set("naam", "Naam", &args.naam, str::to_owned)?;
-                set("subject", "Onderwerp", &args.onderwerp, str::to_owned)?;
-                set("body", "Bericht", &args.bericht, plain_text)?;
-                set("vanNaam", "Naam afzender", &args.van_naam, str::to_owned)?;
-                set("vanEmail", "Adres afzender", &args.van_email, str::to_owned)?;
-                set("cc", "Cc", &args.cc, str::to_owned)?;
-                set("bcc", "Bcc", &args.bcc, str::to_owned)?;
+                        Ok(())
+                    };
+                set("naam", "Naam", &args.naam)?;
+                set("subject", "Onderwerp", &args.onderwerp)?;
+                set("body", "Bericht", &args.bericht)?;
+                set("vanNaam", "Naam afzender", &args.van_naam)?;
+                set("vanEmail", "Adres afzender", &args.van_email)?;
+                set("cc", "Cc", &args.cc)?;
+                set("bcc", "Bcc", &args.bcc)?;
                 if let Some(voor) = &args.voor {
                     let (factuur, offerte) = sjabloon_voor(voor)?;
                     object.insert("useFactuur".into(), json!(factuur));
@@ -7112,7 +7291,7 @@ impl EbMcp {
                 Built {
                     body: json!({"naam": naam, "soort": "E", "onderwerp": onderwerp, "tekstEmail": bericht}),
                     title: format!("Aanmaansjabloon toevoegen: {naam}"),
-                    lines: vec![line("Naam", &naam), line("Verzendwijze", "per e-mail"), line("Onderwerp", &onderwerp), line("Bericht", plain_text(&bericht))],
+                    lines: [vec![line("Naam", &naam), line("Verzendwijze", "per e-mail"), line("Onderwerp", &onderwerp)], message_lines("Bericht", &bericht)].concat(),
                 }
             } else {
                 let from = match args.kopie_van {
@@ -7185,7 +7364,11 @@ impl EbMcp {
                             return Err(Halt::Error(format!("{label} mag niet leeg zijn")));
                         }
                         object.insert(key.into(), json!(value));
-                        lines.push(line(&format!("{label} wordt"), if key == "tekstEmail" { plain_text(value) } else { value.to_owned() }));
+                        if key == "tekstEmail" {
+                            lines.extend(message_lines(&format!("{label} wordt"), value));
+                        } else {
+                            lines.push(line(&format!("{label} wordt"), value));
+                        }
                         meta_changed = true;
                     }
                 }
@@ -7733,7 +7916,7 @@ mod tests {
             })
             .unwrap();
         let mcp = EbMcp::new(state.clone());
-        let run = Run {
+        let mut run = Run {
             id: 1,
             client: "Claude".into(),
             can_ask: false,
@@ -7742,6 +7925,7 @@ mod tests {
             write: Some(WriteRun {
                 args: Value::Null,
                 raw: Value::Null,
+                known: approvals::Known::default(),
                 beside: None,
                 gate: Arc::default(),
                 redo: None,
@@ -7758,6 +7942,30 @@ mod tests {
         };
         assert_eq!(why, NOT_APPROVED);
         assert_eq!(state.log.len(), 0, "it never got as far as a call");
+        // A yes that is not the one that has the proposal running (any more) lets nothing go.
+        let mut late = run.write.unwrap();
+        late.progress().allowed = Some(Kind::Change);
+        late.redo = Some(Arc::new(Redo {
+            job: approvals::Job {
+                proposal: serde_json::from_value(json!({
+                    "id": 5, "accountId": account.id, "account": "", "client": "", "tool": "mutatie_toevoegen",
+                    "title": "", "lines": [], "danger": false, "askedAt": 1
+                }))
+                .unwrap(),
+                kept: approvals::Kept::default(),
+                statement: None,
+                log_id: None,
+                turn: approvals::Turn::Yes(3),
+            },
+            sent: Default::default(),
+            report: Mutex::default(),
+        }));
+        run.write = Some(late);
+        assert!(mcp.change(&run, "POST", "mutatie", None).await.is_err());
+        assert_eq!(state.log.len(), 0);
+        if let Some(write) = run.write.as_mut() {
+            write.redo = None;
+        }
         // Approved, and the kind turned off before it left: held back as well.
         run.write.as_ref().unwrap().progress().allowed = Some(Kind::Change);
         state.accounts.remove(account.id).unwrap();
@@ -7766,6 +7974,57 @@ mod tests {
             Err(Halt::Refused(_))
         ));
         assert_eq!(state.log.len(), 0);
+    }
+
+    /// When a question has to be cut, where a message points is not: only its texts get shorter.
+    #[test]
+    fn a_cut_question_still_has_every_link_and_number() {
+        let link = |n: u32| format!("https://betaal.example/{n}/{}", "x".repeat(250));
+        let points: Vec<String> = (1..=3).map(link).collect();
+        let line_of = |label: &str, value: &str| json!({"label": label, "value": value});
+        let proposal: approvals::Proposal = serde_json::from_value(json!({
+            "id": 5, "accountId": uuid::Uuid::nil(), "account": "Studio", "client": "Claude",
+            "tool": "factuur_mailen", "title": "Mail", "danger": true, "askedAt": 0,
+            "lines": [
+                line_of("Onderwerp", &"Ω".repeat(3000)),
+                line_of("Bericht, links en afbeeldingen", &points.join("\n")),
+                line_of("Bericht", &"Ж".repeat(3000)),
+                line_of("Bijlage", "geen"),
+            ],
+        }))
+        .unwrap();
+        let question = client_question(&proposal, 1);
+        for point in &points {
+            assert!(question.contains(point.as_str()), "{question}");
+        }
+        assert!(question.starts_with("LET OP: DEZE VRAAG IS NIET VOLLEDIG."));
+        assert!(question.contains("\nBijlage: geen"), "no line is left out");
+        assert!(question.chars().count() <= CLIENT_QUESTION_MAX);
+        // How much is missing is the truth.
+        let shown = question.matches(['Ω', 'Ж']).count();
+        assert!(
+            question.contains(&format!("VOLLEDIG. {} tekens", 6000 - shown)),
+            "{question}"
+        );
+    }
+
+    /// Only what a mail program takes for a tag is left out of the text of a mail.
+    #[test]
+    fn a_loose_angle_bracket_hides_nothing() {
+        for (html, text) in [
+            ("1 < 2 en betaal op NL91", "1 < 2 en betaal op NL91"),
+            ("<p>a</p><3 b", "a\n<3 b"),
+            ("a <b>b</b> <!-- c --> <?d?>e", "a b  e"),
+            // A tag that never ends: a mail program may drop the rest, and the user has to know of it.
+            ("a <a href='x' b c", "a <a href='x' b c"),
+            (
+                "a &lt;b&gt; &#78;L &amp;lt; &onzin; &",
+                "a <b> NL &lt; &onzin; &",
+            ),
+            ("een<br>twee<BR/>drie</DIV>vier", "een\ntwee\ndrie\nvier"),
+        ] {
+            assert_eq!(plain_text(html), text, "{html}");
+        }
     }
 
     #[test]

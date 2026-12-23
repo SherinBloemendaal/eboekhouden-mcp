@@ -590,6 +590,22 @@ impl EbMcp {
         .await
     }
 
+    /// Whether the classic site, where the page that sends to the bank lives, still knows this session: asked with
+    /// the page the browser itself loads to keep that session alive.
+    async fn old_site_answers(&self, run: &Run) -> bool {
+        let (call, page) = self
+            .state
+            .api_classic(
+                run.account.id,
+                "updatesessie.asp",
+                &[],
+                Some(run.id),
+                &run.client,
+            )
+            .await;
+        page.is_some_and(|p| (200..300).contains(&call.status) && !p.asks_login())
+    }
+
     /// What `betaalbestand_maken` reads: the open posten asked for, the IBAN of each relatie and the own IBAN.
     async fn opa_betaalbestand(
         &self,
@@ -621,28 +637,16 @@ impl EbMcp {
                 .to_owned(),
         };
         let naar_bank = args.naar_bank.unwrap_or(false);
-        if naar_bank {
-            // The page that sends to the bank lives on the classic site and needs its session. Asked for before
-            // anything is made, with the page the browser itself loads to keep that session alive.
-            let (call, page) = self
-                .state
-                .api_classic(
-                    run.account.id,
-                    "updatesessie.asp",
-                    &[],
-                    Some(run.id),
-                    &run.client,
-                )
-                .await;
-            let alive = page
-                .as_ref()
-                .is_some_and(|p| (200..300).contains(&call.status) && !p.asks_login());
-            if !alive {
-                return Err(Halt::Error(format!(
-                    "EB MCP heeft voor {} geen werkende sessie op de oude site van e-Boekhouden, en die is nodig om naar de bank te sturen. Log het account opnieuw in (inloggen) en doe de aanroep dan opnieuw, of laat naar_bank weg om alleen het bestand te maken. Er is niets gemaakt",
-                    run.account.label
-                )));
-            }
+        // What is open is read first, to know whom to pay, and that is before every one of the IBANs. So once more
+        // at the end: the amounts are then no older than the last of them.
+        run.deciding();
+        let nu = self
+            .opa_open_posten(run, Kant::Crediteuren, &args.posten)
+            .await?;
+        if nu != posten {
+            return Err(Halt::Error(
+                "De open posten veranderden terwijl EB MCP ze las. Er is geen betaalbestand gemaakt; bekijk open_posten en doe de aanroep opnieuw".into(),
+            ));
         }
         let built = betaalbestand(
             &posten,
@@ -686,6 +690,16 @@ impl EbMcp {
                 return Err(Halt::Error(
                     "De open posten of een IBAN zijn veranderd terwijl het voorstel wachtte. Er is geen betaalbestand gemaakt; bekijk open_posten en doe de aanroep opnieuw".into(),
                 ));
+            }
+            // Only now, after the yes: it is a page of the old site that keeps its session alive, and no part of
+            // what is looked at. Without that session the file could be made and not sent.
+            if args.naar_bank.unwrap_or(false) && !this.old_site_answers(&run).await {
+                let why = format!(
+                    "EB MCP heeft voor {} geen werkende sessie op de oude site van e-Boekhouden, en die is nodig om naar de bank te sturen. Log het account opnieuw in (inloggen), of laat naar_bank weg om alleen het bestand te maken. Er is niets gemaakt.",
+                    run.account.label
+                );
+                run.could_not_look(&why);
+                return Err(Halt::Error(why));
             }
             let query = vec![("isCreditFactuur".to_owned(), "false".to_owned())];
             let onbekend = |why: &str| json!({
@@ -754,10 +768,17 @@ impl EbMcp {
                     }),
                     Some(query) => {
                         // One request, never a second: loading this page is the sending.
-                        let (call, page) = this
-                            .state
-                            .api_classic(run.account.id, built::ING_PAGINA, &query, Some(run.id), &run.client)
-                            .await;
+                        let mut page = None;
+                        let call = this
+                            .sending(&run, async {
+                                let (call, got) = this
+                                    .state
+                                    .api_classic(run.account.id, built::ING_PAGINA, &query, Some(run.id), &run.client)
+                                    .await;
+                                page = got;
+                                call
+                            })
+                            .await?;
                         naar_ing(
                             call.status,
                             page.as_ref().map(|p| p.body.as_str()),

@@ -148,7 +148,7 @@ impl EbMcp {
 
     /// A GET that may make something (opening a period may make an empty opgave): only after its approval, through
     /// the gate of the changes, and never one that files.
-    async fn btwaangifte_openen(&self, run: &Run, path: &str) -> Result<Value, Halt> {
+    async fn btwaangifte_open(&self, run: &Run, path: &str) -> Result<Value, Halt> {
         refuse_filing(path)?;
         self.change_query(run, "GET", path, &[], None).await
     }

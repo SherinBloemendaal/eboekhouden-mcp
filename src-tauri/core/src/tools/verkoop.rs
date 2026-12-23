@@ -647,7 +647,7 @@ impl EbMcp {
             let verstuurd = this.fetch(&run, &format!("factuur/haspeppolverzending/{}", args.id), Vec::new()).await?;
             let built = peppol_plan(args.id, &factuur, &relatie, &verstuurd)?;
             // The request names only the id of the invoice: the invoice itself is part of what is approved.
-            run.also("de factuur", &this.factuur_heel(&run, args.id).await?);
+            run.also("de factuur", &this.whole_invoice(&run, args.id).await?);
             this.approve(&run, TOOL, &built, true).await?;
             // An invoice goes over Peppol once: it may have gone while the approval waited.
             let verstuurd = this.fetch(&run, &format!("factuur/haspeppolverzending/{}", args.id), Vec::new()).await?;
@@ -722,22 +722,21 @@ impl EbMcp {
             // As factuur_mailen: the invoices themselves are part of what is approved.
             let mut facturen = Vec::new();
             for o in &ontvangers {
-                let factuur = this.factuur_heel(&run, o.factuur_id).await?;
+                let factuur = this.whole_invoice(&run, o.factuur_id).await?;
                 run.also(&format!("factuur {}", o.nummer), &factuur);
                 facturen.push(factuur);
             }
             this.approve(&run, TOOL, &built, true).await?;
             for (at, mail) in rows(&built.body["mails"]).iter().enumerate() {
-                // The mails go one by one, and by a later one the look at its invoice is long ago: once more.
-                if at > 0 {
-                    let why = match this.factuur_heel(&run, ontvangers[at].factuur_id).await {
-                        Ok(nu) if nu == facturen[at] => None,
-                        Ok(_) => Some("de factuur is intussen veranderd".to_owned()),
-                        Err(e) => Some(format!("de factuur is niet opnieuw na te kijken: {e}")),
-                    };
-                    if let Some(why) = why {
-                        return Err(Halt::Error(bulk_mail_stopped(&ontvangers, at, &why, true)));
-                    }
+                // The mails go one by one, after all of the invoices were read: so each invoice is read once more
+                // right before its own mail, the first one too, and the mail goes right after that or not.
+                let why = match this.whole_invoice(&run, ontvangers[at].factuur_id).await {
+                    Ok(nu) if nu == facturen[at] => None,
+                    Ok(_) => Some("de factuur is intussen veranderd".to_owned()),
+                    Err(e) => Some(format!("de factuur is niet opnieuw na te kijken: {e}")),
+                };
+                if let Some(why) = why {
+                    return Err(Halt::Error(bulk_mail_stopped(&ontvangers, at, &why, true)));
                 }
                 let stopped = match this.change(&run, "POST", "factuur/mail", Some(mail)).await {
                     // e-Boekhouden answered and said it did not send: certain.

@@ -19,6 +19,7 @@ pub mod links;
 pub mod logstore;
 pub mod mcp;
 pub mod menubar;
+pub mod readable;
 pub mod reqlog;
 pub mod secrets;
 pub mod server;

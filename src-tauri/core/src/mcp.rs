@@ -1137,8 +1137,10 @@ mod tests {
                     args: serde_json::Value::Null,
                     body: serde_json::Value::Null,
                     log_id: None,
+                    known: Default::default(),
                     again: Default::default(),
                 },
+                None,
                 crate::state::now_ms(),
             )
             .unwrap();

@@ -34,8 +34,9 @@ use serde_json::Value;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use crate::approvals::{Answer, Booked, Differs, Job, Shown, Stopped, Why, Work};
+use crate::approvals::{Booked, Differs, Job, Shown, Stopped, Turn, Why, Work};
 use crate::ebapi::TOO_LATE;
+use crate::readable;
 use crate::state::{AppEvent, AppState, now_ms};
 use crate::tools::EbMcp;
 
@@ -51,8 +52,6 @@ const VALUE_MAX: usize = 200;
 /// One run of a tool for a proposal that is there already. It travels in the context of the call.
 pub(crate) struct Redo {
     pub job: Job,
-    /// The user said yes: when it is still what was shown, it goes out. Otherwise this run only looks.
-    pub send: bool,
     /// The first request of the change was let go.
     pub sent: AtomicBool,
     pub report: Mutex<Option<Report>>,
@@ -65,8 +64,10 @@ pub(crate) enum Report {
     Ended { error: bool, text: String },
     /// It is what was shown; nothing was sent, since this was only a look.
     Same,
-    /// It is something else now: `shown`, or nothing the tool can build any more.
-    Differs(Option<Shown>, Stopped),
+    /// It is something else now.
+    Differs(Shown),
+    /// The tool cannot build it any more.
+    Blocked(Stopped),
     /// EB MCP could not look, or could not send right after it. Nothing was sent.
     NotLooked(String),
     /// The account does not allow it any more. Nothing was sent.
@@ -74,6 +75,11 @@ pub(crate) enum Report {
 }
 
 impl Redo {
+    /// The user said yes: when it is still what was shown, it goes out. Otherwise this run only looks.
+    pub fn send(&self) -> bool {
+        matches!(self.job.turn, Turn::Yes(_))
+    }
+
     pub fn report(&self, report: Report) {
         *self.report.lock().unwrap_or_else(|e| e.into_inner()) = Some(report);
     }
@@ -98,10 +104,10 @@ pub fn start(state: &Arc<AppState>) {
         let mut lanes: HashMap<Uuid, mpsc::UnboundedSender<Work>> = HashMap::new();
         while let Some(next) = work.recv().await {
             let Some(app) = state.upgrade() else { break };
-            let Some(job) = app.approvals.job(next.id()) else {
+            let Some((account, _)) = app.approvals.open_of(next.id()) else {
                 continue;
             };
-            let lane = lanes.entry(job.proposal.account_id).or_insert_with(|| {
+            let lane = lanes.entry(account).or_insert_with(|| {
                 let (sender, receiver) = mpsc::unbounded_channel();
                 tokio::spawn(lane(state.clone(), peer.clone(), receiver));
                 sender
@@ -119,10 +125,14 @@ async fn lane(
 ) {
     while let Some(next) = work.recv().await {
         let Some(state) = state.upgrade() else { break };
+        // Each with the turn it was given: a yes runs only while it is that yes that has the proposal running, and a
+        // look says something only about the revision it looked at.
         match next {
-            Work::Yes(id) => one(&state, &peer, id, true).await,
+            Work::Yes(id, yes) => one(&state, &peer, id, Turn::Yes(yes)).await,
             Work::Look(id, done) => {
-                one(&state, &peer, id, false).await;
+                if let Some((_, revision)) = state.approvals.open_of(id) {
+                    one(&state, &peer, id, Turn::Look(revision)).await;
+                }
                 let _: Result<(), ()> = done.send(());
             }
         }
@@ -132,10 +142,11 @@ async fn lane(
 }
 
 /// Runs the tool of one proposal again and brings what came of it to the queue.
-async fn one(state: &Arc<AppState>, peer: &Peer<RoleServer>, id: u64, send: bool) {
+async fn one(state: &Arc<AppState>, peer: &Peer<RoleServer>, id: u64, turn: Turn) {
+    let send = matches!(turn, Turn::Yes(_));
     // A second look only when the change could not leave right after the first.
     for last in [false, true] {
-        let Some(job) = state.approvals.job(id) else {
+        let Some(job) = state.approvals.job(id, turn) else {
             return;
         };
         let log_id = job.log_id;
@@ -145,7 +156,6 @@ async fn one(state: &Arc<AppState>, peer: &Peer<RoleServer>, id: u64, send: bool
         }
         let redo = Arc::new(Redo {
             job,
-            send,
             sent: AtomicBool::new(false),
             report: Mutex::new(None),
         });
@@ -160,28 +170,31 @@ async fn one(state: &Arc<AppState>, peer: &Peer<RoleServer>, id: u64, send: bool
         let approvals = &state.approvals;
         match (redo.take(), ran) {
             (Some(Report::Ended { error, text }), _) => approvals.ended(id, error, text),
-            (Some(Report::Same), _) => approvals.as_shown(id),
-            (Some(Report::Differs(shown, stopped)), _) => {
+            (Some(Report::Same), _) => approvals.as_shown(id, turn, now_ms()),
+            (Some(Report::Differs(shown)), _) => {
                 log::info!("proposal {id} is not what was shown any more; nothing was sent");
-                approvals.differs(id, shown, stopped);
+                approvals.differs(id, turn, shown, now_ms());
+            }
+            (Some(Report::Blocked(stopped)), _) => {
+                log::info!("proposal {id} cannot be made any more; nothing was sent");
+                approvals.blocked(id, turn, stopped);
             }
             (Some(Report::NotLooked(why)), _) => {
                 if why == TOO_LATE && !last {
                     continue;
                 }
-                approvals.not_looked(id, why);
+                approvals.not_looked(id, turn, why);
             }
-            (Some(Report::Refused(why)), _) => {
-                let refused = Answer::Refused(why);
-                if !approvals.end_running(id, refused.clone(), now_ms()) {
-                    approvals.end(id, refused, now_ms());
-                }
-            }
+            (Some(Report::Refused(why)), _) => approvals.refused(id, turn, why, now_ms()),
             // It stopped halfway after its request was let go.
             (None, _) if sent => EbMcp::new(state.clone()).cut_off(id, log_id),
             (None, ran) => {
                 log::error!("proposal {id}: the look at it did not end: {ran:?}");
-                approvals.not_looked(id, "het nakijken brak af door een fout in EB MCP".into());
+                approvals.not_looked(
+                    id,
+                    turn,
+                    "het nakijken brak af door een fout in EB MCP".into(),
+                );
             }
         }
         return;
@@ -211,19 +224,25 @@ fn nobody() -> Peer<RoleServer> {
     .clone()
 }
 
-fn short(text: &str) -> String {
-    if text.chars().count() > VALUE_MAX {
-        text.chars().take(VALUE_MAX).chain(['…']).collect()
-    } else {
-        text.to_owned()
-    }
-}
-
+/// One thing that differs, with was and now cut around the place where they do.
 fn changed(label: &str, was: Option<&str>, now: Option<&str>) -> Differs {
+    let (was, now) = match (was, now) {
+        (Some(was), Some(now)) => {
+            let (was, now) = readable::around_the_difference(was, now, VALUE_MAX);
+            (Some(was), Some(now))
+        }
+        (was, now) => {
+            let cut = |text: &str| match readable::cut(text, VALUE_MAX) {
+                (text, 0) => text,
+                (text, _) => text + "…",
+            };
+            (was.map(cut), now.map(cut))
+        }
+    };
     Differs {
         label: label.to_owned(),
-        was: was.map(short),
-        now: now.map(short),
+        was,
+        now,
         text: None,
     }
 }

@@ -267,6 +267,67 @@ mod tests {
         assert_eq!(outcome_of("geen json"), None);
     }
 
+    /// A hub that takes the job and then breaks off, or one that breaks off before it: only after the job was handed
+    /// over nobody knows what became of it.
+    #[tokio::test]
+    async fn a_job_that_broke_off_is_unclear_only_once_it_was_handed_over() {
+        async fn hub(mut socket: WebSocket, how: &'static str) {
+            let _ = socket.recv().await;
+            if how == "refused" {
+                let no = "{\"error\":\"vol\"}\u{1e}";
+                let _ = socket.send(WsMessage::Text(no.into())).await;
+                return;
+            }
+            let _ = socket.send(WsMessage::Text("{}\u{1e}".into())).await;
+            let _ = socket.recv().await;
+            let said = match how {
+                "fault" => {
+                    r#"{"type":1,"target":"unhandledError","arguments":["Er ging iets mis"]}"#
+                }
+                "closing" => r#"{"type":7,"error":"Server stopt"}"#,
+                "invalid" => {
+                    r#"{"type":1,"target":"validationError","arguments":["Geen rekening"]}"#
+                }
+                // The connection just goes.
+                _ => return,
+            };
+            let _ = socket
+                .send(WsMessage::Text(format!("{said}\u{1e}").into()))
+                .await;
+        }
+        for (how, went, unclear) in [
+            ("fault", true, true),
+            ("closing", true, true),
+            ("gone", true, true),
+            ("invalid", true, false),
+            ("refused", false, false),
+        ] {
+            let app = axum::Router::new()
+                .route(
+                    "/v1/api/hub/taak/negotiate",
+                    post(|| async { axum::Json(json!({"connectionToken": "t"})) }),
+                )
+                .route(
+                    "/v1/api/hub/taak",
+                    get(move |upgrade: WebSocketUpgrade| async move {
+                        upgrade.on_upgrade(move |socket| hub(socket, how))
+                    }),
+                );
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let base = format!("http://{}/v1/api/", listener.local_addr().unwrap());
+            tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            let client = crate::ebapi::EbClient::new(&base);
+            let cookies = vec![("auth-token".to_owned(), "jwt".to_owned())];
+            let call = client.hub(&cookies, "taak", "doe", &json!({})).await;
+            assert!(!call.ok(), "{how}");
+            assert_eq!(
+                (call.went, call.unclear),
+                (went, unclear),
+                "{how}: {call:?}"
+            );
+        }
+    }
+
     /// A hub that speaks the protocol as e-Boekhouden's did, and refuses a connection without the session cookie.
     async fn serve(socket: WebSocket, signed_in: bool) {
         let mut socket = socket;

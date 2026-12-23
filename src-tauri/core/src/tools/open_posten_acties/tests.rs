@@ -1201,12 +1201,26 @@ mod end_to_end {
         // Sending on to the bank needs the session of the classic site: without it nothing is made at all.
         let mut sturen = betalen(&dir);
         sturen["naar_bank"] = json!(true);
-        let (is_error, text) = client.call("betaalbestand_maken", sturen.clone()).await;
+        // It is asked only after the yes, so putting the change up says nothing of it.
+        let (_, text) = client.call("betaalbestand_maken", sturen.clone()).await;
+        let id = waiting_id(&text);
+        let classic = || {
+            state.log.export_entries().iter().any(
+                |e| matches!(e, crate::reqlog::Entry::Eb(e) if e.path.contains("updatesessie")),
+            )
+        };
+        assert!(!classic(), "nothing of the old site before the yes");
+        assert!(state.approvals.decide(id, true, 1));
+        let now = crate::state::testing::waits_again(&state, id).await;
         assert!(
-            is_error && text.contains("oude site") && text.contains("niets gemaakt"),
-            "{text}"
+            now.lines[0].value.contains("oude site")
+                && now.lines[0].value.contains("niets gemaakt"),
+            "{:?}",
+            now.lines[0]
         );
-        assert!(changes().is_empty());
+        assert_eq!(now.stopped, None, "it could not look, and found nothing");
+        assert!(classic() && changes().is_empty());
+        state.approvals.withdraw(id, "test".into(), 9).unwrap();
         answers
             .lock()
             .unwrap()
