@@ -136,6 +136,9 @@ pub struct Stopped {
     pub mutation: Option<Booked>,
     /// What was shown and what it is now, only what differs.
     pub differs: Vec<Differs>,
+    /// The user saw the version it differs from, since there was a yes to it.
+    #[serde(default)]
+    pub seen: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -178,8 +181,11 @@ impl Stopped {
             (Why::AlreadyBooked, None) => {
                 "de bankregel staat niet meer bij de onverwerkte regels: hij is al geboekt of verwijderd. Er is niets verstuurd.".to_owned()
             }
-            (Why::Changed, _) => {
+            (Why::Changed, _) if self.seen => {
                 "in e-Boekhouden is dit nu anders dan wat je eerder zag. Er is niets verstuurd.".to_owned()
+            }
+            (Why::Changed, _) => {
+                "in e-Boekhouden is dit nu anders dan toen het werd gevraagd. Er is niets verstuurd.".to_owned()
             }
         };
         let differs: Vec<String> = self
@@ -198,7 +204,8 @@ impl Stopped {
         if differs.is_empty() {
             start
         } else {
-            format!("{start} {}", differs.join("; "))
+            // Each on a line of its own, so a long list can go on in the next part of a question.
+            format!("{start}\n{}", differs.join("\n"))
         }
     }
 }
@@ -236,6 +243,25 @@ pub struct Source {
 pub struct Known {
     asked: Option<String>,
     built: Option<String>,
+    /// What it does something with, each on its own: only for a change that may have come through (`onbekend`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    concerns: Vec<Concern>,
+}
+
+/// One thing a change does something with, an invoice it mails: a hash of what is done with which one, and its name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Concern {
+    key: String,
+    name: String,
+}
+
+impl Concern {
+    pub fn of(account_id: Uuid, what: &str, which: &str, name: &str) -> Self {
+        Self {
+            key: hash(&json!([account_id, what, which])),
+            name: name.to_owned(),
+        }
+    }
 }
 
 impl Known {
@@ -268,7 +294,22 @@ impl Known {
             // Without arguments kept there is nothing to know it by. An empty call is a call.
             asked: (!raw.is_null()).then(|| hash(&json!([account_id, tool, said(raw)]))),
             built: None,
+            concerns: Vec::new(),
         }
+    }
+
+    pub fn concerning(mut self, concerns: Vec<Concern>) -> Self {
+        self.concerns = concerns;
+        self
+    }
+
+    /// The names of what both do something with.
+    fn shared(&self, other: &Known) -> Vec<&str> {
+        self.concerns
+            .iter()
+            .filter(|c| other.concerns.iter().any(|o| o.key == c.key))
+            .map(|c| c.name.as_str())
+            .collect()
     }
 
     /// With what the tool built: its words, its request and its file. What it depends on beside those
@@ -744,6 +785,8 @@ struct Waiting {
     /// What the user last said yes to, or what it was when it went up. What differs is said against this: a later
     /// look may not hide what an earlier one found and nobody answered.
     seen: Shown,
+    /// There was a yes, so the user did see `seen`.
+    answered: bool,
     /// The yes that has it running.
     yes: u64,
 }
@@ -788,6 +831,7 @@ impl Waiting {
             at: now,
             mutation: None,
             differs,
+            seen: self.answered,
         })
     }
 }
@@ -1024,7 +1068,26 @@ impl Approvals {
                 )
             });
             let tried = Self::unknown_same(&inner, &technical.known, now);
-            let tried_before = (!tried.is_empty()).then(|| {
+            // Not the same change, and it does the same with one of the same things: mails an invoice that may be
+            // mailed already.
+            let shared = Self::unknown_shared(&inner, &technical.known, now);
+            let tried_before = (!shared.is_empty() && tried.is_empty()).then(|| {
+                let lines: Vec<String> = shared
+                    .iter()
+                    .map(|(id, at, names)| {
+                        format!("{} in voorstel {id} (gevraagd op {})", names.join(", "), moment(*at))
+                    })
+                    .collect();
+                line(
+                    "Let op, al eerder verstuurd",
+                    format!(
+                        "een deel hiervan ging al naar e-Boekhouden zonder duidelijk antwoord, en kan dus al gebeurd zijn. Dan gebeurt het nu twee keer. Kijk eerst {}\n{}",
+                        crate::tools::where_to_look(&ask.tool),
+                        lines.join("\n")
+                    ),
+                )
+            });
+            let tried_before = tried_before.or_else(|| (!tried.is_empty()).then(|| {
                 line(
                     "Let op, al eerder verstuurd",
                     format!(
@@ -1033,7 +1096,7 @@ impl Approvals {
                         crate::tools::where_to_look(&ask.tool)
                     ),
                 )
-            });
+            }));
             let kept = Kept {
                 raw: again.raw,
                 shown: Shown {
@@ -1058,6 +1121,7 @@ impl Approvals {
             let waiting = Waiting {
                 seen: kept.shown.clone(),
                 tried_before,
+                answered: false,
                 yes: 0,
                 kept,
                 file,
@@ -1087,11 +1151,35 @@ impl Approvals {
 
     /// The very same changes that went out not long ago without a clear answer.
     fn unknown_same(inner: &Inner, known: &Known, now: u64) -> Vec<(u64, u64)> {
+        Self::known_as(inner, known, |d| Self::recent_unknown(d, now))
+    }
+
+    /// The changes that went out not long ago without a clear answer and did something with one of the same things:
+    /// the id, when it was asked, and the names of those.
+    fn unknown_shared(inner: &Inner, known: &Known, now: u64) -> Vec<(u64, u64, Vec<String>)> {
+        inner
+            .records
+            .iter()
+            .filter(|d| Self::recent_unknown(d, now))
+            .filter_map(|d| {
+                let names: Vec<String> = known
+                    .shared(&d.known)
+                    .iter()
+                    .map(|n| readable::one_line(n))
+                    .collect();
+                let proposal = &d.record.proposal;
+                (!names.is_empty()).then_some((proposal.id, proposal.asked_at, names))
+            })
+            .collect()
+    }
+
+    fn recent_unknown(detail: &Detail, now: u64) -> bool {
         let since = now.saturating_sub(RECENT.as_millis() as u64);
-        Self::known_as(inner, known, |d| {
-            d.record.status == Status::Unknown
-                && d.finished_at.unwrap_or(d.record.proposal.asked_at) >= since
-        })
+        detail.record.status == Status::Unknown
+            && detail
+                .finished_at
+                .unwrap_or(detail.record.proposal.asked_at)
+                >= since
     }
 
     fn known_as(inner: &Inner, known: &Known, which: impl Fn(&Detail) -> bool) -> Vec<(u64, u64)> {
@@ -1121,7 +1209,9 @@ impl Approvals {
             {
                 return Err((NotAlone::Same(*first), ask, technical));
             }
-            if !Self::unknown_same(&inner, &technical.known, now).is_empty() {
+            if !Self::unknown_same(&inner, &technical.known, now).is_empty()
+                || !Self::unknown_shared(&inner, &technical.known, now).is_empty()
+            {
                 return Err((NotAlone::TriedBefore, ask, technical));
             }
             let mut detail = Self::new_detail(&mut inner, ask, technical, now, true);
@@ -1229,6 +1319,7 @@ impl Approvals {
         if let Some(mut waiting) = inner.pending.remove(&id) {
             waiting.yes = yes;
             waiting.seen = waiting.kept.shown.clone();
+            waiting.answered = true;
             inner.running.insert(id, waiting);
         }
         if let Some(detail) = inner.record_mut(id) {
@@ -1401,8 +1492,14 @@ impl Approvals {
     }
 
     /// The tool cannot build it any more, for the reason in `stopped`. What waits is still the version before.
-    pub fn blocked(&self, id: u64, turn: Turn, stopped: Stopped) {
+    ///
+    /// What an earlier look found in that version is still true and still not seen, so it stays there to read.
+    pub fn blocked(&self, id: u64, turn: Turn, mut stopped: Stopped) {
         self.reopen(id, turn, |waiting, proposal| {
+            stopped.seen = waiting.answered;
+            if let Some(found) = waiting.changed(stopped.at) {
+                stopped.differs.extend(found.differs);
+            }
             waiting.tried = None;
             waiting.differed = true;
             waiting.blocked = true;
@@ -1587,6 +1684,13 @@ impl Approvals {
     pub fn end(&self, id: u64, answer: Answer, now: u64) -> bool {
         let mut inner = self.lock();
         inner.pending.contains_key(&id) && self.close(&mut inner, id, answer, now, false)
+    }
+
+    /// Ends a waiting proposal that is still the revision a question was about.
+    pub fn end_shown(&self, id: u64, revision: u64, answer: Answer, now: u64) -> bool {
+        let mut inner = self.lock();
+        Self::of_turn(&inner, id, Turn::Look(revision)).is_some()
+            && self.close(&mut inner, id, answer, now, false)
     }
 
     /// Ends every waiting proposal of an account with `answer`: refused when the account is removed or set to

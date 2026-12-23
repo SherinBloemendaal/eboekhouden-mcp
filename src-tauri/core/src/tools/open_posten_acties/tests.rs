@@ -907,11 +907,69 @@ fn an_accountant_approves_or_rejects_a_period() {
 
 // ---------------------------------------------------------------- end to end
 
+/// A payment file as e-Boekhouden makes it (pain.001): from one IBAN, to each IBAN its amount.
+fn pain(from: &str, payments: &[(&str, &str)]) -> String {
+    let each: String = payments
+        .iter()
+        .map(|(iban, amount)| format!("<CdtTrfTxInf><PmtId><EndToEndId>F001</EndToEndId></PmtId><Amt><InstdAmt Ccy=\"EUR\">{amount}</InstdAmt></Amt><Cdtr><Nm>Bakkerij Jansen</Nm></Cdtr><CdtrAcct><Id><IBAN>{iban}</IBAN></Id></CdtrAcct></CdtTrfTxInf>"))
+        .collect();
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Document xmlns=\"urn:iso:std:iso:20022:tech:xsd:pain.001.001.03\"><CstmrCdtTrfInitn><GrpHdr><MsgId>1</MsgId></GrpHdr><PmtInf><PmtInfId>1</PmtInfId><Dbtr><Nm>Studio Noord</Nm></Dbtr><DbtrAcct><Id><IBAN>{from}</IBAN></Id></DbtrAcct>{each}</PmtInf></CstmrCdtTrfInitn></Document>"
+    )
+}
+
+/// Only a file that pays what was shown passes, and what is wrong is said with its IBAN and amount.
+#[test]
+fn a_payment_file_that_pays_something_else_is_known() {
+    const OWN: &str = "NL20INGB0001234567";
+    const A: &str = "NL91ABNA0417164300";
+    const B: &str = "NL02ABNA0123456789";
+    let shown = [(A, 10000), (B, 2550), (A, 1)].map(|(iban, cents)| Payment {
+        iban: iban.into(),
+        cents,
+    });
+    let pays = |file: &str| file_pays(file.as_bytes(), OWN, &shown);
+    let right = pain(OWN, &[(A, "100.00"), (B, "25.50"), (A, "0.01")]);
+    assert_eq!(pays(&right), Ok(()));
+    // Two invoices of one relatie as one payment, and an IBAN written in groups.
+    let grouped = pain(OWN, &[(B, "25.5"), ("NL91 ABNA 0417 1643 00", "100.01")]);
+    assert_eq!(pays(&grouped), Ok(()));
+    // A name in another encoding says nothing about the payments.
+    let mut latin = right.clone().into_bytes();
+    let name = right.find("Bakkerij").unwrap();
+    latin[name] = 0xe9;
+    assert_eq!(file_pays(&latin, OWN, &shown), Ok(()));
+
+    let one = "<CdtTrfTxInf><Amt><InstdAmt Ccy=\"EUR\">5.00</InstdAmt></Amt></CdtTrfTxInf>";
+    for (file, why) in [
+        (
+            pain(OWN, &[(A, "100.01")]),
+            "de betaling van € 25,50 naar NL02ABNA0123456789 staat er niet in",
+        ),
+        (right.replace("EUR", "USD"), "niet in euro"),
+        (
+            right.replace("</PmtInf>", &format!("</PmtInf>{one}")),
+            "niet lezen",
+        ),
+        (right.replace("<PmtInf>", "<!-- <PmtInf> -->"), "niet lezen"),
+        (
+            right.replacen("<IBAN>NL91ABNA0417164300</IBAN>", "<Othr>1</Othr>", 1),
+            "niet lezen",
+        ),
+        (right.replacen("100.00", "honderd", 1), "niet lezen"),
+        (String::new(), "niet lezen"),
+    ] {
+        let said = pays(&file).unwrap_err();
+        assert!(said.contains(why), "{said}");
+    }
+}
+
 mod end_to_end {
     use std::sync::{Arc, Mutex, RwLock};
 
     use serde_json::{Value, json};
 
+    use super::pain;
     use crate::accounts::{AccountInput, Rights, Store};
     use crate::state::AppState;
 
@@ -940,6 +998,10 @@ mod end_to_end {
                         // `{"__status": 500}` stands for an answer with that status and no body.
                         if let Some(status) = answer.get("__status").and_then(Value::as_u64) {
                             return axum::http::StatusCode::from_u16(status as u16).unwrap().into_response();
+                        }
+                        // `{"__file": ".."}` stands for a file that is downloaded.
+                        if let Some(file) = answer.get("__file").and_then(Value::as_str) {
+                            return file.to_owned().into_response();
                         }
                         return axum::Json(answer.clone()).into_response();
                     }
@@ -1126,7 +1188,7 @@ mod end_to_end {
         );
         answers.lock().unwrap().insert(
             "GET openpost/export/betaalbestand/download".to_owned(),
-            json!("<Document/>"),
+            json!({"__file": pain("NL20INGB0001234567", &[("NL91ABNA0417164300", "100.00")])}),
         );
         let (_, text) = client.call("betaalbestand_maken", betalen(&dir)).await;
         let id = waiting_id(&text);
@@ -1262,6 +1324,73 @@ mod end_to_end {
         assert!(
             text.contains(r#""naar_bank":{"bank":"ING""#)
                 && text.contains(r#""uitkomst":"verstuurd""#),
+            "{text}"
+        );
+
+        // The file e-Boekhouden made is looked at before anybody gets it. When it pays something else than what was
+        // shown, or cannot be read, it goes to nobody and the user hears what is in it. The same without the bank.
+        let files = || std::fs::read_dir(&dir).unwrap().count();
+        let so_far = files();
+        let own = "NL20INGB0001234567";
+        let right = ("NL91ABNA0417164300", "100.00");
+        for (file, why) in [
+            (
+                pain(own, &[("NL91ABNA0417164300", "900.00")]),
+                "gaat € 900,00 in plaats van € 100,00",
+            ),
+            (
+                pain(own, &[("NL02ABNA0123456789", "100.00")]),
+                "NL02ABNA0123456789 in, die er niet hoort",
+            ),
+            (
+                pain(own, &[right, ("NL02ABNA0123456789", "1.00")]),
+                "€ 1,00 naar NL02ABNA0123456789",
+            ),
+            (
+                pain("NL02ABNA0123456789", &[right]),
+                "er wordt betaald van NL02ABNA0123456789",
+            ),
+            ("<Document/>".to_owned(), "niet lezen"),
+        ] {
+            answers.lock().unwrap().insert(
+                "GET openpost/export/betaalbestand/download".to_owned(),
+                json!({"__file": file}),
+            );
+            for bank in [true, false] {
+                seen.lock().unwrap().clear();
+                let mut call = betalen(&dir);
+                call["naar_bank"] = json!(bank);
+                let (_, text) = client.call("betaalbestand_maken", call).await;
+                let id = waiting_id(&text);
+                assert!(state.approvals.decide(id, true, 1));
+                assert_eq!(settled(&state, id).await, Status::Failed, "{why}");
+                let error = state.approvals.get(id).unwrap().record.error.unwrap();
+                assert!(
+                    error.contains(why) && error.contains("niet naar de bank"),
+                    "{error}"
+                );
+                assert!(reads().iter().all(|r| !r.contains("mingz")), "{why}");
+                assert_eq!(files(), so_far, "{why}");
+            }
+        }
+        // A file that cannot be fetched cannot be looked at, so it does not go to the bank either.
+        answers.lock().unwrap().insert(
+            "GET openpost/export/betaalbestand/download".to_owned(),
+            json!({"__status": 500}),
+        );
+        seen.lock().unwrap().clear();
+        let mut call = betalen(&dir);
+        call["naar_bank"] = json!(true);
+        let (_, text) = client.call("betaalbestand_maken", call).await;
+        let id = waiting_id(&text);
+        assert!(state.approvals.decide(id, true, 1));
+        settled(&state, id).await;
+        assert!(reads().iter().all(|r| !r.contains("mingz")));
+        let (_, text) = client
+            .call("akkoord_status", json!({"voorstel_id": id}))
+            .await;
+        assert!(
+            text.contains("niet_verstuurd") && text.contains("na te kijken"),
             "{text}"
         );
         std::fs::remove_dir_all(&dir).unwrap();

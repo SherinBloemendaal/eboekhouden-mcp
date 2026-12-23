@@ -23,7 +23,9 @@ only a proposal that still waits, in the version it looked at; when the user say
 and the yes finds for itself what changed.
 
 **What differs is told against what the user last said yes to**, or against the first version when there was no yes. A
-question that nobody answered is no yes, so a later look never hides what an earlier one found.
+question that nobody answered is no yes, so a later look never hides what an earlier one found. That goes for a look at which
+the change cannot be made as well (the relatie has no address for a moment): it says so, and names what was found before. All
+of what differs is told, however much it is.
 
 **What a tool names itself** (`Run::also`) is what decides what happens and is in neither the words nor the request. A
 mail names only the id of the invoice, so the invoice belongs to it: its own fields, its lines and its relatie. The
@@ -43,10 +45,19 @@ The words of a proposal come from invoices, bank lines, mails and arguments; any
 - A character that does not show or that turns the text around it is shown by its number: `[U+202E]`.
 - A title, a name and a label are one line. The further lines of a value start with a mark (`|`) in the question, so none of
   them reads as a line of the question.
-- Of a mail only what a mail program takes for a tag is left out; a loose `<` is text. Links, mail addresses, IBANs and other
-  numbers of nine digits or more stand before the text.
-- A question has room for 2500 characters. When a proposal is longer, its long values are cut and never a whole line, and the first
-  line of the question says that it is not complete, how much is missing and where all of it stands.
+- Of a mail only what a mail program takes for a tag is left out (`core/src/mail_text.rs`); a loose `<` is text. What stands
+  in an `alt`, a `value`, a `placeholder` and the like is shown as `[alt: ..]`.
+- Links, mail addresses, IBANs and other numbers of nine digits or more stand before the text. They are looked for in the whole
+  source: in every attribute that holds an address (a form, a background, a style), and in what is in no known place.
+  Before looking, unseen characters, other spaces, number codes and digits of other scripts are made plain.
+- **A yes counts only for what was shown, so a question is never cut** (`core/src/question.rs`). A question has room for 2500 characters.
+  What does not fit goes in questions after each other: "DEEL 1 VAN 3". Only the yes to the last one, after a yes to each
+  before it, is the yes. A no at any of them refuses all of it; no answer at any of them lets it lapse; and nothing of an
+  earlier part is kept. A line goes whole to the next part. Only a text longer than a part is spread over parts, between two
+  words, never through a link, an address, an IBAN, a long number or an amount.
+- What does not fit in 5 parts is not asked and not done: "vraag het in kleinere delen".
+- No tool cuts a text or a list in its proposal. Two tools where e-Boekhouden picks for itself show a count and no list
+  (`importregels_verwerken`, `abonnementen_factureren`); what is behind the count is compared.
 - What differs in a long text is shown around the place where it differs.
 
 **The pdf of an invoice** is not shown and not compared: e-Boekhouden makes it while it sends. The proposal says so.
@@ -61,8 +72,15 @@ makes e-Boekhouden refuse what changed in between, so the gap cannot be closed f
 The 10 seconds count from the first of the reads that decide (the invoice of a mail), not from the last one.
 
 Of `facturen_mailen` the mails go one by one, and each invoice, the first one too, is read once more right before its own mail.
-Of `betaalbestand_maken` the open amounts are read once more after the last IBAN; with many relaties the first IBANs are as old
+Of `betaalbestand_maken` and `aanmaning_versturen` the open amounts are read once more after the last relatie; with many relaties the first IBANs and addresses are as old
 as it takes to read them all. Everything else that takes several requests is looked at once, before the first.
+
+The 10 seconds hold for each mail of `facturen_mailen`, not only for the first.
+
+**The payment file itself is made by e-Boekhouden.** EB MCP fetches it and compares what goes to each IBAN, in whole cents, and the
+account it is paid from, with what was shown. When it is something else, or the file cannot be read, it is not
+saved and does not go to ING, and the user hears which IBAN and amount. A file that could not be fetched does not go to ING
+either.
 
 ### Looking changes nothing
 
@@ -95,6 +113,8 @@ and after the yes the period is opened and exactly that is put in it.
 - **A change that ended `onbekend` counts for a week as one that may have come through.** The very same change then asks, also
   where the account needs no approval, and the proposal says that an earlier try may have gone through. A change that ran when
   EB MCP stopped is `onbekend` too.
+- **Of a change about several things each is remembered.** After an `onbekend` of `facturen_mailen` a mail of one of those invoices,
+  or of another set with one of them in it, says so. The same for `aanmaning_versturen` and `betaalbestand_maken`, by invoice.
 - The very same change is known by its arguments, without what says nothing (null, empty), and by what the tool builds from
   them. One of the two is enough, so a default that is said out loud (`"ubl": false`) makes no other change. The history keeps a
   hash of both, not the arguments.

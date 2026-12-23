@@ -120,20 +120,13 @@ fn euros(value: f64, what: &str) -> Result<f64, String> {
     Ok(write::round_cents(value))
 }
 
-/// A long text for the approval window: whole unless it is very long.
+/// A text for the approval, whole.
 fn shown(text: &str) -> String {
-    const MAX: usize = 300;
     if text.is_empty() {
-        return "(leeg)".to_owned();
+        "(leeg)".to_owned()
+    } else {
+        text.to_owned()
     }
-    if text.chars().count() <= MAX {
-        return text.to_owned();
-    }
-    format!(
-        "{} ... (ingekort, {} tekens)",
-        text.chars().take(MAX).collect::<String>(),
-        text.chars().count()
-    )
 }
 
 /// A text field of a record read from e-Boekhouden ("" when it is missing or null).
@@ -175,6 +168,13 @@ mod tests {
     use axum::extract::{Path, RawQuery};
     use axum::routing::get;
     use std::sync::RwLock;
+
+    #[test]
+    fn a_long_description_stands_whole_in_the_proposal() {
+        let long = "x".repeat(2000);
+        assert_eq!(shown(&long), long);
+        assert_eq!(shown(""), "(leeg)");
+    }
 
     const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 

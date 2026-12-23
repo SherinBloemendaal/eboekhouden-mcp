@@ -722,6 +722,7 @@ impl EbMcp {
             // As factuur_mailen: the invoices themselves are part of what is approved.
             let mut facturen = Vec::new();
             for o in &ontvangers {
+                run.concerns(MAILS_INVOICE, o.factuur_id, &format!("factuur {}", o.nummer));
                 let factuur = this.whole_invoice(&run, o.factuur_id).await?;
                 run.also(&format!("factuur {}", o.nummer), &factuur);
                 facturen.push(factuur);

@@ -43,10 +43,7 @@ use crate::tools::EbMcp;
 /// How long after its look a change may leave at the latest.
 pub const FRESH: Duration = Duration::from_secs(10);
 
-/// How many things that differ a proposal names; the rest is counted.
-const DIFFERS_MAX: usize = 12;
-
-/// How long a value in what differs is at most, in characters.
+/// How much of a line of the proposal is told where it differs, in characters: the whole of it stands below it.
 const VALUE_MAX: usize = 200;
 
 /// One run of a tool for a proposal that is there already. It travels in the context of the call.
@@ -224,27 +221,21 @@ fn nobody() -> Peer<RoleServer> {
     .clone()
 }
 
-/// One thing that differs, with was and now cut around the place where they do.
+/// One thing that differs, with was and now whole.
 fn changed(label: &str, was: Option<&str>, now: Option<&str>) -> Differs {
-    let (was, now) = match (was, now) {
-        (Some(was), Some(now)) => {
-            let (was, now) = readable::around_the_difference(was, now, VALUE_MAX);
-            (Some(was), Some(now))
-        }
-        (was, now) => {
-            let cut = |text: &str| match readable::cut(text, VALUE_MAX) {
-                (text, 0) => text,
-                (text, _) => text + "…",
-            };
-            (was.map(cut), now.map(cut))
-        }
-    };
     Differs {
         label: label.to_owned(),
-        was,
-        now,
+        was: was.map(str::to_owned),
+        now: now.map(str::to_owned),
         text: None,
     }
+}
+
+/// A line of the proposal that is another: the part around the place where it differs, since all of it as it is now
+/// stands in the proposal.
+fn changed_line(label: &str, was: &str, now: &str) -> Differs {
+    let (was, now) = readable::around_the_difference(was, now, VALUE_MAX);
+    changed(label, Some(&was), Some(&now))
 }
 
 /// What `now` is that `was` was not: nothing only when the two are the very same change.
@@ -283,7 +274,7 @@ pub(crate) fn differs(was: &Shown, now: &Shown) -> Vec<Differs> {
     for (key, value) in &before {
         match after.iter().find(|(k, _)| k == key) {
             Some((_, new)) if new == value => {}
-            Some((_, new)) => found.push(changed(key.0, Some(value), Some(new))),
+            Some((_, new)) => found.push(changed_line(key.0, value, new)),
             None => found.push(changed(key.0, Some(value), None)),
         }
     }
@@ -321,16 +312,6 @@ pub(crate) fn differs(was: &Shown, now: &Shown) -> Vec<Differs> {
             text: Some("de regels staan in een andere volgorde".into()),
         });
     }
-    if found.len() > DIFFERS_MAX {
-        let more = found.len() - DIFFERS_MAX;
-        found.truncate(DIFFERS_MAX);
-        found.push(Differs {
-            label: "En verder".into(),
-            was: None,
-            now: None,
-            text: Some(format!("nog {more} andere verschillen")),
-        });
-    }
     found
 }
 
@@ -364,6 +345,33 @@ fn leaves(name: &str, was: &Value, now: &Value, found: &mut Vec<Differs>) {
                 });
             }
         }
+        // Things with an id of their own are paired by it, so one that came or went does not make all after it differ.
+        (Value::Array(a), Value::Array(b)) if by_id(a) && by_id(b) => {
+            for (at, one) in a.iter().enumerate() {
+                let now = b.iter().find(|o| o["id"] == one["id"]);
+                let label = format!("{name}, regel {}", at + 1);
+                leaves(&label, one, now.unwrap_or(&Value::Null), found);
+            }
+            for (at, one) in b.iter().enumerate() {
+                if !a.iter().any(|o| o["id"] == one["id"]) {
+                    leaves(
+                        &format!("{name}, regel {}", at + 1),
+                        &Value::Null,
+                        one,
+                        found,
+                    );
+                }
+            }
+            // The same things in another order.
+            if found.is_empty() {
+                found.push(Differs {
+                    label: name.to_owned(),
+                    was: None,
+                    now: None,
+                    text: Some(format!("{name}: een andere volgorde")),
+                });
+            }
+        }
         (Value::Array(a), Value::Array(b)) => {
             for at in 0..a.len().max(b.len()) {
                 leaves(
@@ -383,6 +391,14 @@ fn leaves(name: &str, was: &Value, now: &Value, found: &mut Vec<Differs>) {
             found.push(changed(name, word(was).as_deref(), word(now).as_deref()));
         }
     }
+}
+
+/// Whether each thing in a list has an id, and no two the same.
+fn by_id(list: &[Value]) -> bool {
+    list.iter().enumerate().all(|(at, one)| {
+        one.get("id")
+            .is_some_and(|id| !id.is_null() && !list[..at].iter().any(|o| o.get("id") == Some(id)))
+    })
 }
 
 /// The mutation in `rows` (a day's list of mutaties) that seems to be the booking of a bank line: the only one with its
@@ -417,6 +433,7 @@ pub(crate) fn cannot(why: Why, said: String, mutation: Option<Booked>) -> Stoppe
             // The tool's own words, whole: they say what to do.
             text: Some(said),
         }],
+        seen: false,
     }
 }
 
