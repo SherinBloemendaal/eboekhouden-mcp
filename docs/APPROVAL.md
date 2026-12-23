@@ -56,8 +56,11 @@ The words of a proposal come from invoices, bank lines, mails and arguments; any
   earlier part is kept. A line goes whole to the next part. Only a text longer than a part is spread over parts, between two
   words, never through a link, an address, an IBAN, a long number or an amount.
 - What does not fit in 5 parts is not asked and not done: "vraag het in kleinere delen".
-- No tool cuts a text or a list in its proposal. Two tools where e-Boekhouden picks for itself show a count and no list
-  (`importregels_verwerken`, `abonnementen_factureren`); what is behind the count is compared.
+- No tool cuts a text or a list in its proposal. It never shows only how many there are, but each of them by what
+  the user knows it by (`core/src/listed.rs`): every bank line and rule of `importregels_verwerken`, every subscription of
+  `abonnementen_factureren`, every hour line, every line of a statement. When e-Boekhouden counts another number than EB MCP
+  can name, or it is not certain which subscriptions it will take, nothing is proposed. The test
+  `no_proposal_says_only_how_many` looks at every place in the source where a proposal gives a number.
 - What differs in a long text is shown around the place where it differs.
 
 **The pdf of an invoice** is not shown and not compared: e-Boekhouden makes it while it sends. The proposal says so.
@@ -79,7 +82,7 @@ The 10 seconds hold for each mail of `facturen_mailen`, not only for the first.
 
 **The payment file itself is made by e-Boekhouden.** EB MCP fetches it and compares what goes to each IBAN, in whole cents, and the
 account it is paid from, with what was shown. When it is something else, or the file cannot be read, it is not
-saved and does not go to ING, and the user hears which IBAN and amount. A file that could not be fetched does not go to ING
+saved and does not go to ING, and the user hears which IBAN and amount, that the file and the note of the payment order do stand at e-Boekhouden, and where. Its manual names no way to take them away, so the sentence says to ask e-Boekhouden. A file that could not be fetched does not go to ING
 either.
 
 ### Looking changes nothing

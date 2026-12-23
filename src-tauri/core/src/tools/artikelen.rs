@@ -602,6 +602,14 @@ mod tests {
             up.title,
             "Standaard factuur Maandelijks onderhoud verwijderen"
         );
+        assert!(
+            up.lines
+                .iter()
+                .any(|l| l.label == "Regel 1"
+                    && l.value == "1 x Onderhoud: 50,00 per stuk excl. btw"),
+            "{:?}",
+            up.lines
+        );
         assert!(state.approvals.decide(id, true, 6));
         settled(&state, id).await;
         assert_eq!(

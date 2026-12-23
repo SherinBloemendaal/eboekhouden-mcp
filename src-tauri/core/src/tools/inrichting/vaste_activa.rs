@@ -532,7 +532,7 @@ fn vastactief_gewijzigd(
     lines.extend(activum.warning());
     match (recalc, schema) {
         (true, Some(schema)) => {
-            lines.push(line("Afschrijfschema nu", schema.beschrijving()));
+            lines.push(line("Afschrijfschema nu", schema.beschrijving()?));
             lines.push(line(
                 "Afschrijfschema",
                 "wordt helemaal opnieuw opgemaakt met deze gegevens. Wat er met al geboekte of met de hand aangepaste regels gebeurt, bepaalt e-Boekhouden; EB MCP kan dat niet vooraf laten zien.",
@@ -562,38 +562,36 @@ struct Schema {
 }
 
 impl Schema {
-    fn geboekt(&self) -> Vec<u64> {
-        self.rows
-            .iter()
-            .filter_map(|row| row.get("mutatieNr").and_then(read_u64))
-            .filter(|nr| *nr > 0)
-            .collect()
-    }
-
-    /// "12 regels, waarvan 2 al geboekt als mutatie 4012, 4388", saying so when not every row could be read.
-    fn beschrijving(&self) -> String {
-        let booked = self.geboekt();
-        let mut text = if booked.is_empty() {
-            format!("{} regels, nog geen geboekt", self.aantal)
-        } else {
-            format!(
-                "{} regels, waarvan {} al geboekt als mutatie {}",
-                self.aantal,
-                booked.len(),
-                booked
-                    .iter()
-                    .map(u64::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-        };
-        if (self.rows.len() as u64) < self.aantal {
-            text.push_str(&format!(
-                " (EB MCP las de eerste {} regels)",
-                self.rows.len()
-            ));
+    /// Every line of the schedule, and which were booked as what. An error when not all of them were read.
+    fn beschrijving(&self) -> Result<String, String> {
+        crate::listed::all_named(
+            "regels in dit afschrijfschema",
+            self.aantal,
+            self.rows.len(),
+        )?;
+        if self.rows.is_empty() {
+            return Ok("geen regels".into());
         }
-        text
+        Ok(self
+            .rows
+            .iter()
+            .map(|row| {
+                let geboekt = match row.get("mutatieNr").and_then(read_u64).filter(|nr| *nr > 0) {
+                    Some(nr) => format!("geboekt als mutatie {nr}"),
+                    None => "nog niet geboekt".into(),
+                };
+                format!(
+                    "{}: {}, {geboekt}",
+                    row.get("datum")
+                        .and_then(date_of)
+                        .map_or("datum onbekend".into(), dutch),
+                    row.get("bedrag")
+                        .and_then(read_f64)
+                        .map_or("bedrag onbekend".into(), write::euro)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n"))
     }
 
     /// The rows with a date up to `vandaag` that were not carried out yet: date and amount. A row whose date or
@@ -634,7 +632,7 @@ fn vastactief_weg(now: &Value, schema: &Schema, ctx: &ActivaContext) -> Result<B
         .into_iter()
         .map(|(label, value)| line(label, value))
         .collect();
-    lines.push(line("Afschrijfschema", schema.beschrijving()));
+    lines.push(line("Afschrijfschema", schema.beschrijving()?));
     lines.push(line(
         "Gevolg",
         "het vaste actief verdwijnt uit e-Boekhouden; dit is niet terug te draaien",
@@ -673,6 +671,7 @@ fn afschrijvingen_boeken_built(
         ));
     }
     let found: usize = with_lines.iter().map(|(_, r)| r.len()).sum();
+    crate::listed::all_named("afschrijvingen die klaarstaan", due, found)?;
     let totaal: f64 = with_lines
         .iter()
         .flat_map(|(_, r)| r.iter().map(|(_, b)| b))
@@ -681,14 +680,6 @@ fn afschrijvingen_boeken_built(
         "Totaal",
         format!("{found} afschrijvingen, samen {}", write::euro(totaal)),
     ));
-    if found as u64 != due {
-        lines.push(line(
-            "Let op",
-            format!(
-                "EB MCP vond in de afschrijfschema's {found} regels met een datum tot en met vandaag die nog niet geboekt zijn; e-Boekhouden telt er {due} en boekt zijn eigen telling"
-            ),
-        ));
-    }
     lines.push(line(
         "Gevolg",
         "e-Boekhouden boekt alle afschrijvingen die klaarstaan, van alle vaste activa, in één keer als mutatie",
@@ -949,6 +940,9 @@ impl EbMcp {
                     None
                 };
                 let built = vastactief_gewijzigd(&args, &now, &ctx, schema.as_ref())?;
+                if let Some(schema) = &schema {
+                    run.also("het afschrijfschema", &json!(schema.rows));
+                }
                 this.approve(&run, TOOL, &built, recalc).await?;
                 this.change_query_done(
                     &run,
@@ -964,7 +958,7 @@ impl EbMcp {
     }
 
     #[tool(
-        description = "Een vast actief verwijderen, op id (uit vaste_activa). De goedkeuring laat zien hoeveel van het afschrijfschema al geboekt is. Dit is niet terug te draaien. De gebruiker keurt dit goed in EB MCP, tenzij verwijderen voor het account zonder akkoord staat. Vraagt de wijziging akkoord, dan komt er status wacht met een voorstel_id terug: de wijziging gaat door zodra de gebruiker in EB MCP goedkeurt, akkoord_status geeft later de uitkomst, en je kunt intussen verder met ander werk. Doe de aanroep dan niet opnieuw. Heeft de gebruiker wachten in de aanroep aangezet, dan blijft de aanroep eerst hooguit een paar minuten open en geeft hij de uitkomst zelf als de gebruiker in die tijd beslist.",
+        description = "Een vast actief verwijderen, op id (uit vaste_activa). De goedkeuring laat het hele afschrijfschema zien, met wat er al geboekt is. Dit is niet terug te draaien. De gebruiker keurt dit goed in EB MCP, tenzij verwijderen voor het account zonder akkoord staat. Vraagt de wijziging akkoord, dan komt er status wacht met een voorstel_id terug: de wijziging gaat door zodra de gebruiker in EB MCP goedkeurt, akkoord_status geeft later de uitkomst, en je kunt intussen verder met ander werk. Doe de aanroep dan niet opnieuw. Heeft de gebruiker wachten in de aanroep aangezet, dan blijft de aanroep eerst hooguit een paar minuten open en geeft hij de uitkomst zelf als de gebruiker in die tijd beslist.",
         annotations(
             title = "Vast actief verwijderen",
             read_only_hint = false,
@@ -991,6 +985,7 @@ impl EbMcp {
                 let schema = this.schema_lezen(&run, args.id).await?;
                 let built = vastactief_weg(&now, &schema, &ctx)?;
                 run.also("het vast actief", &json!(now));
+                run.also("het afschrijfschema", &json!(schema.rows));
                 this.approve(&run, TOOL, &built, true).await?;
                 this.change_done(&run, "DELETE", &format!("vasteactiva/{}", args.id), None)
                     .await
@@ -1331,7 +1326,7 @@ mod tests {
         assert!(lines.contains(&("Groep wordt".into(), "Inventaris".into())));
         assert!(lines.contains(&(
             "Afschrijfschema nu".into(),
-            "2 regels, waarvan 1 al geboekt als mutatie 4012".into()
+            schema().beschrijving().unwrap()
         )));
         assert!(
             lines
@@ -1413,14 +1408,20 @@ mod tests {
     }
 
     #[test]
-    fn deleting_says_how_much_was_booked_by_e_boekhoudens_count() {
+    fn deleting_shows_the_whole_schedule() {
         let built = vastactief_weg(&now(), &schema(), &ctx()).unwrap();
         assert_eq!(built.title, "Vast actief verwijderen: MacBook Pro");
         let lines = label_values(&built);
-        assert!(lines.contains(&(
-            "Afschrijfschema".into(),
-            "2 regels, waarvan 1 al geboekt als mutatie 4012".into()
-        )));
+        let schedule = &lines
+            .iter()
+            .find(|(l, _)| l == "Afschrijfschema")
+            .unwrap()
+            .1;
+        assert_eq!(schedule.lines().count(), 2, "{schedule}");
+        assert!(
+            schedule.contains(", geboekt als mutatie 4012")
+                && schedule.contains("nog niet geboekt")
+        );
         assert!(
             lines
                 .iter()
@@ -1431,19 +1432,14 @@ mod tests {
             rows: vec![],
         };
         let built = vastactief_weg(&now(), &empty, &ctx()).unwrap();
-        assert!(label_values(&built).contains(&(
-            "Afschrijfschema".into(),
-            "0 regels, nog geen geboekt".into()
-        )));
-        // More rows than were read: the count is e-Boekhouden's, and it says so.
+        assert!(label_values(&built).contains(&("Afschrijfschema".into(), "geen regels".into())));
+        // More lines than were read: not all of them can be shown.
         let big = Schema {
             aantal: 250,
             ..schema()
         };
-        assert_eq!(
-            big.beschrijving(),
-            "250 regels, waarvan 1 al geboekt als mutatie 4012 (EB MCP las de eerste 2 regels)"
-        );
+        assert!(big.beschrijving().unwrap_err().contains("telt 250"));
+        assert!(vastactief_weg(&now(), &big, &ctx()).is_err());
     }
 
     #[test]
@@ -1492,12 +1488,11 @@ mod tests {
         assert!(!lines.iter().any(|(l, _)| l == "Bureau"));
         assert!(lines.contains(&("Totaal".into(), "3 afschrijvingen, samen 726,50".into())));
         assert!(!lines.iter().any(|(l, _)| l == "Let op"));
-        // e-Boekhouden counts otherwise: said, not hidden.
-        let built = afschrijvingen_boeken_built(5, &per_activum).unwrap();
+        // e-Boekhouden counts more than can be named: not proposed.
         assert!(
-            label_values(&built)
-                .iter()
-                .any(|(l, v)| l == "Let op" && v.contains("telt er 5"))
+            afschrijvingen_boeken_built(5, &per_activum)
+                .unwrap_err()
+                .contains("telt 5")
         );
         assert!(
             afschrijvingen_boeken_built(0, &per_activum)

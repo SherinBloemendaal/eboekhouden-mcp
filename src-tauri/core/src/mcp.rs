@@ -2837,7 +2837,8 @@ mod tests {
                 "/v1/api/folder/{id}/koppel",
                 get(|Path(id): Path<u64>| async move {
                     // File 2 is linked to a mutatie; the API gives lists.
-                    axum::Json(json!({"koppelImport": [], "koppelMutatie": if id == 2 { json!([{"mutNr": 16}]) } else { json!([]) }, "koppelOfferte": [], "koppelRelatie": []}))
+                    // Of file 4 it says only how many there are.
+                    axum::Json(json!({"koppelImport": [], "koppelMutatie": match id { 2 => json!([{"mutNr": 16}]), 4 => json!(2), _ => json!([]) }, "koppelOfferte": [], "koppelRelatie": []}))
                 }),
             )
             .route(
@@ -3322,11 +3323,21 @@ mod tests {
         let (_, status) = call("akkoord_status", serde_json::json!({"voorstel_id": id})).await;
         assert!(status.contains("\"status\":\"geweigerd\""), "{status}");
         assert!(
-            proposal.lines.iter().any(|l| l.value.contains("1 mutatie")),
+            proposal
+                .lines
+                .iter()
+                .any(|l| l.value.contains("mutatie 16")),
             "{:?}",
             proposal.lines
         );
         assert_eq!(made().len(), 2, "the linked file is still there");
+        // Links that cannot be named are not taken along unseen.
+        let (is_error, text) =
+            call("archief_verwijderen", serde_json::json!({"bestand_id": 4})).await;
+        assert!(
+            is_error && text.contains("waaraan bon-4.pdf is gekoppeld"),
+            "{text}"
+        );
         // A file that is in the bin already is left alone.
         let (is_error, text) =
             call("archief_verwijderen", serde_json::json!({"bestand_id": 3})).await;

@@ -481,17 +481,18 @@ impl EbMcp {
             move |this, run, args| async move {
                 let (now, items) = this.with_items(&run, "standaardfactuur", args.id).await?;
                 let naam = text_of(&now, "nummer");
+                let mut lines = vec![line("Standaard factuur", &naam)];
+                for (at, item) in items.as_array().into_iter().flatten().enumerate() {
+                    lines.push(line(&format!("Regel {}", at + 1), crate::listed::item(item)));
+                }
+                lines.push(line(
+                    "Gevolg",
+                    "de standaard factuur verdwijnt; facturen die er al mee gemaakt zijn blijven staan. Dit is niet terug te draaien",
+                ));
                 let built = Built {
                     body: Value::Null,
                     title: format!("Standaard factuur {naam} verwijderen"),
-                    lines: vec![
-                        line("Standaard factuur", &naam),
-                        line("Regels", item_ids(&items).len()),
-                        line(
-                            "Gevolg",
-                            "de standaard factuur verdwijnt; facturen die er al mee gemaakt zijn blijven staan. Dit is niet terug te draaien",
-                        ),
-                    ],
+                    lines,
                 };
                 run.also("de standaard factuur", &now);
                 run.also("de regels", &items);

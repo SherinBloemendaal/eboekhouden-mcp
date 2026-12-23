@@ -84,7 +84,7 @@ async fn eboekhouden(seen: Seen) -> String {
             }),
         )
         .route("/v1/api/vasteactivamutatie/boekingencount", get(|| async { axum::Json(json!(1)) }))
-        .route("/v1/api/import/countImport", get(|| async { axum::Json(json!(13)) }))
+        .route("/v1/api/import/countImport", get(|| async { axum::Json(json!(1)) }))
         .route(
             // The unprocessed bank lines: one, in the shape the real grid has.
             "/v1/api/import/gridtable",
@@ -357,10 +357,9 @@ async fn an_importregel_goes_out_only_when_approved_and_running_them_always_asks
     let proposal = h.proposal_up();
     assert!(proposal.danger);
     assert!(
-        proposal
-            .lines
-            .iter()
-            .any(|l| l.label == "Niet verwerkte bankregels nu" && l.value == "13"),
+        proposal.lines.iter().any(|l| l.label == "Bankregel 1"
+            && l.value.contains("Parkeergarage")
+            && l.value.contains("-2,00")),
         "{:?}",
         proposal.lines
     );
@@ -476,7 +475,9 @@ async fn a_vast_actief_is_added_after_approval_and_deleting_always_asks() {
             .lines
             .iter()
             .any(|l| l.label == "Afschrijfschema nu"
-                && l.value == "3 regels, waarvan 1 al geboekt als mutatie 4012"),
+                && l.value.lines().count() == 3
+                && l.value
+                    .starts_with("31-01-2020: 833,00, geboekt als mutatie 4012")),
         "{:?}",
         proposal.lines
     );

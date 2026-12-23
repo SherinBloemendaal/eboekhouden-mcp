@@ -1288,8 +1288,11 @@ async fn what_a_tool_depends_on_beside_its_words_is_part_of_the_yes() {
     };
     let subscriptions = |second: &str| {
         grid(
-            &["id", "naam", "relatie"],
-            json!([[1, "Hosting", "De Eik"], [2, second, "Oost"]]),
+            &["id", "naam", "relatie", "prolongatiedatum", "bedrag"],
+            json!([
+                [1, "Hosting", "De Eik", "2026-01-01T00:00:00", 12.5],
+                [2, second, "Oost", "2026-02-01T00:00:00", 25.0]
+            ]),
         )
     };
     let items = json!([{"id": 1, "omschrijving": "Advies", "aantal": 1, "prijs": 90.0, "prijsExcl": 90.0, "prijsIncl": 108.9, "btwCode": "HOOG_VERK_21", "tegenRekeningId": 80, "volgorde": 1}]);
@@ -1658,10 +1661,8 @@ fn says_what_differs_and_nothing_when_nothing_does() {
     of(&|n| n.lines.swap(0, 2));
 }
 
-/// Nothing changes anything at e-Boekhouden but through the gate (`EbMcp::sending`), and every tool whose request
-/// does not hold all it does names the rest (`Run::also`).
-#[test]
-fn every_change_passes_the_gate_and_names_what_its_request_leaves_out() {
+/// The sources of the tools, without those of tests.
+fn tool_files() -> Vec<std::path::PathBuf> {
     let mut files = vec![std::path::PathBuf::from("src/tools.rs")];
     let mut dirs = vec![std::path::PathBuf::from("src/tools")];
     while let Some(dir) = dirs.pop() {
@@ -1675,6 +1676,14 @@ fn every_change_passes_the_gate_and_names_what_its_request_leaves_out() {
             }
         }
     }
+    files
+}
+
+/// Nothing changes anything at e-Boekhouden but through the gate (`EbMcp::sending`), and every tool whose request
+/// does not hold all it does names the rest (`Run::also`).
+#[test]
+fn every_change_passes_the_gate_and_names_what_its_request_leaves_out() {
+    let files = tool_files();
     // What needs no more than its words: a request without a body of a tool that shows all there is to it.
     const SAYS_ALL: [&str; 4] = [
         // Shows the file, its folder and where it is linked; its bytes are kept with the proposal.
@@ -1728,6 +1737,116 @@ fn every_change_passes_the_gate_and_names_what_its_request_leaves_out() {
         }
     }
     assert!(tools > 90, "the scan finds the tools: {tools}");
+}
+
+/// The calls in a source that begin with `start`, whole up to the bracket that closes them, on one line each.
+fn calls(code: &str, start: &str) -> Vec<String> {
+    code.match_indices(start)
+        .filter_map(|(at, _)| {
+            let (mut depth, mut quoted, mut escaped) = (0, false, false);
+            let end = code[at + start.len() - 1..].char_indices().find(|(_, c)| {
+                match c {
+                    _ if escaped => escaped = false,
+                    '\\' => escaped = true,
+                    '"' => quoted = !quoted,
+                    '(' if !quoted => depth += 1,
+                    ')' if !quoted => depth -= 1,
+                    _ => {}
+                }
+                depth == 0
+            })?;
+            let call = &code[at..at + start.len() - 1 + end.0 + 1];
+            Some(call.split_whitespace().collect::<Vec<_>>().join(" "))
+        })
+        .collect()
+}
+
+/// Says how many of something there are.
+fn counts(call: &str) -> bool {
+    let call = call.replace("account", "").replace("Account", "");
+    const WAYS: [&str; 10] = [
+        ".len()",
+        ".count()",
+        "count",
+        "Count",
+        "aantal",
+        "totals.",
+        "niet_verwerkt",
+        "{found}",
+        "{due}",
+        "by_hand",
+    ];
+    WAYS.iter().any(|c| call.contains(c))
+}
+
+/// A number is not what stands behind it. Every place where a proposal says how many of something there are is here,
+/// with why the user still reads each of them; another one falls until it names them as well.
+#[test]
+fn no_proposal_says_only_how_many() {
+    const NAMED: [(&str, &str); 24] = [
+        // Beside a line for each of them.
+        ("write.rs", r#"line( "Abonnementen""#),
+        ("importregels.rs", r#"line("Niet verwerkte bankregels nu""#),
+        ("bodies.rs", r#"line( "Totaal""#),
+        ("bodies.rs", "echte e-mails, één per factuur"),
+        ("bodies.rs", "regel(s) van de offerte"),
+        ("built.rs", r#"line("Aantal", posten.len())"#),
+        ("factureren.rs", r#"line( "Facturen""#),
+        ("vaste_activa.rs", r#"line( "Totaal""#),
+        ("vaste_activa.rs", r#""Klaar volgens e-Boekhouden""#),
+        ("statement.rs", r#""Gaat mee""#),
+        // Which of them it will book, e-Boekhouden does not say; they are all named.
+        ("importregels.rs", r#""Vooraf te zien""#),
+        // The BIC that was found, and no number.
+        ("mijn_gegevens.rs", r#"line( "BIC""#),
+        // What the statement leaves out does not happen.
+        ("statement.rs", r#""Herkend als""#),
+        ("statement.rs", r#""Overgeslagen""#),
+        ("statement.rs", r#""Niet te lezen""#),
+        ("statement.rs", "zelf uitgezet"),
+        // How many of a product are on one line.
+        ("write.rs", r#"&format!("Regel {n}")"#),
+        ("write.rs", "aantal {aantal} (was {old})"),
+        ("write.rs", r#"&format!("Regel {}", i + 1)"#),
+        ("bodies.rs", r#"&format!("Regel {}", n + 1)"#),
+        // The hours and kilometres of one line.
+        ("factureren.rs", r#"line( "Bedragen""#),
+        ("factureren.rs", r#"&format!("Urenregel {id}")"#),
+        ("bouw.rs", r#"line("Uren""#),
+        ("bouw.rs", r#"line("Kilometers""#),
+    ];
+    let mut files = vec!["src/write.rs".into(), "src/statement.rs".into()];
+    files.extend(tool_files());
+    let mut used = std::collections::HashSet::new();
+    let mut bare = Vec::new();
+    for file in files {
+        let text = std::fs::read_to_string(&file).unwrap();
+        let code = text.split("#[cfg(test)]\nmod tests {").next().unwrap();
+        let name = file.file_name().unwrap().to_str().unwrap().to_owned();
+        let mut found = calls(code, "line(");
+        // What is put together first and shown after.
+        found.extend(
+            calls(code, ".push(")
+                .into_iter()
+                .filter(|c| c.contains("format!(") && !c.starts_with(".push(line(")),
+        );
+        for call in found.into_iter().filter(|c| counts(c)) {
+            match NAMED
+                .iter()
+                .position(|(file, part)| *file == name && call.contains(part))
+            {
+                Some(at) => drop(used.insert(at)),
+                None => bare.push(format!("{name}: {call}")),
+            }
+        }
+    }
+    assert!(bare.is_empty(), "{}", bare.join("\n"));
+    let gone: Vec<_> = (0..NAMED.len()).filter(|at| !used.contains(at)).collect();
+    assert!(gone.is_empty(), "not there any more: {gone:?}");
+    // The scan sees what it is there for.
+    assert!(counts(
+        &calls("x(line(\"Regels\", item_ids(&items).len()));", "line(")[0]
+    ));
 }
 
 mod shown;

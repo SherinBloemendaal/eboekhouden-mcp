@@ -308,7 +308,7 @@ pub fn euro(amount: f64) -> String {
     format!("{:.2}", round2(amount)).replace('.', ",")
 }
 
-fn dutch((y, m, d): Date) -> String {
+pub(crate) fn dutch((y, m, d): Date) -> String {
     format!("{d:02}-{m:02}-{y}")
 }
 
@@ -616,8 +616,14 @@ impl Bankregel {
             .and_then(Value::as_array)?
             .iter()
             .find(|row| row.get("id").and_then(Value::as_u64) == Some(id))?;
+        Some(Self::from_row(row))
+    }
+
+    /// One row of `import/gridtable`; an error when it is in a shape EB MCP cannot read.
+    pub fn from_row(row: &Value) -> Result<Self, String> {
+        let id = row.get("id").and_then(Value::as_u64).unwrap_or(0);
         let bedrag = row.get("mutBedrag").and_then(Value::as_f64);
-        Some(match bedrag {
+        match bedrag {
             Some(bedrag) => Ok(Self {
                 id,
                 datum: row
@@ -637,7 +643,7 @@ impl Bankregel {
             None => Err(format!(
                 "e-Boekhouden gaf bankregel {id} in een onbekende vorm terug"
             )),
-        })
+        }
     }
 
     /// The line as the proposal of a booking shows it: enough to know it from the statement.
@@ -1757,13 +1763,7 @@ fn regel_changes(
         let item = &now[at];
         lines.push(line(
             &format!("Regel {} vervalt", at + 1),
-            format!(
-                "{} x {}",
-                item.get("aantal").and_then(Value::as_f64).unwrap_or(0.0),
-                item.get("omschrijving")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-            ),
+            crate::listed::item(item),
         ));
         delete.push(json!(id));
     }
@@ -1806,13 +1806,18 @@ fn regel_changes(
             shown.value,
         ));
     }
-    lines.push(line(
-        "Overige regels",
-        format!(
-            "{} blijven zoals ze zijn",
-            now.len() - delete.len() - update.len()
-        ),
-    ));
+    for (at, item) in now.iter().enumerate() {
+        if !item
+            .get("id")
+            .and_then(Value::as_u64)
+            .is_some_and(|id| touched.contains(&id))
+        {
+            lines.push(line(
+                &format!("Regel {} blijft", at + 1),
+                crate::listed::item(item),
+            ));
+        }
+    }
     Ok(Some((
         json!({"insert": insert, "update": update, "delete": delete}),
         kept,
@@ -3382,6 +3387,17 @@ impl Venster {
         }
     }
 
+    /// The days from today at which this window ends, at least and at most: months are not all as long.
+    fn days(self) -> (i64, i64) {
+        match self {
+            Self::Verlopen => (0, 0),
+            Self::Week => (7, 7),
+            Self::TweeWeken => (14, 14),
+            Self::Maand => (28, 31),
+            Self::TweeMaanden => (59, 62),
+        }
+    }
+
     pub fn naam(self) -> &'static str {
         match self {
             Self::Verlopen => "prolongatiedatum al verlopen",
@@ -3405,10 +3421,60 @@ pub struct AbonnementenFacturerenArgs {
     pub account: Option<String>,
 }
 
+/// The subscriptions e-Boekhouden will take, each in words. It tells only how many there are; they are the ones with the
+/// earliest prolongatiedatum. When the dates in the list do not say which ones, nothing is proposed.
+fn abonnementen_in(
+    venster: Venster,
+    aantal: u64,
+    vandaag: Date,
+    abonnementen: &Value,
+) -> Result<Vec<Line>, String> {
+    use crate::listed::{all_named, cells, column, date, day};
+    const SAID: &str = "abonnementen met een prolongatiedatum in deze periode";
+    let unknown = || {
+        "e-Boekhouden gaf de lijst met abonnementen in een onbekende vorm terug, dus EB MCP kan niet laten zien voor wie en voor welk bedrag er facturen komen. Er is niets gemaakt; doe dit in e-Boekhouden zelf.".to_owned()
+    };
+    let mut by_date = Vec::new();
+    for row in abonnementen.as_array().ok_or_else(unknown)? {
+        // Who it is for and how much, or the user does not know what he says yes to.
+        column(row, &["relatie", "bedrijf"]).ok_or_else(unknown)?;
+        column(row, &["bedrag", "totaal", "prijs"]).ok_or_else(unknown)?;
+        let until = column(row, &["prolong", "expirat"])
+            .and_then(date)
+            .ok_or_else(unknown)?;
+        by_date.push((day(until) - day(vandaag), row));
+    }
+    by_date.sort_by_key(|(days, _)| *days);
+    let count = usize::try_from(aantal).unwrap_or(usize::MAX);
+    let (least, most) = venster.days();
+    // All that surely fall in it, and none that surely do not.
+    let sure = by_date.iter().filter(|(days, _)| *days < least).count();
+    let may = by_date.iter().filter(|(days, _)| *days <= most).count();
+    if count < sure || count > may {
+        all_named(SAID, aantal, if count < sure { sure } else { may })?;
+    }
+    // Two of the same date on both sides of the end: which of the two is not known.
+    if let (Some((last, _)), Some((next, _))) = (by_date.get(count - 1), by_date.get(count))
+        && last == next
+    {
+        all_named(
+            SAID,
+            aantal,
+            by_date.iter().filter(|(d, _)| d <= last).count(),
+        )?;
+    }
+    Ok(by_date[..count]
+        .iter()
+        .enumerate()
+        .map(|(at, (_, row))| line(&format!("Abonnement {}", at + 1), cells(row, &["id"])))
+        .collect())
+}
+
 /// The argument of the hub's `create` (ebapi.rs, `hub_invoke`), as the "Facturen maken" form sends it.
 pub fn abonnementen_factureren(
     args: &AbonnementenFacturerenArgs,
     aantal: u64,
+    abonnementen: &Value,
     vandaag: Date,
     books: &Books,
 ) -> Result<Built, String> {
@@ -3430,11 +3496,12 @@ pub fn abonnementen_factureren(
         "type": "E",
         "grootboekRekeningId": books.debiteuren()?.id,
     });
-    let lines = vec![
-        line(
-            "Abonnementen",
-            format!("alle {aantal} met {}", venster.naam()),
-        ),
+    let mut lines = vec![line(
+        "Abonnementen",
+        format!("alle {aantal} met {}", venster.naam()),
+    )];
+    lines.extend(abonnementen_in(venster, aantal, vandaag, abonnementen)?);
+    lines.extend([
         line("Factuurdatum", dutch(datum)),
         line(
             "Boeken",
@@ -3448,7 +3515,7 @@ pub fn abonnementen_factureren(
             "Gevolg",
             "per abonnement een factuur, en de prolongatiedatum schuift een periode op",
         ),
-    ];
+    ]);
     Ok(Built {
         body,
         title: format!(
@@ -5056,7 +5123,10 @@ mod tests {
             "{shown:?}"
         );
         assert!(
-            shown.contains(&"Overige regels: 3 blijven zoals ze zijn".to_owned()),
+            shown.iter().filter(|l| l.contains(" blijft: ")).count() == 3
+                && shown
+                    .iter()
+                    .any(|l| l.contains("24 x Verbleif Pro (De Zanding)")),
             "{shown:?}"
         );
     }
@@ -5180,21 +5250,72 @@ mod tests {
     }
 
     #[test]
-    fn invoicing_subscriptions_says_how_many_it_takes() {
+    fn invoicing_subscriptions_names_each_it_takes() {
         let args = AbonnementenFacturerenArgs {
             venster: None,
             factuurdatum: Some("2026-11-11".into()),
             direct_boeken: None,
             account: None,
         };
-        let built = abonnementen_factureren(&args, 3, (2026, 11, 12), &books()).unwrap();
+        let list = |dates: &[&str]| {
+            Value::Array(
+                dates
+                    .iter()
+                    .enumerate()
+                    .map(|(n, date)| json!({"id": n, "naam": format!("Hosting {n}"), "relatie": format!("De Eik {n}"), "prolongatiedatum": format!("{date}T00:00:00"), "bedrag": 12.5 + n as f64}))
+                    .collect(),
+            )
+        };
+        let vandaag = (2026, 11, 12);
+        let dates = ["2026-12-01", "2026-11-01", "2026-11-11", "2026-10-01"];
+        let built = abonnementen_factureren(&args, 3, &list(&dates), vandaag, &books()).unwrap();
+        // Each of them by name, and not the one whose time has not come.
+        for n in [1, 2, 3] {
+            assert!(
+                built
+                    .lines
+                    .iter()
+                    .any(|l| l.value.contains(&format!("De Eik {n}"))
+                        && l.value.contains(&format!("Hosting {n}"))
+                        && l.value.contains(&euro(12.5 + f64::from(n)))),
+                "{n}: {:?}",
+                built.lines
+            );
+        }
+        assert!(!built.lines.iter().any(|l| l.value.contains("De Eik 0")));
+        // When it is not certain which ones they are, nothing is proposed.
+        let refused = |aantal: u64, venster: Venster, list: Value| {
+            let args = AbonnementenFacturerenArgs {
+                venster: Some(venster),
+                factuurdatum: None,
+                direct_boeken: None,
+                account: None,
+            };
+            abonnementen_factureren(&args, aantal, &list, vandaag, &books()).unwrap_err()
+        };
+        for why in [
+            // Fewer than have certainly run out, and more than there are.
+            refused(2, Venster::Verlopen, list(&dates)),
+            refused(4, Venster::Verlopen, list(&dates)),
+            refused(5, Venster::TweeMaanden, list(&dates)),
+            // Two on the last day, of which one goes along.
+            refused(1, Venster::Week, list(&["2026-11-19", "2026-11-19"])),
+        ] {
+            assert!(why.contains("Er is niets gewijzigd"), "{why}");
+        }
+        for column in ["relatie", "bedrag", "prolongatiedatum"] {
+            let mut list = list(&dates);
+            list[0].as_object_mut().unwrap().remove(column);
+            let why = refused(3, Venster::Verlopen, list);
+            assert!(why.contains("onbekende vorm"), "{column}: {why}");
+        }
         assert_eq!(
             built.body,
             json!({"factuurdatum": "2026-11-11", "directVerwerken": false, "expirationPeriod": "Expired", "type": "E", "grootboekRekeningId": 26852134})
         );
         assert_eq!(built.title, "Facturen maken voor 3 abonnementen");
         assert!(
-            abonnementen_factureren(&args, 0, (2026, 11, 12), &books())
+            abonnementen_factureren(&args, 0, &json!([]), vandaag, &books())
                 .unwrap_err()
                 .contains("geen abonnementen")
         );
