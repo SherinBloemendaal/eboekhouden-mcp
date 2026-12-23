@@ -52,8 +52,14 @@ The words of a proposal come from invoices, bank lines, mails and arguments; any
   each found a way past it.
   - What stands in an `alt`, a `value` or any other attribute that says something is shown as `[alt: ..]`.
   - Links stand before the text, and so do the IBANs, addresses and long numbers in it.
-  - What a browser does not show and still holds text stands apart: a comment (Outlook reads some), a style, a script, a title,
-    an element that is hidden.
+  - What a mail program may not show and still holds text stands apart: a comment (Outlook reads some), a style, a script, a title,
+    an element that may be hidden. Which program shows it is not worked out, so it is called "mogelijk niet te zien", and the IBANs, addresses
+    and links in it stand with those of the text.
+  - Styling that can hide or move a text (a light or unknown colour, a dark one behind it, letters of next to nothing, a place off the page)
+    gives one line: "deze mail heeft opmaak die tekst kan verbergen". Nothing is compared: a doubt is enough
+    (`core/src/mail_text/style.rs`).
+  - **HTML of more than 100 kB is refused before anything reads it**, for every tool that takes or fetches a message, and for what
+    changes in the layout of a template together. The parser takes four times as long for twice as much when it is nested deep enough.
   - **A net below it** knows nothing of HTML. It reads the source as plain characters and names every word that is in none of the
     above, such as an attribute on an end tag, a tag that never ends or a second `title`. Of the attributes that only say how it looks (`class`,
     `style`, `width`) the words are not told, but an IBAN, an address or a link in one is.
@@ -97,7 +103,7 @@ saved and does not go to ING, and the user hears which IBAN and amount, that the
 either.
 
 The file is read by an XML parser. Each batch has exactly one account it is paid from and each payment exactly one it goes to, an IBAN
-and nothing beside it; the currency is what `Ccy` says; an amount of zero or less is refused, since it could take away from another payment
+and nothing beside it, and no other IBAN stands anywhere in the file; one amount and one payment order, with nothing beside them; the currency is what `Ccy` says; an amount of zero or less is refused, since it could take away from another payment
 while the sum stays right. **Names are not compared**: the bank pays to the IBAN, and e-Boekhouden writes a name its own way (shorter,
 without accents), so another spelling says nothing of where the money goes.
 

@@ -314,7 +314,7 @@ pub(super) fn aanmaning(
         line("Sjabloon", &sjabloon.naam),
         line("Onderwerp", &sjabloon.onderwerp),
     ];
-    lines.extend(message_lines("Tekst", &sjabloon.tekst));
+    lines.extend(message_lines("Tekst", &sjabloon.tekst)?);
     lines.push(line(
         "Codes",
         "e-Boekhouden vult codes als [NAAM], [FACTNUMMER] en [OPENSTAAND] per relatie en factuur in",
@@ -1020,7 +1020,12 @@ pub(super) fn file_pays(bytes: &[u8], eigen: &str, payments: &[Payment]) -> Resu
             .filter(|n| n.is_element() && n.tag_name().name() == name)
             .count()
     };
-    let order = only(xml.root_element(), "CstmrCdtTrfInitn").ok_or_else(onleesbaar)?;
+    // Holds one element and no other: no second amount beside the amount, no direct debit beside the payment order.
+    let alone = |node: &Node<'_, '_>| node.children().filter(Node::is_element).count() == 1;
+    let order = Some(xml.root_element())
+        .filter(alone)
+        .and_then(|root| only(root, "CstmrCdtTrfInitn"))
+        .ok_or_else(onleesbaar)?;
     let batches = within(order, "PmtInf");
     if batches.is_empty() {
         return Err(onleesbaar());
@@ -1035,6 +1040,7 @@ pub(super) fn file_pays(bytes: &[u8], eigen: &str, payments: &[Payment]) -> Resu
         for one in within(*batch, "CdtTrfTxInf") {
             let to = account(one, "CdtrAcct").ok_or_else(onleesbaar)?;
             let amount = only(one, "Amt")
+                .filter(alone)
                 .and_then(|amt| only(amt, "InstdAmt"))
                 .ok_or_else(onleesbaar)?;
             if amount.attribute("Ccy") != Some("EUR") {
@@ -1055,12 +1061,13 @@ pub(super) fn file_pays(bytes: &[u8], eigen: &str, payments: &[Payment]) -> Resu
             read += 1;
         }
     }
-    // Nothing outside those places is a payment, a batch or an account to pay to.
+    // Nothing outside those places is a payment, a batch or an account: no account for the costs either.
     if read != count("CdtTrfTxInf")
         || read != count("CdtrAcct")
         || read != count("InstdAmt")
         || batches.len() != count("PmtInf")
         || batches.len() != count("DbtrAcct")
+        || batches.len() + read != count("IBAN")
     {
         return Err(onleesbaar());
     }

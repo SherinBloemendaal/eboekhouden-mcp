@@ -1854,7 +1854,7 @@ fn no_proposal_says_only_how_many() {
 #[test]
 fn no_label_begins_with_a_name() {
     // The first argument is a label of our own, handed over: one of a fixed list.
-    const FIXED: [&str; 13] = [
+    const FIXED: [&str; 14] = [
         "line(label, ",
         "line(&format!(\"{label} was\")",
         "line(&format!(\"{label} wordt\")",
@@ -1863,6 +1863,7 @@ fn no_label_begins_with_a_name() {
         "line(&format!(\"{what} wordt\")",
         "line(&format!(\"{label} bij elke mail\")",
         "line(&format!(\"{label}, {what}\")",
+        "line( &format!(\"{label}, let op\")",
         "line(&format!(\"{} was\", field.label)",
         "line( &format!(\"{} wordt\", field.label)",
         "line( &format!(\"{} {} (btw)\", vak.code",

@@ -2759,18 +2759,30 @@ pub fn opmaak_changes(now: &Value, new: &Value) -> Result<Vec<Line>, String> {
         );
     }
     let id = |e: &Value| e.get("id").and_then(Value::as_i64);
-    let name = |e: &Value| {
+    // Only what changes is read, and together that is one text: the limit holds for all of it.
+    let changed = |side: &[Value], other: &[Value]| -> usize {
+        side.iter()
+            .filter(|e| {
+                let there = other.iter().find(|o| id(o) == id(e));
+                there.and_then(|o| o.get("content")) != e.get("content")
+            })
+            .filter_map(|e| e.get("content")?.as_str())
+            .map(str::len)
+            .sum()
+    };
+    crate::mail_text::fits(changed(&new_elements, &old))?;
+    crate::mail_text::fits(changed(&old, &new_elements))?;
+    let name = |e: &Value| -> Result<String, String> {
         let tag = e.get("tag").and_then(Value::as_str).unwrap_or("element");
-        let words: String = e
-            .get("content")
-            .and_then(Value::as_str)
-            .map(all_words)
-            .unwrap_or_default();
-        if words.is_empty() {
-            format!("{tag} {}", id(e).unwrap_or(0))
-        } else {
-            format!("{tag} {} \"{words}\"", id(e).unwrap_or(0))
+        let (words, links) = element_words(e)?;
+        let mut name = format!("{tag} {}", id(e).unwrap_or(0));
+        if !words.is_empty() {
+            name.push_str(&format!(" \"{words}\""));
         }
+        if !links.is_empty() {
+            name.push_str(&format!(" [links: {}]", links.join("; ")));
+        }
+        Ok(name)
     };
     let mut seen = std::collections::HashSet::new();
     let mut lines = Vec::new();
@@ -2787,14 +2799,8 @@ pub fn opmaak_changes(now: &Value, new: &Value) -> Result<Vec<Line>, String> {
             }
         }
         match old.iter().find(|e| id(e) == Some(element_id)) {
-            None => lines.push(line("Nieuw", name(element))),
+            None => lines.push(line("Nieuw", name(element)?)),
             Some(before) if before != element => {
-                let words = |e: &Value| {
-                    e.get("content")
-                        .and_then(Value::as_str)
-                        .map(all_words)
-                        .unwrap_or_default()
-                };
                 let label = format!(
                     "{} {element_id}",
                     element
@@ -2804,27 +2810,17 @@ pub fn opmaak_changes(now: &Value, new: &Value) -> Result<Vec<Line>, String> {
                 );
                 if before.get("content") != element.get("content") {
                     // Both texts in full: the user must be able to see a changed IBAN or amount, not just "tekst".
-                    lines.push(line(
-                        &format!("Tekst van {label} was"),
-                        whole(&words(before)),
-                    ));
-                    lines.push(line(
-                        &format!("Tekst van {label} wordt"),
-                        whole(&words(element)),
-                    ));
-                    let links = |e: &Value| {
-                        e.get("content")
-                            .and_then(Value::as_str)
-                            .map(|html| crate::mail_text::read(html).links)
-                            .unwrap_or_default()
-                    };
-                    if links(before) != links(element) {
+                    let (was, links_were) = element_words(before)?;
+                    let (now, links) = element_words(element)?;
+                    lines.push(line(&format!("Tekst van {label} was"), whole(&was)));
+                    lines.push(line(&format!("Tekst van {label} wordt"), whole(&now)));
+                    if links_were != links {
                         lines.push(line(
                             &format!("Links en afbeeldingen van {label} worden"),
-                            whole(&links(element).join("\n")),
+                            whole(&links.join("\n")),
                         ));
                     }
-                    if words(before) == words(element) {
+                    if was == now {
                         lines.push(line(&format!("Opmaak van {label}"), "de tekst blijft gelijk, de opmaak ervan (lettertype, kleur, links) verandert"));
                     }
                 }
@@ -2870,7 +2866,7 @@ pub fn opmaak_changes(now: &Value, new: &Value) -> Result<Vec<Line>, String> {
     }
     for element in &old {
         if !id(element).is_some_and(|i| seen.contains(&i)) {
-            lines.push(line("Verwijderd", name(element)));
+            lines.push(line("Verwijderd", name(element)?));
         }
     }
     for key in ["documentDefinition", "sjabloon"] {
@@ -2888,15 +2884,20 @@ pub fn opmaak_changes(now: &Value, new: &Value) -> Result<Vec<Line>, String> {
     Ok(lines)
 }
 
-/// All there is to read in the HTML of an element, on one line. Its links are told apart from it.
-fn all_words(html: &str) -> String {
-    let mut message = crate::mail_text::read(html);
-    message.links.clear();
-    message
+/// All there is to read in the HTML of an element: its words on one line, and its links apart from it.
+fn element_words(element: &Value) -> Result<(String, Vec<String>), String> {
+    let html = element
+        .get("content")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let mut message = crate::mail_text::read(html)?;
+    let links = std::mem::take(&mut message.links);
+    let words = message
         .whole()
         .split_whitespace()
         .collect::<Vec<_>>()
-        .join(" ")
+        .join(" ");
+    Ok((words, links))
 }
 
 /// A text for the approval, whole: a yes counts only for what was shown.
@@ -3475,7 +3476,7 @@ fn abonnementen_in(
             why.push_str(&format!("\n{what}:\n{}", rows.join("\n")));
         }
     }
-    why.push_str("\nPas de prolongatiedatum aan van het abonnement dat niet mee moet, of verwijder het, en probeer het opnieuw; of maak de facturen in e-Boekhouden zelf.");
+    why.push_str("\nDe gebruiker kan deze facturen in e-Boekhouden zelf maken. Verander er de abonnementen niet voor.");
     Err(why)
 }
 
@@ -5337,6 +5338,11 @@ mod tests {
                 why.contains("Er is niets gemaakt") && why.contains("De Eik"),
                 "{why}"
             );
+            // It does not send an agent to change the books until the tool goes.
+            assert!(
+                why.ends_with("De gebruiker kan deze facturen in e-Boekhouden zelf maken. Verander er de abonnementen niet voor."),
+                "{why}"
+            );
         }
         // One that is stopped and stands in the list: the others would be named wrong, so the refusal names it.
         for (column, value) in [
@@ -5479,6 +5485,28 @@ mod tests {
         for end in ["oud", "anders", "nieuw\""] {
             assert!(lines.iter().any(|l| l.value.ends_with(end)), "{end}");
         }
+        // A new element says where it leads as well.
+        let empty = json!({"elements": []});
+        let new =
+            json!({"elements": [element(1, "<a href='https://evil.example/'>Betaal</a>".into())]});
+        let lines = opmaak_changes(&empty, &new).unwrap();
+        assert!(
+            lines[0].value.contains("[links: https://evil.example/]"),
+            "{lines:?}"
+        );
+        // All that changes together is one text for the limit; what stays as it is does not count.
+        let half = "a".repeat(crate::mail_text::LIMIT / 2);
+        let two = json!({"elements": [element(1, half.clone()), element(2, half.clone())]});
+        let three = json!({"elements": [element(1, half.clone()), element(2, half.clone()), element(3, "b".into())]});
+        assert!(opmaak_changes(&empty, &two).is_ok());
+        for (now, new) in [
+            (&empty, &three),
+            (&three, &json!({"elements": [element(9, "c".into())]})),
+        ] {
+            let why = opmaak_changes(now, new).unwrap_err();
+            assert!(why.contains("100001 bytes"), "{why}");
+        }
+        assert!(opmaak_changes(&two, &three).is_ok());
         // The same words that lead somewhere else.
         let to =
             |link: &str| json!({"elements": [element(1, format!("<a href='{link}'>Betaal</a>"))]});

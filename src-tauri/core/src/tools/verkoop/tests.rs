@@ -46,7 +46,7 @@ fn a_quote_mail_takes_the_template_then_the_relatie_and_the_user() {
             bericht: "<p>Beste [RELAANHEF],</p><a href=\"https://x.example\">kijk</a>".into(),
         }
     );
-    let built = offerte_mail_built("OF-00007", &mail, true);
+    let built = offerte_mail_built("OF-00007", &mail, true).unwrap();
     assert_eq!(
         built.body,
         json!({"vanNaam": "Lisa de Vries", "vanEmail": "offertes@atelierzuid.example", "aanEmail": "jan@studionoord.example",
@@ -75,6 +75,7 @@ fn a_quote_mail_takes_the_template_then_the_relatie_and_the_user() {
     assert!(shown("Let op").unwrap().contains("echte e-mail"));
     assert!(
         offerte_mail_built("OF-00007", &mail, false)
+            .unwrap()
             .lines
             .iter()
             .any(|l| l.value.starts_with("geen"))
@@ -1013,7 +1014,7 @@ fn a_bulk_mail_shows_every_recipient_and_text_as_it_is_sent() {
             &json!({"subject": "Factuur F00013", "body": "<p>Hierbij F00013</p>", "vanNaam": "Atelier Zuid", "vanEmail": "f@atelierzuid.example"}),
         ),
     ];
-    let built = facturen_mail_built(&ontvangers, false);
+    let built = facturen_mail_built(&ontvangers, false).unwrap();
     assert_eq!(built.title, "2 facturen mailen");
     assert_eq!(
         built.body["mails"][1],
