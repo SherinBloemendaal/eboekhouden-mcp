@@ -130,7 +130,7 @@ impl EbMcp {
             let user = this.fetch(&run, "user", Vec::new()).await?;
             let mail = offerte_mail(&args, template.as_ref(), &relatie, &user)?;
             let pdf = args.pdf.unwrap_or(true);
-            let built = offerte_mail_built(&nummer, &mail, pdf);
+            let built = offerte_mail_built(&nummer, &mail, pdf)?;
             // The mail names only the id of the quote: the quote itself is part of what is approved.
             let regels = this.fetch(&run, &format!("offerteregel/getbyofferteid/{}", args.id), Vec::new()).await?;
             let offerte = this.fetch(&run, &format!("offerte/{}", args.id), Vec::new()).await?;
@@ -718,7 +718,7 @@ impl EbMcp {
                     zonder.join(", ")
                 )));
             }
-            let built = facturen_mail_built(&ontvangers, args.ubl.unwrap_or(false));
+            let built = facturen_mail_built(&ontvangers, args.ubl.unwrap_or(false))?;
             // As factuur_mailen: the invoices themselves are part of what is approved.
             let mut facturen = Vec::new();
             for o in &ontvangers {

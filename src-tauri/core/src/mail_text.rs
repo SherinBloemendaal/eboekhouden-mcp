@@ -14,6 +14,22 @@ use scraper::{Html, HtmlTreeSink, Node};
 
 use crate::readable;
 
+mod style;
+
+/// How much HTML is read, in bytes. The parser takes four times as long for twice as much when it is nested deep enough,
+/// and a call can be 4 MB.
+pub const LIMIT: usize = 100_000;
+
+/// Refuses HTML that is too much to read, before anything reads it.
+pub fn fits(bytes: usize) -> Result<(), String> {
+    if bytes <= LIMIT {
+        return Ok(());
+    }
+    Err(format!(
+        "De opgemaakte tekst (HTML) is {bytes} bytes, en EB MCP leest er hoogstens {LIMIT} (100 kB). Daarboven is niet te laten zien wat erin staat. Er is niets gewijzigd of verstuurd. Maak de tekst kleiner: minder opmaak, en geen plaatjes die in de tekst zelf staan."
+    ))
+}
+
 /// An HTML message as a person can read it.
 #[derive(Debug, Default, PartialEq)]
 pub struct Message {
@@ -21,19 +37,41 @@ pub struct Message {
     pub text: String,
     /// Where it points: behind a link, an image, a form, a background.
     pub links: Vec<String>,
-    /// What a browser does not show, each with what it is.
+    /// What a mail program may not show, each with what it is. Which one does is not worked out: some show it.
     pub apart: Vec<String>,
     /// What stands in the source and in none of the above.
     pub loose: Vec<String>,
+    /// It has styling that can hide or move a text (`can_hide`).
+    pub can_hide: bool,
 }
 
 impl Message {
+    /// Where its words say that money, a click or an answer goes, also the words a mail program may not show.
+    pub fn destinations(&self) -> Vec<String> {
+        let mut named = readable::destinations(&self.text);
+        for part in &self.apart {
+            // In a style or a script every name with a dot in it looks like an address.
+            named.extend(
+                if part.starts_with("stijl: ") || part.starts_with("script: ") {
+                    readable::sure_destinations(part)
+                } else {
+                    readable::destinations(part)
+                },
+            );
+        }
+        let mut seen = HashSet::new();
+        named.retain(|one| {
+            !self.links.contains(one) && !known_address(one) && seen.insert(one.clone())
+        });
+        named
+    }
+
     /// All of it as one text.
     pub fn whole(&self) -> String {
         let mut all = self.text.clone();
         for (what, parts) in [
             ("links", &self.links),
-            ("niet zichtbaar", &self.apart),
+            ("mogelijk niet te zien", &self.apart),
             ("ook in de bron", &self.loose),
         ] {
             if !parts.is_empty() {
@@ -44,7 +82,7 @@ impl Message {
     }
 }
 
-/// Elements of which a browser does not show what is in them.
+/// Elements of which a browser may not show what is in them.
 fn hidden_element(name: &str) -> Option<&'static str> {
     Some(match name {
         "title" => "titel",
@@ -52,12 +90,13 @@ fn hidden_element(name: &str) -> Option<&'static str> {
         "script" => "script",
         "meta" | "link" | "base" => "kop",
         "template" | "noframes" | "noembed" | "iframe" | "datalist" | "canvas" | "audio"
-        | "video" | "metadata" | "desc" | "rp" => "niet getoond",
+        | "video" | "metadata" | "desc" | "rp" => "mogelijk niet getoond",
         _ => return None,
     })
 }
 
-/// Whether the element says of itself that it is not to be seen.
+/// Whether the element may say of itself that it is not to be seen. It looks for the words and works nothing out, so what is
+/// told of it is "mogelijk".
 fn hidden_by_style(name: &str, value: &str) -> bool {
     let value: String = value
         .to_ascii_lowercase()
@@ -262,8 +301,17 @@ fn decoded(html: &str) -> String {
         .collect()
 }
 
-/// Reads a message as a browser does.
-pub fn read(html: &str) -> Message {
+#[cfg(test)]
+thread_local! {
+    /// How often this thread had the parser read something.
+    static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Reads a message as a browser does. An error, before the parser sees any of it, when it is more than `LIMIT`.
+pub fn read(html: &str) -> Result<Message, String> {
+    fits(html.len())?;
+    #[cfg(test)]
+    READS.set(READS.get() + 1);
     let dom = html5ever::driver::parse_document(HtmlTreeSink::new(Html::new_document()), opts())
         .one(html);
     let mut message = Message::default();
@@ -328,7 +376,7 @@ pub fn read(html: &str) -> Message {
                             attributes
                                 .iter()
                                 .any(|(key, value)| hidden_by_style(key, value))
-                                .then_some("verborgen")
+                                .then_some("mogelijk verborgen")
                         });
                         if let Some(what) = what {
                             hidden = Some((node.id(), what, String::new()));
@@ -344,6 +392,12 @@ pub fn read(html: &str) -> Message {
                         end_line(to);
                     }
                     for (key, value) in attributes {
+                        message.can_hide |= match key.as_str() {
+                            "style" => style::can_hide(value),
+                            "color" | "text" => style::can_hide(&format!("color:{value}")),
+                            "bgcolor" => style::can_hide(&format!("background:{value}")),
+                            _ => false,
+                        };
                         if POINTS.contains(&key.as_str()) {
                             add(&mut message.links, value);
                         }
@@ -380,6 +434,7 @@ pub fn read(html: &str) -> Message {
                     for url in urls(&text) {
                         add(&mut message.links, &url);
                     }
+                    message.can_hide |= what == "stijl" && style::can_hide(&text);
                     message.apart.push(format!("{what}: {}", one_line(&text)));
                 }
             }
@@ -387,7 +442,7 @@ pub fn read(html: &str) -> Message {
     }
     message.text = tidy(&out);
     message.loose = loose(&decoded(html), &message, &looks);
-    message
+    Ok(message)
 }
 
 /// A new line, unless there is one already.

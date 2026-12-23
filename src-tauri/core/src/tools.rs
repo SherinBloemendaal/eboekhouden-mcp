@@ -3831,23 +3831,32 @@ fn email(value: &str, what: &str) -> Result<String, String> {
 }
 
 /// The lines of a message in a proposal: first where it points (the addresses behind its links and images, and the
-/// links, mail addresses and numbers in its words), since the text can be too long to be read whole, and then the text.
-pub(crate) fn message_lines(label: &str, html: &str) -> Vec<Line> {
-    let message = crate::mail_text::read(html);
-    let mut named = crate::readable::destinations(&message.text);
-    named.retain(|one| !message.links.contains(one));
+/// links, mail addresses and numbers in its words), since the text can be too long to be read whole, and then the text,
+/// always as the last. An error when it is more than EB MCP reads.
+pub(crate) fn message_lines(label: &str, html: &str) -> Result<Vec<Line>, String> {
+    Ok(read_message_lines(label, &crate::mail_text::read(html)?))
+}
+
+/// The same for a message that is read already.
+fn read_message_lines(label: &str, message: &crate::mail_text::Message) -> Vec<Line> {
     let some = |what: &str, all: &[String]| {
         (!all.is_empty()).then(|| line(&format!("{label}, {what}"), all.join("\n")))
     };
     [
         some("links en afbeeldingen", &message.links),
-        some("adressen en nummers in de tekst", &named),
-        some("niet zichtbaar in een mailprogramma", &message.apart),
+        some("adressen en nummers", &message.destinations()),
+        some("mogelijk niet te zien in een mailprogramma", &message.apart),
         some(
             "let op, staat in de bron en is hier niet te plaatsen",
             &message.loose,
         ),
-        Some(line(label, message.text)),
+        message.can_hide.then(|| {
+            line(
+                &format!("{label}, let op"),
+                "deze mail heeft opmaak die tekst kan verbergen",
+            )
+        }),
+        Some(line(label, &message.text)),
     ]
     .into_iter()
     .flatten()
@@ -6536,7 +6545,7 @@ impl EbMcp {
             lines.push(line("Onderwerp", &subject));
             lines.push(line("Bijlage", format!("factuur {nummer} als pdf{}; {PDF_LATER}", if ubl { " en als UBL" } else { "" })));
             lines.push(line("Let op", "dit verstuurt echte e-mail en is niet terug te draaien"));
-            lines.extend(message_lines("Bericht", &body));
+            lines.extend(message_lines("Bericht", &body)?);
             let built = Built {
                 body: factuur_mail_body(&mail, ubl, args.id),
                 title: format!("Factuur {nummer} mailen naar {aan}"),
@@ -6621,7 +6630,7 @@ impl EbMcp {
                     line("Te kiezen bij", match (factuur, offerte) { (true, true) => "facturen en offertes", (true, false) => "facturen", _ => "offertes" }),
                     line("Van", format!("{van_naam} <{van_email}>")),
                     line("Onderwerp", &subject),
-                ], message_lines("Bericht", &body)].concat(),
+                ], message_lines("Bericht", &body)?].concat(),
             };
             this.approve(&run, TOOL, &built, false).await?;
             this.change(&run, "POST", "emailsjabloonab", Some(&built.body)).await
@@ -6678,7 +6687,7 @@ impl EbMcp {
                             }
                             object.insert(key.to_owned(), json!(value));
                             if key == "body" {
-                                lines.extend(message_lines(&format!("{label} wordt"), value));
+                                lines.extend(message_lines(&format!("{label} wordt"), value)?);
                             } else {
                                 lines.push(line(&format!("{label} wordt"), value));
                             }
@@ -7121,7 +7130,7 @@ impl EbMcp {
                 Built {
                     body: json!({"naam": naam, "soort": "E", "onderwerp": onderwerp, "tekstEmail": bericht}),
                     title: format!("Aanmaansjabloon toevoegen: {naam}"),
-                    lines: [vec![line("Naam", &naam), line("Verzendwijze", "per e-mail"), line("Onderwerp", &onderwerp)], message_lines("Bericht", &bericht)].concat(),
+                    lines: [vec![line("Naam", &naam), line("Verzendwijze", "per e-mail"), line("Onderwerp", &onderwerp)], message_lines("Bericht", &bericht)?].concat(),
                 }
             } else {
                 let from = match args.kopie_van {
@@ -7195,7 +7204,7 @@ impl EbMcp {
                         }
                         object.insert(key.into(), json!(value));
                         if key == "tekstEmail" {
-                            lines.extend(message_lines(&format!("{label} wordt"), value));
+                            lines.extend(message_lines(&format!("{label} wordt"), value)?);
                         } else {
                             lines.push(line(&format!("{label} wordt"), value));
                         }

@@ -129,6 +129,145 @@ async fn what_five_questions_cannot_show_is_refused() {
     );
 }
 
+/// Every tool that puts the HTML of a message before the owner refuses one that is too much, and proposes nothing: also
+/// when the text comes from a template, and in a mail of many.
+#[tokio::test]
+async fn too_much_html_is_refused_by_every_tool_that_reads_it() {
+    let large = |bytes: usize| format!("<p>{}</p>", "a".repeat(bytes - 7));
+    let over = large(crate::mail_text::LIMIT + 1);
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    two_invoices(&fake);
+    for (key, value) in [
+        (
+            "GET offerte/7",
+            json!({"id": 7, "nummer": "OF-00007", "relatieId": 3, "totaalIncl": 121.0}),
+        ),
+        (
+            "GET offerteregel/getbyofferteid/7",
+            json!([{"id": 71, "prijs": 100.0}]),
+        ),
+        (
+            "GET emailsjabloonab/forfactuur",
+            json!([{"id": 5, "naam": "Standaard"}]),
+        ),
+        (
+            "GET factuur/maildata/5/12",
+            json!({"subject": "Uw factuur", "body": over, "ccEmail": "", "bccEmail": "", "vanNaam": "Lisa", "vanEmail": "lisa@studionoord.example"}),
+        ),
+        (
+            "GET factuur/maildata/5/13",
+            json!({"subject": "Uw factuur", "body": over, "ccEmail": "", "bccEmail": "", "vanNaam": "Lisa", "vanEmail": "lisa@studionoord.example"}),
+        ),
+        (
+            "GET openpost/gridtable/openpost",
+            grid(
+                &[
+                    "mutFactuur",
+                    "relatieId",
+                    "bedrijf",
+                    "sBedrag",
+                    "teOntvangen",
+                    "sVervaldatum",
+                ],
+                json!([["F001", 3, "Houthandel De Eik", 121.0, 100.0, "01-10-2026"]]),
+            ),
+        ),
+        (
+            "GET aanmaansjabloon/soort/E",
+            json!([{"id": 5, "naam": "Eerste", "soort": "E"}]),
+        ),
+        (
+            "GET aanmaansjabloon/5",
+            json!({"id": 5, "naam": "Eerste", "soort": "E", "onderwerp": "Herinnering", "tekstEmail": over}),
+        ),
+        (
+            "GET EmailSjabloonAb/5",
+            json!({"id": 5, "naam": "Standaard", "subject": "Uw factuur", "body": "<p>dag</p>", "vanNaam": "Lisa", "vanEmail": "lisa@studionoord.example", "cc": "", "bcc": "", "useFactuur": true, "useOfferte": false}),
+        ),
+        (
+            "GET voortgangsoort/selectlist",
+            json!([{"id": 1, "caption": "Gebeld"}]),
+        ),
+    ] {
+        fake.answer(key, value);
+    }
+    fake.answer("GET user/selectlist", json!([{"id": 5, "caption": "Lisa"}]));
+    fake.answer("GET offertevoortgang/getordefault/21", json!({"id": 21, "offerteId": 7, "onderwerp": "Gebeld", "voortgangsoortId": 1, "body": "<p>oud</p>"}));
+    fake.answer("GET offerteagenda/getordefault/31", json!({"id": 31, "offerteId": 7, "datum": "2026-11-20T09:05:00", "onderwerp": "Nabellen", "gebruikerId": 5, "body": null, "afgehandeld": null}));
+    for (key, id) in [("offertevoortgang", 21), ("offerteagenda", 31)] {
+        fake.answer(
+            &format!("GET {key}/gridtable/7"),
+            grid(&["id"], json!([[id]])),
+        );
+    }
+    let talk = fake.talk().await;
+    for (tool, arguments) in [
+        (
+            "offerte_voortgang_wijzigen",
+            json!({"id": 21, "offerte_id": 7, "bericht": over}),
+        ),
+        (
+            "offerte_agenda_wijzigen",
+            json!({"id": 31, "offerte_id": 7, "bericht": over}),
+        ),
+        (
+            "factuur_mailen",
+            json!({"id": 12, "onderwerp": "Uw factuur", "bericht": over}),
+        ),
+        ("factuur_mailen", json!({"id": 12, "sjabloon_id": 5})),
+        (
+            "facturen_mailen",
+            json!({"ids": [12, 13], "onderwerp": "Uw factuur", "bericht": over}),
+        ),
+        (
+            "facturen_mailen",
+            json!({"ids": [12, 13], "sjabloon_id": 5}),
+        ),
+        (
+            "offerte_mailen",
+            json!({"id": 7, "onderwerp": "Offerte", "bericht": over}),
+        ),
+        (
+            "aanmaning_versturen",
+            json!({"posten": [{"factuur": "F001", "relatie_id": 3}]}),
+        ),
+        (
+            "emailsjabloon_toevoegen",
+            json!({"naam": "Nieuw", "onderwerp": "x", "bericht": over, "van_naam": "Lisa", "van_email": "lisa@studionoord.example"}),
+        ),
+        ("emailsjabloon_wijzigen", json!({"id": 5, "bericht": over})),
+        (
+            "sjabloon_toevoegen",
+            json!({"soort": "aanmaan", "naam": "Nieuw", "onderwerp": "x", "bericht": over}),
+        ),
+        (
+            "sjabloon_wijzigen",
+            json!({"soort": "aanmaan", "id": 5, "bericht": over}),
+        ),
+        (
+            "offerte_voortgang_toevoegen",
+            json!({"offerte_id": 7, "soort_id": 1, "onderwerp": "x", "bericht": over}),
+        ),
+        (
+            "offerte_agenda_toevoegen",
+            json!({"offerte_id": 7, "datum": "2026-12-01", "tijd": "09:00", "medewerker_id": 5, "onderwerp": "x", "bericht": over}),
+        ),
+    ] {
+        let said = talk.call(tool, arguments).await;
+        assert!(
+            said.error && said.text.contains("100001 bytes") && said.text.contains("100 kB"),
+            "{tool}: {}",
+            said.text
+        );
+        assert!(fake.state.approvals.list().is_empty(), "{tool}");
+    }
+    assert!(fake.sent().is_empty());
+    // At the limit it is still a mail like any other.
+    let at =
+        json!({"id": 12, "onderwerp": "Uw factuur", "bericht": large(crate::mail_text::LIMIT)});
+    talk.call("factuur_mailen", at).await.id();
+}
+
 /// Of what e-Boekhouden does for everything at once there are no smaller parts, and the refusal does not ask for them.
 #[tokio::test]
 async fn what_has_no_smaller_parts_is_refused_with_what_can_be_done() {

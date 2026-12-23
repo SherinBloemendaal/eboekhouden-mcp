@@ -1,5 +1,9 @@
 use super::*;
 
+fn read(html: &str) -> Message {
+    super::read(html).unwrap()
+}
+
 const IBAN: &str = "NL91 ABNA 0417 1643 00";
 
 /// Whether all of `what` can be read somewhere, whatever stands between its letters.
@@ -151,15 +155,21 @@ fn what_is_not_shown_stands_apart() {
             "dag<!--[if mso]><p>dag</p><![endif]-->",
             "opmerking: [if mso]><p>dag</p><![endif]",
         ),
-        ("dag<p hidden>dag <b>dag</b></p>", "verborgen: dag dag"),
-        ("dag<p style=\"display: none\">dag</p>", "verborgen: dag"),
+        (
+            "dag<p hidden>dag <b>dag</b></p>",
+            "mogelijk verborgen: dag dag",
+        ),
+        (
+            "dag<p style=\"display: none\">dag</p>",
+            "mogelijk verborgen: dag",
+        ),
         ("<title>dag</title>dag", "titel: dag"),
         (
             "<style>p { color: red }</style>dag",
             "stijl: p { color: red }",
         ),
         ("dag<script>dag()</script>", "script: dag()"),
-        ("dag<template>dag</template>", "niet getoond: dag"),
+        ("dag<template>dag</template>", "mogelijk niet getoond: dag"),
         ("<!DOCTYPE dag>dag", "documenttype: dag"),
     ] {
         let read = read(html);
@@ -179,7 +189,8 @@ fn what_is_not_shown_stands_apart() {
     let lines = crate::tools::message_lines(
         "Bericht",
         "<!-- een --><p>twee</p drie><a href='/vier'>x</a>",
-    );
+    )
+    .unwrap();
     let said: Vec<(&str, &str)> = lines
         .iter()
         .map(|l| (l.label.as_str(), l.value.as_str()))
@@ -189,7 +200,7 @@ fn what_is_not_shown_stands_apart() {
         [
             ("Bericht, links en afbeeldingen", "/vier"),
             (
-                "Bericht, niet zichtbaar in een mailprogramma",
+                "Bericht, mogelijk niet te zien in een mailprogramma",
                 "opmerking: een"
             ),
             (
@@ -383,4 +394,155 @@ fn every_word_of_broken_html_is_told() {
 fn a_deep_message_is_read() {
     let deep = format!("{}{IBAN}{}", "<div>".repeat(3_000), "</div>".repeat(3_000));
     assert!(told(&deep, IBAN));
+}
+
+/// What mail programs do with these differs, and some show them. So it never says that it cannot be seen, and an IBAN and
+/// an address in it stand with those of the text.
+#[test]
+fn what_some_readers_see_is_not_called_unseen() {
+    let pay = format!("Betaal op {IBAN} of via nep.example/betaal");
+    for html in [
+        format!("dag<p style='opacity:0.99'>{pay}</p>"),
+        format!("dag<p style='max-height:0900px'>{pay}</p>"),
+        format!("dag<p style='display:nonesuch'>{pay}</p>"),
+        format!("dag<p style='display:none;display:block'>{pay}</p>"),
+        format!("dag<p hidden style='display:block'>{pay}</p>"),
+        format!("dag<p style=\"font-family:'display:none'\">{pay}</p>"),
+        format!("dag<p style='/* display:none */'>{pay}</p>"),
+        format!("dag<p style='mso-hide:all'>{pay}</p>"),
+        format!("dag<div style='visibility:hidden'><p style='visibility:visible'>{pay}</p></div>"),
+        format!("dag<canvas>{pay}</canvas>"),
+        format!("dag<video>{pay}</video>"),
+        format!("dag<audio>{pay}</audio>"),
+        format!("dag<!--[if mso]>{pay}<![endif]-->"),
+    ] {
+        let lines = crate::tools::message_lines("Bericht", &html).unwrap();
+        let value = |label: &str| {
+            lines
+                .iter()
+                .find(|l| l.label == label)
+                .unwrap_or_else(|| panic!("no {label} for {html}: {lines:?}"))
+                .value
+                .clone()
+        };
+        assert_eq!(value("Bericht"), "dag", "{html}");
+        let apart = value("Bericht, mogelijk niet te zien in een mailprogramma");
+        assert!(apart.contains(&pay), "{html}: {apart}");
+        let named = value("Bericht, adressen en nummers");
+        assert!(
+            named.contains("NL91ABNA0417164300") && named.contains("nep.example/betaal"),
+            "{html}: {named}"
+        );
+        let certain = |l: &str| {
+            (l.contains("niet te zien") || l.contains("verborgen") || l.contains("niet getoond"))
+                && !l.contains("mogelijk")
+        };
+        assert!(
+            !lines.iter().any(|l| certain(&l.label) || certain(&l.value)),
+            "{lines:?}"
+        );
+    }
+    // A style is no place for addresses: only what is written as one is named.
+    let named = read("<style>p.MsoNormal{color:red} /* https://evil.example/x */</style>dag")
+        .destinations();
+    assert_eq!(named, ["https://evil.example/x"]);
+}
+
+/// Above the limit the parser sees nothing of it.
+#[test]
+fn too_much_is_refused_before_it_is_read() {
+    let of = |bytes: usize| {
+        let html = format!("<p>{}</p>", "a".repeat(bytes - 7));
+        assert_eq!(html.len(), bytes);
+        let before = READS.get();
+        let read = super::read(&html);
+        (read, READS.get() - before)
+    };
+    let (read, reads) = of(LIMIT);
+    assert_eq!((read.unwrap().text.len(), reads), (LIMIT - 7, 1));
+    let (read, reads) = of(LIMIT + 1);
+    let why = read.unwrap_err();
+    assert!(
+        why.contains("100001 bytes") && why.contains("hoogstens 100000 (100 kB)"),
+        "{why}"
+    );
+    assert_eq!(reads, 0, "nothing of it is parsed");
+    // It counts bytes, as the parser does, and not letters.
+    assert!(super::read(&"é".repeat(LIMIT / 2 + 1)).is_err());
+}
+
+/// A style that adds a text, turns one around or holds a remark is told whole; one that is for the looks is not.
+#[test]
+fn a_style_that_says_something_is_told() {
+    for style in [
+        "content: 'geheim'",
+        "direction: rtl",
+        "unicode-bidi: bidi-override",
+        "color: red /* geheim */",
+    ] {
+        let text = read(&format!("<p style=\"{style}\">dag</p>")).text;
+        assert_eq!(text, format!("[style: {style}] dag"));
+    }
+    assert_eq!(read("<p style=\"color: red\">dag</p>").text, "dag");
+}
+
+/// What Word writes in every mail is no news, and an address that only begins the same way is.
+#[test]
+fn the_names_of_xml_are_not_told() {
+    let word = "<html xmlns=\"http://www.w3.org/1999/xhtml\" class=\"http://www.w3.org/TR/REC-html40 http://schemas.microsoft.com/office/2004/12/omml\"><p>dag</p>";
+    assert_eq!(read(word).loose, Vec::<String>::new());
+    for other in [
+        "http://www.w3.org.evil.example/x",
+        "http://www.w3.org/betaal?iban=1",
+        "http://www.w3.org/een/heel/lang/adres/dat/nergens/op/slaat/x",
+    ] {
+        let html = format!("<p class=\"{other}\">dag</p>");
+        assert_eq!(read(&html).loose, [other], "{html}");
+    }
+}
+
+/// A number that is told is not told again because the source writes it another way.
+#[test]
+fn a_number_is_known_by_its_digits() {
+    for html in [
+        "<p>NL91 ABNA 0417 1643 00</p>",
+        "<p>NL91.ABNA.0417.1643.00</p>",
+        "<p>NL91-ABNA-0417-1643-00</p><p class=\"NL91ABNA0417164300\">x</p>",
+        "<p>+31 (0)20 123 45 67</p><p class=\"+31(0)201234567\">x</p>",
+    ] {
+        assert_eq!(read(html).loose, Vec::<String>::new(), "{html}");
+    }
+}
+
+/// The owner reads that a text may be hidden, and does not where a mail is as people write them.
+#[test]
+fn says_that_styling_can_hide_a_text() {
+    let warned = |html: &str| {
+        crate::tools::message_lines("Bericht", html)
+            .unwrap()
+            .iter()
+            .any(|l| {
+                l.label == "Bericht, let op"
+                    && l.value == "deze mail heeft opmaak die tekst kan verbergen"
+            })
+    };
+    for html in [
+        "<p style=\"color:#fff\">dag</p>",
+        "<font color=white>dag</font>",
+        "<body text=\"#fefefe\">dag",
+        "<table bgcolor=black><tr><td>dag</table>",
+        "<p style='font-size:0'>dag</p>",
+        "<p style='position:absolute;left:-9999px'>dag</p>",
+        "<style>.x{color:white}</style><p class=x>dag</p>",
+    ] {
+        assert!(warned(html), "{html}");
+    }
+    for html in [
+        "<p>Beste klant,</p><p>Hierbij de factuur.</p>",
+        "<div style=\"font-family:Arial;font-size:14px;color:#333\">Beste [NAAM],<br><b>Factuur</b> <a href=\"https://x.example\" style=\"color:#0563C1\">bekijk</a></div>",
+        "<table bgcolor=\"#f4f4f4\" width=\"600\"><tr><td style=\"padding:10px;background:#ffffff\">dag</td></tr></table>",
+        "<font color=\"#1f497d\" size=2>dag</font>",
+    ] {
+        assert!(!warned(html), "{html}");
+    }
 }

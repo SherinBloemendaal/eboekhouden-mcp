@@ -220,8 +220,8 @@ pub(super) fn offerte_mail(
 }
 
 /// `POST offerte/verstuur/{offerte}/{pdf}` with the form's body; it answers {sendCount, errorCount, errorMessage}.
-pub(super) fn offerte_mail_built(nummer: &str, mail: &Mail, pdf: bool) -> Built {
-    Built {
+pub(super) fn offerte_mail_built(nummer: &str, mail: &Mail, pdf: bool) -> Result<Built, String> {
+    Ok(Built {
         body: json!({
             "vanNaam": mail.van_naam, "vanEmail": mail.van_email, "aanEmail": mail.aan,
             "ccEmail": mail.cc, "bccEmail": mail.bcc, "subject": mail.onderwerp, "body": mail.bericht,
@@ -235,11 +235,11 @@ pub(super) fn offerte_mail_built(nummer: &str, mail: &Mail, pdf: bool) -> Built 
             } else {
                 "geen; de offerte gaat niet mee".to_owned()
             },
-        ),
-    }
+        )?,
+    })
 }
 
-fn mail_lines(mail: &Mail, bijlage: String) -> Vec<Line> {
+fn mail_lines(mail: &Mail, bijlage: String) -> Result<Vec<Line>, String> {
     let mut lines: Vec<Line> = [
         Some(line("Aan", &mail.aan)),
         mail.cc.as_ref().map(|cc| line("Cc", cc)),
@@ -258,8 +258,8 @@ fn mail_lines(mail: &Mail, bijlage: String) -> Vec<Line> {
     .into_iter()
     .flatten()
     .collect();
-    lines.extend(message_lines("Bericht", &mail.bericht));
-    lines
+    lines.extend(message_lines("Bericht", &mail.bericht)?);
+    Ok(lines)
 }
 
 /// What e-Boekhouden answers on a mail: a failure it reports is a failure of the tool.
@@ -878,7 +878,7 @@ pub(super) fn voortgang_nieuw(
         line("Onderwerp", &onderwerp),
     ];
     if let Some(bericht) = given(&args.bericht) {
-        lines.extend(message_lines("Bericht", &bericht));
+        lines.extend(message_lines("Bericht", &bericht)?);
         body["body"] = json!(bericht);
     }
     Ok(Built {
@@ -932,7 +932,7 @@ pub(super) fn voortgang_gewijzigd(
         }
     }
     if let Some(nieuw) = &args.bericht {
-        lines.extend(message_lines("Bericht wordt", nieuw));
+        lines.extend(message_lines("Bericht wordt", nieuw)?);
         bericht = json!(nieuw.trim());
     }
     if lines.len() == 2 {
@@ -1064,7 +1064,7 @@ pub(super) fn agenda_nieuw(
         line("Onderwerp", &onderwerp),
     ];
     if let Some(bericht) = given(&args.bericht) {
-        lines.extend(message_lines("Bericht", &bericht));
+        lines.extend(message_lines("Bericht", &bericht)?);
         body["body"] = json!(bericht);
     }
     if let Some(klaar) = given(&args.afgehandeld) {
@@ -1134,7 +1134,7 @@ pub(super) fn agenda_gewijzigd(
     }
     let mut bericht = now.get("body").cloned().unwrap_or(Value::Null);
     if let Some(nieuw) = &args.bericht {
-        lines.extend(message_lines("Bericht wordt", nieuw));
+        lines.extend(message_lines("Bericht wordt", nieuw)?);
         bericht = json!(nieuw.trim());
     }
     let old_gebruiker = id_of(now, "gebruikerId");
@@ -1481,7 +1481,7 @@ pub(super) fn factuur_adres(relatie: &Value) -> Option<String> {
     filled(relatie, "emailFactuur").or_else(|| filled(relatie, "email"))
 }
 
-type Part = fn(&FactuurMail) -> String;
+type Part<'a> = dyn Fn(&FactuurMail) -> String + 'a;
 
 fn van(m: &FactuurMail) -> String {
     format!("{} <{}>", m.van_naam, m.van_email)
@@ -1499,26 +1499,34 @@ fn onderwerp_of(m: &FactuurMail) -> String {
     m.onderwerp.clone()
 }
 
-fn bericht_of(m: &FactuurMail) -> String {
-    crate::mail_text::read(&m.bericht).text
-}
-
 /// Every mail of a bulk send, each the body `POST factuur/mail` takes for one invoice (the request factuur_mailen
 /// sends), under `mails` in the order they go out. The approval shows each invoice's recipient, subject and
 /// message as they will be sent; what all mails share is shown once.
-pub(super) fn facturen_mail_built(ontvangers: &[Ontvanger], ubl: bool) -> Built {
+pub(super) fn facturen_mail_built(ontvangers: &[Ontvanger], ubl: bool) -> Result<Built, String> {
     let mails: Vec<Value> = ontvangers
         .iter()
         .map(|o| factuur_mail_body(&o.mail, ubl, o.factuur_id))
         .collect();
-    let parts: [(&str, Part); 5] = [
-        ("van", van),
-        ("cc", cc_of),
-        ("bcc", bcc_of),
-        ("onderwerp", onderwerp_of),
-        ("bericht", bericht_of),
+    // Each message is read once, and one that is the same for all mails once in all. None is, when one is too much.
+    let mut read: std::collections::HashMap<&str, crate::mail_text::Message> = Default::default();
+    for o in ontvangers {
+        crate::mail_text::fits(o.mail.bericht.len())
+            .map_err(|e| format!("Factuur {}: {e}", o.nummer))?;
+    }
+    for o in ontvangers {
+        if !read.contains_key(o.mail.bericht.as_str()) {
+            read.insert(&o.mail.bericht, crate::mail_text::read(&o.mail.bericht)?);
+        }
+    }
+    let bericht = |m: &FactuurMail| read[m.bericht.as_str()].text.clone();
+    let parts: [(&str, &Part); 5] = [
+        ("van", &van),
+        ("cc", &cc_of),
+        ("bcc", &bcc_of),
+        ("onderwerp", &onderwerp_of),
+        ("bericht", &bericht),
     ];
-    let mut per_mail: Vec<(&str, Part)> = Vec::new();
+    let mut per_mail: Vec<(&str, &Part)> = Vec::new();
     let mut shared = Vec::new();
     for (label, part) in parts {
         let first = ontvangers
@@ -1549,7 +1557,7 @@ pub(super) fn facturen_mail_built(ontvangers: &[Ontvanger], ubl: bool) -> Built 
         }
         // Where each message points, before any of their texts.
         let label = format!("Factuur {}", o.nummer);
-        let mut points = message_lines(&label, &o.mail.bericht);
+        let mut points = read_message_lines(&label, &read[o.mail.bericht.as_str()]);
         points.pop();
         lines.extend(points);
     }
@@ -1569,11 +1577,11 @@ pub(super) fn facturen_mail_built(ontvangers: &[Ontvanger], ubl: bool) -> Built 
             ontvangers.len()
         ),
     ));
-    Built {
+    Ok(Built {
         body: json!({"mails": mails}),
         title: format!("{} facturen mailen", ontvangers.len()),
         lines,
-    }
+    })
 }
 
 /// Whether an error of a change means e-Boekhouden certainly did not do it: it refused in words, the session

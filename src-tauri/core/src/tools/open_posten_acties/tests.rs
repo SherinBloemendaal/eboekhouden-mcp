@@ -1006,6 +1006,81 @@ fn a_payment_file_that_pays_something_else_is_known() {
             right.replacen("100.00</InstdAmt>", "100.00<X/></InstdAmt>", 1),
             "niet lezen",
         ),
+        // An account of anyone beside the two that belong there: for the costs, for the batch, of a debtor in a payment.
+        (
+            right.replacen(
+                "</DbtrAcct>",
+                &format!("</DbtrAcct><ChrgsAcct><Id><IBAN>{OWN}</IBAN></Id></ChrgsAcct>"),
+                1,
+            ),
+            "niet lezen",
+        ),
+        (
+            right.replacen(
+                "</DbtrAcct>",
+                &format!("</DbtrAcct><CdtrAcct><Id><IBAN>{B}</IBAN></Id></CdtrAcct>"),
+                1,
+            ),
+            "niet lezen",
+        ),
+        (
+            right.replacen(
+                "</CdtrAcct>",
+                &format!("</CdtrAcct><DbtrAcct><Id><IBAN>{OWN}</IBAN></Id></DbtrAcct>"),
+                1,
+            ),
+            "niet lezen",
+        ),
+        // The same without an IBAN in it, so that each of the counts has to see its own.
+        (
+            right.replacen(
+                "</DbtrAcct>",
+                "</DbtrAcct><CdtrAcct><Id><Othr/></Id></CdtrAcct>",
+                1,
+            ),
+            "niet lezen",
+        ),
+        (
+            right.replacen(
+                "</CdtrAcct>",
+                "</CdtrAcct><DbtrAcct><Id><Othr/></Id></DbtrAcct>",
+                1,
+            ),
+            "niet lezen",
+        ),
+        (
+            right.replacen("</GrpHdr>", "<PmtInf/></GrpHdr>", 1),
+            "niet lezen",
+        ),
+        (
+            right.replacen("</GrpHdr>", "<CdtTrfTxInf/></GrpHdr>", 1),
+            "niet lezen",
+        ),
+        (
+            right.replacen(
+                "</GrpHdr>",
+                "<InstdAmt Ccy=\"EUR\">1.00</InstdAmt></GrpHdr>",
+                1,
+            ),
+            "niet lezen",
+        ),
+        // A second amount beside the amount, and a direct debit order beside the payment order.
+        (
+            right.replacen(
+                "</InstdAmt>",
+                "</InstdAmt><EqvtAmt><Amt Ccy=\"USD\">1.00</Amt></EqvtAmt>",
+                1,
+            ),
+            "niet lezen",
+        ),
+        (
+            right.replacen(
+                "</CstmrCdtTrfInitn>",
+                "</CstmrCdtTrfInitn><CstmrDrctDbtInitn/>",
+                1,
+            ),
+            "niet lezen",
+        ),
         // The currency is what `Ccy` says, and not that EUR stands somewhere in the tag.
         (
             right.replacen("Ccy=\"EUR\"", "Ccy=\"USD\" x=\"EUR\"", 1),
