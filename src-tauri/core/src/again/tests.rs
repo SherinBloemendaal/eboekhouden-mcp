@@ -454,6 +454,10 @@ async fn a_bank_line_that_was_booked_meanwhile_is_not_booked_again() {
     assert_eq!(status["status"], "wacht", "{status}");
     assert_eq!(status["veranderd"]["waarom"], "bankregel al verwerkt");
     assert_eq!(status["veranderd"]["mutatie_nr"], 3901);
+    assert_eq!(
+        status["voor_de_gebruiker"],
+        "\"Mutatie toevoegen: Geld uitgegeven\" is niet uitgevoerd: de bankregel is intussen al geboekt, waarschijnlijk als mutatie 3901."
+    );
 
     // Two that fit: which one it was cannot be said.
     fake.answer(
@@ -494,12 +498,12 @@ async fn an_invoice_that_changed_is_not_mailed_on_the_yes_for_what_it_was() {
         (
             "GET factuuritem/griditems",
             json!([{"id": 1, "omschrijving": "Advies", "aantal": 1, "prijs": 90.0}]),
-            "de factuur, regels, regel 1, prijs: was 100.0, is nu 90.0",
+            "de factuurregels, regel 1, prijs: was 100,00, is nu 90,00",
         ),
         (
             "GET factuur/12",
             json!({"id": 12, "nummer": "F00012", "relatieId": 3, "totaal": 108.9}),
-            "de factuur, factuur, totaal: was 121.0, is nu 108.9",
+            "de factuur, totaal: was 121,00, is nu 108,90",
         ),
         (
             "GET relatie/3",
@@ -664,6 +668,11 @@ async fn a_look_that_could_not_read_everything_sends_nothing() {
     let now = waits_again(&fake.state, id).await;
     assert_eq!((now.revision, now.stopped.clone()), (1, None));
     assert!(now.lines[0].value.contains("503"), "{:?}", now.lines[0]);
+    let sentence = now.why_it_waits().unwrap();
+    assert!(
+        sentence.contains("niet uitgevoerd") && sentence.contains("503"),
+        "{sentence}"
+    );
     assert!(fake.sent().is_empty());
     // It is what was shown, so a yes for it still counts; it is not sent by itself.
     fake.answer("GET relatie/3", relatie);
@@ -752,6 +761,11 @@ async fn the_question_of_a_waiting_proposal_can_be_put_again() {
     let id = said.id();
     let value = said.json();
     assert_eq!(value["versie"], 2, "{value}");
+    // One sentence the agent can pass on as it is.
+    assert_eq!(
+        value["voor_de_gebruiker"],
+        "\"Factuur F00012 mailen naar info@deeik.example\" is niet uitgevoerd: in e-Boekhouden is intussen veranderd: prijs van regel 1 van de factuurregels (was 100,00, is nu 90,00).",
+    );
     assert!(
         value["let_op"]
             .as_str()
@@ -778,7 +792,7 @@ async fn the_question_of_a_waiting_proposal_can_be_put_again() {
     let question = &said.questions[0];
     assert!(
         question.contains(&format!("Voorstel: {id}, versie 3"))
-            && question.contains("is nu 80.0")
+            && question.contains("is nu 80,00")
             && question.contains("Factuur F00012 mailen"),
         "{question}"
     );
@@ -1607,7 +1621,7 @@ fn says_what_differs_and_nothing_when_nothing_does() {
     assert_eq!(of(&|n| n.body["x"] = json!(2)), "Het verzoek, x|1|2");
     assert_eq!(
         of(&|n| n.also[0].1["regels"][0]["prijs"] = json!(1.6)),
-        "de factuur, regels, regel 1, prijs|1.5|1.6"
+        "de factuur, regels, regel 1, prijs|1,50|1,60"
     );
     assert_eq!(
         of(&|n| n.also.clear()),

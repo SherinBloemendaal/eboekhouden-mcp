@@ -387,6 +387,10 @@ fn leaves(name: &str, was: &Value, now: &Value, found: &mut Vec<Differs>) {
             let word = |v: &Value| match v {
                 Value::Null => None,
                 Value::String(text) => Some(text.clone()),
+                // An amount, as the user writes it: 108,90.
+                Value::Number(n) if n.is_f64() && crate::cents::of(v).is_some() => {
+                    crate::cents::of(v).map(crate::statement::euro)
+                }
                 other => Some(other.to_string()),
             };
             found.push(changed(name, word(was).as_deref(), word(now).as_deref()));

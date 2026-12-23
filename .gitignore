@@ -8,3 +8,4 @@ src-tauri/target-agent
 .sparkle
 src-tauri/Info.plist
 src-tauri/target-win
+__pycache__

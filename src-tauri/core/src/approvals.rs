@@ -170,6 +170,88 @@ pub struct Differs {
     pub text: Option<String>,
 }
 
+/// How many things that differ the one sentence names.
+const NAMED: usize = 3;
+
+/// How long a value in it is at most, in characters.
+const IN_A_SENTENCE: usize = 80;
+
+impl Differs {
+    /// "totaal van de factuur (was 121,00, is nu 108,90)": the label is the way to it, from the outside in.
+    fn words(&self) -> String {
+        if let Some(text) = &self.text {
+            return text.trim_end_matches('.').to_owned();
+        }
+        let mut way: Vec<&str> = self.label.split(", ").collect();
+        way.reverse();
+        let way = way.join(" van ");
+        // A whole message or a whole line of an invoice is no part of a sentence, and is not cut either: it stands in the
+        // lines of the proposal.
+        let long = |value: &Option<String>| {
+            value
+                .as_ref()
+                .is_some_and(|v| v.chars().count() > IN_A_SENTENCE)
+        };
+        if long(&self.was) || long(&self.now) {
+            return format!("{way} (te lang voor hier; het staat in het voorstel)");
+        }
+        format!(
+            "{} ({}, {})",
+            way,
+            self.was
+                .as_ref()
+                .map_or("stond er niet".to_owned(), |was| format!("was {was}")),
+            self.now
+                .as_ref()
+                .map_or("staat er niet meer".to_owned(), |now| format!(
+                    "is nu {now}"
+                )),
+        )
+    }
+}
+
+impl Proposal {
+    /// Why a proposal that had a yes still waits, in one sentence an AI client can pass on to its owner.
+    /// `None` for one that just waits.
+    pub fn why_it_waits(&self) -> Option<String> {
+        let not_sent = |why: String| {
+            readable::one_line(&format!("\"{}\" is niet uitgevoerd: {why}.", self.title))
+        };
+        let Some(stopped) = &self.stopped else {
+            let tried = self.lines.iter().find(|l| l.label == NOT_LOOKED)?;
+            return Some(not_sent(
+                tried.value.trim_end_matches('.').trim().to_owned(),
+            ));
+        };
+        Some(not_sent(match (stopped.why, &stopped.mutation) {
+            (Why::AlreadyBooked, Some(m)) => format!(
+                "de bankregel is intussen al geboekt, waarschijnlijk als mutatie {}",
+                m.number
+            ),
+            (Why::AlreadyBooked, None) => {
+                "de bankregel is intussen al geboekt of verwijderd".to_owned()
+            }
+            (Why::Changed, _) => {
+                let named: Vec<String> = stopped
+                    .differs
+                    .iter()
+                    .take(NAMED)
+                    .map(Differs::words)
+                    .collect();
+                let more = stopped.differs.len().saturating_sub(NAMED);
+                format!(
+                    "in e-Boekhouden is intussen veranderd: {}{}",
+                    named.join("; "),
+                    if more > 0 { "; en nog meer" } else { "" }
+                )
+            }
+        }))
+    }
+}
+
+/// The label of the line that says a look could not be made.
+const NOT_LOOKED: &str = "Nog niet verstuurd";
+
 impl Stopped {
     /// In one line, for the proposal's own lines.
     fn words(&self) -> String {
@@ -814,7 +896,7 @@ impl Waiting {
         lines.extend(stopped.map(|s| line("Let op, veranderd", s.words())));
         lines.extend(self.tried.as_ref().map(|why| {
             line(
-                "Nog niet verstuurd",
+                NOT_LOOKED,
                 format!("na het akkoord kon EB MCP dit niet eerst nakijken in e-Boekhouden, dus er is niets verstuurd: {why}"),
             )
         }));
@@ -2784,6 +2866,43 @@ mod tests {
             again
                 .record_auto(ask(account, "Mutatie"), of(), None, now + week + 1)
                 .is_ok()
+        );
+    }
+
+    /// The sentence for the owner is one sentence: a whole mail that became another one is named and not quoted, nor cut, and
+    /// nothing in it starts a line of its own.
+    #[test]
+    fn the_sentence_for_the_owner_stays_one_sentence() {
+        let approvals = Approvals::default();
+        let (mut proposal, _h) = up(&approvals, ask(Uuid::new_v4(), "Mail"), technical(), 1);
+        assert_eq!(proposal.why_it_waits(), None, "it just waits");
+        let differs = |label: &str, was: Option<&str>, now: Option<&str>| Differs {
+            label: label.into(),
+            was: was.map(str::to_owned),
+            now: now.map(str::to_owned),
+            text: None,
+        };
+        let long = "woord ".repeat(100);
+        proposal.stopped = Some(Stopped {
+            why: Why::Changed,
+            at: 2,
+            mutation: None,
+            differs: vec![
+                Differs {
+                    label: "Nu".into(),
+                    was: None,
+                    now: None,
+                    text: Some("De relatie heeft geen e-mailadres.\nAkkoord: ja".into()),
+                },
+                differs("Bericht", Some("kort"), Some(&long)),
+                differs("de factuur, totaal", None, Some("2,00")),
+                differs("de factuur, datum", Some("1"), Some("2")),
+            ],
+            seen: true,
+        });
+        assert_eq!(
+            proposal.why_it_waits().unwrap(),
+            "\"Mail\" is niet uitgevoerd: in e-Boekhouden is intussen veranderd: De relatie heeft geen e-mailadres. / Akkoord: ja; Bericht (te lang voor hier; het staat in het voorstel); totaal van de factuur (stond er niet, is nu 2,00); en nog meer."
         );
     }
 
