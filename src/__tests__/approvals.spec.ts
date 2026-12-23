@@ -5,7 +5,7 @@ import App from '../App.vue'
 import AccountForm from '../components/AccountForm.vue'
 import { rightsChip, rightsText, store, type AccountView } from '../lib/accounts'
 import {
-  ago, approvalState, decisionLabel, filterHistory, followSelection, nameList, proposalKind, quitWarning, recordStatus, refreshApprovals, splitTitle, statusOf, type ApprovalDetail, type ApprovalRecord, type DecideAllResult, type Proposal,
+  ago, approvalState, decisionLabel, filterHistory, followSelection, nameList, proposalKind, quitWarning, recordStatus, refreshApprovals, splitTitle, stamp, statusOf, type ApprovalDetail, type ApprovalRecord, type DecideAllResult, type Proposal,
 } from '../lib/approvals'
 import { statusLabel, type McpEntry } from '../lib/log'
 import { router } from '../router'
@@ -275,6 +275,14 @@ describe('the queue', () => {
     expect(document.querySelector('.empty h2')?.textContent).toBe('Niets wacht op je akkoord')
     expect(buttons(document, 'Alles weigeren')).toHaveLength(0)
     expect(document.querySelector('#q-detail')).toBeNull()
+  })
+
+  it('says until when a proposal waits', async () => {
+    const until = new Date(2026, 11, 30, 19, 40).getTime()
+    waiting = [proposal({ id: 7, expiresAt: until })]
+    await mountAt('/akkoord')
+    expect(document.querySelector('.q-until')!.textContent).toBe(stamp(until))
+    expect(stamp(until)).toContain('30 dec')
   })
 
   it('sends a change only on Goedkeuren, then shows the next one', async () => {
@@ -890,9 +898,9 @@ describe('the toast for a new change', () => {
 describe('stopping EB MCP', () => {
   it('says what is lost: running calls fail and waiting changes lapse', () => {
     expect(quitWarning(1, 0)).toBe('Er loopt nog 1 aanroep van een AI-client; die krijgt dan een fout. EB MCP vergeet alle sessies.')
-    expect(quitWarning(0, 2)).toBe('2 wijzigingen wachten op je akkoord; die vervallen dan en worden niet uitgevoerd. EB MCP vergeet alle sessies.')
+    expect(quitWarning(0, 2)).toBe('2 wijzigingen wachten op je akkoord; die blijven wachten tot EB MCP weer draait. EB MCP vergeet alle sessies.')
     expect(quitWarning(3, 1)).toBe(
-      'Er lopen nog 3 aanroepen van een AI-client; die krijgen dan een fout. 1 wijziging wacht op je akkoord; die vervalt dan en wordt niet uitgevoerd. EB MCP vergeet alle sessies.',
+      'Er lopen nog 3 aanroepen van een AI-client; die krijgen dan een fout. 1 wijziging wacht op je akkoord; die blijft wachten tot EB MCP weer draait. EB MCP vergeet alle sessies.',
     )
   })
 })

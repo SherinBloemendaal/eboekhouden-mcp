@@ -316,6 +316,11 @@ private struct ProposalDetail: View {
     let giveBack: (String) -> Void
     let checkLines: () -> Void
 
+    /// Until when it waits for an answer.
+    private var until: String {
+        proposal.expiresAt.map { " · wacht tot \(ApprovalTexts.stamp($0))" } ?? ""
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
@@ -364,7 +369,7 @@ private struct ProposalDetail: View {
                 .font(.title2.weight(.semibold))
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
-            Text("\(proposal.account) · gevraagd door \(proposal.client) · \(ApprovalTexts.ago(proposal.askedAt, now: app.now))")
+            Text("\(proposal.account) · gevraagd door \(proposal.client) · \(ApprovalTexts.ago(proposal.askedAt, now: app.now))\(until)")
                 .font(.callout).foregroundStyle(.secondary)
         }
     }

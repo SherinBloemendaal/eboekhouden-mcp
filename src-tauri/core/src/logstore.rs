@@ -108,7 +108,7 @@ fn gzip_json<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, String> {
 
 /// Writes `bytes` to a temp file next to `path`, private from the moment it exists (mode 0600 on
 /// unix; on Windows the user's folder ACL protects it), and renames it over `path`.
-fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let dir = path
         .parent()
         .filter(|d| !d.as_os_str().is_empty())
@@ -123,7 +123,11 @@ fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if written.is_err() {
         let _ = fs::remove_file(&temp);
     }
-    written
+    written?;
+    // The new name is in the folder, and only a synced folder still has it after the power went.
+    #[cfg(unix)]
+    File::open(dir)?.sync_all()?;
+    Ok(())
 }
 
 fn create_private(path: &Path, bytes: &[u8]) -> io::Result<()> {

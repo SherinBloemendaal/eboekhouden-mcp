@@ -660,6 +660,8 @@ pub struct Proposal {
     /// Which version of the proposal this is: a yes names it (`Core::approval_approve`). It goes up when a look
     /// finds something else in e-Boekhouden, and with every change on the sheet of a statement.
     pub revision: u64,
+    /// Until when it waits for the user.
+    pub expires_at: Option<u64>,
 }
 
 /// A proposal the user saw, as it was then.
@@ -686,6 +688,7 @@ impl From<approvals::Proposal> for Proposal {
             revision,
             // Its lines say it too.
             stopped: _,
+            expires_at,
         } = proposal;
         Self {
             id,
@@ -703,6 +706,7 @@ impl From<approvals::Proposal> for Proposal {
             file: file.map(Into::into),
             statement: statement.map(Into::into),
             revision,
+            expires_at,
         }
     }
 }

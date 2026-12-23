@@ -28,8 +28,13 @@ struct Meanwhile {
     then: String,
     value: Value,
 }
+/// What waits is kept on the disk: the same stand-in, stopped at the worst moments and started again.
+mod disk;
 
 struct Fake {
+    base: String,
+    /// The data folder.
+    dir: std::path::PathBuf,
     state: Arc<AppState>,
     account: Account,
     answers: Answers,
@@ -74,6 +79,33 @@ fn bank_lines(rows: Value) -> Value {
 
 fn day(rows: Value) -> Value {
     grid(&["id", "mutatieNr", "datum", "bedrag"], rows)
+}
+
+/// EB MCP as it starts in `dir`, with its one account signed in.
+fn started(dir: &std::path::Path, base: &str) -> Arc<AppState> {
+    let state = Arc::new(AppState::new(
+        crate::accounts::AccountStore::open(dir).unwrap(),
+        crate::ebapi::EbClient::new(base).unhurried(),
+        Arc::<crate::state::testing::FakeJar>::default(),
+    ));
+    state.approvals.open_in(dir).unwrap();
+    state.approvals.check_accounts(&state.accounts, now_ms());
+    state.log.open_with(
+        crate::logstore::log_file(dir),
+        &state.approvals.waiting_log_ids(),
+    );
+    if let Some(account) = state.accounts.list().first() {
+        state.jar_put("sessie", vec![("auth-token".into(), "jwt".into())]);
+        state.add_session(account.id, &account.label, "sessie");
+        state.set_administration(account.id, "Studio Noord B.V.");
+    }
+    state
+}
+
+impl Drop for Fake {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
 }
 
 impl Fake {
@@ -203,12 +235,16 @@ impl Fake {
         let base = format!("http://{}/v1/api/", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
-        let state = Arc::new(crate::state::testing::state_with(Arc::default(), &base));
-        let account = state.accounts.add(input(rights)).unwrap();
-        state.jar_put("sessie", vec![("auth-token".into(), "jwt".into())]);
-        state.add_session(account.id, &account.label, "sessie");
-        state.set_administration(account.id, "Studio Noord B.V.");
+        let dir = std::env::temp_dir().join(format!("ebmcp-again-{}", Uuid::new_v4()));
+        crate::accounts::AccountStore::open(&dir)
+            .unwrap()
+            .add(input(rights))
+            .unwrap();
+        let state = started(&dir, &base);
+        let account = state.accounts.list().remove(0);
         Self {
+            base,
+            dir,
             state,
             account,
             answers,

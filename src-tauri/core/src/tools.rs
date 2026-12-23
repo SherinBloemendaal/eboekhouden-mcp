@@ -1290,6 +1290,8 @@ const WENT_UP: &str = "Deze wijziging wacht op het akkoord van de gebruiker.";
 /// Why the gate held a request back that `approve` never let go: a fault in EB MCP.
 const NOT_APPROVED: &str =
     "EB MCP hield deze wijziging tegen: er is geen akkoord voor. Er is niets gewijzigd.";
+/// Why a change was held back at the last moment: that it leaves could not be written down.
+const NOT_NOTED: &str = "EB MCP kon niet op de schijf vastleggen dat deze wijziging vertrekt en heeft haar daarom niet verstuurd; kijk of de datamap vol of niet te beschrijven is.";
 /// Under this name a tool notes the bank line it books (`Run::also`).
 const BANK_LINE: &str = "de bankregel";
 /// The answer of a write tool whose task stopped halfway (a panic, or the app shutting down).
@@ -1404,8 +1406,6 @@ const CLIENT_ANSWER_WAIT: Duration = Duration::from_secs(5 * 60);
 
 /// Why nothing was changed after the question of Akkoord via de client, in words the AI client reads.
 const CLIENT_DECLINED: &str = "De gebruiker heeft dit geweigerd in de vraag om akkoord. Er is niets gewijzigd. Probeer het niet opnieuw of op een andere manier.";
-const CLIENT_CLOSED: &str = "De vraag om akkoord is gesloten zonder ja van de gebruiker: niemand antwoordde (bij een vraag in delen: niet op elk deel), de client toonde de vraag niet, of het antwoord telde niet. Het voorstel is vervallen en er is niets gewijzigd. Vraag de gebruiker of hij dit wil voordat je het opnieuw probeert.";
-const CLIENT_GONE: &str = "De client stopte met wachten voordat de gebruiker antwoordde; het voorstel is vervallen. Er is niets gewijzigd.";
 
 fn client_name(context: &RequestContext<RoleServer>) -> String {
     context
@@ -2324,9 +2324,8 @@ impl EbMcp {
     /// one after the other (question.rs), and one that is too long for those is refused: a yes counts only for
     /// what was shown. Only "accept" to the last part, after "accept" to each before it, is the yes, for the revision
     /// the question showed; "decline" to any of them refuses it. Anything else (a question closed, no answer in time, an
-    /// error, a client that stopped waiting) lets it lapse, so nothing waits on a server where nobody could
-    /// answer it later; unless it is another revision by then, which that question was not about. `told`: what
-    /// comes of the proposal, here or another way.
+    /// error, a client that stopped waiting) is no answer: the yeses to the parts before it are gone with it, and the proposal
+    /// goes on waiting; the call says so with its number. `told`: what comes of the proposal, here or another way.
     async fn ask_client(
         &self,
         context: &RequestContext<RoleServer>,
@@ -2335,50 +2334,20 @@ impl EbMcp {
         mut told: oneshot::Receiver<Told>,
     ) -> CallToolResult {
         use rmcp::model::{ElicitRequestParams, ElicitationAction, ElicitationSchema};
-        /// Lets the revision that was asked lapse when the call ends before the client answered.
-        struct Unanswered<'a> {
-            state: &'a AppState,
-            id: u64,
-            revision: u64,
-            armed: bool,
-        }
-        impl Unanswered<'_> {
-            fn lapse(&mut self, why: &str) {
-                self.armed = false;
-                let lapsed = Answer::Lapsed(why.to_owned());
-                self.state
-                    .approvals
-                    .end_shown(self.id, self.revision, lapsed, now_ms());
-                let _ = self.state.events.send(AppEvent::ApprovalsChanged);
-            }
-        }
-        impl Drop for Unanswered<'_> {
-            fn drop(&mut self) {
-                if self.armed {
-                    self.lapse(CLIENT_GONE);
-                }
-            }
-        }
         let answer = |told: Told| match told {
             Told::Ended { error, text } => ended_answer(error, text),
             Told::Waits => self.waiting_answer(id, None),
         };
         let approvals = &self.state.approvals;
+        approvals.put_by_question(id);
         let Some(shown) = approvals.get(id).map(|detail| detail.record.proposal) else {
             return CallToolResult::error(vec![ContentBlock::text(CUT_OFF.to_owned())]);
         };
         let revision = shown.revision;
-        let mut unanswered = Unanswered {
-            state: &self.state,
-            id,
-            revision,
-            armed: true,
-        };
         let mut progress = StillWaits::new(context, id, None);
         let mut asked_all = true;
         let parts = crate::question::parts(&shown, now_ms());
         if parts.is_none() {
-            unanswered.armed = false;
             asked_all = false;
             approvals.end(
                 id,
@@ -2401,10 +2370,7 @@ impl EbMcp {
                 tokio::select! {
                     biased;
                     // Answered another way meanwhile: the account was removed, or set to read-only.
-                    heard = &mut told => {
-                        unanswered.armed = false;
-                        return answer(heard.unwrap_or(Told::Waits));
-                    }
+                    heard = &mut told => return answer(heard.unwrap_or(Told::Waits)),
                     answered = &mut asked => break answered,
                     _ = progress.tick() => {}
                 }
@@ -2413,19 +2379,20 @@ impl EbMcp {
                 // A yes to this part; the next one is asked, and nothing happens yet.
                 Ok(ElicitationAction::Accept) => continue,
                 Ok(ElicitationAction::Decline) => {
-                    unanswered.armed = false;
                     approvals.end(id, Answer::Refused(CLIENT_DECLINED.to_owned()), now_ms());
                 }
-                Ok(_) => unanswered.lapse(CLIENT_CLOSED),
+                // Nobody said yes and nobody said no.
+                Ok(_) => return self.waiting_answer(id, None),
                 Err(error) => {
-                    log::warn!("proposal {id}: the client's question failed: {error}");
-                    unanswered.lapse(CLIENT_CLOSED);
+                    log::info!(
+                        "proposal {id}: its question got no answer ({error}); it goes on waiting"
+                    );
+                    return self.waiting_answer(id, None);
                 }
             }
             asked_all = false;
             break;
         }
-        unanswered.armed = false;
         if asked_all {
             let how = format!("Akkoord via de vraag in {client}");
             match approvals.approve_in_chat(id, Some(revision), how, now_ms()) {
@@ -2434,12 +2401,6 @@ impl EbMcp {
                 // Somebody else was first: what came of that follows.
                 Err(NotApproved::Gone) => {}
             }
-        } else if approvals
-            .get(id)
-            .is_some_and(|d| d.record.status == approvals::Status::Waiting)
-        {
-            // It is another revision by now, and the question that got no yes was not about that one.
-            return self.waiting_answer(id, None);
         }
         let _ = self.state.events.send(AppEvent::ApprovalsChanged);
         loop {
@@ -2499,7 +2460,18 @@ impl EbMcp {
         if let Some(sentence) = proposal.why_it_waits() {
             value["voor_de_gebruiker"] = json!(sentence);
         }
-        if stopped || self.state.chat_approval() {
+        // What went to the user as a question is only his to answer, also where the chat approves other changes.
+        let in_chat = self.state.chat_approval() && !self.state.approvals.by_question(id);
+        // A yes in the chat has to come much sooner than the proposal lapses.
+        value["wacht_tot"] = json!(
+            if in_chat {
+                Some(proposal.asked_at + CHAT_APPROVAL_MAX.as_millis() as u64)
+            } else {
+                proposal.expires_at
+            }
+            .and_then(local_time)
+        );
+        if stopped || in_chat {
             value["regels"] = json!(proposal.lines);
         }
         let changed = "Zeg de gebruiker wat er in voor_de_gebruiker staat. Er is niets gewijzigd: EB MCP keek het na het akkoord eerst na, en dit is niet meer wat de gebruiker zag. \
@@ -2508,7 +2480,7 @@ impl EbMcp {
             "Klopt de nieuwe versie, leg haar dan aan de gebruiker voor met akkoord_opnieuw_vragen (voorstel_id {id}); klopt zij niet \
              (de regel is al geboekt, de factuur is veranderd), trek het voorstel dan in met akkoord_intrekken en doe zo nodig een nieuwe aanroep."
         );
-        value["let_op"] = json!(if self.state.chat_approval() {
+        value["let_op"] = json!(if in_chat {
             format!(
                 "{} Laat de gebruiker deze wijziging zien (titel en regels, in gewone woorden) en \
                  vraag of hij akkoord geeft. Pas als de gebruiker in deze chat uitdrukkelijk ja zegt op dit voorstel, roep \
@@ -2539,8 +2511,9 @@ impl EbMcp {
             )
         } else if self.state.headless() {
             format!(
-                "De wijziging wacht; er is nog niets gewijzigd. De regels van akkoord_status (voorstel_id {id}) zeggen of er na een akkoord iets tussen kwam. \
-                 Leg haar opnieuw voor met akkoord_opnieuw_vragen (voorstel_id {id}); doe deze aanroep niet opnieuw."
+                "Er is nog geen antwoord van de gebruiker, dus er is niets gewijzigd. De wijziging blijft wachten, tot het moment in wacht_tot. \
+                 Doe deze aanroep niet opnieuw en probeer het niet op een andere manier. Vraag de uitkomst later op met akkoord_status (voorstel_id {id}). \
+                 Vraagt de gebruiker erom of is hij er weer, leg de vraag dan opnieuw voor met akkoord_opnieuw_vragen (voorstel_id {id}); is de wijziging niet meer nodig, trek haar dan in met akkoord_intrekken."
             )
         } else {
             format!(
@@ -2752,12 +2725,20 @@ impl EbMcp {
         if !write.gate.commit() {
             return Err(Halt::Refused(ABANDONED.into()));
         }
+        // What is kept to compare with later stands on the disk, and no secret may.
+        let hashed = |value: &Value| approvals::hashed_secrets(value);
         let shown = Shown {
             title: built.title.clone(),
             lines: built.lines.clone(),
             danger,
-            body: built.body.clone(),
-            also: write.also.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+            body: hashed(&built.body),
+            also: write
+                .also
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .map(|(name, value)| (name.clone(), hashed(value)))
+                .collect(),
         };
         if let Some(redo) = &write.redo {
             return self.still_as_shown(run, write, redo, shown, kind);
@@ -2857,11 +2838,18 @@ impl EbMcp {
             also: shown.also,
             source,
             conversation: run.conversation.clone(),
+            identity: crate::proposals::identity(&run.account),
         };
         let (proposal, told) = match self.state.approvals.ask(ask, technical, write.beside, now) {
             Ok(up) => up,
             // Written another way, or twice at one moment: the other one was first.
-            Err(first) => return same(first),
+            Err(approvals::NotUp::Same(first)) => return same(first),
+            Err(approvals::NotUp::NotKept(why)) => {
+                log::error!("a proposal could not be kept on the disk: {why}");
+                return Err(Halt::Error(
+                    "EB MCP kon dit voorstel niet op de schijf bewaren en legt het daarom niet voor. Er is niets gewijzigd. Zeg de gebruiker dat er iets mis is met de datamap van EB MCP (vol of niet te beschrijven).".into(),
+                ));
+            }
         };
         {
             let mut progress = write.progress();
@@ -2957,20 +2945,33 @@ impl EbMcp {
             return Ok(write.redo.as_ref().and(deciding).and_then(by));
         }
         self.still_allowed(run, kind).map_err(Halt::Refused)?;
-        let Some(redo) = &write.redo else {
-            progress.sent = true;
-            return Ok(None);
-        };
         // The very yes that has it running, asked under the lock of the queue.
-        if !self
-            .state
-            .approvals
-            .holds(redo.job.proposal.id, redo.job.turn)
+        if let Some(redo) = &write.redo
+            && !self
+                .state
+                .approvals
+                .holds(redo.job.proposal.id, redo.job.turn)
         {
             log::error!("a change whose yes was over was held back");
             return Err(Halt::Error(NOT_APPROVED.into()));
         }
+        // On the disk before it leaves: whatever stops the program after this, it knows that it does not know.
+        if let Some(id) = progress.proposal
+            && let Err(why) = self.state.approvals.sending(id)
+        {
+            log::error!("proposal {id} was held back: {why}");
+            write
+                .seen
+                .unread
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_or_insert_with(|| NOT_NOTED.to_owned());
+            return Err(Halt::Error(NOT_NOTED.into()));
+        }
         progress.sent = true;
+        let Some(redo) = &write.redo else {
+            return Ok(None);
+        };
         redo.sent.store(true, std::sync::atomic::Ordering::SeqCst);
         let last = *write.seen.last.lock().unwrap_or_else(|e| e.into_inner());
         Ok(by(deciding
@@ -2987,6 +2988,9 @@ impl EbMcp {
         let mut progress = write.progress();
         if first && !call.went {
             progress.sent = false;
+            if let Some(id) = progress.proposal {
+                self.state.approvals.not_sent(id);
+            }
             if let Some(redo) = &write.redo {
                 redo.sent.store(false, std::sync::atomic::Ordering::SeqCst);
             }
@@ -4376,6 +4380,7 @@ fn proposal_status(detail: &approvals::Detail, full: bool) -> Value {
         "account": record.proposal.account,
         "client": record.proposal.client,
         "gevraagd_op": local_time(record.proposal.asked_at),
+        "wacht_tot": record.proposal.expires_at.filter(|_| record.status == approvals::Status::Waiting).and_then(local_time),
         "beantwoord_op": record.decided_at.and_then(local_time),
         "besluit": record.decision.map(approvals::Decision::dutch),
         "fout": record.error,
@@ -4444,7 +4449,7 @@ const CHAT_RESULT_WAIT: Duration = Duration::from_secs(45);
 const CHAT_WORDS_MAX: usize = 300;
 
 /// What the states of `akkoord_status` mean, for the AI client.
-const STATUS_WORDS: &str = "wacht: de gebruiker heeft nog niet geantwoord, of na zijn akkoord bleek het in e-Boekhouden anders te zijn (veranderd zegt wat; er is dan niets gewijzigd en de nieuwe versie vraagt een eigen akkoord); bezig: goedgekeurd, EB MCP kijkt het na en voert het uit; uitgevoerd: gedaan, resultaat geeft het antwoord van de tool; mislukt: goedgekeurd maar e-Boekhouden of EB MCP gaf een fout, zie fout; onbekend: goedgekeurd en naar e-Boekhouden gestuurd, maar of het is uitgevoerd is niet zeker, resultaat geeft het antwoord van de tool en let_op zegt waar eerst gekeken moet worden; probeer het niet opnieuw voordat dat is gedaan; geweigerd: de gebruiker weigerde, of het account ging uit of werd alleen-lezen, er is niets gewijzigd; vervallen: EB MCP startte opnieuw of de inloggegevens van het account veranderden voor er een antwoord was, er is niets gewijzigd. ingetrokken: een AI-client trok het voorstel zelf in met akkoord_intrekken voordat de gebruiker antwoordde, er is niets gewijzigd. teruggestuurd: de gebruiker stuurde het voorstel terug met een opmerking (opmerking_van_de_gebruiker), er is niets gewijzigd; pas het voorstel aan en doe de aanroep opnieuw.";
+const STATUS_WORDS: &str = "wacht: de gebruiker heeft nog niet geantwoord, of na zijn akkoord bleek het in e-Boekhouden anders te zijn (veranderd zegt wat; er is dan niets gewijzigd en de nieuwe versie vraagt een eigen akkoord); bezig: goedgekeurd, EB MCP kijkt het na en voert het uit; uitgevoerd: gedaan, resultaat geeft het antwoord van de tool; mislukt: goedgekeurd maar e-Boekhouden of EB MCP gaf een fout, zie fout; onbekend: goedgekeurd en naar e-Boekhouden gestuurd, maar of het is uitgevoerd is niet zeker, resultaat geeft het antwoord van de tool en let_op zegt waar eerst gekeken moet worden; probeer het niet opnieuw voordat dat is gedaan; geweigerd: de gebruiker weigerde, of het account ging uit of werd alleen-lezen, er is niets gewijzigd; vervallen: er kwam een week geen antwoord, of de inloggegevens van het account veranderden, er is niets gewijzigd. ingetrokken: een AI-client trok het voorstel zelf in met akkoord_intrekken voordat de gebruiker antwoordde, er is niets gewijzigd. teruggestuurd: de gebruiker stuurde het voorstel terug met een opmerking (opmerking_van_de_gebruiker), er is niets gewijzigd; pas het voorstel aan en doe de aanroep opnieuw.";
 
 /// The tools that only exist where the user has no window to approve in (`eb-mcp-server`): each when its way of
 /// approving is on.
@@ -4810,6 +4815,12 @@ impl EbMcp {
         if detail.record.proposal.danger {
             return refused(format!(
                 "Voorstel {id} is verwijderen, versturen of een ingrijpende wijziging: daarvoor geldt akkoord in de chat niet. Er is niets goedgekeurd. Trek het in met akkoord_intrekken; de gebruiker doet dit in e-Boekhouden zelf of met de EB MCP-app."
+            ));
+        }
+        // Its question went to the user himself: only his answer there counts, not what a client says he said.
+        if self.state.approvals.by_question(id) {
+            return refused(format!(
+                "Voorstel {id} is de gebruiker voorgelegd in een vraag van je client, en alleen zijn antwoord daarop telt. Er is niets goedgekeurd. Leg de vraag opnieuw voor met akkoord_opnieuw_vragen (voorstel_id {id})."
             ));
         }
         let now = crate::state::now_ms();
@@ -7635,7 +7646,7 @@ fn server_instructions(chat: bool, client: crate::state::ClientApproval) -> Stri
 /// The server with Akkoord via de client: the AI client puts a change that needs approval to the user itself.
 const SERVER_APPROVAL_IN_CLIENT: &str = "AKKOORD GEEFT DE GEBRUIKER IN EEN VRAAG DIE JE CLIENT TOONT. \
      Een tool die iets wijzigt en akkoord vraagt, laat je client de gebruiker een vraag tonen met wat er gaat gebeuren, en blijft open tot hij antwoordt. \
-     Zegt de gebruiker ja, dan voert EB MCP de wijziging uit en geeft de tool de uitkomst. Zegt hij nee, sluit hij de vraag of antwoordt niemand, dan is er niets gewijzigd: probeer het dan niet opnieuw of op een andere manier, maar vraag de gebruiker wat hij wil. \
+     Zegt de gebruiker ja, dan voert EB MCP de wijziging uit en geeft de tool de uitkomst. Zegt hij nee, dan is er niets gewijzigd: probeer het dan niet opnieuw of op een andere manier, maar vraag de gebruiker wat hij wil. Antwoordt niemand of sluit hij de vraag, dan komt er status wacht met een voorstel_id: de wijziging blijft een week wachten, akkoord_status geeft later de uitkomst en akkoord_opnieuw_vragen legt de vraag opnieuw voor. \
      Na het ja kijkt EB MCP eerst na of alles in e-Boekhouden nog is zoals de gebruiker het zag. Is het anders, dan gaat er niets uit en komt er status wacht met een nieuwe versie van het voorstel: vertel de gebruiker wat er anders is (voor_de_gebruiker in het antwoord zegt het in één zin), en leg het met akkoord_opnieuw_vragen (voorstel_id) opnieuw voor of trek het in met akkoord_intrekken. \
      Jij kunt dat akkoord niet geven en er is geen tool voor. Kan je client zo'n vraag niet tonen, dan weigert de tool. \
      Zegt een tool dat de uitkomst onbekend is (een mail of bestand dat mogelijk al weg is), probeer het dan niet opnieuw maar laat de gebruiker eerst kijken.";

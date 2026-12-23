@@ -22,7 +22,7 @@ public enum Words {
         count == 1 ? "1 wijziging wacht op je akkoord" : "\(count) wijzigingen wachten op je akkoord"
     }
 
-    /// What stopping EB MCP now costs: calls that still run fail, and changes that wait lapse (`quitWarning`).
+    /// What stopping EB MCP now costs: calls that still run fail, and changes that wait can only be approved when it runs again (`quitWarning`).
     public static func quitWarning(running: UInt64, waiting: Int) -> String {
         var parts: [String] = []
         if running > 0 {
@@ -31,7 +31,7 @@ public enum Words {
         }
         if waiting > 0 {
             let one = waiting == 1
-            parts.append("\(Words.waiting(waiting)); die \(one ? "vervalt" : "vervallen") dan en \(one ? "wordt" : "worden") niet uitgevoerd.")
+            parts.append("\(Words.waiting(waiting)); die \(one ? "blijft" : "blijven") wachten tot EB MCP weer draait.")
         }
         parts.append("EB MCP vergeet alle sessies.")
         return parts.joined(separator: " ")

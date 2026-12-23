@@ -36,6 +36,31 @@ const KEEP_ALIVE_EVERY: Duration = Duration::from_secs(5 * 60);
 /// How long proposals that come up close together are gathered into one notification.
 const NOTIFY_GATHER: Duration = Duration::from_secs(2);
 
+/// How long an app that starts waits for the one before it (an update starts it again) to let go of its folder.
+const TAKE_OVER: Duration = Duration::from_secs(5);
+
+/// Opens the approvals in `dir`, which is this app's alone while it runs.
+fn open_approvals(approvals: &approvals::Approvals, dir: &Path) -> Result<(), String> {
+    use crate::proposals::NotOpen;
+    let until = std::time::Instant::now() + TAKE_OVER;
+    loop {
+        match approvals.open_in(dir) {
+            Ok(()) => return Ok(()),
+            Err(NotOpen::InUse) if std::time::Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(NotOpen::InUse) => {
+                return Err("EB MCP draait al en gebruikt dezelfde map; sluit die eerst".into());
+            }
+            Err(NotOpen::Failed(why)) => {
+                return Err(format!(
+                    "De wachtende voorstellen zijn niet te openen: {why}"
+                ));
+            }
+        }
+    }
+}
+
 /// Where the service keeps its files and where it listens.
 pub struct Config {
     /// The app's config folder: accounts, settings, the request log, the approval history and the token.
@@ -108,7 +133,7 @@ pub struct Service {
 
 impl Service {
     /// Opens the stores in `config.dir`, starts the MCP server and the loops on `runtime`, and returns the service.
-    /// Fails only when accounts.json can be neither read nor set aside.
+    /// Fails when accounts.json can be neither read nor set aside, and when the folder of what waits cannot be used.
     pub fn start(
         config: Config,
         shell: Arc<dyn Shell>,
@@ -126,10 +151,16 @@ impl Service {
             EbClient::production(),
             Arc::new(SessionJar::default()),
         ));
-        // The request log and its statistics of earlier runs, and the approval history, before the server takes
-        // its first call. What still waited for an answer when EB MCP stopped lapses.
-        app_state.log.open(logstore::log_file(&dir));
-        app_state.approvals.open(approvals::history_file(&dir));
+        // What waits, the approval history, and the request log with its statistics of earlier runs, before the
+        // server takes its first call. What still waited when EB MCP stopped goes on waiting.
+        open_approvals(&app_state.approvals, &dir)?;
+        app_state
+            .approvals
+            .check_accounts(&app_state.accounts, state::now_ms());
+        app_state.log.open_with(
+            logstore::log_file(&dir),
+            &app_state.approvals.waiting_log_ids(),
+        );
         app_state.set_approval_wait(approval_wait(&settings.get()));
         // Calls logged by 0.4.0 carry no wait yet: their proposals' records know when it began and ended.
         for detail in app_state.approvals.since(0) {
@@ -253,6 +284,9 @@ impl Service {
             let mut kept_alive: Option<std::time::Instant> = None;
             loop {
                 tokio::time::sleep(Duration::from_secs(60)).await;
+                if idle_state.approvals.expire(state::now_ms()) > 0 {
+                    let _ = idle_state.events.send(AppEvent::ApprovalsChanged);
+                }
                 let now = settings.get();
                 if now.keep_signed_in {
                     // Right after it is turned on, then every KEEP_ALIVE_EVERY.
@@ -1035,6 +1069,7 @@ mod tests {
         approvals::Proposal {
             revision: 1,
             stopped: None,
+            expires_at: None,
             id,
             account_id: Uuid::nil(),
             account: "Studio Noord".into(),

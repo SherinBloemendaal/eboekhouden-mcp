@@ -66,7 +66,7 @@ The words of a proposal come from invoices, bank lines, mails and arguments; any
   - Before looking, unseen characters, other spaces, number codes and digits of other scripts are made plain.
 - **A yes counts only for what was shown, so a question is never cut** (`core/src/question.rs`). A question has room for 2500 characters.
   What does not fit goes in questions after each other: "DEEL 1 VAN 3". Only the yes to the last one, after a yes to each
-  before it, is the yes. A no at any of them refuses all of it; no answer at any of them lets it lapse; and nothing of an
+  before it, is the yes. A no at any of them refuses all of it; without an answer at one of them it goes on waiting and is asked from the first part again; and nothing of an
   earlier part is kept. A line goes whole to the next part. Only a text longer than a part is spread over parts, between two
   words, never through a link, an address, an IBAN, a long number or an amount.
 - What does not fit in 5 parts is not asked and not done: "vraag het in kleinere delen". Where e-Boekhouden does everything at once
@@ -163,6 +163,54 @@ and after the yes the period is opened and exactly that is put in it.
 
 A conversation is known by its MCP session. A gateway that puts several conversations in one session makes them look like
 one; then the question is put again instead of the number being told, and still nothing goes up twice.
+
+## What waits is on the disk
+
+Each proposal has a file in the folder `proposals` of the data folder (`core/src/proposals.rs`): `<id>.json`, and
+`<id>.file` with the bytes of what it takes along. The folder is 0700 and the files 0600. A file is written whole, synced
+and renamed, and what is in it is checked with a SHA-256 when it is read. A proposal that cannot be written does not go up,
+and a change whose leaving cannot be written does not leave.
+
+| When EB MCP stops | At the next start |
+|---|---|
+| while the proposal waits | it goes on waiting, the same number and version |
+| after a yes, before its request | it waits again; that yes is used up |
+| after its request, before the answer | `onbekend`, with where to look. Never sent again. The same for a change that needed no approval |
+| after a no | refused |
+| while a question goes in parts, whatever was said to the first ones | it goes on waiting, and is asked from the first part again |
+
+**What stands in the way on the disk:**
+
+| | What happens |
+|---|---|
+| The disk is full, or the folder cannot be written | No proposal goes up, and no change leaves: both say why. What waits already stays as it was on the disk |
+| The disk gets full after a request left | Its file goes on saying that it was sent, so after a restart it is `onbekend`, and never "nothing was changed" |
+| It cannot be noted that a question was put in the client | The proposal does not outlive the program, or after a restart the word of the client (`akkoord_geven`) could approve it |
+| Killed while a file was written | The new one is half there under another name; the whole one is in its place and counts. The half one is removed at the start, as are the bytes of a proposal that did not come to be |
+| A file is damaged, or in a format this version does not know | It is not run and set aside (`<id>.json.damaged`, removed after a week). Nobody can say how far it was, so it is `onbekend` |
+| A proposal another version of the program made, in the format this one knows | It waits. After a yes its tool runs again and is compared, so when this version makes something else of it, or cannot make it, nothing is sent and it says so |
+
+At the start the account list counts as it is then: a right that is off or an account that is gone refuses what waited of it,
+and other sign-in details let it lapse. A proposal waits seven days, then it lapses. A question that nobody answers is no no:
+it goes on waiting, and only the user's own answer to the question (or a window) approves it, never `akkoord_geven`.
+
+**What is in the files.** The arguments whole, since a masked one cannot be run again. So nothing of these files goes into a
+log, the history or an answer to an AI client; those have their masked and shortened copy, as before. No password, no session
+and no token: a value under such a name in what e-Boekhouden answered stands there as its SHA-256, and arguments with
+such a name are not written at all (that proposal then ends with the program).
+
+**One program at a time** has the folder, by a lock. A server that finds it in use waits 15 seconds for the one before it, and
+then does not start. The lock is one of the system: a container on a Mac does not see the one of a program beside it.
+
+**A copy of the data folder** has the waiting proposals of the moment it was made. Take `proposals` out before another EB MCP
+uses it, and before an old copy is put back: something in it may have been carried out since.
+
+**An update** from 0.9 needs nothing: what waited in memory lapses at its stop, as it always did. **The way back** neither:
+0.9 does not know the folder, reads the same history and lets what waits lapse. What it let lapse does not come back when
+the newer version returns.
+
+The tests for this are in `core/src/again/tests/disk.rs`. The one that fills a real disk needs one of its own to fill, and is
+run by hand: `TMPDIR=<folder on a disk of 2 MB> cargo test -p eb-mcp-core --lib full_disk -- --ignored`.
 
 ## Putting the question again
 

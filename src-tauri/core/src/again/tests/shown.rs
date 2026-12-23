@@ -41,14 +41,15 @@ async fn a_long_question_goes_in_parts_and_all_of_them_need_a_yes() {
     assert!(!*early.lock().unwrap(), "nothing goes before the last yes");
     assert_eq!(fake.sent().len(), 1);
 
-    // A no, or no answer, at any of them is a no for all of it.
+    // A no at any of them is a no for all of it. Without an answer to one of them there is no yes at all, whatever was said
+    // to the ones before it: it goes on waiting, and its question begins at the first part again.
     for (at, action, status) in [
         (1, "decline", Status::Refused),
         (2, "decline", Status::Refused),
         (of, "decline", Status::Refused),
-        (1, "cancel", Status::Lapsed),
-        (2, "cancel", Status::Lapsed),
-        (of, "cancel", Status::Lapsed),
+        (1, "cancel", Status::Waiting),
+        (2, "cancel", Status::Waiting),
+        (of, "cancel", Status::Waiting),
     ] {
         let fake = Fake::new(Rights::ASK).await.serve(true).await;
         let said = fake
