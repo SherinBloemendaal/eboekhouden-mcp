@@ -957,6 +957,8 @@ fn a_payment_file_that_pays_something_else_is_known() {
             "niet lezen",
         ),
         (right.replacen("100.00", "honderd", 1), "niet lezen"),
+        // The bank would pay nothing of what stands in a comment.
+        (format!("<!-- {right} -->"), "niet lezen"),
         (String::new(), "niet lezen"),
     ] {
         let said = pays(&file).unwrap_err();
@@ -1392,6 +1394,30 @@ mod end_to_end {
         assert!(
             text.contains("niet_verstuurd") && text.contains("na te kijken"),
             "{text}"
+        );
+
+        // Nobody knows whether this one was made: another file with the same invoice in it says so.
+        answers.lock().unwrap().insert(
+            "POST openpost/export/betaalbestand".to_owned(),
+            json!({"__status": 500}),
+        );
+        let (_, text) = client.call("betaalbestand_maken", betalen(&dir)).await;
+        let id = waiting_id(&text);
+        assert!(state.approvals.decide(id, true, 1));
+        assert_eq!(settled(&state, id).await, Status::Unknown);
+        let mut call = betalen(&dir);
+        call["groeperen"] = json!(false);
+        let (_, text) = client.call("betaalbestand_maken", call).await;
+        waiting_id(&text);
+        let warned = up().lines;
+        assert!(
+            warned
+                .iter()
+                .any(|l| l.label == "Let op, al eerder verstuurd"
+                    && l.value.contains(&format!(
+                        "factuur F001 van Bakkerij Jansen in voorstel {id} "
+                    ))),
+            "{warned:?}"
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }

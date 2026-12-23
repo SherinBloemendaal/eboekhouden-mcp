@@ -2786,6 +2786,49 @@ mod tests {
         );
     }
 
+    /// Another change that does the same with one of the same things asks as well, also where it would run by itself.
+    #[test]
+    fn a_change_about_one_of_the_same_things_asks_too() {
+        let approvals = Approvals::default();
+        let account = Uuid::new_v4();
+        let of = |what: &str, things: &[&str]| Technical {
+            known: known(account, json!({"wat": what}), what).concerning(
+                things
+                    .iter()
+                    .map(|one| Concern::of(account, "mailen", one, &format!("factuur {one}")))
+                    .collect(),
+            ),
+            ..technical()
+        };
+        let id = auto(
+            &approvals,
+            ask(account, "Twee"),
+            of("twee", &["F1", "F2"]),
+            5,
+        );
+        approvals.finish_unknown(id, &json!({}), "kijk eerst".into(), 5);
+        assert_eq!(
+            approvals
+                .record_auto(ask(account, "Een"), of("een", &["F2"]), None, 6)
+                .unwrap_err()
+                .0,
+            NotAlone::TriedBefore
+        );
+        assert!(
+            approvals
+                .record_auto(ask(account, "Ander"), of("ander", &["F3"]), None, 6)
+                .is_ok()
+        );
+        let (asked, _h) = up(&approvals, ask(account, "Een"), of("een", &["F2"]), 6);
+        assert!(
+            asked.lines[0]
+                .value
+                .contains(&format!("factuur F2 in voorstel {id} ")),
+            "{:?}",
+            asked.lines[0]
+        );
+    }
+
     /// Nothing in the words of a proposal hides or passes for another line, whoever wrote them.
     #[test]
     fn the_words_of_a_proposal_hide_nothing() {

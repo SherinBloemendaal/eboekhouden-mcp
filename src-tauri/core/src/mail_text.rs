@@ -303,6 +303,7 @@ mod tests {
                 "https://evil.example/f",
             ),
             ("<form action=/betaal>", "/betaal"),
+            ("<a href=\"&#47;betaal/9\">x</a>", "/betaal/9"),
             (
                 "<button formaction=\"//evil.example/b\">",
                 "//evil.example/b",

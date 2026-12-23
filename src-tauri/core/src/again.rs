@@ -347,6 +347,7 @@ fn leaves(name: &str, was: &Value, now: &Value, found: &mut Vec<Differs>) {
         }
         // Things with an id of their own are paired by it, so one that came or went does not make all after it differ.
         (Value::Array(a), Value::Array(b)) if by_id(a) && by_id(b) => {
+            let before = found.len();
             for (at, one) in a.iter().enumerate() {
                 let now = b.iter().find(|o| o["id"] == one["id"]);
                 let label = format!("{name}, regel {}", at + 1);
@@ -363,7 +364,7 @@ fn leaves(name: &str, was: &Value, now: &Value, found: &mut Vec<Differs>) {
                 }
             }
             // The same things in another order.
-            if found.is_empty() {
+            if found.len() == before {
                 found.push(Differs {
                     label: name.to_owned(),
                     was: None,

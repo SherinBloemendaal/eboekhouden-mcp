@@ -1610,6 +1610,35 @@ fn says_what_differs_and_nothing_when_nothing_does() {
         of(&|n| n.also.clear()),
         "de factuur|{\"regels\":[{\"prijs\":1.5}],\"van\":null}|-"
     );
+    // Lines with an id are paired by it: the one that is gone is told, and not every one after it. The same
+    // lines in another order are no longer the same, also when something else differs too.
+    let lines = |ids: &[u64]| {
+        let lines: Vec<Value> = ids
+            .iter()
+            .map(|id| json!({"id": id, "prijs": id * 10}))
+            .collect();
+        vec![(
+            "de factuur".to_owned(),
+            json!({"nummer": ids.len(), "regels": lines}),
+        )]
+    };
+    let between = |was: &[u64], now: &[u64]| {
+        let of = |ids| Shown {
+            also: lines(ids),
+            ..Shown::default()
+        };
+        differs(&of(was), &of(now))
+    };
+    let gone = between(&[1, 2, 3], &[2, 3]);
+    assert_eq!(gone.len(), 2, "{gone:?}");
+    assert_eq!(gone[1].label, "de factuur, regels, regel 1");
+    assert!(gone[1].was.as_ref().unwrap().contains("10") && gone[1].now.is_none());
+    let moved = between(&[1, 2, 3], &[2, 1, 3]);
+    assert_eq!(moved.len(), 1, "{moved:?}");
+    assert_eq!(
+        moved[0].text.as_deref(),
+        Some("de factuur, regels: een andere volgorde")
+    );
     // A long text shows the part that became another.
     let long = "a".repeat(500);
     let found = differs(
