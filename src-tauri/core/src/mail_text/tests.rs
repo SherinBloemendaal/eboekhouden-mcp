@@ -29,6 +29,7 @@ fn reads_the_text_as_a_browser_does() {
         ("<p>een</p><p>twee</p>drie", "een\ntwee\ndrie"),
         ("<table><tr><td>a</td><td>b</td></tr></table>", "a b"),
         ("&eacute;&hellip;&copy;", "é…©"),
+        ("<noscript><b>een</b></noscript> twee", "een twee"),
     ] {
         assert_eq!(read(html).text, text, "{html}");
     }
@@ -138,6 +139,66 @@ fn finds_every_address_a_message_points_at() {
     ] {
         assert!(told(html, link), "{html}: {:?}", read(html));
     }
+}
+
+/// What a browser does not show stands apart with what it is, also when the same words are in the text; and what the parser
+/// drops is named by the net.
+#[test]
+fn what_is_not_shown_stands_apart() {
+    for (html, apart) in [
+        ("dag<!-- dag -->", "opmerking: dag"),
+        (
+            "dag<!--[if mso]><p>dag</p><![endif]-->",
+            "opmerking: [if mso]><p>dag</p><![endif]",
+        ),
+        ("dag<p hidden>dag <b>dag</b></p>", "verborgen: dag dag"),
+        ("dag<p style=\"display: none\">dag</p>", "verborgen: dag"),
+        ("<title>dag</title>dag", "titel: dag"),
+        (
+            "<style>p { color: red }</style>dag",
+            "stijl: p { color: red }",
+        ),
+        ("dag<script>dag()</script>", "script: dag()"),
+        ("dag<template>dag</template>", "niet getoond: dag"),
+        ("<!DOCTYPE dag>dag", "documenttype: dag"),
+    ] {
+        let read = read(html);
+        assert_eq!(
+            (read.text.as_str(), read.apart.len()),
+            ("dag", 1),
+            "{html}: {read:?}"
+        );
+        assert_eq!(read.apart[0].trim(), apart, "{html}");
+        assert!(read.loose.is_empty(), "{html}: {read:?}");
+    }
+    assert_eq!(
+        read("dag</p title=\"geheim woord\">").loose,
+        ["geheim woord"]
+    );
+    // All of it stands in the lines of a proposal, the text last.
+    let lines = crate::tools::message_lines(
+        "Bericht",
+        "<!-- een --><p>twee</p drie><a href='/vier'>x</a>",
+    );
+    let said: Vec<(&str, &str)> = lines
+        .iter()
+        .map(|l| (l.label.as_str(), l.value.as_str()))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("Bericht, links en afbeeldingen", "/vier"),
+            (
+                "Bericht, niet zichtbaar in een mailprogramma",
+                "opmerking: een"
+            ),
+            (
+                "Bericht, let op, staat in de bron en is hier niet te plaatsen",
+                "drie"
+            ),
+            ("Bericht", "twee\nx"),
+        ]
+    );
 }
 
 /// Every trick of the reviews: each hid a number to pay to from the text.
