@@ -994,6 +994,18 @@ fn a_payment_file_that_pays_something_else_is_known() {
             ),
             "niet lezen",
         ),
+        (
+            right.replacen(
+                "</IBAN></Id></CdtrAcct>",
+                &format!("</IBAN></Id><Id><IBAN>{B}</IBAN></Id></CdtrAcct>"),
+                1,
+            ),
+            "niet lezen",
+        ),
+        (
+            right.replacen("100.00</InstdAmt>", "100.00<X/></InstdAmt>", 1),
+            "niet lezen",
+        ),
         // The currency is what `Ccy` says, and not that EUR stands somewhere in the tag.
         (
             right.replacen("Ccy=\"EUR\"", "Ccy=\"USD\" x=\"EUR\"", 1),
