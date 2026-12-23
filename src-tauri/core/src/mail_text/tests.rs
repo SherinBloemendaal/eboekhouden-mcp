@@ -443,7 +443,7 @@ fn what_some_readers_see_is_not_called_unseen() {
         );
     }
     // A style is no place for addresses: only what is written as one is named.
-    let named = read("<style>p.MsoNormal{color:red} /* https://evil.example/x */</style>dag")
+    let named = read("<style>table.MsoNormal{color:red} /* https://evil.example/x */</style>dag")
         .destinations();
     assert_eq!(named, ["https://evil.example/x"]);
 }
