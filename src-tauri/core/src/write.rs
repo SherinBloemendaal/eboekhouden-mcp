@@ -647,16 +647,16 @@ impl Bankregel {
 
     /// Date, amount, description and id: enough to know the line from the statement.
     pub fn label(&self) -> String {
-        const MAX: usize = 120;
         let datum = self
             .datum
             .map(dutch)
             .unwrap_or_else(|| "zonder datum".into());
-        let mut text: String = self.omschrijving.chars().take(MAX).collect();
-        if self.omschrijving.chars().count() > MAX {
-            text.push('…');
-        }
-        format!("{datum}, {}: {text} (id {})", euro(self.bedrag), self.id)
+        format!(
+            "{datum}, {}: {} (id {})",
+            euro(self.bedrag),
+            self.omschrijving,
+            self.id
+        )
     }
 }
 
@@ -2760,10 +2760,7 @@ pub fn opmaak_changes(now: &Value, new: &Value) -> Result<Vec<Line>, String> {
             .get("content")
             .and_then(Value::as_str)
             .map(strip_tags)
-            .unwrap_or_default()
-            .chars()
-            .take(60)
-            .collect();
+            .unwrap_or_default();
         if words.is_empty() {
             format!("{tag} {}", id(e).unwrap_or(0))
         } else {
@@ -2802,11 +2799,26 @@ pub fn opmaak_changes(now: &Value, new: &Value) -> Result<Vec<Line>, String> {
                 );
                 if before.get("content") != element.get("content") {
                     // Both texts in full: the user must be able to see a changed IBAN or amount, not just "tekst".
-                    lines.push(line(&format!("Tekst van {label} was"), cut(&words(before))));
+                    lines.push(line(
+                        &format!("Tekst van {label} was"),
+                        whole(&words(before)),
+                    ));
                     lines.push(line(
                         &format!("Tekst van {label} wordt"),
-                        cut(&words(element)),
+                        whole(&words(element)),
                     ));
+                    let links = |e: &Value| {
+                        e.get("content")
+                            .and_then(Value::as_str)
+                            .map(crate::mail_text::links)
+                            .unwrap_or_default()
+                    };
+                    if links(before) != links(element) {
+                        lines.push(line(
+                            &format!("Links en afbeeldingen van {label} worden"),
+                            whole(&links(element).join("\n")),
+                        ));
+                    }
                     if words(before) == words(element) {
                         lines.push(line(&format!("Opmaak van {label}"), "de tekst blijft gelijk, de opmaak ervan (lettertype, kleur, links) verandert"));
                     }
@@ -2871,21 +2883,13 @@ pub fn opmaak_changes(now: &Value, new: &Value) -> Result<Vec<Line>, String> {
     Ok(lines)
 }
 
-/// A text for the approval window, whole unless it is very long.
-fn cut(text: &str) -> String {
-    const MAX: usize = 600;
-    if text.chars().count() <= MAX {
-        return if text.is_empty() {
-            "(leeg)".to_owned()
-        } else {
-            text.to_owned()
-        };
+/// A text for the approval, whole: a yes counts only for what was shown.
+fn whole(text: &str) -> String {
+    if text.is_empty() {
+        "(leeg)".to_owned()
+    } else {
+        text.to_owned()
     }
-    format!(
-        "{} … (ingekort, {} tekens)",
-        text.chars().take(MAX).collect::<String>(),
-        text.chars().count()
-    )
 }
 
 /// The words of an HTML fragment on one line.
@@ -5280,6 +5284,38 @@ mod tests {
         );
         args.vervaldatum = Some("2026-10-01".into());
         assert!(offerte_gewijzigd(&args, &now, &books()).is_err());
+    }
+
+    /// A yes counts only for what was shown, so a long text stands whole in the proposal.
+    #[test]
+    fn a_long_text_stands_whole_in_the_proposal() {
+        let long = |end: &str| format!("{}{end}", "woord ".repeat(200));
+        let bankregel = Bankregel {
+            id: 7,
+            datum: None,
+            bedrag: -2.0,
+            omschrijving: long("NL91ABNA0417164300"),
+            grootboek_id: None,
+        };
+        assert!(bankregel.label().contains("NL91ABNA0417164300 (id 7)"));
+        let element = |id: i64, content: String| json!({"id": id, "tag": "text", "x": 1, "y": 10, "width": 100, "height": 20, "content": content});
+        let now = json!({"elements": [element(1, long("oud"))]});
+        let new = json!({"elements": [element(1, long("anders")), element(2, long("nieuw"))]});
+        let lines = opmaak_changes(&now, &new).unwrap();
+        for end in ["oud", "anders", "nieuw\""] {
+            assert!(lines.iter().any(|l| l.value.ends_with(end)), "{end}");
+        }
+        // The same words that lead somewhere else.
+        let to =
+            |link: &str| json!({"elements": [element(1, format!("<a href='{link}'>Betaal</a>"))]});
+        let lines =
+            opmaak_changes(&to("https://a.example/"), &to("https://evil.example/")).unwrap();
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.label.starts_with("Links") && l.value == "https://evil.example/"),
+            "{lines:?}"
+        );
     }
 
     #[test]

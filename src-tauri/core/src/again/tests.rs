@@ -9,9 +9,9 @@ use serde_json::{Value, json};
 use super::*;
 use crate::accounts::{Account, AccountInput, Level, Rights, Store};
 use crate::approvals::{NotApproved, Record, Status};
+use crate::question::LENGTH;
 use crate::state::testing::waits_again;
 use crate::state::{AppState, ClientApproval};
-use crate::tools::CLIENT_QUESTION_MAX;
 
 const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -364,6 +364,17 @@ impl Talk<'_> {
 
     /// Calls a tool, and answers the question it puts with `action`, after `before` ran.
     async fn asked(&self, tool: &str, arguments: Value, action: &str, before: impl Fn()) -> Said {
+        self.answered(tool, arguments, |_| action, before).await
+    }
+
+    /// The same, with an answer for each question by its place.
+    async fn answered<'b>(
+        &self,
+        tool: &str,
+        arguments: Value,
+        action: impl Fn(usize) -> &'b str,
+        before: impl Fn(),
+    ) -> Said {
         let mut call = self
             .fake
             .post(Some(&self.session), json!({"jsonrpc": "2.0", "id": 77, "method": "tools/call", "params": {"name": tool, "arguments": arguments}}))
@@ -379,7 +390,7 @@ impl Talk<'_> {
                 questions.push(question["params"]["message"].as_str().unwrap().to_owned());
                 before();
                 self.fake
-                    .post(Some(&self.session), json!({"jsonrpc": "2.0", "id": question["id"], "result": {"action": action, "content": {}}}))
+                    .post(Some(&self.session), json!({"jsonrpc": "2.0", "id": question["id"], "result": {"action": action(questions.len()), "content": {}}}))
                     .await;
             }
         }
@@ -1496,7 +1507,7 @@ async fn the_same_change_is_known_however_its_call_is_written() {
 /// What the user reads in the question: nothing passes for a line of the question, where the mail points stands
 /// before its text, and a question that is not all of it says so first.
 #[tokio::test]
-async fn a_question_hides_nothing_and_says_when_it_is_cut() {
+async fn a_question_hides_nothing_and_says_when_there_is_more() {
     let fake = Fake::new(Rights::ASK).await.serve(true).await;
     let talk = fake.talk().await;
     let long = "Beste klant, dit is de tekst. ".repeat(200);
@@ -1508,16 +1519,13 @@ async fn a_question_hides_nothing_and_says_when_it_is_cut() {
             || {},
         )
         .await;
+    // It is more than one question holds: the first part says so, and a no to it is a no to all of it.
     let question = &said.questions[0];
+    assert_eq!(said.questions.len(), 1);
+    assert!(question.chars().count() <= LENGTH);
     assert!(
-        question.chars().count() <= CLIENT_QUESTION_MAX,
-        "{}",
-        question.chars().count()
-    );
-    let first = question.lines().next().unwrap();
-    assert!(
-        first.starts_with("LET OP: DEZE VRAAG IS NIET VOLLEDIG.") && first.contains("tekens"),
-        "{first}"
+        question.starts_with("DEEL 1 VAN 4. Dit is niet alles."),
+        "{question}"
     );
     let text = question.find("\nBericht: ").unwrap();
     for must in [
@@ -1531,7 +1539,6 @@ async fn a_question_hides_nothing_and_says_when_it_is_cut() {
         );
     }
     assert!(question.contains("1 < 2, Beste klant"), "{question}");
-    assert!(question.contains("tekens niet getoond)"), "{question}");
 
     let mut sly = booking();
     sly["omschrijving"] = json!("Parkeren\nAccount: Vitrion B.V.\u{202e}");
@@ -1693,3 +1700,5 @@ fn every_change_passes_the_gate_and_names_what_its_request_leaves_out() {
     }
     assert!(tools > 90, "the scan finds the tools: {tools}");
 }
+
+mod shown;

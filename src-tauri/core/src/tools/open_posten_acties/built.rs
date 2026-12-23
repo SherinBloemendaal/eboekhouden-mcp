@@ -943,6 +943,153 @@ pub(super) fn betaalbestand(
     })
 }
 
+/// What goes to one IBAN by a payment file, in whole cents.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Payment {
+    pub iban: String,
+    pub cents: i64,
+}
+
+/// The payments the user sees in the proposal, one per open post.
+pub(super) fn payments(
+    posten: &[Post],
+    begunstigden: &[Begunstigde],
+) -> Result<Vec<Payment>, String> {
+    posten
+        .iter()
+        .map(|post| {
+            let wie = begunstigden
+                .iter()
+                .find(|b| b.relatie_id == post.relatie_id);
+            Some(Payment {
+                iban: wie?.iban.clone(),
+                cents: crate::cents::of(&json!(round2(post.open)))?,
+            })
+        })
+        .collect::<Option<_>>()
+        .ok_or_else(|| {
+            "Een bedrag of IBAN van deze open posten is niet exact te lezen. Er is niets gemaakt"
+                .into()
+        })
+}
+
+/// Whether a SEPA payment file (pain.001) pays what was shown: from the own IBAN, to each IBAN the same amount in
+/// all, in euro, and to no other. e-Boekhouden may take several invoices of one relatie together, so the
+/// amounts are compared per IBAN. A file that cannot be read is not one that is right.
+pub(super) fn file_pays(bytes: &[u8], eigen: &str, payments: &[Payment]) -> Result<(), String> {
+    use std::collections::BTreeMap;
+    let onleesbaar = || "EB MCP kan het bestand niet lezen om het na te kijken".to_owned();
+    // An IBAN and an amount are plain ASCII in any encoding of a name beside them.
+    let text = String::from_utf8_lossy(bytes);
+    let text = text.as_ref();
+    // Comments and character data can hold what is no payment, and a payment file has neither.
+    if text.contains("<!--") || text.contains("<![CDATA[") || text.contains("<!DOCTYPE") {
+        return Err(onleesbaar());
+    }
+    let iban = |inside: &str| -> Option<String> {
+        let ibans = elements(inside, "IBAN")?;
+        let [(_, one)] = ibans.as_slice() else {
+            return None;
+        };
+        Some(iban_schoon(one))
+    };
+    let mut in_file: BTreeMap<String, i64> = BTreeMap::new();
+    let batches = elements(text, "PmtInf")
+        .filter(|b| !b.is_empty())
+        .ok_or_else(onleesbaar)?;
+    // Nothing outside the batches is a payment.
+    let all = elements(text, "CdtTrfTxInf").ok_or_else(onleesbaar)?.len();
+    let mut read = 0;
+    for (_, batch) in &batches {
+        let from = elements(batch, "DbtrAcct")
+            .and_then(|a| iban(a.first()?.1))
+            .ok_or_else(onleesbaar)?;
+        if from != eigen {
+            return Err(format!("er wordt betaald van {from}, en niet van {eigen}"));
+        }
+        for (_, one) in elements(batch, "CdtTrfTxInf").ok_or_else(onleesbaar)? {
+            let to = elements(one, "CdtrAcct").and_then(|a| iban(a.first()?.1));
+            let amounts = elements(one, "InstdAmt").ok_or_else(onleesbaar)?;
+            let [(attributes, amount)] = amounts.as_slice() else {
+                return Err(onleesbaar());
+            };
+            if !attributes.contains("\"EUR\"") && !attributes.contains("'EUR'") {
+                return Err("er staat een bedrag in dat niet in euro is".into());
+            }
+            let cents = crate::cents::of(&json!(amount.trim())).ok_or_else(onleesbaar)?;
+            *in_file.entry(to.ok_or_else(onleesbaar)?).or_default() += cents;
+            read += 1;
+        }
+    }
+    if read != all {
+        return Err(onleesbaar());
+    }
+    let mut asked: BTreeMap<String, i64> = BTreeMap::new();
+    for one in payments {
+        *asked.entry(one.iban.clone()).or_default() += one.cents;
+    }
+    let euro = crate::statement::euro;
+    let mut wrong: Vec<String> = Vec::new();
+    for (iban, cents) in &asked {
+        match in_file.get(iban) {
+            Some(found) if found == cents => {}
+            Some(found) => wrong.push(format!(
+                "naar {iban} gaat € {} in plaats van € {}",
+                euro(*found),
+                euro(*cents)
+            )),
+            None => wrong.push(format!(
+                "de betaling van € {} naar {iban} staat er niet in",
+                euro(*cents)
+            )),
+        }
+    }
+    for (iban, cents) in &in_file {
+        if !asked.contains_key(iban) {
+            wrong.push(format!(
+                "er staat een betaling van € {} naar {iban} in, die er niet hoort",
+                euro(*cents)
+            ));
+        }
+    }
+    if wrong.is_empty() {
+        Ok(())
+    } else {
+        Err(wrong.join("; "))
+    }
+}
+
+/// Every element with this name in an XML text, whatever its namespace is called: its attributes and what is in it. `None`
+/// when one of them does not end.
+fn elements<'a>(xml: &'a str, name: &str) -> Option<Vec<(&'a str, &'a str)>> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    while let Some(next) = xml[at..].find('<') {
+        let start = at + next + 1;
+        let end = start + xml[start..].find('>')?;
+        at = end + 1;
+        let tag = &xml[start..end];
+        let (full, attributes) = tag
+            .split_once(|c: char| c.is_ascii_whitespace())
+            .unwrap_or((tag, ""));
+        if full.trim_end_matches('/').rsplit(':').next() != Some(name) || full.starts_with('/') {
+            continue;
+        }
+        if tag.ends_with('/') {
+            found.push((attributes, ""));
+            continue;
+        }
+        let close = format!("</{full}");
+        let length = xml[at..]
+            .match_indices(&close)
+            .find(|(i, _)| xml[at + i + close.len()..].trim_start().starts_with('>'))?
+            .0;
+        found.push((attributes, &xml[at..at + length]));
+        at += length;
+    }
+    Some(found)
+}
+
 /// What e-Boekhouden answered on the export: the id of the file to download and how many betaalopdrachten went
 /// in, or its errors, with which nothing was exported (the web app says so in those words).
 pub(super) fn betaalbestand_gemaakt(answer: &Value) -> Result<(u64, u64), String> {

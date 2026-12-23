@@ -1011,6 +1011,8 @@ struct WriteRun {
     source: Mutex<Option<approvals::Source>>,
     /// What decides what happens and is in neither the words nor the request (`Run::also`).
     also: Mutex<Vec<(String, Value)>>,
+    /// The things this change does something with, each on its own (`Run::concerns`).
+    concerns: Mutex<Vec<approvals::Concern>>,
     /// The statement the change reads in: set by the tool before `approve` (`Run::attach_statement`), and
     /// after it the statement as the user left it on the sheet (`Run::approved_statement`).
     statement: Mutex<Option<crate::statement::Statement>>,
@@ -1052,6 +1054,24 @@ impl WriteRun {
 }
 
 impl Run {
+    /// One of the things this change does something with, each on its own: an invoice it mails. When its outcome turns
+    /// out to be unknown, another change that does the same with that one says so, whatever else is in it. `what` is the
+    /// kind of thing done, `which` the one of its kind, `name` how the user knows it.
+    fn concerns(&self, what: &str, which: impl ToString, name: &str) {
+        if let Some(write) = &self.write {
+            write
+                .concerns
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(approvals::Concern::of(
+                    self.account.id,
+                    what,
+                    &which.to_string(),
+                    name,
+                ));
+        }
+    }
+
     /// What is read from here on decides the next request: that leaves within `AppState::fresh` of this moment, or not
     /// at all. Without it the moment of the last read counts, whatever that was about.
     fn deciding(&self) {
@@ -1263,18 +1283,6 @@ const BANK_LINE: &str = "de bankregel";
 /// The answer of a write tool whose task stopped halfway (a panic, or the app shutting down).
 const CUT_OFF: &str = "De aanroep is afgebroken voordat hij klaar was. Kijk in e-Boekhouden wat er al is doorgevoerd.";
 
-/// How long ago something was, in words: "3 minuten", "2 uur", "4 dagen".
-fn ago(then: u64, now: u64) -> String {
-    let minutes = now.saturating_sub(then) / 60_000;
-    match minutes {
-        0 => "minder dan een minuut".into(),
-        1 => "1 minuut".into(),
-        2..=119 => format!("{minutes} minuten"),
-        120..=2879 => format!("{} uur", minutes / 60),
-        _ => format!("{} dagen", minutes / 1440),
-    }
-}
-
 /// The answer to a call that asks the very same as `first`, which has not ended.
 fn repeated(first: &approvals::Record, again: bool, now: u64) -> String {
     let id = first.proposal.id;
@@ -1288,7 +1296,7 @@ fn repeated(first: &approvals::Record, again: bool, now: u64) -> String {
          tweede voorstel gemaakt en er is niets gewijzigd. Vraag de uitkomst op met akkoord_status (voorstel_id \
          {id}){}. Is echt een tweede, gelijke wijziging bedoeld, doe de aanroep dan opnieuw met {BESIDE}: {id}; het \
          voorstel zegt de gebruiker dan dat de eerste er ook nog staat.",
-        ago(first.proposal.asked_at, now),
+        crate::readable::ago(first.proposal.asked_at, now),
         first.proposal.client,
         if again {
             ", of leg het de gebruiker opnieuw voor met akkoord_opnieuw_vragen"
@@ -1384,94 +1392,8 @@ const CLIENT_ANSWER_WAIT: Duration = Duration::from_secs(5 * 60);
 
 /// Why nothing was changed after the question of Akkoord via de client, in words the AI client reads.
 const CLIENT_DECLINED: &str = "De gebruiker heeft dit geweigerd in de vraag om akkoord. Er is niets gewijzigd. Probeer het niet opnieuw of op een andere manier.";
-const CLIENT_CLOSED: &str = "De vraag om akkoord is gesloten zonder ja van de gebruiker: niemand antwoordde, de client toonde de vraag niet, of het antwoord telde niet. Het voorstel is vervallen en er is niets gewijzigd. Vraag de gebruiker of hij dit wil voordat je het opnieuw probeert.";
+const CLIENT_CLOSED: &str = "De vraag om akkoord is gesloten zonder ja van de gebruiker: niemand antwoordde (bij een vraag in delen: niet op elk deel), de client toonde de vraag niet, of het antwoord telde niet. Het voorstel is vervallen en er is niets gewijzigd. Vraag de gebruiker of hij dit wil voordat je het opnieuw probeert.";
 const CLIENT_GONE: &str = "De client stopte met wachten voordat de gebruiker antwoordde; het voorstel is vervallen. Er is niets gewijzigd.";
-
-/// The longest the question of Akkoord via de client is, in characters: a client shows it in one card.
-pub(crate) const CLIENT_QUESTION_MAX: usize = 2500;
-
-/// What the user reads in the question of Akkoord via de client: the title and the lines of the proposal, as
-/// the app shows them, with the account it is for and which proposal and version this is. The yes is for that
-/// version.
-///
-/// A question has only so much room. Then the long values are cut, never a whole line and never where a message points; and its
-/// first line says that this is not all of it.
-fn client_question(proposal: &approvals::Proposal, now: u64) -> String {
-    let mut head = format!(
-        "EB MCP vraagt je akkoord voor een wijziging in e-Boekhouden.\n\n{}\nAccount: {}\nVoorstel: {}, versie {}",
-        proposal.title, proposal.account, proposal.id, proposal.revision
-    );
-    if now.saturating_sub(proposal.asked_at) >= 60_000 {
-        head.push_str(&format!(
-            ", gevraagd op {} ({} geleden)",
-            approvals::moment(proposal.asked_at),
-            ago(proposal.asked_at, now)
-        ));
-    }
-    if proposal.danger {
-        head.push_str(
-            "\nLet op: dit verwijdert iets, verlaat e-Boekhouden of grijpt diep in, en is niet terug te draaien.",
-        );
-    }
-    // Room for the first line about what is not here.
-    let room = CLIENT_QUESTION_MAX.saturating_sub(head.chars().count() + 200);
-    let values: Vec<String> = proposal
-        .lines
-        .iter()
-        .map(|l| crate::readable::below(&l.value))
-        .collect();
-    let length = |text: &str| text.chars().count();
-    // "\nLabel: " and, for a value that is cut, "… (12345 tekens niet getoond)".
-    let labels: usize = proposal.lines.iter().map(|l| length(&l.label) + 35).sum();
-    let first = |l: &Line| {
-        l.label.starts_with("Let op")
-            || l.label.ends_with("links en afbeeldingen")
-            || l.label.ends_with("adressen en nummers in de tekst")
-    };
-    let whole: usize = proposal
-        .lines
-        .iter()
-        .zip(&values)
-        .filter(|(l, _)| first(l))
-        .map(|(_, v)| length(v))
-        .sum();
-    let left = room.saturating_sub(labels);
-    // What must be read goes whole, unless that alone is more than half of the room.
-    let spared = whole <= left / 2;
-    let lengths: Vec<usize> = proposal
-        .lines
-        .iter()
-        .zip(&values)
-        .filter(|(l, _)| !(spared && first(l)))
-        .map(|(_, v)| length(v))
-        .collect();
-    let keep = crate::readable::cap(&lengths, if spared { left - whole } else { left });
-    let (mut text, mut missing) = (String::new(), 0);
-    for (l, value) in proposal.lines.iter().zip(&values) {
-        let (shown, less) = if spared && first(l) {
-            (value.clone(), 0)
-        } else {
-            crate::readable::cut(value, keep)
-        };
-        text.push_str(&format!("\n{}: {shown}", l.label));
-        if less > 0 {
-            text.push_str(&format!("… ({less} tekens niet getoond)"));
-            missing += less;
-        }
-    }
-    // More lines than fit even without their values.
-    let (text, less) = crate::readable::cut(&text, room);
-    missing += less;
-    let start = if missing > 0 {
-        format!(
-            "LET OP: DEZE VRAAG IS NIET VOLLEDIG. {missing} tekens van het voorstel staan er niet in; akkoord_status met voorstel_id {} geeft alles.\n\n",
-            proposal.id
-        )
-    } else {
-        String::new()
-    };
-    format!("{start}{head}{text}")
-}
 
 fn client_name(context: &RequestContext<RoleServer>) -> String {
     context
@@ -2094,6 +2016,7 @@ impl EbMcp {
             file: Mutex::new(None),
             source: Mutex::new(None),
             also: Mutex::default(),
+            concerns: Mutex::default(),
             statement: Mutex::new(None),
         });
         let run = Arc::new(run);
@@ -2252,6 +2175,7 @@ impl EbMcp {
                 file: Mutex::new(None),
                 source: Mutex::new(None),
                 also: Mutex::default(),
+                concerns: Mutex::default(),
                 statement: Mutex::new(None),
             }),
         });
@@ -2384,10 +2308,13 @@ impl EbMcp {
     }
 
     /// Akkoord via de client: sends the AI client a question with what proposal `id` does (MCP elicitation),
-    /// and answers the proposal with what comes back. Only "accept" counts as a yes, for the revision the
-    /// question showed; "decline" refuses it, and anything else (the question closed, no answer in time, an
+    /// and answers the proposal with what comes back. A proposal that is too long for one question is put in several,
+    /// one after the other (question.rs), and one that is too long for those is refused: a yes counts only for
+    /// what was shown. Only "accept" to the last part, after "accept" to each before it, is the yes, for the revision
+    /// the question showed; "decline" to any of them refuses it. Anything else (a question closed, no answer in time, an
     /// error, a client that stopped waiting) lets it lapse, so nothing waits on a server where nobody could
-    /// answer it later. `told`: what comes of the proposal, here or another way.
+    /// answer it later; unless it is another revision by then, which that question was not about. `told`: what
+    /// comes of the proposal, here or another way.
     async fn ask_client(
         &self,
         context: &RequestContext<RoleServer>,
@@ -2396,21 +2323,27 @@ impl EbMcp {
         mut told: oneshot::Receiver<Told>,
     ) -> CallToolResult {
         use rmcp::model::{ElicitRequestParams, ElicitationAction, ElicitationSchema};
-        /// Lets the proposal lapse when the call ends before the client answered.
+        /// Lets the revision that was asked lapse when the call ends before the client answered.
         struct Unanswered<'a> {
             state: &'a AppState,
             id: u64,
+            revision: u64,
             armed: bool,
+        }
+        impl Unanswered<'_> {
+            fn lapse(&mut self, why: &str) {
+                self.armed = false;
+                let lapsed = Answer::Lapsed(why.to_owned());
+                self.state
+                    .approvals
+                    .end_shown(self.id, self.revision, lapsed, now_ms());
+                let _ = self.state.events.send(AppEvent::ApprovalsChanged);
+            }
         }
         impl Drop for Unanswered<'_> {
             fn drop(&mut self) {
                 if self.armed {
-                    self.state.approvals.end(
-                        self.id,
-                        Answer::Lapsed(CLIENT_GONE.to_owned()),
-                        now_ms(),
-                    );
-                    let _ = self.state.events.send(AppEvent::ApprovalsChanged);
+                    self.lapse(CLIENT_GONE);
                 }
             }
         }
@@ -2418,66 +2351,83 @@ impl EbMcp {
             Told::Ended { error, text } => ended_answer(error, text),
             Told::Waits => self.waiting_answer(id, None),
         };
+        let approvals = &self.state.approvals;
+        let Some(shown) = approvals.get(id).map(|detail| detail.record.proposal) else {
+            return CallToolResult::error(vec![ContentBlock::text(CUT_OFF.to_owned())]);
+        };
+        let revision = shown.revision;
         let mut unanswered = Unanswered {
             state: &self.state,
             id,
+            revision,
             armed: true,
         };
-        let shown = self
-            .state
-            .approvals
-            .get(id)
-            .map(|detail| detail.record.proposal);
-        let revision = shown.as_ref().map_or(1, |p| p.revision);
-        let question = ElicitRequestParams::FormElicitationParams {
-            meta: None,
-            message: shown
-                .as_ref()
-                .map(|p| client_question(p, now_ms()))
-                .unwrap_or_default(),
-            // No fields: the answer is the yes or the no itself.
-            requested_schema: ElicitationSchema::new(Default::default()),
-        };
-        let asked = context
-            .peer
-            .create_elicitation_with_timeout(question, Some(CLIENT_ANSWER_WAIT));
-        tokio::pin!(asked);
         let mut progress = StillWaits::new(context, id, None);
-        let answered = loop {
-            tokio::select! {
-                biased;
-                // Answered another way meanwhile: the account was removed, or set to read-only.
-                heard = &mut told => {
+        let mut asked_all = true;
+        let parts = crate::question::parts(&shown, now_ms());
+        if parts.is_none() {
+            unanswered.armed = false;
+            asked_all = false;
+            approvals.end(
+                id,
+                Answer::Refused(crate::question::TOO_LONG.to_owned()),
+                now_ms(),
+            );
+        }
+        for message in parts.into_iter().flatten() {
+            let question = ElicitRequestParams::FormElicitationParams {
+                meta: None,
+                message,
+                // No fields: the answer is the yes or the no itself.
+                requested_schema: ElicitationSchema::new(Default::default()),
+            };
+            let asked = context
+                .peer
+                .create_elicitation_with_timeout(question, Some(CLIENT_ANSWER_WAIT));
+            tokio::pin!(asked);
+            let answered = loop {
+                tokio::select! {
+                    biased;
+                    // Answered another way meanwhile: the account was removed, or set to read-only.
+                    heard = &mut told => {
+                        unanswered.armed = false;
+                        return answer(heard.unwrap_or(Told::Waits));
+                    }
+                    answered = &mut asked => break answered,
+                    _ = progress.tick() => {}
+                }
+            };
+            match answered.map(|answer| answer.action) {
+                // A yes to this part; the next one is asked, and nothing happens yet.
+                Ok(ElicitationAction::Accept) => continue,
+                Ok(ElicitationAction::Decline) => {
                     unanswered.armed = false;
-                    return answer(heard.unwrap_or(Told::Waits));
+                    approvals.end(id, Answer::Refused(CLIENT_DECLINED.to_owned()), now_ms());
                 }
-                answered = &mut asked => break answered,
-                _ = progress.tick() => {}
+                Ok(_) => unanswered.lapse(CLIENT_CLOSED),
+                Err(error) => {
+                    log::warn!("proposal {id}: the client's question failed: {error}");
+                    unanswered.lapse(CLIENT_CLOSED);
+                }
             }
-        };
+            asked_all = false;
+            break;
+        }
         unanswered.armed = false;
-        let now = now_ms();
-        let approvals = &self.state.approvals;
-        match answered.map(|answer| answer.action) {
-            Ok(ElicitationAction::Accept) => {
-                let how = format!("Akkoord via de vraag in {client}");
-                match approvals.approve_in_chat(id, Some(revision), how, now) {
-                    Ok(()) => log::info!("proposal {id} approved through the client's question"),
-                    Err(NotApproved::Changed(_)) => return self.waiting_answer(id, None),
-                    // Somebody else was first: what came of that follows.
-                    Err(NotApproved::Gone) => {}
-                }
+        if asked_all {
+            let how = format!("Akkoord via de vraag in {client}");
+            match approvals.approve_in_chat(id, Some(revision), how, now_ms()) {
+                Ok(()) => log::info!("proposal {id} approved through the client's question"),
+                Err(NotApproved::Changed(_)) => return self.waiting_answer(id, None),
+                // Somebody else was first: what came of that follows.
+                Err(NotApproved::Gone) => {}
             }
-            Ok(ElicitationAction::Decline) => {
-                approvals.end(id, Answer::Refused(CLIENT_DECLINED.to_owned()), now);
-            }
-            Ok(_) => {
-                approvals.end(id, Answer::Lapsed(CLIENT_CLOSED.to_owned()), now);
-            }
-            Err(error) => {
-                log::warn!("proposal {id}: the client's question failed: {error}");
-                approvals.end(id, Answer::Lapsed(CLIENT_CLOSED.to_owned()), now);
-            }
+        } else if approvals
+            .get(id)
+            .is_some_and(|d| d.record.status == approvals::Status::Waiting)
+        {
+            // It is another revision by now, and the question that got no yes was not about that one.
+            return self.waiting_answer(id, None);
         }
         let _ = self.state.events.send(AppEvent::ApprovalsChanged);
         loop {
@@ -2816,7 +2766,10 @@ impl EbMcp {
         let known = write
             .known
             .clone()
-            .built(run.account.id, tool, &shown, source.as_ref());
+            .built(run.account.id, tool, &shown, source.as_ref())
+            .concerning(std::mem::take(
+                &mut *write.concerns.lock().unwrap_or_else(|e| e.into_inner()),
+            ));
         // Named to go next to, and no such one is the very same: the client is mistaken about what waits.
         if let Some(beside) = write.beside
             && self.state.approvals.open_as(&known, None).is_none()
@@ -3684,6 +3637,9 @@ fn row_with_id(page: &Value, id: u64) -> Option<&Value> {
         .find(|row| row.get("id").and_then(Value::as_u64) == Some(id))
 }
 
+/// What `Run::concerns` calls mailing an invoice to its relatie, whichever tool does it.
+const MAILS_INVOICE: &str = "factuur mailen";
+
 /// What a proposal says of the pdf of an invoice: nobody can show it before it is sent.
 const PDF_LATER: &str = "e-Boekhouden maakt de pdf pas op het moment van versturen";
 
@@ -3874,141 +3830,19 @@ fn email(value: &str, what: &str) -> Result<String, String> {
     }
 }
 
-/// Every address an HTML message points at (`href`, `src`), which plain words do not show: a link's text can say
-/// one thing and lead somewhere else, and an image can report that the mail was opened.
-fn targets(html: &str) -> Option<String> {
-    let lower = html.to_ascii_lowercase();
-    let mut found: Vec<String> = Vec::new();
-    for attribute in ["href", "src"] {
-        let mut from = 0;
-        while let Some(at) = lower[from..].find(attribute) {
-            from += at + attribute.len();
-            let Some(after) = html[from..].trim_start().strip_prefix('=') else {
-                continue;
-            };
-            let after = after.trim_start();
-            let value = match after.chars().next() {
-                Some(quote @ ('"' | '\'')) => after[1..].split(quote).next().unwrap_or_default(),
-                _ => after
-                    .split(|c: char| c.is_whitespace() || c == '>')
-                    .next()
-                    .unwrap_or_default(),
-            };
-            let value = value.trim();
-            if !value.is_empty() && !found.iter().any(|f| f == value) {
-                found.push(value.to_owned());
-            }
-        }
-    }
-    (!found.is_empty()).then(|| found.join("\n"))
-}
-
-/// An HTML message as plain words, for the approval window: the user reads what will be sent, not markup. Only
-/// what a mail program takes for a tag is left out: a `<` before a letter, `/`, `!` or `?`, up to its `>`. A loose
-/// one, or one that never ends, is text.
-fn plain_text(html: &str) -> String {
-    // Line ends in the source are only white space in HTML; the breaks come from the tags.
-    let html = html.replace(['\n', '\r'], " ");
-    let mut out = String::new();
-    let mut rest = html.as_str();
-    while let Some(at) = rest.find('<') {
-        out.push_str(&rest[..at]);
-        let tag = &rest[at + 1..];
-        let opens =
-            tag.starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?'));
-        let Some(end) = tag.find('>').filter(|_| opens) else {
-            out.push('<');
-            rest = tag;
-            continue;
-        };
-        let name: String = tag
-            .chars()
-            .take_while(|c| *c == '/' || c.is_ascii_alphanumeric())
-            .collect::<String>()
-            .to_ascii_lowercase();
-        if matches!(
-            name.trim_end_matches('/'),
-            "br" | "/p" | "/div" | "/li" | "/tr" | "/h1" | "/h2" | "/h3" | "/h4" | "/table"
-        ) {
-            out.push('\n');
-        }
-        rest = &tag[end + 1..];
-    }
-    out.push_str(rest);
-    let out = entities(&out);
-    let lines: Vec<&str> = out.lines().map(str::trim).collect();
-    let mut text = String::new();
-    for line in lines {
-        if line.is_empty() && (text.is_empty() || text.ends_with("\n\n")) {
-            continue;
-        }
-        text.push_str(line);
-        text.push('\n');
-    }
-    text.trim().to_owned()
-}
-
-/// The characters HTML writes by name or by number, as a mail program shows them. One pass, so `&amp;lt;` stays
-/// `&lt;`.
-fn entities(text: &str) -> String {
-    let mut out = String::new();
-    let mut rest = text;
-    while let Some(at) = rest.find('&') {
-        out.push_str(&rest[..at]);
-        rest = &rest[at..];
-        let end = rest.find(';').filter(|end| *end <= 10);
-        let one = end.and_then(|end| {
-            let name = &rest[1..end];
-            match name {
-                "nbsp" => Some(' '),
-                "amp" => Some('&'),
-                "lt" => Some('<'),
-                "gt" => Some('>'),
-                "quot" => Some('"'),
-                "apos" => Some('\''),
-                "euro" => Some('€'),
-                _ => {
-                    let number = name.strip_prefix('#')?;
-                    let code = match number.strip_prefix(['x', 'X']) {
-                        Some(hex) => u32::from_str_radix(hex, 16).ok()?,
-                        None => number.parse().ok()?,
-                    };
-                    char::from_u32(code)
-                }
-            }
-        });
-        match (one, end) {
-            (Some(c), Some(end)) => {
-                out.push(c);
-                rest = &rest[end + 1..];
-            }
-            _ => {
-                out.push('&');
-                rest = &rest[1..];
-            }
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
 /// The lines of a message in a proposal: first where it points (the addresses behind its links and images, and the
 /// links, mail addresses and numbers in its words), since the text can be too long to be read whole, and then the text.
 fn message_lines(label: &str, html: &str) -> Vec<Line> {
-    let text = plain_text(html);
-    let behind = targets(html);
+    let text = crate::mail_text::plain(html);
+    let links = crate::mail_text::links(html);
     let mut named = crate::readable::destinations(&text);
-    if let Some(behind) = &behind {
-        named.retain(|one| !behind.lines().any(|b| b == one));
-    }
+    named.retain(|one| !links.contains(one));
+    let some = |what: &str, all: &[String]| {
+        (!all.is_empty()).then(|| line(&format!("{label}, {what}"), all.join("\n")))
+    };
     [
-        behind.map(|t| line(&format!("{label}, links en afbeeldingen"), t)),
-        (!named.is_empty()).then(|| {
-            line(
-                &format!("{label}, adressen en nummers in de tekst"),
-                named.join("\n"),
-            )
-        }),
+        some("links en afbeeldingen", &links),
+        some("adressen en nummers in de tekst", &named),
         Some(line(label, text)),
     ]
     .into_iter()
@@ -6716,6 +6550,7 @@ impl EbMcp {
             // The mail names only the id of the invoice, and e-Boekhouden makes the pdf while it sends. So the
             // invoice itself is part of what is approved; it is read last, right before it goes out.
             run.also("de factuur", &this.whole_invoice(&run, args.id).await?);
+            run.concerns(MAILS_INVOICE, args.id, &format!("factuur {nummer}"));
             this.approve(&run, TOOL, &built, true).await?;
             let sent = this.change(&run, "POST", "factuur/mail", Some(&built.body)).await?;
             let failed = sent.get("errorCount").and_then(Value::as_u64).unwrap_or(0) > 0;
@@ -7934,6 +7769,7 @@ mod tests {
                 file: Mutex::default(),
                 source: Mutex::default(),
                 also: Mutex::default(),
+                concerns: Mutex::default(),
                 statement: Mutex::default(),
             }),
         };
@@ -7974,57 +7810,6 @@ mod tests {
             Err(Halt::Refused(_))
         ));
         assert_eq!(state.log.len(), 0);
-    }
-
-    /// When a question has to be cut, where a message points is not: only its texts get shorter.
-    #[test]
-    fn a_cut_question_still_has_every_link_and_number() {
-        let link = |n: u32| format!("https://betaal.example/{n}/{}", "x".repeat(250));
-        let points: Vec<String> = (1..=3).map(link).collect();
-        let line_of = |label: &str, value: &str| json!({"label": label, "value": value});
-        let proposal: approvals::Proposal = serde_json::from_value(json!({
-            "id": 5, "accountId": uuid::Uuid::nil(), "account": "Studio", "client": "Claude",
-            "tool": "factuur_mailen", "title": "Mail", "danger": true, "askedAt": 0,
-            "lines": [
-                line_of("Onderwerp", &"Ω".repeat(3000)),
-                line_of("Bericht, links en afbeeldingen", &points.join("\n")),
-                line_of("Bericht", &"Ж".repeat(3000)),
-                line_of("Bijlage", "geen"),
-            ],
-        }))
-        .unwrap();
-        let question = client_question(&proposal, 1);
-        for point in &points {
-            assert!(question.contains(point.as_str()), "{question}");
-        }
-        assert!(question.starts_with("LET OP: DEZE VRAAG IS NIET VOLLEDIG."));
-        assert!(question.contains("\nBijlage: geen"), "no line is left out");
-        assert!(question.chars().count() <= CLIENT_QUESTION_MAX);
-        // How much is missing is the truth.
-        let shown = question.matches(['Ω', 'Ж']).count();
-        assert!(
-            question.contains(&format!("VOLLEDIG. {} tekens", 6000 - shown)),
-            "{question}"
-        );
-    }
-
-    /// Only what a mail program takes for a tag is left out of the text of a mail.
-    #[test]
-    fn a_loose_angle_bracket_hides_nothing() {
-        for (html, text) in [
-            ("1 < 2 en betaal op NL91", "1 < 2 en betaal op NL91"),
-            ("<p>a</p><3 b", "a\n<3 b"),
-            ("a <b>b</b> <!-- c --> <?d?>e", "a b  e"),
-            // A tag that never ends: a mail program may drop the rest, and the user has to know of it.
-            ("a <a href='x' b c", "a <a href='x' b c"),
-            (
-                "a &lt;b&gt; &#78;L &amp;lt; &onzin; &",
-                "a <b> NL &lt; &onzin; &",
-            ),
-            ("een<br>twee<BR/>drie</DIV>vier", "een\ntwee\ndrie\nvier"),
-        ] {
-            assert_eq!(plain_text(html), text, "{html}");
-        }
     }
 
     #[test]
@@ -8578,75 +8363,6 @@ mod tests {
             unknown.contains("niet zeker") && unknown.ends_with("Kijk in Mijn ING Zakelijk."),
             "{unknown}"
         );
-    }
-
-    #[test]
-    fn checks_addresses_and_shows_a_message_as_plain_words() {
-        assert_eq!(
-            email(" jan@studionoord.example ", "X").as_deref(),
-            Ok("jan@studionoord.example")
-        );
-        for bad in [
-            "",
-            "jan",
-            "jan@",
-            "@x.nl",
-            "jan@localhost",
-            "jan @x.nl",
-            "jan@x.",
-            "jan@.nl",
-        ] {
-            assert!(
-                email(bad, "De ontvanger")
-                    .unwrap_err()
-                    .contains("De ontvanger"),
-                "{bad}"
-            );
-        }
-        assert_eq!(
-            plain_text(
-                "<div>[RELBEDRIJF]<br />\n[RELADRES]<br />\n<br />\nGeachte heer/mevrouw,&nbsp;<br /></div>\n<div><span style=\"x\">[ABBEDRIJF]</span> &amp; co</div>"
-            ),
-            "[RELBEDRIJF]\n[RELADRES]\n\nGeachte heer/mevrouw,\n\n[ABBEDRIJF] & co"
-        );
-        assert_eq!(
-            targets("<a href=\"https://evil.example/x\">https://bank.nl</a> <img SRC='https://t.example/p.gif'> <a href=https://evil.example/x>nog eens</a>").as_deref(),
-            Some("https://evil.example/x\nhttps://t.example/p.gif")
-        );
-        assert_eq!(targets("<p>Geen links</p>"), None);
-        assert_eq!(known(" ".into()), "onbekend");
-        let velden = RelatieVelden {
-            bedrijf: Some(" Studio Noord ".into()),
-            iban: Some("NL91ABNA0417164300".into()),
-            telefoon: Some(String::new()),
-            ..Default::default()
-        };
-        assert_eq!(
-            velden.given().unwrap(),
-            vec![
-                ("bedrijf", "Naam", "Studio Noord".to_owned(), false),
-                ("telefoonnummer", "Telefoon", String::new(), false),
-                ("iban", "IBAN", "NL91ABNA0417164300".to_owned(), true),
-            ]
-        );
-        assert!(
-            RelatieVelden {
-                email_factuur: Some("geen adres".into()),
-                ..Default::default()
-            }
-            .given()
-            .is_err()
-        );
-        assert!(
-            RelatieVelden {
-                code: Some(" ".into()),
-                ..Default::default()
-            }
-            .given()
-            .is_err()
-        );
-        assert_eq!(sjabloon_voor(&[SjabloonVoor::Offerte]), Ok((false, true)));
-        assert!(sjabloon_voor(&[]).is_err());
     }
 
     #[test]

@@ -1,0 +1,395 @@
+//! A yes counts only for what was shown: a question in parts, a version that could not be made, and what one outcome
+//! that is not known says about the next change.
+
+use super::*;
+use crate::question::{LENGTH, PARTS};
+
+/// A mail whose text takes three questions, with something that matters in the last of them.
+fn long_mail() -> Value {
+    let text = "Beste klant, dit is de tekst van de mail. ".repeat(110);
+    json!({"id": 12, "onderwerp": "Uw factuur", "bericht": format!("<p>{text}Betaal op NL91 ABNA 0417 1643 00.</p>")})
+}
+
+/// Only the yes to the last part, after a yes to each before it, is the yes.
+#[tokio::test]
+async fn a_long_question_goes_in_parts_and_all_of_them_need_a_yes() {
+    let fake = Fake::new(Rights::ASK).await.serve(true).await;
+    let talk = fake.talk().await;
+    let early = Arc::new(Mutex::new(false));
+    let said = talk
+        .answered(
+            "factuur_mailen",
+            long_mail(),
+            |_| "accept",
+            || *early.lock().unwrap() |= !fake.sent().is_empty(),
+        )
+        .await;
+    assert!(!said.error, "{}", said.text);
+    let of = said.questions.len();
+    assert!((3..=PARTS).contains(&of), "{of}");
+    for (at, question) in said.questions.iter().enumerate() {
+        assert!(question.starts_with(&format!("DEEL {} VAN {of}.", at + 1)));
+        assert!(question.chars().count() <= LENGTH);
+    }
+    let shown: usize = said
+        .questions
+        .iter()
+        .map(|q| q.matches("dit is de tekst van").count())
+        .sum();
+    assert!(shown >= 109, "{shown}");
+    assert!(said.questions[of - 1].contains("NL91 ABNA 0417 1643 00"));
+    assert!(!*early.lock().unwrap(), "nothing goes before the last yes");
+    assert_eq!(fake.sent().len(), 1);
+
+    // A no, or no answer, at any of them is a no for all of it.
+    for (at, action, status) in [
+        (1, "decline", Status::Refused),
+        (2, "decline", Status::Refused),
+        (of, "decline", Status::Refused),
+        (1, "cancel", Status::Lapsed),
+        (2, "cancel", Status::Lapsed),
+        (of, "cancel", Status::Lapsed),
+    ] {
+        let fake = Fake::new(Rights::ASK).await.serve(true).await;
+        let said = fake
+            .talk()
+            .await
+            .answered(
+                "factuur_mailen",
+                long_mail(),
+                |n| if n == at { action } else { "accept" },
+                || {},
+            )
+            .await;
+        assert_eq!(said.questions.len(), at, "nothing is asked after it");
+        let record = fake.state.approvals.history(None).remove(0);
+        assert_eq!(record.status, status, "{action} at {at}");
+        assert!(fake.sent().is_empty(), "{action} at {at}");
+    }
+}
+
+/// What five questions cannot show is not asked, and so not done.
+#[tokio::test]
+async fn what_five_questions_cannot_show_is_refused() {
+    let fake = Fake::new(Rights::ASK).await.serve(true).await;
+    let mut mail = long_mail();
+    mail["bericht"] = json!("Beste klant, dit is de tekst. ".repeat(500));
+    let said = fake
+        .talk()
+        .await
+        .asked("factuur_mailen", mail, "accept", || {})
+        .await;
+    assert!(said.questions.is_empty());
+    assert!(
+        said.error && said.text.contains("in kleinere delen"),
+        "{}",
+        said.text
+    );
+    assert!(fake.sent().is_empty());
+    assert_eq!(
+        fake.state.approvals.history(None)[0].status,
+        Status::Refused
+    );
+}
+
+/// Closing the question of an old version is no answer about the version that came after it.
+#[tokio::test]
+async fn closing_an_old_question_leaves_the_new_version_waiting() {
+    for action in ["cancel", "decline"] {
+        let fake = Fake::new(Rights::ASK).await.serve(true).await;
+        let said = fake
+            .talk()
+            .await
+            .asked("factuur_mailen", mail(), action, || {
+                let shown = fake.state.approvals.list().remove(0);
+                let stopped = crate::approvals::Stopped {
+                    why: crate::approvals::Why::Changed,
+                    at: 1,
+                    mutation: None,
+                    differs: Vec::new(),
+                    seen: false,
+                };
+                fake.state.approvals.blocked(
+                    shown.id,
+                    crate::approvals::Turn::Look(shown.revision),
+                    stopped,
+                );
+                assert_eq!(fake.state.approvals.list()[0].revision, 2);
+            })
+            .await;
+        assert!(fake.sent().is_empty());
+        if action == "cancel" {
+            assert_eq!(said.json()["status"], "wacht", "{}", said.text);
+            assert_eq!(fake.state.approvals.list()[0].revision, 2);
+        } else {
+            // A no is about the change itself, whatever its version.
+            assert!(fake.state.approvals.list().is_empty());
+        }
+    }
+}
+
+/// The total became another one, and when the question is put again the relatie has no address for a moment. The version
+/// that says so still names the total: the yes to it mails the invoice as it is by then.
+#[tokio::test]
+async fn a_version_that_cannot_be_made_keeps_what_was_found_before() {
+    let fake = Fake::new(Rights::ASK).await.serve(true).await;
+    let talk = fake.talk().await;
+    let id = talk
+        .asked("factuur_mailen", mail(), "accept", || {
+            fake.answer(
+                "GET factuur/12",
+                json!({"id": 12, "nummer": "F00012", "relatieId": 3, "totaal": 98765.0}),
+            )
+        })
+        .await
+        .id();
+    let second = fake.state.approvals.list().remove(0);
+    let total = "98765.0";
+    assert!(second.lines[0].value.contains(total), "{second:?}");
+    // The yes was to the first version, which was seen.
+    assert!(second.lines[0].value.contains("dan wat je eerder zag"));
+
+    let relatie = fake.answers.lock().unwrap()["GET relatie/3"].clone();
+    fake.answer(
+        "GET relatie/3",
+        json!({"id": 3, "bedrijf": "Houthandel De Eik", "email": ""}),
+    );
+    let said = talk
+        .asked(
+            "akkoord_opnieuw_vragen",
+            json!({"voorstel_id": id}),
+            "accept",
+            || fake.answer("GET relatie/3", relatie.clone()),
+        )
+        .await;
+    let question = &said.questions[0];
+    assert!(
+        question.contains("versie 3")
+            && question.contains("geen e-mailadres")
+            && question.contains(total),
+        "{question}"
+    );
+    assert!(!said.error, "{}", said.text);
+    assert_eq!(fake.sent().len(), 1);
+}
+
+/// "What you saw before" is only said when a version was seen: a look at what nobody answered yet compares with what
+/// was asked.
+#[tokio::test]
+async fn it_says_that_you_saw_it_only_when_you_did() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let talk = fake.talk().await;
+    let id = talk.call("factuur_mailen", mail()).await.id();
+    fake.answer(
+        "GET factuur/12",
+        json!({"id": 12, "nummer": "F00012", "relatieId": 3, "totaal": 98765.0}),
+    );
+    fake.state.approvals.look(id).unwrap().await.unwrap();
+    let now = waits_again(&fake.state, id).await;
+    let said = &now.lines[0].value;
+    assert!(
+        said.contains("anders dan toen het werd gevraagd") && !said.contains("eerder zag"),
+        "{said}"
+    );
+    // The same for a version that cannot be made.
+    fake.answer(
+        "GET relatie/3",
+        json!({"id": 3, "bedrijf": "Houthandel De Eik", "email": ""}),
+    );
+    fake.state.approvals.look(id).unwrap().await.unwrap();
+    let said = waits_again(&fake.state, id).await.lines[0].value.clone();
+    assert!(
+        said.contains("geen e-mailadres") && !said.contains("eerder zag"),
+        "{said}"
+    );
+}
+
+/// More than a dozen differences are all named, in as many questions as that takes.
+#[tokio::test]
+async fn every_one_of_many_differences_is_shown() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let lines = |price: f64| {
+        json!(
+            (1..=30)
+                .map(|n| json!({"id": n, "omschrijving": format!("Dienst {n}"), "prijs": price + n as f64}))
+                .collect::<Vec<_>>()
+        )
+    };
+    fake.answer("GET factuuritem/griditems", lines(100.0));
+    let id = fake.talk().await.call("factuur_mailen", mail()).await.id();
+    fake.answer("GET factuuritem/griditems", lines(4000.0));
+    assert!(fake.state.approvals.decide(id, true, 1));
+    let now = waits_again(&fake.state, id).await;
+    let asked = crate::question::parts(&now, 1).unwrap().concat();
+    for n in 1..=30 {
+        for price in [4000 + n, 100 + n] {
+            let shown = crate::statement::euro(price * 100);
+            let plain = price.to_string();
+            assert!(
+                asked.contains(&shown) || asked.contains(&plain),
+                "{price} in {asked}"
+            );
+        }
+    }
+}
+
+/// After a bulk mail nobody knows the outcome of, each of its invoices may be mailed: one of them on its own says so,
+/// and so does another set with one of them in it.
+#[tokio::test]
+async fn each_invoice_of_a_bulk_mail_without_an_answer_is_remembered() {
+    let fake = Fake::new(Rights::AUTO).await.serve(false).await;
+    two_invoices(&fake);
+    fake.answer(
+        "GET factuur/14",
+        json!({"id": 14, "nummer": "F00014", "relatieId": 4, "totaal": 121.0}),
+    );
+    fake.answer(
+        "GET factuuritem/griditems 14",
+        json!([{"id": 14, "prijs": 100.0}]),
+    );
+    fake.answer("POST factuur/mail", json!({"__status": 500}));
+    let talk = fake.talk().await;
+    let id = talk.call("facturen_mailen", bulk()).await.id();
+    assert!(fake.state.approvals.decide(id, true, 1));
+    assert_eq!(fake.ended(id).await.status, Status::Unknown);
+
+    let warned = |id: u64| {
+        let waits = fake.state.approvals.get(id).unwrap().record.proposal;
+        waits
+            .lines
+            .into_iter()
+            .find(|l| l.label == "Let op, al eerder verstuurd")
+            .map(|l| l.value)
+    };
+    let one = talk
+        .call(
+            "factuur_mailen",
+            json!({"id": 13, "onderwerp": "Nogmaals", "bericht": "Anders"}),
+        )
+        .await
+        .id();
+    let said = warned(one).expect("the one of them says so");
+    assert!(
+        said.contains(&format!("factuur F00013 in voorstel {id}")),
+        "{said}"
+    );
+    let set = talk
+        .call(
+            "facturen_mailen",
+            json!({"ids": [14, 12], "onderwerp": "Nogmaals", "bericht": "Anders"}),
+        )
+        .await
+        .id();
+    let said = warned(set).expect("the other set says so");
+    assert!(
+        said.contains("factuur F00012") && !said.contains("F00014"),
+        "{said}"
+    );
+    // One that was not in it has nothing to say.
+    let other = talk
+        .call(
+            "factuur_mailen",
+            json!({"id": 14, "onderwerp": "Eerste", "bericht": "Anders"}),
+        )
+        .await
+        .id();
+    assert_eq!(warned(other), None);
+}
+
+/// The ten seconds hold for every mail of a bulk mail, not only for the first one that leaves.
+#[tokio::test]
+async fn a_later_mail_of_a_bulk_mail_does_not_leave_long_after_its_invoice_was_read() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    two_invoices(&fake);
+    let id = fake.talk().await.call("facturen_mailen", bulk()).await.id();
+    let sent = json!({"errorCount": 0});
+    fake.answer("POST factuur/mail", json!({"__wait": true, "then": sent}));
+    assert!(fake.state.approvals.decide(id, true, 1));
+    while fake.sent().is_empty() {
+        tokio::task::yield_now().await;
+    }
+    // The first one is on its way. From here no request is quick enough.
+    fake.state.set_fresh(Duration::ZERO);
+    fake.go_on.add_permits(1);
+    let record = fake.ended(id).await;
+    assert_eq!(record.status, Status::Failed);
+    let error = record.error.unwrap();
+    assert!(
+        error.contains("F00013") && error.contains("Verstuurd: F00012."),
+        "{error}"
+    );
+    assert_eq!(fake.sent().len(), 1);
+}
+
+/// What is open is read before the relaties of a reminder, and so once more after the last of them.
+#[tokio::test]
+async fn an_amount_that_changes_while_the_relaties_are_read_sends_no_reminder() {
+    let open = |factuur: &str, open: f64| {
+        grid(
+            &[
+                "mutFactuur",
+                "relatieId",
+                "bedrijf",
+                "sBedrag",
+                "teOntvangen",
+                "sVervaldatum",
+            ],
+            json!([[factuur, 7, "Bakkerij Jansen", 121.0, open, "01-10-2026"]]),
+        )
+    };
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    fake.answer("GET openpost/gridtable/openpost", open("F001", 100.0));
+    fake.answer(
+        "GET relatie/7",
+        json!({"id": 7, "bedrijf": "Bakkerij Jansen", "email": "info@jansen.example"}),
+    );
+    fake.answer(
+        "GET aanmaansjabloon/soort/E",
+        json!([{"id": 5, "naam": "Eerste", "soort": "E"}]),
+    );
+    fake.answer(
+        "GET aanmaansjabloon/5",
+        json!({"id": 5, "naam": "Eerste", "onderwerp": "Herinnering", "tekstEmail": "<p>Beste klant</p>"}),
+    );
+    fake.answer("POST OpenPost/aanmaning", json!({"__status": 500}));
+    let reminder = json!({"posten": [{"factuur": "F001", "relatie_id": 7}]});
+    let talk = fake.talk().await;
+    let id = talk
+        .call("aanmaning_versturen", reminder.clone())
+        .await
+        .id();
+    fake.meanwhile(
+        "GET relatie/7",
+        1,
+        "GET openpost/gridtable/openpost",
+        open("F001", 10.0),
+    );
+    assert!(fake.state.approvals.decide(id, true, 1));
+    let now = waits_again(&fake.state, id).await;
+    assert!(now.stopped.is_some());
+    assert!(fake.sent().is_empty(), "{:?}", fake.sent());
+
+    // It goes out without a clear answer: another reminder about the same invoice says so.
+    let id = talk
+        .call(
+            "aanmaning_versturen",
+            json!({"posten": [{"factuur": "F001", "relatie_id": 7}], "kopie_naar": "a@b.example"}),
+        )
+        .await
+        .id();
+    assert!(fake.state.approvals.decide(id, true, 1));
+    assert_eq!(fake.ended(id).await.status, Status::Unknown);
+    let mut other = reminder;
+    other["facturen_als_bijlage"] = json!(true);
+    let id = talk.call("aanmaning_versturen", other).await.id();
+    let waits = fake.state.approvals.get(id).unwrap().record.proposal;
+    assert!(
+        waits
+            .lines
+            .iter()
+            .any(|l| l.label == "Let op, al eerder verstuurd"
+                && l.value.contains("factuur F001 van Bakkerij Jansen")),
+        "{:?}",
+        waits.lines
+    );
+}

@@ -44,36 +44,119 @@ pub fn below(value: &str) -> String {
     value.replace('\n', "\n  | ")
 }
 
+/// A text as it is meant to be read, to look in and never to show: the unseen characters gone, every space a plain one, and
+/// digits and letters that only look like the plain ones made plain.
+fn plain(text: &str) -> String {
+    text.chars()
+        .filter(|c| {
+            !unseen(*c) && !matches!(c, '\u{fe00}'..='\u{fe0f}' | '\u{34f}') || *c == '\u{2028}'
+        })
+        .map(|c| match c {
+            '\n' => '\n',
+            c if c.is_whitespace() => ' ',
+            // The full-width forms of ASCII.
+            '\u{ff01}'..='\u{ff5e}' => char::from_u32(c as u32 - 0xfee0).unwrap_or(c),
+            // Letters and digits of mathematics: bold, italic, script and the rest, in runs of 52 and of 10.
+            '\u{1d400}'..='\u{1d6a3}' => {
+                let nth = (c as u32 - 0x1d400) % 52;
+                char::from_u32(if nth < 26 {
+                    0x41 + nth
+                } else {
+                    0x61 + nth - 26
+                })
+                .unwrap_or(c)
+            }
+            '\u{1d7ce}'..='\u{1d7ff}' => digit((c as u32 - 0x1d7ce) % 10),
+            '⁰' | '₀' => '0',
+            '¹' | '₁' => '1',
+            '²' | '₂' => '2',
+            '³' | '₃' => '3',
+            '\u{2074}'..='\u{2079}' => digit(c as u32 - 0x2070),
+            '\u{2084}'..='\u{2089}' => digit(c as u32 - 0x2080),
+            // The dots and dashes that stand between them.
+            '\u{2010}'..='\u{2015}' | '\u{2212}' => '-',
+            '\u{2024}' | '\u{3002}' | '\u{ff61}' => '.',
+            c => other_digit(c).unwrap_or(c),
+        })
+        .collect()
+}
+
+fn digit(n: u32) -> char {
+    char::from_digit(n, 10).unwrap_or('0')
+}
+
+/// The digit another script writes this way: Arabic, Devanagari, Bengali and the others that have ten of them in a row.
+fn other_digit(c: char) -> Option<char> {
+    const ZEROS: [u32; 20] = [
+        0x660, 0x6f0, 0x7c0, 0x966, 0x9e6, 0xa66, 0xae6, 0xb66, 0xbe6, 0xc66, 0xce6, 0xd66, 0xe50,
+        0xed0, 0xf20, 0x1040, 0x17e0, 0x1810, 0x1fbf0, 0xa620,
+    ];
+    let code = c as u32;
+    ZEROS
+        .iter()
+        .find(|zero| (**zero..**zero + 10).contains(&code))
+        .map(|zero| digit(code - zero))
+}
+
 /// Where a mail or a message points, as far as its words say it: links, mail addresses, and the numbers money or
-/// a call can go to. They are put before the text, which may be too long to be read whole.
+/// a call can go to. They are put before the text.
 pub fn destinations(text: &str) -> Vec<String> {
-    let mut found: Vec<String> = Vec::new();
-    let mut add = |what: String| {
-        if !found.contains(&what) {
-            found.push(what);
+    let mut found = links(text);
+    for number in numbers(&plain(text)) {
+        if !found.contains(&number.text) {
+            found.push(number.text);
         }
-    };
-    for word in text.split(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '(' | ')'))
-    {
-        let word =
-            word.trim_matches(|c: char| matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | '\''));
-        let lower = word.to_lowercase();
-        let link = lower.contains("://") || lower.starts_with("www.");
-        let mail = word
-            .split_once('@')
-            .is_some_and(|(name, host)| !name.is_empty() && host.contains('.'));
-        if link || mail {
-            add(word.to_owned());
-        }
-    }
-    for number in numbers(text) {
-        add(number);
     }
     found
 }
 
+/// The links and mail addresses in a text: with `://` or `//` before them, with `www.`, with an `@`, or a bare name that a
+/// mail program makes a link of ("nep.example/betaal").
+pub fn links(text: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for word in plain(text).split(between_words) {
+        let word = word.trim_matches(|c: char| {
+            matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | '=' | '[' | ']')
+        });
+        if is_link(word) && !found.iter().any(|f| f == word) {
+            found.push(word.to_owned());
+        }
+    }
+    found
+}
+
+fn between_words(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\'' | '(' | ')' | '{' | '}')
+}
+
+fn is_link(word: &str) -> bool {
+    let lower = word.to_lowercase();
+    if lower.contains("://") || lower.starts_with("www.") || lower.starts_with("//") {
+        return lower.len() > 4;
+    }
+    if let Some((name, host)) = lower.split_once('@') {
+        return !name.is_empty() && host.contains('.');
+    }
+    let host = lower.split(['/', '?', '#', ':']).next().unwrap_or_default();
+    let mut labels = host.rsplit('.');
+    let top = labels.next().unwrap_or_default();
+    let name = labels.next().unwrap_or_default();
+    top.len() >= 2
+        && top.chars().all(char::is_alphabetic)
+        && name.len() >= 2
+        && host
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '.' | '-'))
+}
+
+/// A number in a text, without what stands between its digits, and the characters of the text it takes.
+struct Number {
+    text: String,
+    at: std::ops::Range<usize>,
+}
+
 /// The IBANs in a text, and every other number of nine digits or more, with or without spaces and points in them.
-fn numbers(text: &str) -> Vec<String> {
+fn numbers(text: &str) -> Vec<Number> {
     let chars: Vec<char> = text.chars().collect();
     let mut found = Vec::new();
     let mut at = 0;
@@ -91,14 +174,24 @@ fn numbers(text: &str) -> Vec<String> {
         let mut here = at;
         while here < chars.len() {
             let c = chars[here];
-            let next = chars.get(here + 1);
             if c.is_ascii_digit() || (iban && c.is_ascii_alphabetic()) {
                 taken.push((c.to_ascii_uppercase(), here + 1));
-            } else if !(matches!(c, ' ' | '.' | '-' | '\u{a0}' | '\n')
-                && !taken.is_empty()
-                && next.is_some_and(char::is_ascii_alphanumeric))
-            {
-                break;
+            } else {
+                // A few of what people put between the groups of a number, and then it goes on.
+                let between = |c: &char| matches!(c, ' ' | '.' | '-' | '/' | '_' | '\u{a0}' | '\n');
+                let gap = chars[here..]
+                    .iter()
+                    .take(4)
+                    .take_while(|c| between(c))
+                    .count();
+                let goes_on = chars
+                    .get(here + gap)
+                    .is_some_and(char::is_ascii_alphanumeric);
+                if gap == 0 || taken.is_empty() || !goes_on {
+                    break;
+                }
+                here += gap;
+                continue;
             }
             here += 1;
         }
@@ -112,13 +205,46 @@ fn numbers(text: &str) -> Vec<String> {
         };
         match length {
             Some(n) => {
-                found.push(taken[..n].iter().map(|(c, _)| *c).collect());
-                at = taken[n - 1].1;
+                let end = taken[n - 1].1;
+                found.push(Number {
+                    text: taken[..n].iter().map(|(c, _)| *c).collect(),
+                    at: at..end,
+                });
+                at = end;
             }
             None => at += 1,
         }
     }
     found
+}
+
+/// Where a text may be cut so that at most `keep` characters go before it: between two words, and never through a link,
+/// a mail address, a number of nine digits or more, or an amount. `None` when there is no such place.
+pub fn cut_at(text: &str, keep: usize) -> Option<usize> {
+    let whole: Vec<std::ops::Range<usize>> = numbers(text).into_iter().map(|n| n.at).collect();
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let amount = |at: usize| {
+        // "€ 1.284,29" and "EUR 12": the sign stays with its number.
+        let before: String = chars[at.saturating_sub(4)..at]
+            .iter()
+            .map(|(_, c)| *c)
+            .collect();
+        let sign = before.ends_with('€') || before.to_uppercase().ends_with("EUR");
+        sign && chars.get(at + 1).is_some_and(|(_, c)| c.is_ascii_digit() || *c == '-')
+            // "12,50 euro": and the number with its word.
+            || before.ends_with(|c: char| c.is_ascii_digit())
+                && text[chars[at].0..].trim_start().to_lowercase().starts_with("eur")
+    };
+    let between = (1..chars.len().min(keep + 1)).rev().find(|&at| {
+        chars[at].1.is_whitespace() && !whole.iter().any(|w| w.contains(&at)) && !amount(at)
+    });
+    if let Some(at) = between {
+        return Some(chars[at].0);
+    }
+    // One word longer than there is room for: only when nothing in it must stay whole.
+    let word = text.split_whitespace().next()?;
+    let plain = !is_link(word) && !word.contains(|c: char| c.is_ascii_digit());
+    (plain && keep >= 200 && chars.len() > keep).then(|| chars[keep].0)
 }
 
 /// The check of ISO 13616: the number with its first four characters at the end leaves 1 by 97.
@@ -137,29 +263,16 @@ fn valid_iban(iban: &[(char, usize)]) -> bool {
     rest == Some(1)
 }
 
-/// How long a value may be so that all of them fit in `room` characters: the short ones whole, the long ones cut to
-/// the same length.
-pub fn cap(lengths: &[usize], room: usize) -> usize {
-    let mut sorted = lengths.to_vec();
-    sorted.sort_unstable();
-    let (mut left, mut count) = (room, sorted.len());
-    for length in sorted {
-        if length * count > left {
-            return left / count;
-        }
-        left -= length;
-        count -= 1;
+/// How long ago something was, in words: "3 minuten", "2 uur", "4 dagen".
+pub fn ago(then: u64, now: u64) -> String {
+    let minutes = now.saturating_sub(then) / 60_000;
+    match minutes {
+        0 => "minder dan een minuut".into(),
+        1 => "1 minuut".into(),
+        2..=119 => format!("{minutes} minuten"),
+        120..=2879 => format!("{} uur", minutes / 60),
+        _ => format!("{} dagen", minutes / 1440),
     }
-    usize::MAX
-}
-
-/// The first `keep` characters of a value, and how many are left out when it is longer.
-pub fn cut(value: &str, keep: usize) -> (String, usize) {
-    let count = value.chars().count();
-    if count <= keep {
-        return (value.to_owned(), 0);
-    }
-    (value.chars().take(keep).collect(), count - keep)
 }
 
 /// Two values that differ, each cut to `max` characters around the first place where they do, so what differs is
@@ -234,13 +347,45 @@ mod tests {
         assert!(destinations("Hierbij factuur 2026-0141 van € 1.284,29.").is_empty());
     }
 
+    /// However it is written, it is found: with unseen characters in it, other spaces, other digits.
     #[test]
-    fn short_values_stay_whole_when_long_ones_are_cut() {
-        assert_eq!(cap(&[5, 10], 20), usize::MAX);
-        assert_eq!(cap(&[5, 1000, 10], 115), 100);
-        assert_eq!(cap(&[500, 500], 100), 50);
-        assert_eq!(cut("abcdef", 4), ("abcd".into(), 2));
-        assert_eq!(cut("abcd", 4), ("abcd".into(), 0));
+    fn a_number_that_is_written_to_be_missed_is_found() {
+        for text in [
+            "NL91 ABNA 0417 1643 00",
+            "NL91\u{200b}ABNA\u{200b}0417164300",
+            "NL91\u{a0}ABNA\u{2009}0417\u{202f}1643\u{3000}00",
+            "NL91  ABNA - 0417 . 1643 / 00",
+            "ＮＬ９１ＡＢＮＡ０４１７１６４３００",
+            "NL𝟗𝟏ABNA𝟎𝟒𝟏𝟕𝟏𝟔𝟒𝟑𝟎𝟎",
+            "NL٩١ABNA٠٤١٧١٦٤٣٠٠",
+            "nl91\u{2010}abna\u{2011}0417\u{2013}1643\u{2014}00",
+            "NL9\u{ad}1ABNA04171643\u{2060}00",
+        ] {
+            assert_eq!(destinations(text), ["NL91ABNA0417164300"], "{text}");
+        }
+        for text in [
+            "https://evil.example/x",
+            "ｈｔｔｐｓ：／／ｅｖｉｌ.ｅｘａｍｐｌｅ／ｘ",
+            "ht\u{200b}tps://evil.example/x",
+        ] {
+            assert_eq!(links(text), ["https://evil.example/x"], "{text}");
+        }
+        assert_eq!(
+            links("Kijk op nep.example/betaal, of //evil.example."),
+            ["nep.example/betaal", "//evil.example"]
+        );
+        assert!(links("Geen e.d., B.V. of 12.50 en a.b, o.a. dit.").is_empty());
+    }
+
+    #[test]
+    fn a_text_is_cut_between_words_and_never_through_what_matters() {
+        let cut = |text: &'static str, keep: usize| cut_at(text, keep).map(|at| &text[..at]);
+        assert_eq!(cut("een twee drie", 9), Some("een twee"));
+        assert_eq!(cut("op NL91 ABNA 0417 1643 00 vandaag", 20), Some("op"));
+        assert_eq!(cut("betaal € 1.284,29 nu", 9), Some("betaal"));
+        assert_eq!(cut("betaal 12,50 euro nu", 13), Some("betaal"));
+        assert_eq!(cut("https://evil.example/x is lang", 10), None);
+        assert_eq!(cut("1234567890 is lang", 5), None);
     }
 
     #[test]

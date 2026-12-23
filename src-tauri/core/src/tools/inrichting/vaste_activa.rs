@@ -646,10 +646,6 @@ fn vastactief_weg(now: &Value, schema: &Schema, ctx: &ActivaContext) -> Result<B
     })
 }
 
-/// How many assets and dates the approval for booking lists before it sums up the rest.
-const TOON_ACTIVA: usize = 20;
-const TOON_DATUMS: usize = 6;
-
 /// The approval for booking the due depreciations: per asset its due lines (date and amount) and the total, as
 /// read from each schedule (a date up to today, not carried out yet), next to e-Boekhouden's own count.
 fn afschrijvingen_boeken_built(
@@ -665,35 +661,15 @@ fn afschrijvingen_boeken_built(
         "Klaar volgens e-Boekhouden",
         format!("{due} afschrijvingen"),
     )];
-    for (naam, regels) in with_lines.iter().take(TOON_ACTIVA) {
-        let mut parts: Vec<String> = regels
+    for (naam, regels) in &with_lines {
+        let parts: Vec<String> = regels
             .iter()
-            .take(TOON_DATUMS)
             .map(|(datum, bedrag)| format!("{}: {}", dutch(*datum), write::euro(*bedrag)))
             .collect();
-        if regels.len() > TOON_DATUMS {
-            parts.push(format!("en nog {} regels", regels.len() - TOON_DATUMS));
-        }
         let som: f64 = regels.iter().map(|(_, b)| b).sum();
         lines.push(line(
             naam,
             format!("{} (samen {})", parts.join("; "), write::euro(som)),
-        ));
-    }
-    if with_lines.len() > TOON_ACTIVA {
-        let rest = &with_lines[TOON_ACTIVA..];
-        let count: usize = rest.iter().map(|(_, r)| r.len()).sum();
-        let som: f64 = rest
-            .iter()
-            .flat_map(|(_, r)| r.iter().map(|(_, b)| b))
-            .sum();
-        lines.push(line(
-            "Nog meer vaste activa",
-            format!(
-                "{} vaste activa met {count} afschrijvingen, samen {}",
-                rest.len(),
-                write::euro(som)
-            ),
         ));
     }
     let found: usize = with_lines.iter().map(|(_, r)| r.len()).sum();
@@ -1531,7 +1507,7 @@ mod tests {
     }
 
     #[test]
-    fn a_long_booking_list_is_cut_and_says_how_much_more() {
+    fn a_long_booking_list_is_shown_whole() {
         let many: Vec<(String, Vec<(Date, f64)>)> = (0..25)
             .map(|i| {
                 (
@@ -1542,16 +1518,17 @@ mod tests {
             .collect();
         let built = afschrijvingen_boeken_built(200, &many).unwrap();
         let lines = label_values(&built);
-        let first = &lines.iter().find(|(l, _)| l == "Activum 0").unwrap().1;
-        assert!(
-            first.contains("en nog 2 regels") && first.contains("samen 8,00"),
-            "{first}"
-        );
-        assert!(!lines.iter().any(|(l, _)| l == "Activum 20"));
-        assert!(lines.contains(&(
-            "Nog meer vaste activa".into(),
-            "5 vaste activa met 40 afschrijvingen, samen 40,00".into()
-        )));
+        for i in 0..25 {
+            let one = &lines
+                .iter()
+                .find(|(l, _)| *l == format!("Activum {i}"))
+                .unwrap()
+                .1;
+            assert!(
+                one.matches("-2026: 1,00").count() == 8 && one.contains("samen 8,00"),
+                "{one}"
+            );
+        }
         assert!(lines.contains(&("Totaal".into(), "200 afschrijvingen, samen 200,00".into())));
     }
 }

@@ -1500,7 +1500,7 @@ fn onderwerp_of(m: &FactuurMail) -> String {
 }
 
 fn bericht_of(m: &FactuurMail) -> String {
-    plain_text(&m.bericht)
+    crate::mail_text::plain(&m.bericht)
 }
 
 /// Every mail of a bulk send, each the body `POST factuur/mail` takes for one invoice (the request factuur_mailen

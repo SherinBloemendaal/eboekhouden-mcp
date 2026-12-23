@@ -15,12 +15,12 @@ mod built;
 mod tests;
 
 use built::{
-    Aanmaansjabloon, Begunstigde, BerichtActie, Kant, Ontvanger, Post, TWEE_POSTEN, Tegenrekening,
-    aanmaning, accountant, afboeken, afgeboekt, antwoord_onderwerp, berichten_actie, betaalbestand,
-    betaalbestand_gemaakt, check_wanted, controle_aanvraag, controle_beoordeling, field,
-    find_posten, ing_verzending, is_accountant, moment, naar_ing, nog_zoals_voorgesteld,
-    pick_tegenrekening, relatie_ids, rows, text, verrekend, verrekenen, verrekening_onbekend,
-    verzonden,
+    Aanmaansjabloon, Begunstigde, BerichtActie, Kant, Ontvanger, Payment, Post, TWEE_POSTEN,
+    Tegenrekening, aanmaning, accountant, afboeken, afgeboekt, antwoord_onderwerp, berichten_actie,
+    betaalbestand, betaalbestand_gemaakt, check_wanted, controle_aanvraag, controle_beoordeling,
+    field, file_pays, find_posten, ing_verzending, is_accountant, moment, naar_ing,
+    nog_zoals_voorgesteld, payments, pick_tegenrekening, relatie_ids, rows, text, verrekend,
+    verrekenen, verrekening_onbekend, verzonden,
 };
 
 /// The tools of this part that only read.
@@ -436,6 +436,13 @@ impl EbMcp {
                 let relatie = this.fetch(&run, &format!("relatie/{relatie_id}"), Vec::new()).await?;
                 ontvangers.push(Ontvanger::from_relatie(relatie_id, &relatie));
             }
+            // What is open was read before every one of the relaties, so once more at the end.
+            run.deciding();
+            if this.opa_open_posten(&run, Kant::Debiteuren, &args.posten).await? != posten {
+                return Err(Halt::Error(
+                    "De open posten veranderden terwijl EB MCP ze las. Er is niets verstuurd; bekijk open_posten en doe de aanroep opnieuw".into(),
+                ));
+            }
             let built = aanmaning(
                 &posten,
                 &ontvangers,
@@ -443,6 +450,9 @@ impl EbMcp {
                 args.kopie_naar.as_deref(),
                 args.facturen_als_bijlage.unwrap_or(false),
             )?;
+            for post in &posten {
+                run.concerns("herinneren", format!("{} {}", post.relatie_id, post.factuur), &format!("factuur {} van {}", post.factuur, post.relatie));
+            }
             this.approve(&run, TOOL, &built, true).await?;
             let sent = this.change(&run, "POST", "OpenPost/aanmaning", Some(&built.body)).await?;
             // Only an answer that says so means nothing went out; anything else may have sent mail, and is
@@ -611,7 +621,7 @@ impl EbMcp {
         &self,
         run: &Run,
         args: &BetaalbestandMakenArgs,
-    ) -> Result<(Built, f64), Halt> {
+    ) -> Result<(Built, f64, Vec<Payment>), Halt> {
         let posten = self
             .opa_open_posten(run, Kant::Crediteuren, &args.posten)
             .await?;
@@ -648,6 +658,13 @@ impl EbMcp {
                 "De open posten veranderden terwijl EB MCP ze las. Er is geen betaalbestand gemaakt; bekijk open_posten en doe de aanroep opnieuw".into(),
             ));
         }
+        for post in &posten {
+            run.concerns(
+                "betalen",
+                format!("{} {}", post.relatie_id, post.factuur),
+                &format!("factuur {} van {}", post.factuur, post.relatie),
+            );
+        }
         let built = betaalbestand(
             &posten,
             &begunstigden,
@@ -656,7 +673,7 @@ impl EbMcp {
             naar_bank,
         )?;
         let totaal = built::round2(posten.iter().map(|p| built::round2(p.open)).sum());
-        Ok((built, totaal))
+        Ok((built, totaal, payments(&posten, &begunstigden)?))
     }
 
     #[tool(
@@ -679,11 +696,11 @@ impl EbMcp {
         self.write_tool(&context, TOOL, account.as_deref(), args, "Betaalbestand gemaakt; data.pad is waar het staat", move |this, run, args| async move {
             // The folder is checked before anything is asked, so a wrong one never costs a made file.
             let dir = download_dir(args.map.as_deref())?;
-            let (built, totaal) = this.opa_betaalbestand(&run, &args).await?;
+            let (built, totaal, _) = this.opa_betaalbestand(&run, &args).await?;
             this.approve(&run, TOOL, &built, true).await?;
             // The approval may have waited: an amount, an IBAN or the own IBAN may have changed since, and the
             // user approved the payments as they were shown.
-            let (nu, _) = this.opa_betaalbestand(&run, &args).await.map_err(|e| match e {
+            let (nu, _, payments) = this.opa_betaalbestand(&run, &args).await.map_err(|e| match e {
                 Halt::Error(e) | Halt::Refused(e) => Halt::Error(format!("{e}. Na het akkoord is alles opnieuw gelezen; er is geen betaalbestand gemaakt")),
             })?;
             if nu.body != built.body || nu.lines != built.lines {
@@ -739,8 +756,18 @@ impl EbMcp {
                 .state
                 .api_download_query(run.account.id, "openpost/export/betaalbestand/download", &[("clId".to_owned(), file_id.to_string())], Some(run.id), &run.client)
                 .await;
+            // What is in the file is compared with what was shown before anybody gets it: not the bank, and not the
+            // user either, who would hand it in himself.
+            let mut checked = false;
             match file {
                 Some((bytes, header_name)) if call.ok() && !bytes.is_empty() => {
+                    let eigen = nu.body["iban"].as_str().unwrap_or_default();
+                    if let Err(why) = file_pays(&bytes, eigen, &payments) {
+                        return Err(Halt::Error(format!(
+                            "Het betaalbestand dat e-Boekhouden maakte is niet wat er is goedgekeurd: {why}. EB MCP heeft het niet naar de bank gestuurd en niet opgeslagen. Het staat wel in e-Boekhouden, en bij de facturen staat een betaalopdracht: bied dat bestand niet aan bij de bank, en kijk in e-Boekhouden wat erin staat."
+                        )));
+                    }
+                    checked = true;
                     let name = header_name
                         .as_deref()
                         .and_then(safe_name)
@@ -760,7 +787,12 @@ impl EbMcp {
                     call.error.unwrap_or_else(|| format!("status {}", call.status))
                 )),
             }
-            if args.naar_bank.unwrap_or(false) {
+            if args.naar_bank.unwrap_or(false) && !checked {
+                done["naar_bank"] = json!({
+                    "uitkomst": "niet_verstuurd",
+                    "let_op": "EB MCP kon het bestand niet ophalen om na te kijken of erin staat wat er is goedgekeurd, en heeft het daarom niet naar de bank gestuurd. Kijk het na in e-Boekhouden voordat je het zelf aanbiedt.",
+                });
+            } else if args.naar_bank.unwrap_or(false) {
                 done["naar_bank"] = match ing_verzending(&answer) {
                     None => json!({
                         "uitkomst": "niet_verstuurd",
