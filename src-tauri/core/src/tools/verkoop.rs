@@ -7,7 +7,7 @@
 
 use super::*;
 
-mod bodies;
+pub(super) mod bodies;
 #[cfg(test)]
 mod tests;
 

@@ -382,6 +382,10 @@ impl EbMcp {
     }
 }
 
+/// What the user has to know of a payment file that EB MCP refused after e-Boekhouden had made it. e-Boekhouden's own manual
+/// (2.5.4) names the mark and where files stand, and no way to take either away.
+const STANDS_THERE: &str = "Er is niets betaald, en de facturen staan nog open. Het bestand en de notitie van de betaalopdracht staan nu wel in e-Boekhouden: het bestand onder Boekhouden > Invoeren > Importeren > Nieuwe gegevens > Betaal- of incassobestand selecteren, de notitie als een geel euro-icoon achter elke factuur in Boekhouden > Overzichten > Open posten. Bied dat bestand niet aan bij de bank. Weghalen kan EB MCP niet, en de handleiding van e-Boekhouden noemt er geen knop voor: vraag e-Boekhouden om de betaalopdracht te verwijderen (info@e-boekhouden.nl, 088 6500 200). Zolang de notitie er staat, waarschuwt EB MCP bij een nieuw betaalbestand voor deze facturen.";
+
 #[tool_router(router = open_posten_acties_router, vis = "pub(super)")]
 impl EbMcp {
     #[tool(
@@ -764,7 +768,7 @@ impl EbMcp {
                     let eigen = nu.body["iban"].as_str().unwrap_or_default();
                     if let Err(why) = file_pays(&bytes, eigen, &payments) {
                         return Err(Halt::Error(format!(
-                            "Het betaalbestand dat e-Boekhouden maakte is niet wat er is goedgekeurd: {why}. EB MCP heeft het niet naar de bank gestuurd en niet opgeslagen. Het staat wel in e-Boekhouden, en bij de facturen staat een betaalopdracht: bied dat bestand niet aan bij de bank, en kijk in e-Boekhouden wat erin staat."
+                            "Het betaalbestand dat e-Boekhouden maakte is niet wat er is goedgekeurd: {why}. EB MCP heeft het niet naar de bank gestuurd en niet opgeslagen. {STANDS_THERE}"
                         )));
                     }
                     checked = true;

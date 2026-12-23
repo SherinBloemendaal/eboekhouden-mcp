@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use crate::approvals::{Line, line};
+use crate::readable;
 
 /// Year, month, day.
 pub type Date = (i32, u32, u32);
@@ -911,6 +912,26 @@ impl Statement {
                 "uit"
             },
         ));
+        // Every one of them: a yes is to these lines and not to how many there are.
+        let along: Vec<String> = rows
+            .iter()
+            .filter(|row| row.included)
+            .map(|row| {
+                format!(
+                    "{}: € {}, {}",
+                    row.date
+                        .as_deref()
+                        .and_then(date)
+                        .map(dutch)
+                        .unwrap_or_default(),
+                    row.cents.map(euro).unwrap_or_default(),
+                    readable::one_line(&row.description)
+                )
+            })
+            .collect();
+        if !along.is_empty() {
+            lines.push(line("De regels die meegaan", along.join("\n")));
+        }
         lines
     }
 
@@ -1723,6 +1744,18 @@ mod tests {
         assert_eq!(
             lines[4].1,
             "4 regels: Datum t/m 07-06-2026 (1), Omschrijving bevat BETALING ONTVANGEN (1), Omschrijving bevat kosten (1), zelf uitgezet (1)"
+        );
+        // Each line that goes along, and none that does not.
+        let along = lines.last().unwrap();
+        assert_eq!(along.0, "De regels die meegaan");
+        assert_eq!(along.1.lines().count(), 2, "{}", along.1);
+        assert!(
+            along
+                .1
+                .starts_with("26-10-2026: € 2.000,04, BETALING ONTVANGEN")
+                && along.1.contains("\n19-10-2026: € -2.000,04, CORRECTIE"),
+            "{}",
+            along.1
         );
         // Unticking what a rule leaves out anyway forgets the tick; a tick is cleared when it says what the rules say.
         statement

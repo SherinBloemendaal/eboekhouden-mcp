@@ -137,6 +137,36 @@ pub(super) fn kies_rijen(rows: Vec<Value>, ids: Option<&[u64]>) -> Result<Vec<Va
         .collect())
 }
 
+/// One row of the invoicing list as the user knows it: when, who, what, how much and at which tariff.
+fn urenregel(row: &Value) -> String {
+    let number = |key: &str| row.get(key).and_then(Value::as_f64).unwrap_or(0.0);
+    let mut parts = vec![
+        row.get("datum")
+            .and_then(datum_of)
+            .map_or("onbekend".to_owned(), nl_datum),
+    ];
+    parts.extend(
+        ["medewerker", "project", "activiteit", "opmerkingen"]
+            .iter()
+            .map(|key| text_of(row, key))
+            .filter(|text| !text.is_empty()),
+    );
+    let mut text = parts.join(", ");
+    for (many, tariff, unit) in [
+        ("aantalUren", "uurtarief", "uur"),
+        ("aantalKilometers", "kilometertarief", "km"),
+    ] {
+        if number(many) != 0.0 {
+            text.push_str(&format!(
+                ", {} {unit} à {}",
+                getal(number(many)),
+                write::euro(number(tariff))
+            ));
+        }
+    }
+    text
+}
+
 /// Making the invoices of the hours screen (`POST uur/factureren` with the ids of the chosen lines): one
 /// invoice per relatie, with what each will hold and the settings that decide what happens to them.
 pub(super) fn uren_factureren(
@@ -204,6 +234,15 @@ pub(super) fn uren_factureren(
                 write::euro(g.bedrag)
             ),
         ));
+        for row in rows
+            .iter()
+            .filter(|r| id_of(r, "id").is_some_and(|id| g.uur_ids.contains(&id)))
+        {
+            lines.push(line(
+                &format!("Urenregel {}", id_of(row, "id").unwrap_or_default()),
+                urenregel(row),
+            ));
+        }
     }
     lines.push(line("Totaal volgens tarief", write::euro(totaal)));
     lines.push(line(

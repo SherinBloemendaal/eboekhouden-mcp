@@ -542,15 +542,45 @@ fn importregel_weg(now: &Value, ctx: &RegelContext) -> Result<Built, String> {
     })
 }
 
-fn importregels_verwerken_built(niet_verwerkt: u64, regels: Option<u64>) -> Result<Built, String> {
+/// Every unprocessed bank line and every rule by name. Which of them e-Boekhouden books, and how, it does not tell before.
+fn importregels_verwerken_built(
+    niet_verwerkt: u64,
+    bankregels: &Value,
+    regels: &Value,
+) -> Result<Built, String> {
     if niet_verwerkt == 0 {
         return Err(
             "Er zijn geen niet verwerkte bankregels: er valt niets opnieuw te verwerken".into(),
         );
     }
+    let none = Vec::new();
+    let bankregels = bankregels.as_array().unwrap_or(&none);
+    let regels = regels.as_array().unwrap_or(&none);
+    crate::listed::all_named("niet verwerkte bankregels", niet_verwerkt, bankregels.len())?;
     let mut lines = vec![line("Niet verwerkte bankregels nu", niet_verwerkt)];
-    if let Some(count) = regels {
-        lines.push(line("Automatische importregels", count));
+    for (at, row) in bankregels.iter().enumerate() {
+        let bankregel = write::Bankregel::from_row(row)?;
+        let rekening = row
+            .get("rekening")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        lines.push(line(
+            &format!("Bankregel {}", at + 1),
+            if rekening.is_empty() {
+                bankregel.label()
+            } else {
+                format!("{}, op {rekening}", bankregel.label())
+            },
+        ));
+    }
+    if regels.is_empty() {
+        lines.push(line("Automatische importregels", "geen"));
+    }
+    for (at, row) in regels.iter().enumerate() {
+        lines.push(line(
+            &format!("Importregel {}", at + 1),
+            crate::listed::cells(row, &["id"]),
+        ));
     }
     lines.push(line(
         "Gevolg",
@@ -558,7 +588,7 @@ fn importregels_verwerken_built(niet_verwerkt: u64, regels: Option<u64>) -> Resu
     ));
     lines.push(line(
         "Vooraf te zien",
-        "nee: EB MCP kan niet laten zien welke bankregels e-Boekhouden boekt, op welke rekening of voor welk bedrag. Na afloop staat het aantal geboekte mutaties in het resultaat. Bekijk de bankregels en importregels eerst met bankregels en importregels.",
+        "niet welke van deze bankregels e-Boekhouden boekt en op welke rekening: dat zegt het niet vooraf. Het kunnen ze allemaal zijn. Na afloop staat het aantal geboekte mutaties in het resultaat.",
     ));
     lines.push(line(
         "Terugdraaien",
@@ -833,7 +863,7 @@ impl EbMcp {
     }
 
     #[tool(
-        description = "Alle niet verwerkte bankregels opnieuw automatisch verwerken, zoals de link Alle regels opnieuw automatisch verwerken in e-Boekhouden: e-Boekhouden verwerkt alle niet verwerkte bankregels opnieuw automatisch, met onder meer de automatische importregels, en boekt wat het zo kan verwerken meteen als mutatie, allemaal in één keer. Eén regel kiezen kan niet, en EB MCP kan vooraf niet laten zien welke mutaties het worden; het resultaat zegt hoeveel er geboekt zijn. Bekijk eerst bankregels en importregels. De gebruiker moet dit altijd goedkeuren in EB MCP. Vraagt de wijziging akkoord, dan komt er status wacht met een voorstel_id terug: de wijziging gaat door zodra de gebruiker in EB MCP goedkeurt, akkoord_status geeft later de uitkomst, en je kunt intussen verder met ander werk. Doe de aanroep dan niet opnieuw. Heeft de gebruiker wachten in de aanroep aangezet, dan blijft de aanroep eerst hooguit een paar minuten open en geeft hij de uitkomst zelf als de gebruiker in die tijd beslist.",
+        description = "Alle niet verwerkte bankregels opnieuw automatisch verwerken, zoals de link Alle regels opnieuw automatisch verwerken in e-Boekhouden: e-Boekhouden verwerkt alle niet verwerkte bankregels opnieuw automatisch, met onder meer de automatische importregels, en boekt wat het zo kan verwerken meteen als mutatie, allemaal in één keer. Eén regel kiezen kan niet, en EB MCP kan vooraf niet laten zien welke mutaties het worden; het resultaat zegt hoeveel er geboekt zijn. Bekijk eerst bankregels en importregels. De gebruiker moet dit altijd goedkeuren in EB MCP en ziet daar elke bankregel en elke importregel. Vraagt de wijziging akkoord, dan komt er status wacht met een voorstel_id terug: de wijziging gaat door zodra de gebruiker in EB MCP goedkeurt, akkoord_status geeft later de uitkomst, en je kunt intussen verder met ander werk. Doe de aanroep dan niet opnieuw. Heeft de gebruiker wachten in de aanroep aangezet, dan blijft de aanroep eerst hooguit een paar minuten open en geeft hij de uitkomst zelf als de gebruiker in die tijd beslist.",
         annotations(
             title = "Importregels opnieuw verwerken",
             read_only_hint = false,
@@ -865,15 +895,12 @@ impl EbMcp {
                 let niet_verwerkt = count.as_u64().ok_or_else(|| {
                     Halt::Error("e-Boekhouden gaf het aantal niet verwerkte bankregels in een onbekende vorm terug".into())
                 })?;
-                // Only the count of the rules is needed: the grid's rowCount.
-                let regels = this
-                    .fetch(&run, "importregel/gridtable", grid(Some(1), None)?)
-                    .await?;
-                let aantal = regels.get("rowCount").and_then(Value::as_u64);
-                let built = importregels_verwerken_built(niet_verwerkt, aantal)?;
+                let bankregels = this.all_rows_of(&run, "import/gridtable").await?;
+                let regels = this.all_rows_of(&run, "importregel/gridtable").await?;
+                let built = importregels_verwerken_built(niet_verwerkt, &bankregels, &regels)?;
                 // e-Boekhouden runs every rule over every line it finds at that moment; the request has neither.
-                run.also("de onverwerkte bankregels", &this.all_rows_of(&run, "import/gridtable").await?);
-                run.also("de importregels", &this.all_rows_of(&run, "importregel/gridtable").await?);
+                run.also("de onverwerkte bankregels", &bankregels);
+                run.also("de importregels", &regels);
                 this.approve(&run, TOOL, &built, true).await?;
                 this.change(&run, "POST", "import/verwerk", None).await
             },
@@ -1264,28 +1291,51 @@ mod tests {
                 .any(|l| l.label == "Gevolg" && l.value.contains("niet terug te draaien"))
         );
 
-        let built = importregels_verwerken_built(13, Some(4)).unwrap();
+        let bankregels = json!([
+            {"id": 7, "rekening": "NL20INGB0001234567", "mutDatum": "2026-11-06T00:00:00", "mutBedrag": -2.0, "mutOmschrijving": "Parkeergarage"},
+            {"id": 8, "rekening": "", "mutDatum": "2026-11-07T00:00:00", "mutBedrag": 121.0, "mutOmschrijving": "Factuur F1"}
+        ]);
+        let regels = json!([{"id": 1, "bijAf": "Afschrijving", "omschrijving": "Triodos", "bedragVan": 5, "tegenrekening": "4550"}]);
+        let built = importregels_verwerken_built(2, &bankregels, &regels).unwrap();
         assert_eq!(built.body, Value::Null);
         assert_eq!(
             built.title,
             "Niet verwerkte bankregels opnieuw automatisch verwerken"
         );
         let lines = label_values(&built);
-        assert!(lines.contains(&("Niet verwerkte bankregels nu".into(), "13".into())));
+        assert!(lines.contains(&("Niet verwerkte bankregels nu".into(), "2".into())));
         assert!(
             lines
                 .iter()
-                .any(|(l, v)| l == "Vooraf te zien" && v.starts_with("nee"))
+                .any(|(l, v)| l == "Vooraf te zien" && v.contains("welke van deze bankregels"))
         );
         assert!(!lines.iter().any(|(_, v)| v.contains("open post")));
-        assert!(lines.contains(&("Automatische importregels".into(), "4".into())));
+        // Each line and each rule, by what the user knows it by.
+        let value = |label: &str| &lines.iter().find(|(l, _)| l == label).unwrap().1;
+        assert_eq!(
+            value("Bankregel 1"),
+            "06-11-2026, -2,00: Parkeergarage (id 7), op NL20INGB0001234567"
+        );
+        assert_eq!(
+            value("Bankregel 2"),
+            "07-11-2026, 121,00: Factuur F1 (id 8)"
+        );
+        for part in ["Afschrijving", "Triodos", "5,00", "4550"] {
+            assert!(value("Importregel 1").contains(part), "{part}");
+        }
+        // e-Boekhouden counts more than EB MCP can name: not proposed.
+        assert!(
+            importregels_verwerken_built(3, &bankregels, &regels)
+                .unwrap_err()
+                .contains("telt 3 niet verwerkte bankregels en EB MCP vindt er 2")
+        );
         assert!(
             lines
                 .iter()
                 .any(|(l, v)| l == "Gevolg" && v.contains("in één keer"))
         );
         assert!(
-            importregels_verwerken_built(0, Some(4))
+            importregels_verwerken_built(0, &json!([]), &regels)
                 .unwrap_err()
                 .contains("geen niet verwerkte")
         );

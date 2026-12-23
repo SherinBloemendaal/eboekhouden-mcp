@@ -797,6 +797,17 @@ fn invoicing_hours_shows_per_relatie_what_is_invoiced() {
         find(&built, "Aan Slagerij Smit"),
         "3 uur en 10 km op 1 factuurregel, 242,30 volgens tarief"
     );
+    // And each of the lines behind those hours.
+    for (label, what) in [
+        ("Urenregel 1", "Website, Ontwerp"),
+        ("Urenregel 4", "Logo, Advies"),
+    ] {
+        let said = find(&built, label);
+        assert!(
+            said.contains(what) && said.contains(" uur à ") && said.contains(" km à "),
+            "{said}"
+        );
+    }
     assert_eq!(find(&built, "Totaal volgens tarief"), "404,60");
     assert_eq!(find(&built, "Factuursjabloon"), "Standaard");
     assert_eq!(find(&built, "Betalingstermijn"), "14 dagen");

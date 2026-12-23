@@ -762,11 +762,11 @@ pub(super) fn kostenplaats_gewijzigd(
         return Err("Er is niets gewijzigd: geef aan wat er anders moet".into());
     }
     let pad = pad_onder(&parent_pad, &omschrijving)?;
-    let onder = onder(lijst, now).len();
-    if onder > 0 && omschrijving != now.omschrijving {
+    let onder: Vec<String> = onder(lijst, now).iter().map(|k| k.pad.clone()).collect();
+    if !onder.is_empty() && omschrijving != now.omschrijving {
         lines.push(line(
             "Onderliggend",
-            format!("{onder} kostenplaats(en) eronder; hun pad begint met deze omschrijving"),
+            format!("hun pad begint met deze omschrijving: {}", onder.join(", ")),
         ));
     }
     Ok(Built {
@@ -791,10 +791,7 @@ pub(super) fn kostenplaats_weg(id: u64, lijst: &[Kostenplaats]) -> Result<Built,
         lines.push(line("Eronder", onder.join(", ")));
         lines.push(line(
             "Gevolg",
-            format!(
-                "de kostenplaats en de {} kostenplaats(en) eronder worden verwijderd; dit is niet terug te draaien",
-                onder.len()
-            ),
+            "de kostenplaats en alles eronder worden verwijderd; dit is niet terug te draaien",
         ));
     }
     Ok(Built {
@@ -1350,7 +1347,9 @@ mod tests {
             "{lines:?}"
         );
         assert!(
-            lines.iter().any(|l| l.starts_with("Onderliggend: 2")),
+            lines
+                .iter()
+                .any(|l| l.starts_with("Onderliggend: ") && l.contains("Projecten>Noord")),
             "{lines:?}"
         );
         let gone = KostenplaatsWijzigenArgs {
@@ -1393,9 +1392,9 @@ mod tests {
             shown(&built)
         );
         assert!(
-            shown(&built).iter().any(|l| l.starts_with(
-                "Gevolg: de kostenplaats en de 2 kostenplaats(en) eronder worden verwijderd"
-            )),
+            shown(&built).iter().any(
+                |l| l.starts_with("Gevolg: de kostenplaats en alles eronder worden verwijderd")
+            ),
             "{:?}",
             shown(&built)
         );

@@ -6234,7 +6234,7 @@ impl EbMcp {
     }
 
     #[tool(
-        description = "Facturen maken voor abonnementen, zoals Facturen maken in e-Boekhouden: voor ALLE abonnementen waarvan de prolongatiedatum in het gekozen venster valt (standaard: al verlopen) komt er een factuur, en hun prolongatiedatum schuift een periode op. Eén abonnement kiezen kan niet. De gebruiker moet dit altijd goedkeuren in EB MCP. Vraagt de wijziging akkoord, dan komt er status wacht met een voorstel_id terug: de wijziging gaat door zodra de gebruiker in EB MCP goedkeurt, akkoord_status geeft later de uitkomst, en je kunt intussen verder met ander werk. Doe de aanroep dan niet opnieuw. Heeft de gebruiker wachten in de aanroep aangezet, dan blijft de aanroep eerst hooguit een paar minuten open en geeft hij de uitkomst zelf als de gebruiker in die tijd beslist.",
+        description = "Facturen maken voor abonnementen, zoals Facturen maken in e-Boekhouden: voor ALLE abonnementen waarvan de prolongatiedatum in het gekozen venster valt (standaard: al verlopen) komt er een factuur, en hun prolongatiedatum schuift een periode op. Eén abonnement kiezen kan niet. De gebruiker moet dit altijd goedkeuren in EB MCP en ziet daar elk abonnement met relatie en bedrag; is niet zeker welke e-Boekhouden meeneemt, dan weigert de tool. Vraagt de wijziging akkoord, dan komt er status wacht met een voorstel_id terug: de wijziging gaat door zodra de gebruiker in EB MCP goedkeurt, akkoord_status geeft later de uitkomst, en je kunt intussen verder met ander werk. Doe de aanroep dan niet opnieuw. Heeft de gebruiker wachten in de aanroep aangezet, dan blijft de aanroep eerst hooguit een paar minuten open en geeft hij de uitkomst zelf als de gebruiker in die tijd beslist.",
         annotations(
             title = "Abonnementen factureren",
             read_only_hint = false,
@@ -6259,9 +6259,10 @@ impl EbMcp {
                 .and_then(Value::as_u64)
                 .unwrap_or(0);
             let books = this.books(&run).await?;
-            let built = write::abonnementen_factureren(&args, aantal, today(), &books)?;
+            let abonnementen = this.all_rows_of(&run, "abonnement/gridtable").await?;
+            let built = write::abonnementen_factureren(&args, aantal, &abonnementen, today(), &books)?;
             // e-Boekhouden picks the subscriptions itself at that moment; the request has only how many there are.
-            run.also("de abonnementen", &this.all_rows_of(&run, "abonnement/gridtable").await?);
+            run.also("de abonnementen", &abonnementen);
             this.approve(&run, TOOL, &built, true).await?;
             let call = this
                 .sending(
@@ -6403,35 +6404,25 @@ impl EbMcp {
             let links = this
                 .fetch(&run, &format!("folder/{}/koppel", args.bestand_id), Vec::new())
                 .await?;
-            // Anything that is not plainly "no link" counts as a link: an unknown shape must ask, never slip through.
-            let linked_to = |value: &Value| -> Option<usize> {
-                match value {
-                    Value::Null | Value::Bool(false) => None,
-                    Value::Array(items) => (!items.is_empty()).then_some(items.len()),
-                    Value::Number(n) => (n.as_f64() != Some(0.0)).then(|| n.as_u64().unwrap_or(1) as usize),
-                    _ => Some(1),
-                }
+            // Each of them by name. A link that cannot be read is one the user would not see go, so then nothing is proposed.
+            let unread = || {
+                Halt::Error(format!(
+                    "EB MCP kan niet lezen waaraan {name} is gekoppeld, en die koppelingen verdwijnen mee. Er is niets verwijderd; doe dit in e-Boekhouden zelf."
+                ))
             };
             let mut linked: Vec<String> = Vec::new();
-            match links.as_object() {
-                Some(object) => {
-                    for (key, value) in object {
-                        if let Some(count) = linked_to(value) {
-                            let (one, more) = match key.as_str() {
-                                "koppelMutatie" => ("mutatie", "mutaties"),
-                                "koppelImport" => ("bankregel", "bankregels"),
-                                "koppelRelatie" => ("relatie", "relaties"),
-                                "koppelOfferte" => ("offerte", "offertes"),
-                                _ => ("ander onderdeel", "andere onderdelen"),
-                            };
-                            linked.push(if count == 1 { format!("1 {one}") } else { format!("{count} {more}") });
-                        }
+            for (key, value) in links.as_object().ok_or_else(unread)? {
+                match value {
+                    Value::Null | Value::Bool(false) => {}
+                    Value::Array(items) => {
+                        linked.extend(items.iter().map(|item| verkoop::bodies::link_words(key, item)));
                     }
+                    Value::Number(n) if n.as_f64() == Some(0.0) => {}
+                    _ => return Err(unread()),
                 }
-                None => linked.push("iets wat EB MCP niet kan lezen".to_owned()),
             }
             if linked.is_empty() && file.get("koppelCount").and_then(Value::as_u64).unwrap_or(0) > 0 {
-                linked.push("iets anders".to_owned());
+                return Err(unread());
             }
             let mut lines = vec![
                 line("Bestand", &name),

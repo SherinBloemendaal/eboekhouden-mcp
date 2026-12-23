@@ -1639,12 +1639,13 @@ pub struct ArchiefOntkoppelenArgs {
 }
 
 /// One link of a file (`folder/{id}/koppel` gives them per kind) in words, with the id `DELETE folderkoppel/{id}` takes.
-fn link_words(kind: &str, item: &Value) -> String {
+pub(in crate::tools) fn link_words(kind: &str, item: &Value) -> String {
     match kind {
         "koppelMutatie" => format!(
             "mutatie {}",
             known(
                 item.get("nummer")
+                    .or_else(|| item.get("mutNr"))
                     .map(|n| n.to_string().trim_matches('"').to_owned())
                     .unwrap_or_default()
             )
@@ -1658,7 +1659,7 @@ fn link_words(kind: &str, item: &Value) -> String {
             .trim()
             .to_owned(),
         "koppelOfferte" => format!("offerte {}", known(s(item, "nummer"))),
-        _ => "iets anders".to_owned(),
+        _ => crate::listed::cells(item, &["id"]),
     }
 }
 

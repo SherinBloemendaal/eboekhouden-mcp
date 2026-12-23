@@ -1368,7 +1368,11 @@ mod end_to_end {
                 assert_eq!(settled(&state, id).await, Status::Failed, "{why}");
                 let error = state.approvals.get(id).unwrap().record.error.unwrap();
                 assert!(
-                    error.contains(why) && error.contains("niet naar de bank"),
+                    error.contains(why)
+                        && error.contains("niet naar de bank")
+                        && error.contains("facturen staan nog open")
+                        && error.contains("Betaal- of incassobestand selecteren")
+                        && error.contains("vraag e-Boekhouden om de betaalopdracht te verwijderen"),
                     "{error}"
                 );
                 assert!(reads().iter().all(|r| !r.contains("mingz")), "{why}");
