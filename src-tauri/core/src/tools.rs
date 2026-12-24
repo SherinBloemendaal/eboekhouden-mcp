@@ -1180,15 +1180,7 @@ impl Run {
         too_big: &str,
     ) -> Result<(String, Vec<u8>, Option<std::path::PathBuf>), String> {
         if let Some(kept) = self.kept_file() {
-            let said = |text: Option<&str>| {
-                let text = text.map(str::trim).filter(|text| !text.is_empty());
-                text.map(str::to_owned)
-            };
-            let of_path = said(pad).and_then(|pad| {
-                let name = std::path::Path::new(&pad).file_name()?;
-                Some(name.to_string_lossy().into_owned())
-            });
-            let name = said(naam).or(of_path).unwrap_or(kept.name);
+            let name = name_in_call(naam, pad).unwrap_or(kept.name);
             if uploaded.is_none() && inhoud.is_some() {
                 let (_, bytes, _) = file_in_call(None, inhoud, Some(&name), max, too_big)?;
                 if *bytes != *kept.bytes {
@@ -1830,6 +1822,19 @@ fn readable(
                 path.display()
             )),
     }
+}
+
+/// What a file is called by the call that takes it along: the name it gives, or else the last part of its path.
+pub(crate) fn name_in_call(naam: Option<&str>, pad: Option<&str>) -> Option<String> {
+    let said = |text: Option<&str>| {
+        let text = text.map(str::trim).filter(|text| !text.is_empty());
+        text.map(str::to_owned)
+    };
+    said(naam).or_else(|| {
+        let pad = said(pad)?;
+        let name = std::path::Path::new(&pad).file_name()?;
+        Some(name.to_string_lossy().into_owned())
+    })
 }
 
 /// A file a tool takes along: a path on the computer EB MCP runs on (`pad`), or the file itself in the call
@@ -2997,6 +3002,11 @@ impl EbMcp {
         if let Err(message) = self.still_allowed(run, kind) {
             return stop(Report::Refused(message));
         }
+        self.state.approvals.concerns(
+            redo.job.proposal.id,
+            redo.job.turn,
+            std::mem::take(&mut *write.concerns.lock().unwrap_or_else(|e| e.into_inner())),
+        );
         // What goes out of a statement is what the user left on the sheet, not what this run made. The accounts are those of
         // this run: the lines go where the account is that he reads, or nowhere.
         let made = write
@@ -3020,10 +3030,6 @@ impl EbMcp {
             return stop(Report::Same);
         }
         *write.statement.lock().unwrap_or_else(|e| e.into_inner()) = statement;
-        self.state.approvals.concerns(
-            redo.job.proposal.id,
-            std::mem::take(&mut *write.concerns.lock().unwrap_or_else(|e| e.into_inner())),
-        );
         write.progress().allowed = Some(kind);
         Ok(())
     }

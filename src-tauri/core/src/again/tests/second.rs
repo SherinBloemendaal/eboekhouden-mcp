@@ -184,6 +184,14 @@ async fn an_upload_is_shown_with_the_sum_of_its_own_bytes() {
         .ask(ask, technical, None, now_ms())
         .unwrap();
     let id = proposal.id;
+    // The call says no name, so it is the one it was uploaded under: that is what the tool will give it.
+    let dir = copied(&fake.dir);
+    rewritten(&dir, id, 1, |saved| {
+        saved["waiting"]["source"]["name"] = json!("anders.pdf")
+    });
+    let again = fake.started_from(dir).await;
+    let file = again.state.approvals.list().remove(0).file.unwrap();
+    assert_eq!(file.name, "bon.pdf");
     for upload in [json!("bon.pdf"), Value::Null] {
         let dir = copied(&fake.dir);
         other_bytes(&dir, id, other, upload);
@@ -258,10 +266,14 @@ async fn a_file_from_the_call_is_held_against_the_call() {
     let dir = copied(&fake.dir);
     rewritten(&dir, id, 1, |saved| {
         saved["waiting"]["source"]["name"] = json!("anders.pdf");
+        saved["detail"]["file"]["name"] = json!("anders.pdf");
         saved["waiting"]["shown"]["title"] = json!("Bestand uploaden: anders.pdf");
         saved["waiting"]["shown"]["lines"][1]["value"] = json!("anders.pdf");
     });
     let again = fake.started_from(dir).await;
+    // The preview has the name of the call before anybody said yes.
+    let preview = again.state.approvals.get(id).unwrap().record.proposal.file;
+    assert_eq!(preview.unwrap().name, "bon.pdf");
     assert!(again.state.approvals.decide(id, true, now_ms()));
     let shown = waits_again(&again.state, id).await;
     assert_eq!(value_of(&shown, "Naam in het archief"), "bon.pdf");
@@ -649,4 +661,116 @@ async fn what_it_was_about_is_known_whatever_its_file_says() {
         lines.iter().any(|l| l.label == "Let op, al eerder verstuurd" && l.value.contains("factuur F00012")),
         "{lines:?}"
     );
+}
+
+/// The preview calls a file what the tool will call it, and not what the file of the proposal says: by the name in the call, by
+/// its path, or by the name it was uploaded under.
+#[tokio::test]
+async fn a_preview_has_the_name_of_the_call() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let path = fake.dir.join("rekening.pdf");
+    std::fs::write(&path, b"%PDF-1.4 rekening").unwrap();
+    let path = path.to_str().unwrap();
+    let mut booked = booking();
+    booked["bijlage_base64"] = json!(encoded(b"%PDF-1.4 bon"));
+    booked["bijlage_naam"] = json!("bon.pdf");
+    let mut by_path = booking();
+    by_path["omschrijving"] = json!("Tol");
+    by_path["bijlage"] = json!(path);
+    for (tool, call, name) in [
+        ("mutatie_toevoegen", booked, "bon.pdf"),
+        ("mutatie_toevoegen", by_path, "rekening.pdf"),
+        ("archief_uploaden", json!({"pad": path}), "rekening.pdf"),
+        (
+            "archief_uploaden",
+            json!({"pad": path, "naam": "juni.pdf"}),
+            "juni.pdf",
+        ),
+    ] {
+        let id = fake.talk().await.call(tool, call).await.id();
+        let dir = copied(&fake.dir);
+        rewritten(&dir, id, 1, |saved| {
+            saved["waiting"]["source"]["name"] = json!("anders.pdf");
+            saved["detail"]["file"]["name"] = json!("anders.pdf");
+        });
+        let again = fake.started_from(dir).await;
+        let file = again.state.approvals.get(id).unwrap().record.proposal.file;
+        assert_eq!(file.unwrap().name, name, "{tool}");
+    }
+}
+
+fn warned(fake: &Fake, id: u64) -> Option<String> {
+    let lines = fake.state.approvals.get(id).unwrap().record.proposal.lines;
+    let line = lines
+        .into_iter()
+        .find(|l| l.label == "Let op, al eerder verstuurd");
+    line.map(|line| line.value)
+}
+
+/// A look makes a proposal the very same as a change that went out without a clear answer: its new version says that it may have
+/// happened. And one that became something else than what went out does not say so any more.
+#[tokio::test]
+async fn a_new_version_says_what_went_out_before() {
+    let place = |fake: &Fake, place: &str| {
+        let mut relatie = fake.answers.lock().unwrap()["GET relatie/3"].clone();
+        relatie["plaats"] = json!(place);
+        fake.answer("GET relatie/3", relatie);
+    };
+    let short = json!({"id": 3, "plaats": "Groningen"});
+    let long = json!({"id": 3, "plaats": "Groningen", "email": "info@deeik.example"});
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let talk = fake.talk().await;
+    let first = talk.call("relatie_wijzigen", short.clone()).await.id();
+    place(&fake, "Assen");
+    let second = talk.call("relatie_wijzigen", long.clone()).await.id();
+    fake.answer("PUT relatie/model", json!({"__status": 500}));
+    assert!(fake.state.approvals.decide(second, true, now_ms()));
+    assert_eq!(fake.ended(second).await.status, Status::Unknown);
+    assert_eq!(warned(&fake, first), None, "not the same yet");
+    fake.state.approvals.look(first).unwrap().await.unwrap();
+    let words = warned(&fake, first).unwrap();
+    assert!(
+        words.contains(&format!("als voorstel {second} ")),
+        "{words}"
+    );
+    // Also after a restart, and when the yes itself was what looked.
+    let again = fake.killed_and_started().await;
+    assert!(
+        warned(&again, first)
+            .unwrap()
+            .contains(&format!("als voorstel {second} "))
+    );
+    // It becomes something else: what went out was not this.
+    place(&fake, "Emmen");
+    assert!(
+        fake.state
+            .approvals
+            .approve_shown(first, 2, now_ms())
+            .is_ok()
+    );
+    let now = waits_again(&fake.state, first).await;
+    assert_eq!(now.revision, 3);
+    assert_eq!(warned(&fake, first), None, "{:?}", now.lines);
+    // And the same once more.
+    place(&fake, "Assen");
+    assert!(
+        fake.state
+            .approvals
+            .approve_shown(first, 3, now_ms())
+            .is_ok()
+    );
+    waits_again(&fake.state, first).await;
+    assert!(warned(&fake, first).is_some());
+    assert_eq!(fake.sent().len(), 1);
+
+    // Only its file still knows it: then nothing can say that it does not hold any more.
+    let dir = copied(&fake.dir);
+    for part in ["json", "sent"] {
+        let _ = std::fs::remove_file(Folder::path(&dir).join(format!("proposal-{second}.{part}")));
+    }
+    let alone = fake.started_from(dir).await;
+    assert!(warned(&alone, first).is_some());
+    place(&fake, "Emmen");
+    alone.state.approvals.look(first).unwrap().await.unwrap();
+    assert!(warned(&alone, first).is_some());
 }
