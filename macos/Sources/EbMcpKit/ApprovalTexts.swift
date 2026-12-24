@@ -36,6 +36,9 @@ public enum ApprovalTexts {
         }
     }
 
+    /// A line that EB MCP itself puts above a proposal, since something is off: "Let op, veranderd" (`isWarning` in approvals.ts).
+    public static func isWarning(_ label: String) -> Bool { label.hasPrefix("Let op, ") }
+
     /// Whether Leegmaken takes it away: not what waits, runs, or has an unknown outcome.
     public static func isOver(_ status: ApprovalStatus) -> Bool {
         switch status {

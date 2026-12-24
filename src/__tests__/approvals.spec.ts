@@ -1037,6 +1037,24 @@ describe('the write setting of an account', () => {
   })
 })
 
+describe('a warning above a proposal', () => {
+  it('stands out in the queue and in the history, and the lines of the change itself do not', async () => {
+    const lines = [
+      { label: 'Let op, veranderd', value: 'totaal: was 2,00, is nu 3,00' },
+      { label: 'Let op', value: 'dit verstuurt echte e-mail' },
+      { label: 'Bericht, let op', value: 'deze mail heeft opmaak' },
+    ]
+    waiting = [proposal({ id: 7, lines })]
+    history = [record({ id: 6, status: 'done', lines })]
+    const warned = () => [...document.querySelectorAll('dt.warn')].map((dt) => dt.textContent)
+    await mountAt('/akkoord')
+    expect(warned()).toEqual(['Let op, veranderd'])
+    await mountAt('/akkoord?open=6')
+    expect(warned()).toContain('Let op, veranderd')
+    expect(document.querySelector('aside.detail dt.warn')!.textContent).toBe('Let op, veranderd')
+  })
+})
+
 describe('what is kept', () => {
   const alert = () => document.querySelector<HTMLElement>('[role="alertdialog"]')!
   const click = async (root: ParentNode, text: string) => {

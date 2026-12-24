@@ -16,7 +16,7 @@ import StatementSheet from '../components/StatementSheet.vue'
 import { store } from '../lib/accounts'
 import {
   ago, approvalDetail, approvalState, clearApprovals, connectApprovals, decideAll, decideApproval, decisionLabel, exportApprovals, filterHistory,
-  followSelection, isOver, nameList, proposalKind, refreshApprovals, refreshHistory, returnApproval, settleApproval, splitTitle, stamp, recordStatus, STATUSES, watchHistory,
+  followSelection, isOver, isWarning, nameList, proposalKind, refreshApprovals, refreshHistory, returnApproval, settleApproval, splitTitle, stamp, recordStatus, STATUSES, watchHistory,
   type ApprovalDetail, type ApprovalRecord, type ApprovalStatus, type DecideAllResult, type Proposal,
 } from '../lib/approvals'
 import { useExport } from '../lib/exporting'
@@ -504,7 +504,7 @@ function outcome(record: ApprovalRecord): { tone: 'ok' | 'warn' | 'bad' | 'info'
                       <h3 class="section-label">Wat er verandert</h3>
                       <dl class="q-lines selectable">
                         <div v-for="(line, i) in chosen.lines" :key="i" class="q-line">
-                          <dt>{{ line.label }}</dt>
+                          <dt :class="{ warn: isWarning(line.label) }">{{ line.label }}</dt>
                           <dd>{{ line.value }}</dd>
                         </div>
                       </dl>
@@ -619,7 +619,7 @@ function outcome(record: ApprovalRecord): { tone: 'ok' | 'warn' | 'bad' | 'info'
                         <h3 class="section-label">Wat</h3>
                         <dl class="lines selectable">
                           <template v-for="(line, i) in selected.lines" :key="i">
-                            <dt>{{ line.label }}</dt>
+                            <dt :class="{ warn: isWarning(line.label) }">{{ line.label }}</dt>
                             <dd>{{ line.value }}</dd>
                           </template>
                         </dl>
@@ -827,6 +827,7 @@ function outcome(record: ApprovalRecord): { tone: 'ok' | 'warn' | 'bad' | 'info'
 .nr { font-variant-numeric: tabular-nums; }
 .lines { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr); column-gap: 14px; row-gap: 6px; margin: 0; padding: 12px; border-radius: 10px; background: var(--sunken); }
 .lines dt { color: var(--label); font-size: 12px; line-height: 18px; white-space: nowrap; }
+.q-line dt.warn, .lines dt.warn { color: var(--warn); font-weight: 600; }
 /* pre-line: a message or a list of links keeps the line breaks it was given. */
 .lines dd { margin: 0; line-height: 18px; overflow-wrap: anywhere; white-space: pre-line; }
 
