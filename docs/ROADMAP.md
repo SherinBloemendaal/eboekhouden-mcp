@@ -10,6 +10,16 @@ Milestones follow `SPEC.md` in `~/projects/eb-mcp-design`.
 - **M3 Dashboard, Koppelen, updates:** Dashboard per run, Koppelen for Claude (bridge) and Cursor with preview, backup and read-back, token renewal, Sparkle and the Tauri updater, release and CI workflows.
 - **M4 Windows (code):** Windows paths, Credential Manager with Windows Hello, tray above the taskbar, Mica and Acrylic, a Fluent skin (`src/styles/windows.css`).
 
+## Known, for later
+
+Found in the review of the queue on the disk (pull request 18). None of them changes anything without a yes.
+
+- **The pause of a question can be walked round.** It counts by the change and by the conversation, so a client that opens a new session, or
+  that asks the same with one character more, puts its question at once.
+- **A client that shows no questions gets stuck after a restart.** On a server where the client puts the question, what waited is only approved by
+  the user's own answer after a restart. A client that cannot show one can neither approve it nor put it again; it can take it back, or it lapses after
+  a week.
+
 ## Waiting on Sherin
 
 1. **Real sign-in.** Agents never sign in. Try an account with 1Password and one with the Keychain, with and without two-step verification. Things to look at: whether `auth-token` appears for `secure20.e-boekhouden.nl`, whether the API accepts the cookies plus `Authorization: Bearer`, and what `administratie/uwgegevens` returns (the administration name).
