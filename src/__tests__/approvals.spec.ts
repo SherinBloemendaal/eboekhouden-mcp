@@ -5,7 +5,7 @@ import App from '../App.vue'
 import AccountForm from '../components/AccountForm.vue'
 import { rightsChip, rightsText, store, type AccountView } from '../lib/accounts'
 import {
-  ago, approvalState, decisionLabel, filterHistory, followSelection, nameList, proposalKind, quitWarning, recordStatus, refreshApprovals, splitTitle, stamp, statusOf, type ApprovalDetail, type ApprovalRecord, type DecideAllResult, type Proposal,
+  ago, approvalState, decisionLabel, filterHistory, followSelection, nameList, proposalKind, quitWarning, recordStatus, refreshApprovals, splitTitle, stamp, statusOf, warnedText, type ApprovalDetail, type ApprovalRecord, type DecideAllResult, type Proposal,
 } from '../lib/approvals'
 import { statusLabel, type McpEntry } from '../lib/log'
 import { router } from '../router'
@@ -510,6 +510,42 @@ describe('Alles goedkeuren', () => {
     const named = [...alertDialog()!.querySelectorAll('.confirm-list li')].map((li) => li.textContent)
     expect(named).toHaveLength(9)
     expect(named.at(-1)).toBe('en nog 3')
+  })
+
+  it('names each change with a warning, first and with its text, however many there are', async () => {
+    const twice = { label: 'Let op, een tweede', value: 'Factuur ontvangen van 1.284,29 staat ook in voorstel 4.\nDaar 2026-0141, hier 2026-0142' }
+    const plain = { label: 'Let op', value: 'dit verstuurt echte e-mail' }
+    waiting = Array.from({ length: 11 }, (_, i) => proposal({ id: 20 + i, title: `Mutatie ${i + 1}`, lines: i === 10 ? [twice, plain] : [plain] }))
+    waiting[9]!.lines = [{ label: 'Nog niet verstuurd', value: 'EB MCP kon niet nakijken of dit nog klopt.' }]
+    await mountAt('/akkoord')
+    buttons(document, 'Alles goedkeuren (11)')[0]!.click()
+    await flushPromises()
+    const dialog = alertDialog()!
+    const named = [...dialog.querySelectorAll('.confirm-list li')]
+    expect(named.map((li) => li.textContent!.split(' · ')[0])).toEqual(['29', '30', '20', '21', '22', '23', '24', '25', 'en nog 3'])
+    expect(named.map((li) => li.querySelectorAll('.confirm-warning').length)).toEqual([1, 1, 0, 0, 0, 0, 0, 0, 0])
+    expect(named[1]!.querySelector('.confirm-warning')!.textContent).toBe(`${twice.label}: ${twice.value}`)
+    expect(dialog.querySelector('.confirm-warned')!.textContent).toBe('Bij 2 daarvan staat een waarschuwing: lees die eerst.')
+    // Enter goes to the button with the focus: that one cancels.
+    expect(document.activeElement!.textContent).toBe('Annuleren')
+    expect(buttons(dialog, 'Goedkeuren')[0]!.classList.contains('primary')).toBe(false)
+    // What is approved keeps the order of the queue.
+    buttons(dialog, 'Goedkeuren')[0]!.click()
+    await flushPromises()
+    expect(decideCalls()[0]![1]).toMatchObject({ ids: Array.from({ length: 11 }, (_, i) => 20 + i) })
+  })
+
+  it('never counts a change with a warning among the rest', async () => {
+    const lines = [{ label: 'Let op, al eerder verstuurd', value: 'kijk eerst in e-Boekhouden' }]
+    waiting = Array.from({ length: 11 }, (_, i) => proposal({ id: 20 + i, lines: i ? lines : [] }))
+    await mountAt('/akkoord')
+    buttons(document, 'Alles goedkeuren (11)')[0]!.click()
+    await flushPromises()
+    const named = [...alertDialog()!.querySelectorAll('.confirm-list li')].map((li) => li.textContent)
+    expect(named).toHaveLength(11)
+    expect(named.at(-1)).toBe('en nog 1')
+    expect(warnedText(1, 1)).toBe('Hierbij staat een waarschuwing: lees die eerst.')
+    expect(warnedText(3, 3)).toBe('Bij allemaal staat een waarschuwing: lees die eerst.')
   })
 
   it('warns before approving for an account that is not signed in', async () => {

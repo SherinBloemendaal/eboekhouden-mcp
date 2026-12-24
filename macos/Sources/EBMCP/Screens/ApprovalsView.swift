@@ -78,6 +78,9 @@ struct QueuePane: View {
         let signedOut: [String]
         var ids: [UInt64] { proposals.map(\.id) }
         var danger: Int { proposals.filter(\.danger).count }
+        var warned: Int { proposals.filter { !ApprovalTexts.warnings($0).isEmpty }.count }
+        /// Something to read first: Return cancels then, and never approves.
+        var careful: Bool { danger > 0 || warned > 0 }
     }
 
     private var queue: [Proposal] { app.approvals }
@@ -834,8 +837,9 @@ private struct ApproveAllSheet: View {
     let cancel: () -> Void
     let approve: () -> Void
 
-    /// How many rows it names, as the Vue app; the rest as "en nog N".
-    private static let named = 8
+    /// How many rows it names, as the Vue app; the rest as "en nog N". One with a warning is always named.
+    private static let most = 8
+    private var named: [Proposal] { ApprovalTexts.namedInAll(pending.proposals, most: Self.most) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -844,6 +848,12 @@ private struct ApproveAllSheet: View {
                     .font(.title3.weight(.semibold))
                 Text("Voor \(ApprovalTexts.names(pending.proposals.map(\.account))). EB MCP voert ze daarna een voor een uit in e-Boekhouden.")
                     .fixedSize(horizontal: false, vertical: true)
+                if pending.warned > 0 {
+                    Text(ApprovalTexts.warned(pending.warned, of: pending.proposals.count))
+                        .fontWeight(.semibold)
+                        .foregroundStyle(StatusColor.warn.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 rows
                 ForEach(notes, id: \.text) { note in
                     Text(note.text)
@@ -855,14 +865,14 @@ private struct ApproveAllSheet: View {
             Divider()
             HStack {
                 Spacer()
-                // With a change that cannot be undone in the batch, Return cancels: it never approves such a batch.
+                // With a change that cannot be undone or one with a warning in the batch, Return cancels: it never approves such a batch.
                 Button("Annuleren", action: cancel)
-                    .keyboardShortcut(pending.danger > 0 ? .defaultAction : .cancelAction)
+                    .keyboardShortcut(pending.careful ? .defaultAction : .cancelAction)
                     .disabled(busy)
                 Button(action: approve) { BusyLabel(title: "Goedkeuren", busy: busy) }
                     .buttonStyle(.borderedProminent)
                     .tint(pending.danger > 0 ? .red : .accentColor)
-                    .keyboardShortcut(pending.danger > 0 ? nil : .defaultAction)
+                    .keyboardShortcut(pending.careful ? nil : .defaultAction)
                     .disabled(busy)
                     .accessibilityValue(busy ? "Bezig" : "")
             }
@@ -877,13 +887,13 @@ private struct ApproveAllSheet: View {
     private var rows: some View {
         ScrollView {
             VStack(spacing: 0) {
-                ForEach(Array(pending.proposals.prefix(Self.named).enumerated()), id: \.element.id) { index, proposal in
+                ForEach(Array(named.enumerated()), id: \.element.id) { index, proposal in
                     if index > 0 { Divider() }
                     row(proposal)
                 }
-                if pending.proposals.count > Self.named {
+                if pending.proposals.count > named.count {
                     Divider()
-                    Text("en nog \(pending.proposals.count - Self.named)")
+                    Text("en nog \(pending.proposals.count - named.count)")
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 10)
@@ -908,6 +918,14 @@ private struct ApproveAllSheet: View {
                     .foregroundStyle(proposal.danger ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
                     .fixedSize(horizontal: false, vertical: true)
                 Text(proposal.account).font(.callout).foregroundStyle(.secondary)
+                ForEach(Array(ApprovalTexts.warnings(proposal).enumerated()), id: \.offset) { _, line in
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(line.label).fontWeight(.semibold).foregroundStyle(StatusColor.warn.color)
+                        Text(line.value).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .font(.callout)
+                    .padding(.top, 4)
+                }
             }
             Spacer(minLength: 8)
             if proposal.danger {

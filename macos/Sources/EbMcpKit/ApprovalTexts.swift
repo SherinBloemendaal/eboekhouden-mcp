@@ -37,7 +37,23 @@ public enum ApprovalTexts {
     }
 
     /// A line that EB MCP itself puts above a proposal, since something is off: "Let op, veranderd" (`isWarning` in approvals.ts).
-    public static func isWarning(_ label: String) -> Bool { label.hasPrefix("Let op, ") }
+    public static func isWarning(_ label: String) -> Bool { label.hasPrefix("Let op, ") || label == "Nog niet verstuurd" }
+
+    public static func warnings(_ proposal: Proposal) -> [ProposalLine] { proposal.lines.filter { isWarning($0.label) } }
+
+    /// The proposals Alles goedkeuren names: each one with a warning, first and however many there are, and then others up to
+    /// `most` (`namedInAll` in approvals.ts).
+    public static func namedInAll(_ proposals: [Proposal], most: Int) -> [Proposal] {
+        let warned = proposals.filter { !warnings($0).isEmpty }
+        let others = proposals.filter { warnings($0).isEmpty }
+        return warned + others.prefix(max(0, most - warned.count))
+    }
+
+    /// What Alles goedkeuren says above the list when a warning stands in it.
+    public static func warned(_ warned: Int, of all: Int) -> String {
+        let place = warned < all ? "Bij \(warned) daarvan" : all == 1 ? "Hierbij" : "Bij allemaal"
+        return "\(place) staat een waarschuwing: lees die eerst."
+    }
 
     /// Whether Leegmaken takes it away: not what waits, runs, or has an unknown outcome.
     public static func isOver(_ status: ApprovalStatus) -> Bool {

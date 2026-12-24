@@ -200,7 +200,22 @@ export const settleApproval = (id: number): Promise<void> => invoke<void>('appro
 export const forgettingNotice = (): Promise<string | null> => (inApp() ? invoke<string | null>('forgetting_notice') : Promise.resolve(null))
 
 /** A line that EB MCP itself puts above a proposal, since something is off: "Let op, veranderd", "Let op, al eerder verstuurd". */
-export const isWarning = (label: string): boolean => label.startsWith('Let op, ')
+export const isWarning = (label: string): boolean => label.startsWith('Let op, ') || label === 'Nog niet verstuurd'
+
+export const warningsOf = (proposal: Pick<Proposal, 'lines'>): Proposal['lines'] => proposal.lines.filter((line) => isWarning(line.label))
+
+/** The proposals Alles goedkeuren names: each one with a warning, first and however many there are, and then others up to `most`. */
+export function namedInAll<T extends Pick<Proposal, 'lines'>>(proposals: T[], most: number): T[] {
+  const warned = proposals.filter((p) => warningsOf(p).length)
+  const others = proposals.filter((p) => !warningsOf(p).length)
+  return [...warned, ...others.slice(0, Math.max(0, most - warned.length))]
+}
+
+/** What Alles goedkeuren says above the list when a warning stands in it. */
+export function warnedText(warned: number, of: number): string {
+  const where = warned < of ? `Bij ${warned} daarvan` : of === 1 ? 'Hierbij' : 'Bij allemaal'
+  return `${where} staat een waarschuwing: lees die eerst.`
+}
 
 /** Whether Leegmaken would take this one away. */
 export const isOver = (record: Pick<ApprovalRecord, 'status'>): boolean => !['waiting', 'running', 'unknown'].includes(record.status)
