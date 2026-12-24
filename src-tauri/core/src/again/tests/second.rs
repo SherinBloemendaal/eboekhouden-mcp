@@ -834,10 +834,13 @@ async fn the_other_one_hears_at_once_that_it_may_have_happened() {
         assert!(approvals.approve_shown(first, 1, now_ms()).is_err());
         assert!(!approvals.decide(first, true, now_ms()));
     }
-    // A second one of it changes nothing for one that says it already.
+    // Something else that went out without an answer makes no new version of what says it already.
+    fake.answer("POST mutatie", json!({"__status": 500}));
+    assert!(approvals.decide(other, true, now_ms()));
+    assert_eq!(fake.ended(other).await.status, Status::Unknown);
     assert!(approvals.approve_shown(first, 2, now_ms()).is_ok());
     assert_eq!(fake.ended(first).await.status, Status::Unknown);
-    assert_eq!(fake.sent().len(), 2);
+    assert_eq!(fake.sent().len(), 3);
 }
 
 /// What a change is about is taken from every look, and not only from the one that sends: its new version is held against what went
