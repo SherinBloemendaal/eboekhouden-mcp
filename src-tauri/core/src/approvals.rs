@@ -797,12 +797,7 @@ impl Detail {
         match record.status {
             Status::Waiting | Status::Running => None,
             Status::Unknown => record.settled_at,
-            _ => Some(
-                record
-                    .decided_at
-                    .unwrap_or(record.proposal.asked_at)
-                    .max(self.finished_at.unwrap_or(0)),
-            ),
+            _ => Some(record.decided_at.unwrap_or(record.proposal.asked_at)),
         }
     }
 
