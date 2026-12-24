@@ -1350,10 +1350,62 @@ async fn what_a_tool_depends_on_beside_its_words_is_part_of_the_yes() {
     };
     let subscriptions = |second: &str| {
         grid(
-            &["id", "naam", "relatie", "prolongatiedatum", "bedrag"],
+            // The columns as e-Boekhouden gives them.
+            &[
+                "id",
+                "nummer",
+                "relatie",
+                "relatieId",
+                "bedragExcl",
+                "bedragIncl",
+                "totaal",
+                "startDatum",
+                "expiratieDatum",
+                "eindDatum",
+                "per",
+                "perMonth",
+                "emailen",
+                "geenFactuur",
+                "incasso",
+                "printen",
+            ],
             json!([
-                [1, "Hosting", "De Eik", "2026-01-01T00:00:00", 12.5],
-                [2, second, "Oost", "2026-02-01T00:00:00", 25.0]
+                [
+                    1,
+                    "Hosting",
+                    "De Eik",
+                    3,
+                    12.5,
+                    15.13,
+                    15.13,
+                    "2025-01-01T00:00:00",
+                    "2026-01-01T00:00:00",
+                    null,
+                    "Jaar",
+                    1.04,
+                    0,
+                    0,
+                    0,
+                    0
+                ],
+                [
+                    2,
+                    second,
+                    "Oost",
+                    4,
+                    25.0,
+                    30.25,
+                    30.25,
+                    "2025-02-01T00:00:00",
+                    "2026-02-01T00:00:00",
+                    null,
+                    "Jaar",
+                    2.08,
+                    1,
+                    0,
+                    0,
+                    0
+                ]
             ]),
         )
     };
