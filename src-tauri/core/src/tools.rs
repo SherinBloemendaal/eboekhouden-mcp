@@ -1155,28 +1155,21 @@ impl Run {
         &self,
         id: Option<&str>,
     ) -> Result<Option<(String, crate::upload::Fetched)>, String> {
-        use base64::Engine;
         let Some(id) = id.map(str::trim).filter(|s| !s.is_empty()) else {
             return Ok(None);
         };
-        if let Some(kept) = self.kept_file()
-            && let Some((naam, sha256)) = kept.upload
-        {
-            let base64 = base64::engine::general_purpose::STANDARD.encode(&kept.bytes);
-            return Ok(Some((
-                id.to_owned(),
-                crate::upload::Fetched {
-                    naam,
-                    base64,
-                    sha256,
-                },
-            )));
+        if let Some(kept) = self.kept_file() {
+            // Never the upload itself: what is said of the file is said of the bytes that go out.
+            let naam = kept.upload.unwrap_or(kept.name);
+            let file = crate::upload::Fetched::of(naam, &kept.bytes);
+            return Ok(Some((id.to_owned(), file)));
         }
         Ok(Some((id.to_owned(), crate::upload::fetch(id).await?)))
     }
 
     /// `file_in_call`, with the file kept for a look later, or taken from the proposal when this is that look:
-    /// a file on disk may be another by then, or gone.
+    /// a file on disk may be another by then, or gone. Its name and its path follow from the call again, and so do the bytes
+    /// when they stand in it: what was kept of a proposal can have been changed.
     fn file_in_call(
         &self,
         pad: Option<&str>,
@@ -1187,14 +1180,30 @@ impl Run {
         too_big: &str,
     ) -> Result<(String, Vec<u8>, Option<std::path::PathBuf>), String> {
         if let Some(kept) = self.kept_file() {
-            return Ok((kept.name, kept.bytes.to_vec(), kept.path));
+            let said = |text: Option<&str>| {
+                let text = text.map(str::trim).filter(|text| !text.is_empty());
+                text.map(str::to_owned)
+            };
+            let given = said(pad).map(std::path::PathBuf::from);
+            let of_path = given.as_ref().and_then(|path| path.file_name());
+            let name = said(naam)
+                .or_else(|| of_path.map(|name| name.to_string_lossy().into_owned()))
+                .unwrap_or(kept.name);
+            if uploaded.is_none() && inhoud.is_some() {
+                let (_, bytes, _) = file_in_call(None, inhoud, Some(&name), max, too_big)?;
+                if *bytes != *kept.bytes {
+                    return Err("Het bestand bij dit voorstel is niet meer het bestand uit de aanroep. Er is niets verstuurd".into());
+                }
+            }
+            let path = given.map(|path| readable(&path, FILES.get()).unwrap_or(path));
+            return Ok((name, kept.bytes.to_vec(), path));
         }
         let (name, bytes, path) = file_in_call(pad, inhoud, naam, max, too_big)?;
         self.keep_file(approvals::Source {
             name: name.clone(),
             path: path.clone(),
             bytes: Arc::from(bytes.as_slice()),
-            upload: uploaded.map(|f| (f.naam.clone(), f.sha256.clone())),
+            upload: uploaded.map(|f| f.naam.clone()),
         });
         Ok((name, bytes, path))
     }
@@ -1320,6 +1329,14 @@ fn repeated(first: &approvals::Record, again: bool, now: u64) -> String {
         } else {
             ""
         },
+    )
+}
+
+/// The answer when the question of a proposal was put a moment ago.
+fn rests(id: u64, rest: Duration) -> String {
+    format!(
+        "De vraag van voorstel {id} is net nog aan de gebruiker gesteld, dus er is nu niets gevraagd en niets gewijzigd. Het voorstel wacht gewoon door; akkoord_status (voorstel_id {id}) zegt hoe het staat. Leg het op zijn vroegst over {} seconden opnieuw voor met akkoord_opnieuw_vragen, en alleen als de gebruiker daarom vraagt: na elke keer duurt dat langer, tot een minuut.",
+        rest.as_millis().div_ceil(1000).max(1)
     )
 }
 
@@ -2082,13 +2099,12 @@ impl EbMcp {
         // Akkoord via de client: the AI client puts the change to the user itself, and the call stays open
         // until it answered.
         if self.asks_client(run.can_ask, id) {
-            // The first time: nothing to rest for.
-            let put = self
-                .state
-                .approvals
-                .put_question(id, run.conversation.as_deref())
-                .unwrap_or_default();
-            return Ok(self.ask_client(context, &run.client, id, put, told).await);
+            let conversation = run.conversation.as_deref();
+            return Ok(match self.state.approvals.put_question(id, conversation) {
+                Ok(put) => self.ask_client(context, &run.client, id, put, told).await,
+                // Withdrawn and asked anew: it is the same question.
+                Err(rest) => self.waiting(id, None, Some(rests(id, rest))),
+            });
         }
         Ok(match wait_limit(self.state.approval_wait(), context) {
             None => self.waiting_answer(id, None),
@@ -2329,10 +2345,7 @@ impl EbMcp {
         {
             Ok(put) => put,
             Err(rest) => {
-                return refused(format!(
-                    "De vraag van voorstel {id} is net nog aan de gebruiker gesteld, dus er is nu niets gevraagd. Het voorstel wacht gewoon door; akkoord_status (voorstel_id {id}) zegt hoe het staat. Leg het op zijn vroegst over {} seconden opnieuw voor, en alleen als de gebruiker daarom vraagt: na elke keer duurt dat langer.",
-                    rest.as_millis().div_ceil(1000).max(1)
-                ));
+                return refused(rests(id, rest));
             }
         };
         again::look(&self.state, id).await;
@@ -2404,7 +2417,7 @@ impl EbMcp {
                 answered,
                 Ok(ElicitationAction::Accept | ElicitationAction::Decline)
             ) {
-                approvals.question_closed(id);
+                approvals.question_closed(id, conversation(context).as_deref());
             }
             match answered {
                 // A yes to this part; the next one is asked, and nothing happens yet.
@@ -2469,6 +2482,16 @@ impl EbMcp {
     /// The answer of a tool whose change waits for the user: not an error, and it says how to follow up.
     /// `waited`: the call waited this long for the user before it answered.
     fn waiting_answer(&self, id: u64, waited: Option<Duration>) -> CallToolResult {
+        self.waiting(id, waited, None)
+    }
+
+    /// `waiting_answer`, with in `instead` what the client has to know when its question was not put at all.
+    fn waiting(
+        &self,
+        id: u64,
+        waited: Option<Duration>,
+        instead: Option<String>,
+    ) -> CallToolResult {
         let Some(detail) = self.state.approvals.get(id) else {
             return CallToolResult::error(vec![ContentBlock::text(CUT_OFF.to_owned())]);
         };
@@ -2502,7 +2525,7 @@ impl EbMcp {
         }
         // What went to the user as a question is only his to answer, also where the chat approves other changes.
         let in_chat = self.in_chat(id);
-        value["wacht_tot"] = json!(self.waits_until(&detail).and_then(local_time));
+        self.say_until_when(&detail, &mut value);
         if stopped || in_chat {
             value["regels"] = json!(proposal.lines);
         }
@@ -2512,7 +2535,9 @@ impl EbMcp {
             "Klopt de nieuwe versie, leg haar dan aan de gebruiker voor met akkoord_opnieuw_vragen (voorstel_id {id}); klopt zij niet \
              (de regel is al geboekt, de factuur is veranderd), trek het voorstel dan in met akkoord_intrekken en doe zo nodig een nieuwe aanroep."
         );
-        value["let_op"] = json!(if in_chat {
+        value["let_op"] = json!(if let Some(instead) = instead {
+            instead
+        } else if in_chat {
             format!(
                 "{} Laat de gebruiker deze wijziging zien (titel en regels, in gewone woorden) en \
                  vraag of hij akkoord geeft. Pas als de gebruiker in deze chat uitdrukkelijk ja zegt op dit voorstel, roep \
@@ -2580,8 +2605,21 @@ impl EbMcp {
     /// `proposal_status`, with until when a yes counts: one moment, whoever asks.
     fn status_of(&self, detail: &approvals::Detail, full: bool) -> Value {
         let mut value = proposal_status(detail, full);
-        value["wacht_tot"] = json!(self.waits_until(detail).and_then(local_time));
+        self.say_until_when(detail, &mut value);
         value
+    }
+
+    /// Until when a proposal waits (`wacht_tot`), and what can end that sooner.
+    fn say_until_when(&self, detail: &approvals::Detail, value: &mut Value) {
+        let until = self.waits_until(detail).and_then(local_time);
+        if !self.state.approvals.unkept(detail.record.proposal.id) {
+            value["wacht_tot"] = json!(until);
+            return;
+        }
+        value["wacht_tot"] = json!(until.map(|at| format!("zolang EB MCP draait, uiterlijk {at}")));
+        value["niet_bewaard"] = json!(
+            "Dit voorstel staat niet op de schijf (de regels zeggen waarom). Stopt of herstart EB MCP voordat de gebruiker antwoordt, dan vervalt het, is er niets gewijzigd en moet het opnieuw worden gevraagd. Zeg dat de gebruiker."
+        );
     }
 
     /// Puts a file in the digitaal archief (`folder/upload`) after the approval. Its id there.
@@ -2960,14 +2998,33 @@ impl EbMcp {
         if let Err(message) = self.still_allowed(run, kind) {
             return stop(Report::Refused(message));
         }
-        if !again::differs(&redo.job.kept.shown, &shown).is_empty() {
-            return stop(Report::Differs(shown));
+        // What goes out of a statement is what the user left on the sheet, not what this run made. The accounts are those of
+        // this run: the lines go where the account is that he reads, or nowhere.
+        let made = write
+            .statement
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        let mut statement = redo.job.statement.clone();
+        let moved = match (&mut statement, &made) {
+            (Some(statement), Some(made)) => {
+                let name = statement.file_name.clone();
+                statement.renew(made).is_some() || name != statement.file_name
+            }
+            (None, None) => false,
+            _ => true,
+        };
+        if moved || !again::differs(&redo.job.kept.shown, &shown).is_empty() {
+            return stop(Report::Differs(shown, made.map(Box::new)));
         }
         if !redo.send() {
             return stop(Report::Same);
         }
-        // What goes out of a statement is what the user left on the sheet, not what this run made.
-        *write.statement.lock().unwrap_or_else(|e| e.into_inner()) = redo.job.statement.clone();
+        *write.statement.lock().unwrap_or_else(|e| e.into_inner()) = statement;
+        self.state.approvals.concerns(
+            redo.job.proposal.id,
+            std::mem::take(&mut *write.concerns.lock().unwrap_or_else(|e| e.into_inner())),
+        );
         write.progress().allowed = Some(kind);
         Ok(())
     }

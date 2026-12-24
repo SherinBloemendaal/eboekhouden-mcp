@@ -128,8 +128,8 @@ async fn what_waits_goes_on_waiting_after_a_restart() {
     );
     // Over: once the history has it, nothing of it is left in the folder.
     again.state.approvals.save().unwrap();
-    assert!(!again.on_disk(&format!("{id}.json")).exists());
-    assert!(!again.on_disk(&format!("{id}.file")).exists());
+    assert!(!again.on_disk(&format!("proposal-{id}.json")).exists());
+    assert!(!again.on_disk(&format!("proposal-{id}.file")).exists());
     let third = again.killed_and_started().await;
     assert_eq!(third.status(id), Status::Done);
     assert_eq!(third.state.approvals.count(), 0);
@@ -262,7 +262,7 @@ async fn what_an_older_version_let_lapse_does_not_come_back() {
     let again = fake.started_from(dir).await;
     assert_eq!(again.status(id), Status::Lapsed);
     assert_eq!(again.state.approvals.count(), 0);
-    assert!(!again.on_disk(&format!("{id}.json")).exists());
+    assert!(!again.on_disk(&format!("proposal-{id}.json")).exists());
 }
 
 /// The account list as it is at the start counts: on a server a right only changes with a restart.
@@ -380,9 +380,9 @@ async fn the_files_are_private_and_nothing_of_them_goes_elsewhere() {
             |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&Folder::path(&fake.dir)), 0o700);
         for name in [
-            format!("{id}.json"),
-            format!("{id}.file"),
-            format!("{mailed}.json"),
+            format!("proposal-{id}.json"),
+            format!("proposal-{id}.file"),
+            format!("proposal-{mailed}.json"),
         ] {
             assert_eq!(mode(&fake.on_disk(&name)), 0o600, "{name}");
         }
@@ -393,9 +393,10 @@ async fn the_files_are_private_and_nothing_of_them_goes_elsewhere() {
         .filter(|name| name.ends_with(".tmp"))
         .collect();
     assert!(left.is_empty(), "{left:?}");
-    let text = std::fs::read_to_string(fake.on_disk(&format!("{id}.json"))).unwrap();
+    let text = std::fs::read_to_string(fake.on_disk(&format!("proposal-{id}.json"))).unwrap();
     assert!(text.contains(&whole), "whole, to run it again");
-    let both = text + &std::fs::read_to_string(fake.on_disk(&format!("{mailed}.json"))).unwrap();
+    let both =
+        text + &std::fs::read_to_string(fake.on_disk(&format!("proposal-{mailed}.json"))).unwrap();
     for secret in [
         "hunter2",
         "jwt",
@@ -481,7 +482,11 @@ async fn arguments_with_a_secret_stay_off_the_disk() {
         )
         .unwrap();
     assert_eq!(fake.state.approvals.count(), 1);
-    assert!(!fake.on_disk(&format!("{}.json", proposal.id)).exists());
+    assert!(
+        !fake
+            .on_disk(&format!("proposal-{}.json", proposal.id))
+            .exists()
+    );
 }
 
 /// A file that was changed or cut short is not run. Nobody can say how far it was, so it is `onbekend`.
@@ -498,8 +503,8 @@ async fn a_file_that_is_not_what_was_written_is_never_run() {
         .await
         .id();
     fake.state.approvals.save().unwrap();
-    let json = format!("{id}.json");
-    let file = format!("{id}.file");
+    let json = format!("proposal-{id}.json");
+    let file = format!("proposal-{id}.file");
     for (name, change) in [(&json, "Bon.pdf"), (&json, ""), (&file, "%PDF-1.5")] {
         let dir = copied(&fake.dir);
         let path = Folder::path(&dir).join(name);
@@ -537,16 +542,16 @@ async fn a_half_written_file_changes_nothing_and_does_not_stay() {
         .id();
     let dir = copied(&fake.dir);
     let folder = Folder::path(&dir);
-    let whole = std::fs::read(folder.join(format!("{id}.json"))).unwrap();
-    let half = folder.join(format!(".{id}.json.{}.tmp", Uuid::new_v4()));
+    let whole = std::fs::read(folder.join(format!("proposal-{id}.json"))).unwrap();
+    let half = folder.join(format!(".proposal-{id}.json.{}.tmp", Uuid::new_v4()));
     std::fs::write(&half, &whole[..whole.len() / 2]).unwrap();
     // The bytes are written first: killed right after that, there is no proposal that has them.
-    let alone = folder.join(format!("{}.file", id + 1));
+    let alone = folder.join(format!("proposal-{}.file", id + 1));
     std::fs::write(&alone, b"%PDF-1.4 ander").unwrap();
     // Set aside by a start of long ago, and by one of just now.
     let (old, new) = (
-        folder.join("1000.json.damaged"),
-        folder.join("1001.json.damaged"),
+        folder.join("proposal-1000.json.damaged"),
+        folder.join("proposal-1001.json.damaged"),
     );
     for path in [&old, &new] {
         std::fs::write(path, b"x").unwrap();
@@ -564,14 +569,14 @@ async fn a_half_written_file_changes_nothing_and_does_not_stay() {
         [half.exists(), alone.exists(), old.exists(), new.exists()],
         [false, false, false, true]
     );
-    assert!(again.on_disk(&format!("{id}.file")).exists());
+    assert!(again.on_disk(&format!("proposal-{id}.file")).exists());
     assert!(again.state.approvals.decide(id, true, now_ms()));
     assert_eq!(again.ended(id).await.status, Status::Done);
 }
 
 /// Writes a proposal in the folder over as another program would have: whole, with the sum that belongs to it.
 pub(super) fn rewritten(dir: &std::path::Path, id: u64, format: u64, change: impl Fn(&mut Value)) {
-    let path = Folder::path(dir).join(format!("{id}.json"));
+    let path = Folder::path(dir).join(format!("proposal-{id}.json"));
     let text = std::fs::read_to_string(&path).unwrap();
     let mut saved: Value = serde_json::from_str(text.split_once('\n').unwrap().1).unwrap();
     change(&mut saved);
@@ -766,7 +771,7 @@ async fn an_outcome_that_cannot_be_written_is_unknown_after_a_restart() {
     // Once there is room the history has the outcome, and the file goes.
     fake.state.approvals.disk_full_for_test(false);
     fake.state.approvals.save().unwrap();
-    assert!(!fake.on_disk(&format!("{id}.json")).exists());
+    assert!(!fake.on_disk(&format!("proposal-{id}.json")).exists());
     assert_eq!(fake.killed_and_started().await.status(id), Status::Done);
 }
 

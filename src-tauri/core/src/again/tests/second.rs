@@ -1,0 +1,553 @@
+//! What a file of a proposal can still say that is not so, what is not kept at all, and what became of a second one that a
+//! look made the same as the first.
+
+use super::disk::{copied, rewritten};
+use super::*;
+use crate::proposals::Folder;
+use base64::Engine;
+
+fn encoded(bytes: &[u8]) -> String {
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+async fn with_a_statement() -> (Fake, u64) {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    fake.answer(
+        "GET grootboekrekening/bankgiro",
+        json!([
+            {"id": 11, "code": "1010", "omschrijving": "Bank", "inactief": false},
+            {"id": 12, "code": "1020", "omschrijving": "Spaarrekening", "inactief": false}
+        ]),
+    );
+    for (key, answer) in [
+        (
+            "POST import/csv",
+            json!({"importFileId": 5, "csvContent": []}),
+        ),
+        ("POST import/importregels", json!({"ingelezen": 1})),
+    ] {
+        fake.answer(key, answer);
+    }
+    let csv = "Datum;Omschrijving;Bedrag\n01-02-2026;Bakker;-1,50\n02-02-2026;Slager;10,00\n";
+    let id = fake
+        .talk()
+        .await
+        .call(
+            "afschrift_inlezen",
+            json!({"rekening": "1010", "naam": "kaart.csv", "inhoud_base64": encoded(csv.as_bytes())}),
+        )
+        .await
+        .id();
+    (fake, id)
+}
+
+fn value_of(proposal: &crate::approvals::Proposal, label: &str) -> String {
+    let line = proposal.lines.iter().find(|l| l.label == label);
+    line.unwrap_or_else(|| panic!("no {label} in {:?}", proposal.lines))
+        .value
+        .clone()
+}
+
+/// The lines of a statement go to an account by its id, and the user reads its number and its name: all three are held against
+/// the accounts as they were just read.
+#[tokio::test]
+async fn a_statement_goes_to_the_account_that_was_read() {
+    let (fake, id) = with_a_statement().await;
+    let real = fake.state.approvals.list().remove(0);
+    assert_eq!(value_of(&real, "Rekening"), "1010 Bank");
+    for (what, now) in [
+        ("id", "1020 Spaarrekening"),
+        ("name", "1010 Bank"),
+        ("gone", "1010 Bank"),
+        ("file", "1010 Bank"),
+    ] {
+        let dir = copied(&fake.dir);
+        rewritten(&dir, id, 1, |saved| {
+            let statement = &mut saved["waiting"]["statement"];
+            let ledger = &mut statement["ledgers"][0];
+            match what {
+                "id" => ledger["id"] = json!(12),
+                "name" => ledger["name"] = json!("Bank van een ander"),
+                "gone" => ledger["id"] = json!(99),
+                _ => statement["fileName"] = json!("anders.csv"),
+            }
+        });
+        let again = fake.started_from(dir).await;
+        assert!(again.state.approvals.decide(id, true, now_ms()), "{what}");
+        let shown = waits_again(&again.state, id).await;
+        assert!(again.sent().is_empty(), "{what}");
+        assert_eq!(shown.revision, 2, "{what}");
+        assert_eq!(value_of(&shown, "Rekening"), now, "{what}");
+        assert_eq!(value_of(&shown, "Bestand"), "kaart.csv", "{what}");
+        if what != "file" {
+            let changed = value_of(&shown, "Let op, veranderd");
+            assert!(changed.contains(&format!("is nu {now}")), "{changed}");
+        }
+        // What is there now is what the next yes is for.
+        let turn = crate::approvals::Turn::Look(2);
+        let statement = again
+            .state
+            .approvals
+            .job(id, turn)
+            .unwrap()
+            .statement
+            .unwrap();
+        let chosen = &statement.ledgers[statement.ledger];
+        assert_eq!(
+            (chosen.id, chosen.label()),
+            (if what == "id" { 12 } else { 11 }, now.to_owned())
+        );
+        again
+            .state
+            .approvals
+            .approve_shown(id, 2, now_ms())
+            .unwrap();
+        again.until_sent().await;
+        again.ended(id).await;
+        fake.sent.lock().unwrap().clear();
+    }
+    // The account got another name at e-Boekhouden: the user reads that, and his next yes is for it.
+    fake.answer(
+        "GET grootboekrekening/bankgiro",
+        json!([{"id": 11, "code": "1011", "omschrijving": "Betaalrekening", "inactief": false}, {"id": 12, "code": "1010", "omschrijving": "Bank", "inactief": false}]),
+    );
+    assert!(fake.state.approvals.decide(id, true, now_ms()));
+    let shown = waits_again(&fake.state, id).await;
+    assert_eq!(value_of(&shown, "Rekening"), "1011 Betaalrekening");
+    assert!(fake.sent().is_empty());
+}
+
+/// Puts other bytes under a proposal, with every sum that belongs to them.
+fn other_bytes(dir: &std::path::Path, id: u64, bytes: &[u8], upload: Value) {
+    std::fs::write(Folder::path(dir).join(format!("proposal-{id}.file")), bytes).unwrap();
+    rewritten(dir, id, 1, |saved| {
+        let source = &mut saved["waiting"]["source"];
+        source["sha256"] = json!(crate::proposals::sha256(bytes));
+        if source["upload"] != Value::Null {
+            source["upload"] = upload.clone();
+        }
+    });
+}
+
+/// The checksum the user reads is that of the bytes that go out, wherever they came from.
+#[tokio::test]
+async fn an_upload_is_shown_with_the_sum_of_its_own_bytes() {
+    use crate::approvals::{Ask, Attachment, Source, Technical};
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let (real, other) = (b"%PDF-1.4 bon".as_slice(), b"%PDF-1.4 dief".as_slice());
+    let sum = |bytes: &[u8]| crate::proposals::sha256(bytes)[..12].to_owned();
+    let raw = json!({"upload_id": "up_1"});
+    let lines = [
+        (
+            "Bestand",
+            format!("via de uploaddienst, up_1 (sha256 {})", sum(real)),
+        ),
+        ("Naam in het archief", "bon.pdf".to_owned()),
+        ("Grootte", "1 kB".to_owned()),
+        ("Map", "Basismap".to_owned()),
+    ];
+    // As the tool puts it up when the upload service gave the file.
+    let ask = Ask {
+        account_id: fake.account.id,
+        account: fake.account.label.clone(),
+        client: "test".into(),
+        tool: "archief_uploaden".into(),
+        title: "Bestand uploaden: bon.pdf".into(),
+        lines: lines
+            .into_iter()
+            .map(|(label, value)| crate::approvals::line(label, value))
+            .collect(),
+        danger: false,
+        file: Some(Attachment::new(std::path::Path::new(""), "bon.pdf", real)),
+        statement: None,
+    };
+    let technical = Technical {
+        args: raw.clone(),
+        body: Value::Null,
+        log_id: None,
+        known: crate::approvals::Known::asked(fake.account.id, "archief_uploaden", &raw),
+        again: crate::approvals::Again {
+            raw,
+            source: Some(Source {
+                name: "bon.pdf".into(),
+                path: None,
+                bytes: Arc::from(real),
+                upload: Some("bon.pdf".into()),
+            }),
+            identity: crate::proposals::identity(&fake.account),
+            ..Default::default()
+        },
+    };
+    let (proposal, _told) = fake
+        .state
+        .approvals
+        .ask(ask, technical, None, now_ms())
+        .unwrap();
+    let id = proposal.id;
+    for upload in [json!("bon.pdf"), Value::Null] {
+        let dir = copied(&fake.dir);
+        other_bytes(&dir, id, other, upload);
+        let again = fake.started_from(dir).await;
+        assert!(again.state.approvals.decide(id, true, now_ms()));
+        let shown = waits_again(&again.state, id).await;
+        assert!(again.sent().is_empty());
+        assert!(
+            value_of(&shown, "Bestand").contains(&sum(other)),
+            "{shown:?}"
+        );
+    }
+    // Left alone it goes.
+    let again = fake.killed_and_started().await;
+    assert!(again.state.approvals.decide(id, true, now_ms()));
+    assert_eq!(again.ended(id).await.status, Status::Done);
+    assert_eq!(again.sent()[0].1["data"], encoded(real));
+}
+
+/// A file that stood in the call is still in it: another one under the proposal is not sent.
+#[tokio::test]
+async fn a_file_from_the_call_is_held_against_the_call() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let id = fake
+        .talk()
+        .await
+        .call(
+            "archief_uploaden",
+            json!({"inhoud_base64": encoded(b"%PDF-1.4 bon"), "naam": "bon.pdf"}),
+        )
+        .await
+        .id();
+    let dir = copied(&fake.dir);
+    other_bytes(&dir, id, b"%PDF-1.4 bos", Value::Null);
+    let again = fake.started_from(dir).await;
+    assert!(again.state.approvals.decide(id, true, now_ms()));
+    waits_again(&again.state, id).await;
+    assert!(again.sent().is_empty());
+
+    // Nor under another name than the call gave it.
+    let dir = copied(&fake.dir);
+    rewritten(&dir, id, 1, |saved| {
+        saved["waiting"]["source"]["name"] = json!("anders.pdf");
+        saved["waiting"]["shown"]["title"] = json!("Bestand uploaden: anders.pdf");
+        saved["waiting"]["shown"]["lines"][1]["value"] = json!("anders.pdf");
+    });
+    let again = fake.started_from(dir).await;
+    assert!(again.state.approvals.decide(id, true, now_ms()));
+    let shown = waits_again(&again.state, id).await;
+    assert_eq!(value_of(&shown, "Naam in het archief"), "bon.pdf");
+    assert!(again.sent().is_empty());
+}
+
+/// Two changes that are not the same, until a look finds that they are. The later version says so, also when the other one was
+/// carried out in the meantime, and also after a restart.
+#[tokio::test]
+async fn a_second_one_is_seen_after_every_new_version() {
+    // The second says more, and is asked after something else changed: once the first is looked at, the two do the same.
+    async fn two(server: &Fake) -> (u64, u64) {
+        let talk = server.talk().await;
+        let first = talk
+            .call("relatie_wijzigen", json!({"id": 3, "plaats": "Groningen"}))
+            .await
+            .id();
+        let mut relatie = server.answers.lock().unwrap()["GET relatie/3"].clone();
+        relatie["plaats"] = json!("Assen");
+        server.answer("GET relatie/3", relatie);
+        // One argument more, that says what is there already.
+        let second = talk
+            .call(
+                "relatie_wijzigen",
+                json!({"id": 3, "plaats": "Groningen", "email": "info@deeik.example"}),
+            )
+            .await
+            .id();
+        (first, second)
+    }
+    let label = |fake: &Fake, id: u64| -> Vec<String> {
+        let lines = fake.state.approvals.get(id).unwrap().record.proposal.lines;
+        lines
+            .into_iter()
+            .map(|l| format!("{}: {}", l.label, l.value))
+            .collect()
+    };
+    let told = |fake: &Fake, id: u64, of: u64, what: &str| {
+        let lines = label(fake, id);
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with(what) && l.contains(&format!("voorstel {of} "))),
+            "{what} {of}: {lines:?}"
+        );
+    };
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    fake.answer("PUT relatie/model", json!({"id": 3}));
+    let (first, second) = two(&fake).await;
+    assert_ne!(first, second);
+    assert!(
+        !label(&fake, second).join("\n").contains("Let op"),
+        "not the same yet"
+    );
+
+    // Both wait.
+    fake.state.approvals.look(first).unwrap().await.unwrap();
+    assert_eq!(
+        fake.state
+            .approvals
+            .get(first)
+            .unwrap()
+            .record
+            .proposal
+            .revision,
+        2
+    );
+    told(&fake, first, second, "Let op, een tweede");
+    let again = fake.killed_and_started().await;
+    assert_eq!(
+        again.state.approvals.count(),
+        2,
+        "neither is a copy of the other"
+    );
+    told(&again, first, second, "Let op, een tweede");
+
+    // The second was carried out before anybody looked at the first.
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    fake.answer("PUT relatie/model", json!({"id": 3}));
+    let (first, second) = two(&fake).await;
+    assert!(fake.state.approvals.decide(second, true, now_ms()));
+    assert_eq!(fake.ended(second).await.status, Status::Done);
+    assert!(fake.state.approvals.decide(first, true, now_ms()));
+    waits_again(&fake.state, first).await;
+    told(&fake, first, second, "Let op, al gedaan");
+    assert_eq!(fake.sent().len(), 1);
+}
+
+/// A file that says it ended and that it waits says nothing: it does not stay, and does not refuse the same call.
+#[tokio::test]
+async fn a_file_that_ended_and_waits_is_damaged() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let id = fake
+        .talk()
+        .await
+        .call("mutatie_toevoegen", booking())
+        .await
+        .id();
+    for status in ["waiting", "running"] {
+        let dir = copied(&fake.dir);
+        rewritten(&dir, id, 1, |saved| {
+            saved["state"] = json!("ended");
+            saved["detail"]["status"] = json!(status);
+        });
+        let again = fake.started_from(dir).await;
+        assert_eq!(again.status(id), Status::Unknown, "{status}");
+        assert!(
+            again
+                .on_disk(&format!("proposal-{id}.json.damaged"))
+                .exists()
+        );
+        let next = again
+            .talk()
+            .await
+            .call("mutatie_toevoegen", booking())
+            .await;
+        assert_eq!(next.id(), id + 1, "{status}");
+    }
+}
+
+/// Numbers that cannot be counted on from: a version, a number in a name, one in the history.
+#[tokio::test]
+async fn numbers_near_their_end_count_for_nothing() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let id = fake
+        .talk()
+        .await
+        .call("mutatie_toevoegen", booking())
+        .await
+        .id();
+    for revision in [0, u64::MAX, u64::MAX - 1] {
+        let dir = copied(&fake.dir);
+        rewritten(&dir, id, 1, |saved| {
+            saved["detail"]["revision"] = json!(revision)
+        });
+        let again = fake.started_from(dir).await;
+        assert_eq!(again.status(id), Status::Unknown, "{revision}");
+    }
+    let mut other = booking();
+    other["omschrijving"] = json!("Tol");
+    for number in [u64::MAX, u64::MAX - 1, crate::proposals::HIGHEST, 5_000_000] {
+        let dir = copied(&fake.dir);
+        let folder = Folder::path(&dir);
+        let strange = folder.join(format!("proposal-{number}.json"));
+        std::fs::copy(folder.join(format!("proposal-{id}.json")), &strange).unwrap();
+        rewritten(&dir, number, 1, |saved| {
+            saved["detail"]["id"] = json!(number)
+        });
+        let again = fake.started_from(dir).await;
+        let next = again
+            .talk()
+            .await
+            .call("mutatie_toevoegen", other.clone())
+            .await;
+        assert_eq!(next.id(), id + 1, "{number}");
+        assert_eq!(again.state.approvals.count(), 2);
+    }
+    // In the history, where a number is given out from.
+    fake.state.approvals.save().unwrap();
+    for (what, next_id) in [("next", crate::proposals::HIGHEST), ("id", id + 1)] {
+        let dir = copied(&fake.dir);
+        let file = crate::approvals::history_file(&dir);
+        let mut text = String::new();
+        let packed = std::fs::File::open(&file).unwrap();
+        std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(packed), &mut text)
+            .unwrap();
+        let mut history: Value = serde_json::from_str(&text).unwrap();
+        if what == "next" {
+            history["next"] = json!(u64::MAX);
+        } else {
+            history["records"][0]["id"] = json!(u64::MAX);
+        }
+        crate::logstore::write_gz(&file, &history).unwrap();
+        let again = fake.started_from(dir).await;
+        let next = again
+            .talk()
+            .await
+            .call("mutatie_toevoegen", other.clone())
+            .await;
+        assert_eq!(next.id(), next_id, "{what}");
+    }
+}
+
+/// A file of somebody else can have a number for a name.
+#[tokio::test]
+async fn a_number_alone_is_no_name_of_this_program() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let dir = copied(&fake.dir);
+    let folder = Folder::path(&dir);
+    for name in ["2024.json", "2024.file", "2024.sent", "2024.json.damaged"] {
+        std::fs::write(folder.join(name), b"van een ander").unwrap();
+    }
+    let again = fake.started_from(dir).await;
+    again.state.approvals.save().unwrap();
+    for name in ["2024.json", "2024.file", "2024.sent", "2024.json.damaged"] {
+        assert_eq!(
+            std::fs::read(again.on_disk(name)).unwrap(),
+            b"van een ander",
+            "{name}"
+        );
+    }
+    assert!(again.state.approvals.history(None).is_empty());
+}
+
+/// A proposal that is not on the disk says so, to the client that asked and to the user, and `wacht_tot` does not promise a week.
+#[tokio::test]
+async fn what_is_not_kept_says_so() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let talk = fake.talk().await;
+    let kept = talk.call("factuur_mailen", mail()).await;
+    assert!(kept.json()["wacht_tot"].as_str().unwrap().starts_with("20"));
+    assert_eq!(kept.json()["niet_bewaard"], Value::Null);
+    let not_kept = |lines: &[crate::approvals::Line]| {
+        lines
+            .iter()
+            .find(|l| l.label == "Let op, wordt niet bewaard")
+            .map(|l| l.value.clone())
+    };
+    assert_eq!(not_kept(&fake.state.approvals.list()[0].lines), None);
+
+    // Ordinary words are no secret.
+    for text in [
+        "Secretariaat: 050-1234567",
+        "Sleuteldienst: Van Dam BV",
+        "Huissleutel: 2 stuks",
+        "Cookies: 3 dozen",
+    ] {
+        let said = talk
+            .call(
+                "factuur_mailen",
+                json!({"id": 12, "onderwerp": "Uw factuur", "bericht": text}),
+            )
+            .await;
+        assert!(
+            fake.on_disk(&format!("proposal-{}.json", said.id()))
+                .exists(),
+            "{text}"
+        );
+        assert_eq!(said.json()["niet_bewaard"], Value::Null, "{text}");
+    }
+
+    let call = json!({"id": 12, "onderwerp": "Uw factuur", "bericht": "Je wachtwoord is Welkom01"});
+    let said = talk.call("factuur_mailen", call).await;
+    let status = talk
+        .call("akkoord_status", json!({"voorstel_id": said.id()}))
+        .await;
+    for value in [said.json(), status.json()] {
+        assert!(
+            value["wacht_tot"]
+                .as_str()
+                .unwrap()
+                .starts_with("zolang EB MCP draait, uiterlijk 20"),
+            "{value}"
+        );
+        assert!(
+            value["niet_bewaard"].as_str().unwrap().contains("vervalt"),
+            "{value}"
+        );
+    }
+    let lines = fake
+        .state
+        .approvals
+        .get(said.id())
+        .unwrap()
+        .record
+        .proposal
+        .lines;
+    assert!(
+        not_kept(&lines).unwrap().contains("geheime code"),
+        "{lines:?}"
+    );
+    assert_eq!(
+        fake.killed_and_started()
+            .await
+            .state
+            .approvals
+            .get(said.id())
+            .map(|d| d.record.status),
+        None
+    );
+}
+
+/// The secret is not in the call, but in what e-Boekhouden has and the user reads: those words are not written either.
+#[tokio::test]
+async fn a_secret_in_the_words_alone_is_not_written() {
+    let line = |words: &str| bank_lines(json!([[7, "2026-11-06T00:00:00", -2.0, words, 11]]));
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    fake.answer("GET import/gridtable", line("Portaal wachtwoord: hunter9"));
+    let said = fake.talk().await.call("mutatie_toevoegen", booking()).await;
+    let detail = fake.state.approvals.get(said.id()).unwrap();
+    let words = format!("{:?}", detail.record.proposal.lines);
+    assert!(words.contains("hunter9"), "the user reads it: {words}");
+    assert!(
+        !fake
+            .on_disk(&format!("proposal-{}.json", said.id()))
+            .exists()
+    );
+    assert!(said.json()["niet_bewaard"].is_string());
+
+    // It came there only later: what was written is taken away.
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let id = fake
+        .talk()
+        .await
+        .call("mutatie_toevoegen", booking())
+        .await
+        .id();
+    let file = fake.on_disk(&format!("proposal-{id}.json"));
+    assert!(file.exists());
+    fake.answer("GET import/gridtable", line("Portaal wachtwoord: hunter9"));
+    fake.state.approvals.look(id).unwrap().await.unwrap();
+    assert!(!file.exists());
+    let lines = fake.state.approvals.list().remove(0).lines;
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.label == "Let op, wordt niet bewaard"),
+        "{lines:?}"
+    );
+}

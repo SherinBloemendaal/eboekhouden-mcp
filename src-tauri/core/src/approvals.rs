@@ -45,6 +45,16 @@ pub const RECENT: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 
 pub const WAITS: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
 /// How long the question of a proposal rests after the first time it was put to the user.
 const REST_MS: u64 = 5_000;
+
+/// How long it rests at most, however often it was put.
+const LONGEST_REST: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// After this long nobody counts any more how often a question was put.
+const FORGOTTEN: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
+/// How far the number of a file can be past what the history knows: a history that was lost starts at 1 again. A number
+/// further on is not of this program, and to count on from it could come to an end.
+const FAR: u64 = 1_000_000;
 /// How many records the history keeps. Older answered ones go first; waiting and running ones stay.
 pub const CAPACITY: usize = 2000;
 /// The format of the history file. A file with another number is not read.
@@ -326,8 +336,8 @@ pub struct Source {
     pub name: String,
     pub path: Option<PathBuf>,
     pub bytes: Arc<[u8]>,
-    /// For a file from the upload service: the name and the sha256 it gave.
-    pub upload: Option<(String, String)>,
+    /// For a file from the upload service: the name it gave.
+    pub upload: Option<String>,
 }
 
 /// By what a change is known again, whoever asks it and however its call is written: a hash of what was asked and one of what
@@ -674,7 +684,7 @@ pub enum Status {
 
 impl Status {
     /// Waiting or running: not done with yet, so the history keeps it whatever its age.
-    fn open(self) -> bool {
+    pub fn open(self) -> bool {
         matches!(self, Status::Waiting | Status::Running)
     }
 
@@ -916,9 +926,26 @@ struct Waiting {
     by_question: bool,
     /// How often its question was put to the user.
     asked: u32,
-    /// When that was last, or when it was closed without an answer. In memory only.
-    asked_last: Option<std::time::Instant>,
     identity: String,
+    /// It has no file, so it ends with the program. The user has to know.
+    unkept: Option<Unkept>,
+}
+
+/// Why a proposal that waits is not on the disk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Unkept {
+    Secret,
+    Disk,
+}
+
+/// The questions that were put for one change in one conversation: the change, since a proposal that is withdrawn and asked
+/// anew has another number. In memory only.
+struct Questions {
+    known: Known,
+    conversation: Option<String>,
+    times: u32,
+    /// When the last one was put, or closed without an answer.
+    last: std::time::Instant,
 }
 
 /// Lines as the user reads them: nothing in them hides, and a label is one line that ends at its own colon: an invoice number
@@ -1026,9 +1053,25 @@ impl Waiting {
             yes: 0,
             by_question: saved.by_question,
             asked: saved.asked,
-            asked_last: None,
             identity: saved.identity,
+            unkept: None,
         })
+    }
+
+    /// The words for one that has no file, and why not.
+    fn words_of(unkept: Unkept) -> Line {
+        let why = match unkept {
+            Unkept::Secret => {
+                "hierin staat iets dat op een wachtwoord of een andere geheime code lijkt, en dat schrijft EB MCP niet op de schijf"
+            }
+            Unkept::Disk => "EB MCP kon dit niet op de schijf schrijven",
+        };
+        line(
+            "Let op, wordt niet bewaard",
+            format!(
+                "{why}. Het voorstel wacht dus alleen zolang EB MCP draait: stopt of herstart het, dan vervalt het en is er niets gewijzigd"
+            ),
+        )
     }
 
     /// The lines of the proposal as the user reads them: what the queue has to say first, then the tool's own.
@@ -1047,6 +1090,7 @@ impl Waiting {
         }));
         lines.extend(self.tried_before.clone());
         lines.extend(self.beside.clone());
+        lines.extend(self.unkept.map(Self::words_of));
         lines.extend(made);
         presented(lines)
     }
@@ -1074,6 +1118,8 @@ struct Inner {
     yeses: u64,
     /// The calls that stay open for a proposal.
     listeners: BTreeMap<u64, Vec<oneshot::Sender<Told>>>,
+    /// What was put to the user a while ago, for how long it rests.
+    questions: Vec<Questions>,
     /// The changes with a file in the folder of proposals, and how far that file says they are.
     on_disk: BTreeMap<u64, State>,
     /// Oldest first.
@@ -1294,6 +1340,7 @@ impl Default for Approvals {
                 running: BTreeMap::new(),
                 yeses: 0,
                 listeners: BTreeMap::new(),
+                questions: Vec::new(),
                 on_disk: BTreeMap::new(),
                 records: VecDeque::new(),
             }),
@@ -1490,14 +1537,13 @@ impl Approvals {
                 .file
                 .as_mut()
                 .and_then(|file| file.sent.take());
-            let waiting = Waiting {
+            let mut waiting = Waiting {
                 seen: kept.shown.clone(),
                 tried_before,
                 answered: false,
                 yes: 0,
                 by_question: false,
                 asked: 0,
-                asked_last: None,
                 identity: again.identity,
                 kept,
                 file,
@@ -1507,10 +1553,14 @@ impl Approvals {
                 tried: None,
                 differed: false,
                 blocked: false,
+                unkept: None,
             };
+            let saved = waiting.saved();
+            if saved.is_none() && self.folder.get().is_some() {
+                waiting.unkept = Some(Unkept::Secret);
+            }
             detail.record.proposal.lines = waiting.lines(None);
             let proposal = detail.record.proposal.clone();
-            let saved = waiting.saved();
             if saved.is_none() {
                 log::warn!(
                     "proposal {}: it looks like it holds a secret, so it is not kept on the disk",
@@ -1540,6 +1590,27 @@ impl Approvals {
     /// What the user reads when the same change waits already, as `same`.
     fn second(same: &[(u64, u64)]) -> Option<Line> {
         (!same.is_empty()).then(|| Waiting::told(&Self::named(same)))
+    }
+
+    /// The same after a look made another version of proposal `id`: it can have become what another one is, that waits, or that
+    /// was carried out since this one was asked.
+    fn second_now(inner: &Inner, id: u64, known: &Known, since: u64) -> Option<Line> {
+        let others = |which: &dyn Fn(&Detail) -> bool| {
+            Self::known_as(inner, known, |d| d.record.proposal.id != id && which(d))
+        };
+        let done = others(&|d| {
+            d.record.status == Status::Done && d.finished_at.is_some_and(|at| at >= since)
+        });
+        if !done.is_empty() {
+            return Some(line(
+                "Let op, al gedaan",
+                format!(
+                    "precies dezelfde wijziging is intussen uitgevoerd als {}. Na akkoord gebeurt het nog een keer",
+                    Self::named(&done)
+                ),
+            ));
+        }
+        Self::second(&others(&|d| d.record.status.open()))
     }
 
     /// What the user reads when this change, or a part of it, went out not long ago and nobody knows whether it came through.
@@ -1696,7 +1767,7 @@ impl Approvals {
         let saved = of(state);
         // Not to be run again after a restart: then it had better have no file at all.
         if state == State::Waiting && saved.waiting.is_none() {
-            self.forget(inner, id);
+            self.forget(inner, id, Unkept::Secret);
             return Ok(());
         }
         let mut put = folder.put(id, &saved, None);
@@ -1754,20 +1825,33 @@ impl Approvals {
         let _ = self.keep(&mut inner, id, State::Waiting);
     }
 
-    /// Takes a proposal off the disk: it does not outlive the program any more, and lapses at the next start.
-    fn forget(&self, inner: &mut Inner, id: u64) {
+    /// Takes a proposal off the disk: it does not outlive the program any more, and lapses at the next start. The user reads that.
+    fn forget(&self, inner: &mut Inner, id: u64, why: Unkept) {
         if let Some(folder) = self.folder.get() {
             folder.remove(id);
         }
         inner.on_disk.remove(&id);
+        let Some(waiting) = inner.pending.get_mut(&id) else {
+            return;
+        };
+        waiting.unkept = Some(why);
+        let waiting = waiting.clone();
+        if let Some(detail) = inner.record_mut(id) {
+            let proposal = &mut detail.record.proposal;
+            proposal.lines = waiting.lines(proposal.stopped.as_ref());
+        }
     }
 
-    /// How long the question of a proposal rests after it was put for the `asked`th time: twice as long each time.
-    fn rest(&self, asked: u32) -> std::time::Duration {
-        const LONGEST: std::time::Duration = std::time::Duration::from_secs(600);
+    /// Whether this proposal waits without a file, and ends with the program.
+    pub fn unkept(&self, id: u64) -> bool {
+        let inner = self.lock();
+        inner.pending.get(&id).is_some_and(|w| w.unkept.is_some())
+    }
+
+    /// How long a question rests after it was put for the `times`th time: twice as long each time.
+    fn rest(&self, times: u32) -> std::time::Duration {
         let first = std::time::Duration::from_millis(self.rest_ms.load(Ordering::Relaxed));
-        let times = asked.saturating_sub(1).min(16);
-        (first * (1 << times)).min(LONGEST)
+        (first * (1 << times.saturating_sub(1).min(16))).min(LONGEST_REST)
     }
 
     /// Sets how long a question rests after the first time it was put.
@@ -1777,27 +1861,39 @@ impl Approvals {
             .store(first.as_millis() as u64, Ordering::Relaxed);
     }
 
-    /// The question of this proposal is put to the user by an AI client, in this conversation. `Err`: it was put a moment ago,
-    /// and may be put again after this long. A proposal that does not wait any more has nothing to rest for.
+    /// The question of this proposal is put to the user by an AI client, in this conversation. `Err`: the same change was put a
+    /// moment ago in the same conversation, and may be put again after this long. What another conversation asked does not
+    /// count, and a yes ends it (`approve`). A proposal that does not wait any more has nothing to rest for.
     pub fn put_question(
         &self,
         id: u64,
         conversation: Option<&str>,
     ) -> Result<Put, std::time::Duration> {
         let mut inner = self.lock();
-        let rest = |waiting: &Waiting| {
-            let last = waiting.asked_last?;
-            self.rest(waiting.asked).checked_sub(last.elapsed())
-        };
-        let Some(waiting) = inner.pending.get_mut(&id) else {
+        let inner = &mut *inner;
+        let known = inner.record_mut(id).map(|d| d.known.clone());
+        let (Some(waiting), Some(known)) = (inner.pending.get_mut(&id), known) else {
             return Ok(Put::default());
         };
-        if let Some(rest) = rest(waiting).filter(|rest| !rest.is_zero()) {
-            return Err(rest);
+        let of_this = |q: &Questions| q.known.is(&known);
+        // Another number of the same change was put before.
+        let before: u32 = inner
+            .questions
+            .iter()
+            .filter(|q| of_this(q))
+            .fold(0, |sum, q| sum.saturating_add(q.times));
+        let here = inner
+            .questions
+            .iter_mut()
+            .find(|q| of_this(q) && q.conversation.as_deref() == conversation);
+        let was_by_question = std::mem::replace(&mut waiting.by_question, true);
+        let rest = here
+            .as_ref()
+            .and_then(|q| self.rest(q.times).checked_sub(q.last.elapsed()))
+            .filter(|rest| !rest.is_zero());
+        if rest.is_none() {
+            waiting.asked = waiting.asked.max(before).saturating_add(1);
         }
-        waiting.asked = waiting.asked.saturating_add(1);
-        waiting.asked_last = Some(std::time::Instant::now());
-        waiting.by_question = true;
         let put = Put {
             times: waiting.asked,
             elsewhere: match (waiting.conversation.as_deref(), conversation) {
@@ -1805,17 +1901,38 @@ impl Approvals {
                 _ => false,
             },
         };
-        if self.keep(&mut inner, id, State::Waiting).is_err() {
-            // After a restart it would not be known, and then the client's own word could approve it.
-            self.forget(&mut inner, id);
+        if rest.is_none() {
+            let last = std::time::Instant::now();
+            match here {
+                Some(here) => {
+                    here.times = here.times.saturating_add(1);
+                    here.last = last;
+                }
+                None => inner.questions.push(Questions {
+                    known,
+                    conversation: conversation.map(str::to_owned),
+                    times: 1,
+                    last,
+                }),
+            }
         }
-        Ok(put)
+        if (rest.is_none() || !was_by_question) && self.keep(inner, id, State::Waiting).is_err() {
+            // After a restart it would not be known, and then the client's own word could approve it.
+            self.forget(inner, id, Unkept::Disk);
+        }
+        rest.map_or(Ok(put), Err)
     }
 
-    /// Its question was closed without a yes or a no: from now on it rests.
-    pub fn question_closed(&self, id: u64) {
-        if let Some(waiting) = self.lock().pending.get_mut(&id) {
-            waiting.asked_last = Some(std::time::Instant::now());
+    /// Its question was closed without a yes or a no in this conversation: from now on it rests there.
+    pub fn question_closed(&self, id: u64, conversation: Option<&str>) {
+        let mut inner = self.lock();
+        let Some(known) = inner.record_mut(id).map(|d| d.known.clone()) else {
+            return;
+        };
+        for questions in &mut inner.questions {
+            if questions.known.is(&known) && questions.conversation.as_deref() == conversation {
+                questions.last = std::time::Instant::now();
+            }
         }
     }
 
@@ -1828,6 +1945,9 @@ impl Approvals {
     /// for nothing any more. How many ended.
     pub fn tidy(&self, now: u64) -> usize {
         let over = self.expire(now);
+        self.lock()
+            .questions
+            .retain(|questions| questions.last.elapsed() < FORGOTTEN);
         if let Some(folder) = self.folder.get() {
             let inner = self.lock();
             folder.sweep_old(&|id| {
@@ -2018,6 +2138,12 @@ impl Approvals {
             waiting.answered = true;
             inner.running.insert(id, waiting);
         }
+        // He answered, so what has to be asked after this is asked at once.
+        if let Some(known) = inner.record_mut(id).map(|d| d.known.clone()) {
+            inner
+                .questions
+                .retain(|questions| !questions.known.is(&known));
+        }
         if let Some(detail) = inner.record_mut(id) {
             let record = &mut detail.record;
             record.decided_at = Some(now);
@@ -2141,19 +2267,24 @@ impl Approvals {
         let Some(mut waiting) = taken else { return };
         let mut another = false;
         if let Some(detail) = inner.record_mut(id) {
-            let record = &mut detail.record;
-            let proposal = &mut record.proposal;
+            let proposal = &mut detail.record.proposal;
             another = change(&mut waiting, proposal);
-            if another {
-                proposal.revision += 1;
-            }
-            proposal.lines = waiting.lines(proposal.stopped.as_ref());
             detail.known = std::mem::take(&mut detail.known).built(
                 proposal.account_id,
                 &proposal.tool,
                 &waiting.kept.shown,
                 waiting.kept.source.as_ref(),
             );
+            if another {
+                proposal.revision += 1;
+                let (known, asked_at) = (detail.known.clone(), proposal.asked_at);
+                waiting.beside = Self::second_now(&inner, id, &known, asked_at);
+            }
+        }
+        if let Some(detail) = inner.record_mut(id) {
+            let record = &mut detail.record;
+            let proposal = &mut record.proposal;
+            proposal.lines = waiting.lines(proposal.stopped.as_ref());
             if had_yes {
                 record.status = Status::Waiting;
                 record.decision = None;
@@ -2180,14 +2311,19 @@ impl Approvals {
     /// time, for something else.
     fn keep_version(&self, inner: &mut Inner, id: u64, another: bool) {
         if self.keep(inner, id, State::Waiting).is_err() && another {
-            self.forget(inner, id);
+            self.forget(inner, id, Unkept::Disk);
         }
     }
 
     /// The tool built something else than what waited. The proposal is that now, and says what differs from what
     /// the user last said yes to.
-    pub fn differs(&self, id: u64, turn: Turn, shown: Shown, now: u64) {
+    /// `made`: the statement as the tool made it now.
+    pub fn differs(&self, id: u64, turn: Turn, shown: Shown, made: Option<&Statement>, now: u64) {
         self.reopen(id, turn, |waiting, proposal| {
+            let renewed = match (&mut waiting.statement, made) {
+                (Some(statement), Some(made)) => statement.renew(made),
+                _ => None,
+            };
             waiting.tried = None;
             waiting.differed = true;
             waiting.blocked = false;
@@ -2195,8 +2331,37 @@ impl Approvals {
             proposal.danger = shown.danger;
             waiting.kept.shown = shown;
             proposal.stopped = waiting.changed(now);
+            if let Some((was, is)) = renewed {
+                let stopped = proposal.stopped.get_or_insert(Stopped {
+                    why: Why::Changed,
+                    at: now,
+                    mutation: None,
+                    differs: Vec::new(),
+                    seen: waiting.answered,
+                });
+                stopped.differs.insert(
+                    0,
+                    Differs {
+                        label: "Rekening".into(),
+                        was: Some(was),
+                        now: Some(is),
+                        text: None,
+                    },
+                );
+            }
+            proposal.statement = waiting.statement.as_ref().map(Statement::info);
             true
         });
+    }
+
+    /// What the change that runs does something with, as the tool found it right before it leaves.
+    pub fn concerns(&self, id: u64, concerns: Vec<Concern>) {
+        let mut inner = self.lock();
+        if inner.running.contains_key(&id)
+            && let Some(detail) = inner.record_mut(id)
+        {
+            detail.known.concerns = concerns;
+        }
     }
 
     /// The tool cannot build it any more, for the reason in `stopped`. What waits is still the version before.
@@ -2619,6 +2784,15 @@ impl Approvals {
         let now = now_ms();
         let (waits, unknown) = {
             let mut inner = self.lock();
+            let (found, strange): (Vec<_>, Vec<_>) = found
+                .into_iter()
+                .partition(|kept| kept.id < inner.next + FAR);
+            for kept in strange {
+                log::warn!(
+                    "proposal {} is not a number of this EB MCP; its files stay where they are",
+                    kept.id
+                );
+            }
             let highest = found.last().map_or(0, |kept| kept.id);
             inner.next = inner.next.max(highest + 1);
             let mut waiting = Vec::new();
@@ -2635,6 +2809,7 @@ impl Approvals {
             for (detail, one) in waiting {
                 waits += usize::from(Self::wait_on(&mut inner, &folder, detail, one, now));
             }
+            Self::name_the_others(&mut inner);
             (waits, unknown)
         };
         if self.folder.set(folder).is_err() {
@@ -2814,7 +2989,9 @@ impl Approvals {
             .filter(|(other, _)| inner.pending.contains_key(other))
             .collect();
         if !same.is_empty() {
-            if waiting.beside.is_none() {
+            // Of the two only the later one says so, and a look can have made the first one the later.
+            let told = |id: &u64| inner.pending.get(id).is_some_and(|w| w.beside.is_some());
+            if waiting.beside.is_none() && !same.iter().any(|(other, _)| told(other)) {
                 log::warn!(
                     "proposal {id} is a copy of proposal {}, and is set aside",
                     same[0].0
@@ -2838,6 +3015,32 @@ impl Approvals {
         inner.put_back(detail);
         inner.pending.insert(id, waiting);
         true
+    }
+
+    /// Says anew next to which others a proposal waits, now that all are there: its file knows only that there was one.
+    fn name_the_others(inner: &mut Inner) {
+        let beside: Vec<u64> = inner
+            .pending
+            .iter()
+            .filter(|(_, waiting)| waiting.beside.is_some())
+            .map(|(id, _)| *id)
+            .collect();
+        for id in beside {
+            let Some(detail) = inner.record_mut(id) else {
+                continue;
+            };
+            let (known, asked_at) = (detail.known.clone(), detail.record.proposal.asked_at);
+            let line = Self::second_now(inner, id, &known, asked_at);
+            let Some(waiting) = inner.pending.get_mut(&id) else {
+                continue;
+            };
+            waiting.beside = line;
+            let waiting = waiting.clone();
+            if let Some(detail) = inner.record_mut(id) {
+                let proposal = &mut detail.record.proposal;
+                proposal.lines = waiting.lines(proposal.stopped.as_ref());
+            }
+        }
     }
 
     /// The entries of the request log whose proposal still waits.
@@ -2897,6 +3100,11 @@ impl Approvals {
         let mut highest = 0;
         for mut detail in snapshot.records {
             let record = &mut detail.record;
+            // No number this program gives, and there is no counting on from it.
+            if record.proposal.id > proposals::HIGHEST {
+                log::warn!("a record of the history has no number it can have, and is left out");
+                continue;
+            }
             highest = highest.max(record.proposal.id);
             match record.status {
                 Status::Waiting | Status::Running if kept.contains(&record.proposal.id) => {}
@@ -2922,7 +3130,7 @@ impl Approvals {
             }
             inner.push(detail);
         }
-        inner.next = snapshot.next.max(highest + 1).max(1);
+        inner.next = snapshot.next.clamp(1, proposals::HIGHEST).max(highest + 1);
         let count = inner.records.len();
         drop(inner);
         if lapsed > 0 {
@@ -3438,7 +3646,7 @@ mod tests {
         assert!(approvals.decide(proposal.id, true, 2));
         let yes = turn(&mut work);
         let now_shown = shown(&[("Bedrag", "3,00")]);
-        approvals.differs(proposal.id, yes, now_shown.clone(), 5);
+        approvals.differs(proposal.id, yes, now_shown.clone(), None, 5);
 
         assert_eq!(heard.0.try_recv(), Ok(Told::Waits));
         let record = approvals.get(proposal.id).unwrap().record;
@@ -3492,7 +3700,7 @@ mod tests {
         type End = fn(&Approvals, u64, Turn);
         let ends: [End; 5] = [
             |a, id, t| a.as_shown(id, t, 5),
-            |a, id, t| a.differs(id, t, shown(&[("Bedrag", "900,00")]), 5),
+            |a, id, t| a.differs(id, t, shown(&[("Bedrag", "900,00")]), None, 5),
             |a, id, t| {
                 a.blocked(
                     id,
@@ -3539,12 +3747,14 @@ mod tests {
             id,
             yes,
             shown(&[("Totaal", "900,00"), ("Telefoon", "06-1")]),
+            None,
             3,
         );
         approvals.differs(
             id,
             Turn::Look(2),
             shown(&[("Totaal", "900,00"), ("Telefoon", "06-2")]),
+            None,
             4,
         );
         let now = approvals.list().remove(0);
@@ -3577,17 +3787,19 @@ mod tests {
             id,
             yes,
             shown(&[("Totaal", "900,00"), ("Telefoon", "06-3")]),
+            None,
             7,
         );
         assert_eq!(labels(&approvals.list()[0]), ["Telefoon"]);
         // A look at a revision that is not the one that waits any more says nothing.
-        approvals.differs(id, Turn::Look(5), shown(&[("Totaal", "1,00")]), 8);
+        approvals.differs(id, Turn::Look(5), shown(&[("Totaal", "1,00")]), None, 8);
         assert_eq!(approvals.list()[0].revision, 6);
         // Back to what was said yes to: another revision, with nothing that differs.
         approvals.differs(
             id,
             Turn::Look(6),
             shown(&[("Totaal", "900,00"), ("Telefoon", "06-2")]),
+            None,
             8,
         );
         let now = approvals.list().remove(0);
