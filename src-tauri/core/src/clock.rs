@@ -135,13 +135,10 @@ impl Clock {
         /// How often it is written while nothing special happens.
         const EVERY: u64 = 60 * 60 * 1000;
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
-        let before = seen.clone();
         let time = seen.see(now);
         let mut written = self.written.lock().unwrap_or_else(|e| e.into_inner());
-        // A jump at once, or a restart would not know that there was one.
-        let turned = before.believed.is_some() != seen.believed.is_some()
-            || before.last.is_some() != seen.last.is_some();
-        if (turned || now.abs_diff(*written) >= EVERY)
+        // The first time this program looks, and a jump, since that is further than this.
+        if now.abs_diff(*written) >= EVERY
             && now >= EARLIEST
             && let Some(file) = self.file.get()
         {
