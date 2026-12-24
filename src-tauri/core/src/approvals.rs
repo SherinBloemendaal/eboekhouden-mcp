@@ -946,6 +946,8 @@ struct Questions {
     times: u32,
     /// When the last one was put, or closed without an answer.
     last: std::time::Instant,
+    /// The same by the clock, for how long it is remembered.
+    at: u64,
 }
 
 /// Lines as the user reads them: nothing in them hides, and a label is one line that ends at its own colon: an invoice number
@@ -1237,7 +1239,16 @@ fn believed(detail: &mut Detail, waiting: &mut Waiting, now: u64) {
     proposal.statement = waiting.statement.as_ref().map(Statement::info);
     proposal.file = match &waiting.kept.source {
         Some(source) if waiting.statement.is_none() => {
-            let path = source.path.as_deref().unwrap_or(Path::new(""));
+            // The window opens it from there, so it is the path in the call or none.
+            let said = |path: &&Path| {
+                let mut args = waiting.kept.raw.as_object().into_iter().flatten();
+                args.any(|(_, arg)| {
+                    arg.as_str()
+                        .is_some_and(|arg| Path::new(arg.trim()) == *path)
+                })
+            };
+            let path = source.path.as_deref().filter(said);
+            let path = path.unwrap_or(Path::new(""));
             Some(Attachment {
                 sent: None,
                 ..Attachment::new(path, &source.name, &source.bytes)
@@ -1366,9 +1377,10 @@ pub fn history_file(dir: &Path) -> PathBuf {
     })
 }
 
-/// A copy without secrets: the mask in the place of each (hidden.rs).
+/// A copy without secrets: the mask in the place of each (hidden.rs), and of everything whose name holds a word for one. What
+/// the history masks costs no proposal anything, so there a false hit is no loss.
 pub fn scrub(value: &Value) -> Value {
-    hidden::hide(value, &|_| MASK.to_owned())
+    hidden::hide(&scrub_result(value), &|_| MASK.to_owned())
 }
 
 /// The same for what a tool gave back, by the names alone: the AI client has to get the outcome of a change that waited, and
@@ -1907,12 +1919,14 @@ impl Approvals {
                 Some(here) => {
                     here.times = here.times.saturating_add(1);
                     here.last = last;
+                    here.at = now_ms();
                 }
                 None => inner.questions.push(Questions {
                     known,
                     conversation: conversation.map(str::to_owned),
                     times: 1,
                     last,
+                    at: now_ms(),
                 }),
             }
         }
@@ -1932,6 +1946,7 @@ impl Approvals {
         for questions in &mut inner.questions {
             if questions.known.is(&known) && questions.conversation.as_deref() == conversation {
                 questions.last = std::time::Instant::now();
+                questions.at = now_ms();
             }
         }
     }
@@ -1947,7 +1962,7 @@ impl Approvals {
         let over = self.expire(now);
         self.lock()
             .questions
-            .retain(|questions| questions.last.elapsed() < FORGOTTEN);
+            .retain(|questions| now < questions.at + FORGOTTEN.as_millis() as u64);
         if let Some(folder) = self.folder.get() {
             let inner = self.lock();
             folder.sweep_old(&|id| {
@@ -4422,7 +4437,7 @@ mod tests {
             &approvals,
             ask(Uuid::new_v4(), "Opmaak"),
             Technical {
-                args: json!({"opmaak": {"sessionHash": "abc123", "elements": []}, "Password": "hunter2", "nested": [{"auth-token": "jwt"}]}),
+                args: json!({"opmaak": {"sessionHash": "abc123", "elements": []}, "Password": "hunter2", "nested": [{"auth-token": "jwt"}], "tokensoort": "verlengd", "tekst": "wachtwoord: hunter2"}),
                 body: json!({"cookie": "auth-token=jwt", "naam": "jan.devries@example.nl"}),
                 log_id: None,
                 known: Known::default(),
@@ -4432,7 +4447,7 @@ mod tests {
         );
         approvals.finish(id, Ok(&json!({"sessionKey": "geheim", "id": 9})), 2);
         let kept = serde_json::to_string(&approvals.get(id).unwrap()).unwrap();
-        for secret in ["abc123", "hunter2", "jwt", "geheim"] {
+        for secret in ["abc123", "hunter2", "jwt", "geheim", "verlengd"] {
             assert!(!kept.contains(secret), "{secret} is kept in {kept}");
         }
         assert!(kept.contains(MASK));

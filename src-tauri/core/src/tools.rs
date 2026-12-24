@@ -1168,7 +1168,7 @@ impl Run {
     }
 
     /// `file_in_call`, with the file kept for a look later, or taken from the proposal when this is that look:
-    /// a file on disk may be another by then, or gone. Its name and its path follow from the call again, and so do the bytes
+    /// a file on disk may be another by then, or gone. Its name follows from the call again, and so do the bytes
     /// when they stand in it: what was kept of a proposal can have been changed.
     fn file_in_call(
         &self,
@@ -1184,19 +1184,18 @@ impl Run {
                 let text = text.map(str::trim).filter(|text| !text.is_empty());
                 text.map(str::to_owned)
             };
-            let given = said(pad).map(std::path::PathBuf::from);
-            let of_path = given.as_ref().and_then(|path| path.file_name());
-            let name = said(naam)
-                .or_else(|| of_path.map(|name| name.to_string_lossy().into_owned()))
-                .unwrap_or(kept.name);
+            let of_path = said(pad).and_then(|pad| {
+                let name = std::path::Path::new(&pad).file_name()?;
+                Some(name.to_string_lossy().into_owned())
+            });
+            let name = said(naam).or(of_path).unwrap_or(kept.name);
             if uploaded.is_none() && inhoud.is_some() {
                 let (_, bytes, _) = file_in_call(None, inhoud, Some(&name), max, too_big)?;
                 if *bytes != *kept.bytes {
                     return Err("Het bestand bij dit voorstel is niet meer het bestand uit de aanroep. Er is niets verstuurd".into());
                 }
             }
-            let path = given.map(|path| readable(&path, FILES.get()).unwrap_or(path));
-            return Ok((name, kept.bytes.to_vec(), path));
+            return Ok((name, kept.bytes.to_vec(), kept.path));
         }
         let (name, bytes, path) = file_in_call(pad, inhoud, naam, max, too_big)?;
         self.keep_file(approvals::Source {

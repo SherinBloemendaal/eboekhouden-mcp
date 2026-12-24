@@ -61,10 +61,15 @@ const SURE: [&str; 29] = [
 ];
 
 /// Names that are ordinary words as well: "Sleutel: bij de buren", "Pin: 30,00".
-const ALSO_A_WORD: [&str; 12] = [
+const ALSO_A_WORD: [&str; 17] = [
     "token",
+    "tokens",
     "secret",
+    "secrets",
     "cookie",
+    "cookies",
+    "wachtwoorden",
+    "passwords",
     "credential",
     "credentials",
     "sleutel",
@@ -233,14 +238,7 @@ fn secrets(text: &str) -> Vec<(usize, usize)> {
                 if here.is_none() && at >= no_token {
                     here = web_token(text, at, &mut no_token);
                 }
-                match here {
-                    Some(here) => Some(here),
-                    // Nothing begins in the middle of a word.
-                    None => {
-                        at = end;
-                        continue;
-                    }
-                }
+                here
             }
             _ => None,
         };
@@ -587,6 +585,8 @@ mod tests {
             "idToken",
             "Set-Cookie",
             "sessionHash",
+            "cookies",
+            "authTokens",
             "client_secret",
             "Authorization",
             "cvc",
@@ -615,6 +615,7 @@ mod tests {
         );
         for value in [
             json!({"spin": 3, "pinnen": "ja", "opmerking": "pas", "wachtwoord": null, "token": ""}),
+            json!({"secretariaat": "050-1234567", "sleuteldienst": "Van Dam BV", "huissleutels": 2, "pincodeblok": "rood"}),
             json!({"bedrag": 2, "omschrijving": "Parkeergarage", "iban": "NL91ABNA0417164300"}),
         ] {
             assert!(!has(&value), "{value}");
@@ -730,7 +731,9 @@ mod tests {
             "Sleutel vergeten, slot vervangen",
             "Regel: 2 x spin = 4",
             "JVBERi0xLjQKJcOkw7zDtsOfpwd=",
+            "JVBERi0xLjQKJcOkw7zDtsOfJVBERi0xLjQKJcOkw7zPwd= einde",
             "eyJ is geen token",
+            "Wachtwoordbeheer: 12 maanden",
             "12:30 uur, a=b",
             "Secretariaat: 050-1234567",
             "Sleuteldienst: Van Dam BV",
@@ -847,6 +850,9 @@ mod tests {
             "wachtwoord is ",
             "wachtwoord is-",
             "wachtwoord: volgt ",
+            // A tag that holds the next name and the begin of the next tag.
+            "<x pin:<y>",
+            "<x wachtwoord <y>",
             "wachtwoord:\n",
         ]
         .map(str::to_owned)

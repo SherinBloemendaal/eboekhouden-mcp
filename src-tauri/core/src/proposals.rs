@@ -238,7 +238,7 @@ impl Name {
             let (id, part) = name.strip_prefix(OWN)?.split_once('.')?;
             let number: u64 = id.parse().ok()?;
             // Not "+7" or "007": those are nobody's here.
-            (number.to_string() == id && (1..=HIGHEST).contains(&number)).then_some(())?;
+            (number.to_string() == id).then_some(())?;
             let part = Part::ALL.into_iter().find(|p| p.name() == part)?;
             Some((number, part))
         };
