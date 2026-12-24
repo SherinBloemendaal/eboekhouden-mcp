@@ -31,7 +31,7 @@ pub(super) fn older_ran(dir: &std::path::Path, change: impl Fn(&mut Value)) {
 }
 
 /// A change that needs no approval, killed between its request and the answer.
-async fn cut_off(fake: &Fake) -> u64 {
+pub(super) async fn cut_off(fake: &Fake) -> u64 {
     fake.answer("POST mutatie", json!({"__wait": true}));
     let talk = fake.talk().await;
     tokio::select! {
@@ -376,8 +376,12 @@ async fn what_was_sent_is_still_known_after_an_older_version_ran() {
     let again = fake.started_from(dir).await;
     assert_eq!(again.status(id), Status::Unknown);
     asks_and_warns(&again).await;
-    // After a week it counts for nothing any more, and the file goes.
+    // As long as nobody looked the file stays: without it a damaged history would take it out of sight.
     let sent = fake.on_disk(&format!("proposal-{id}.sent"));
+    fake.state.approvals.tidy(now_ms() + 80 * DAY);
+    assert!(sent.exists());
+    // After that it goes, once the week is over that it warns.
+    fake.state.approvals.settle(id, now_ms()).unwrap();
     fake.state.approvals.tidy(now_ms() + 6 * DAY);
     assert!(sent.exists());
     fake.state.approvals.tidy(now_ms() + 8 * DAY);

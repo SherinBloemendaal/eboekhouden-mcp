@@ -647,12 +647,91 @@ async fn the_owner_looked_what_became_of_it() {
         (&json!("unknown"), &Value::Null)
     );
     assert!(line["said"].as_str().unwrap().contains("e-Boekhouden"));
+    // It stands beside what waits, whole, and says as much as that line.
+    let all = open.get("/proposals").await;
+    let ids = |all: &Value, list: &str| -> Vec<Value> {
+        let all = all[list].as_array().unwrap().iter();
+        all.map(|one| one["id"].clone()).collect()
+    };
+    assert_eq!(ids(&all, "proposals"), [json!(waits.to_string())]);
+    assert_eq!(ids(&all, "unsettled"), [json!(id.to_string())]);
+    let one = open.proposal(id).await;
+    assert_eq!(all["unsettled"][0], one);
+    same_shape(&one, &example("proposal-unknown"), "unknown");
+    assert_eq!(one["said"], example("proposal-unknown")["said"]);
+    // In words for the owner: which tool an agent has to call says nothing to him.
+    let said = one["said"].as_str().unwrap();
+    assert!(
+        said.contains("onbekend (Geen verbinding met e-Boekhouden)."),
+        "{said}"
+    );
+    assert!(
+        said.contains("Kijk eerst in e-Boekhouden bij de mutaties"),
+        "{said}"
+    );
+    assert!(
+        !said.contains("aanroep") && !said.contains("met mutaties"),
+        "{said}"
+    );
+    for field in ["said", "ended_at", "settled_at"] {
+        assert_eq!(one[field], line[field], "{field}");
+        assert_eq!(all["proposals"][0][field], Value::Null, "{field}");
+    }
+    assert!(one["ended_at"].is_string() && !one["words"].as_array().unwrap().is_empty());
     for _ in 0..2 {
         assert_eq!(settle(id).await.json()["proposal"]["state"], "unknown");
     }
     let line = open.get("/history").await["items"][0].clone();
     assert_eq!(line["outcome"], "unknown");
     assert!(line["settled_at"].is_string());
+    // He looked, so it asks for nothing more. What it is did not change by that.
+    let all = open.get("/proposals").await;
+    assert_eq!(all["unsettled"], json!([]));
+    assert_eq!(ids(&all, "proposals"), [json!(waits.to_string())]);
+    let settled = open.proposal(id).await;
+    assert_eq!(settled["settled_at"], line["settled_at"]);
+    assert_eq!(settled["shown"], one["shown"]);
+}
+
+/// However long ago it was, whatever came after it and was cleared, and also when only its number is left.
+#[tokio::test]
+async fn what_nobody_looked_at_never_drops_out() {
+    let fake = Fake::new(Rights::AUTO).await.serve(false).await;
+    let id = super::folder::cut_off(&fake).await;
+    let dir = super::disk::copied(&fake.dir);
+    let open = Open::new(fake.killed_and_started().await).await;
+    let there = async |open: &Open| open.get("/proposals").await["unsettled"].clone();
+    let state = &open.fake.state;
+    super::kept::days_pass(state, now_ms(), 400);
+    state.approvals.clear().unwrap();
+    let all = there(&open).await;
+    assert_eq!(all[0]["id"], id.to_string());
+    assert_eq!(all[0]["about"], "Parkeergarage");
+    // The history is damaged after all that time: the folder of proposals still has it.
+    state.approvals.save().unwrap();
+    let later = super::disk::copied(&open.fake.dir);
+    std::fs::write(crate::approvals::history_file(&later), "{").unwrap();
+    let later = Open::new(open.fake.started_from(later).await).await;
+    let all = there(&later).await;
+    assert_eq!(all.as_array().unwrap().len(), 1);
+    assert_eq!(all[0]["about"], "Parkeergarage");
+
+    for part in ["json", "sent"] {
+        let file = crate::proposals::Folder::path(&dir).join(format!("proposal-{id}.{part}"));
+        std::fs::write(file, "{").unwrap();
+    }
+    let again = Open::new(open.fake.started_from(dir).await).await;
+    let one = there(&again).await[0].clone();
+    assert_eq!(one["id"], id.to_string());
+    // Word for word what Gideon draws, but for the number and the moments.
+    let mut theirs = example("proposal-unreadable");
+    for field in ["id", "shown", "made_at", "ended_at"] {
+        theirs[field] = one[field].clone();
+    }
+    assert_eq!(one, theirs);
+    let settle = format!("/proposals/{id}/settle");
+    assert_eq!(again.call("POST", &settle).await.status, 200);
+    assert_eq!(there(&again).await, json!([]));
 }
 
 /// Page after page gives each change once, the latest first, also when many ended in one second.

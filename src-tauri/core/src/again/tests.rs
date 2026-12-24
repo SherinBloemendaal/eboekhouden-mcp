@@ -724,7 +724,7 @@ async fn a_change_without_a_clear_answer_is_unknown_and_never_sent_again() {
         assert_eq!(record.status, Status::Unknown, "{answer}: {record:?}");
         let note = record.note.unwrap();
         assert!(
-            note.contains("NIET opnieuw") && note.contains("bankregels"),
+            note.contains("in e-Boekhouden bij de mutaties") && !note.contains("aanroep"),
             "{note}"
         );
         assert_eq!(fake.sent().len(), 1, "{answer}: once, whatever came of it");
@@ -1182,7 +1182,8 @@ async fn a_run_that_breaks_off_after_its_request_leaves_it_unknown() {
     EbMcp::new(fake.state.clone()).cut_off(id, None);
     let record = fake.state.approvals.get(id).unwrap().record;
     assert_eq!(record.status, Status::Unknown);
-    assert!(record.note.unwrap().contains("NIET opnieuw"));
+    let note = record.note.unwrap();
+    assert!(note.contains("EB MCP brak het af"), "{note}");
     assert!(matches!(
         heard.await,
         Ok(crate::approvals::Told::Ended { error: true, text }) if text.contains("onbekend")

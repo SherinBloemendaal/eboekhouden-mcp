@@ -827,6 +827,24 @@ async fn an_invoice_that_is_changed_or_processed_says_who_it_is_for() {
         let title = fake.state.approvals.get(id).unwrap().record.proposal.title;
         assert_eq!(facts["what"], title, "{tool}");
     }
+    // e-Boekhouden took it and does not say whether it did it: that is not failed, for nobody knows.
+    for answer in [json!({"verwerkt": 0}), json!({"verwerkt": 2})] {
+        fake.answer("POST factuur/bulkverwerk", answer);
+        let id = talk.call("factuur_verwerken", json!({"id": 12})).await;
+        let approvals = &fake.state.approvals;
+        let id = if id.error {
+            approvals.last_id()
+        } else {
+            id.id()
+        };
+        let now = approvals.get(id).unwrap().record.proposal.revision;
+        assert_eq!(approvals.approve_shown(id, now, now_ms()), Ok(()));
+        let record = fake.ended(id).await;
+        assert_eq!(record.status, Status::Unknown, "{record:?}");
+        let note = record.note.unwrap();
+        assert!(note.contains("zei niet of factuur F00012"), "{note}");
+        assert!(note.contains("bij de facturen, op nummer"), "{note}");
+    }
 }
 
 /// What is only in the facts is compared too: an older version of a tool that drew something else.

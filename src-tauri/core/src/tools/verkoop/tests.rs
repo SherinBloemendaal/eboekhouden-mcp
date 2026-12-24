@@ -2004,9 +2004,7 @@ async fn peppol_and_incasso_ask_always_and_check_again_after_approval() {
     assert_eq!(record.status, Status::Unknown);
     let error = record.note.unwrap_or_default();
     assert!(
-        error.contains("niet zeker")
-            && error.contains("NIET opnieuw")
-            && error.contains("Oude incassobestanden"),
+        error.contains("is onbekend (") && error.contains("onder Facturen > Incassobestand"),
         "{error}"
     );
     h.flag("incasso_timeout", false);

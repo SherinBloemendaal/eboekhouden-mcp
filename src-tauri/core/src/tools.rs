@@ -1139,6 +1139,14 @@ impl Run {
         }
     }
 
+    /// e-Boekhouden took the request, and what it answered does not say whether it did it: the change ends `onbekend`.
+    fn nobody_knows(&self, why: String) -> Halt {
+        if let Some(write) = &self.write {
+            write.progress().unclear = true;
+        }
+        Halt::Error(why)
+    }
+
     /// e-Boekhouden took the last request and answered in words that it did not do it. When the same `answer` says that something of it was
     /// done, to one of several addresses, that stays.
     fn said_no(&self, answer: &Value, why: String) -> Halt {
@@ -1445,29 +1453,62 @@ fn rests(id: u64, rest: Duration) -> String {
 /// What every answer says after a change that went out without a clear answer.
 const NOT_AGAIN: &str = "Doe deze aanroep NIET opnieuw: het kan al gebeurd zijn, en dan gebeurt het twee keer. Kijk eerst";
 
-/// Where to look whether the change of `tool` came through, after "Kijk eerst".
-pub(crate) fn where_to_look(tool: &str) -> &'static str {
+/// Where to look whether the change of `tool` came through, after "Kijk eerst": for an AI client, with its tools, and for the owner,
+/// after "in e-Boekhouden" as well.
+fn looks(tool: &str) -> (&'static str, &'static str) {
     let starts = |names: &[&str]| names.iter().any(|name| tool.starts_with(name));
     if tool.contains("mailen") || starts(&["bericht_versturen", "aanmaning_versturen", "peppol"]) {
-        "in e-Boekhouden bij wat er is verstuurd, of vraag de gebruiker of de ontvanger het kreeg"
+        (
+            "in e-Boekhouden bij wat er is verstuurd, of vraag de gebruiker of de ontvanger het kreeg",
+            "bij wat er is verstuurd, of vraag de ontvanger of het aankwam",
+        )
     } else if starts(&["mutatie", "openpost", "importregels_verwerken"]) {
-        "met mutaties (de datum en het bedrag) en, als er een bankregel bij hoorde, met bankregels of die er nog staat"
+        (
+            "met mutaties (de datum en het bedrag) en, als er een bankregel bij hoorde, met bankregels of die er nog staat",
+            "bij de mutaties, op de datum en het bedrag, en of een bankregel die erbij hoorde nog openstaat",
+        )
     } else if starts(&["afschrift"]) {
-        "met bankregels of de regels er al staan"
+        (
+            "met bankregels of de regels er al staan",
+            "of de bankregels er al staan",
+        )
+    } else if starts(&["incassobestand"]) {
+        (
+            "in e-Boekhouden onder Facturen > Incassobestand > Oude incassobestanden",
+            "onder Facturen > Incassobestand > Oude incassobestanden",
+        )
     } else if starts(&[
-        "factuur",
+        "factuur_",
         "facturen",
         "abonnementen_factureren",
         "uren_factureren",
         "uren_bij_factuur",
         "offerte_factureren",
     ]) {
-        "met facturen (nummer, relatie en bedrag), en met mutaties of de factuur is verwerkt"
+        (
+            "met facturen (nummer, relatie en bedrag), en met mutaties of de factuur is verwerkt",
+            "bij de facturen, op nummer, relatie en bedrag, en of de factuur is verwerkt",
+        )
+    } else if starts(&["archief_koppelen", "archief_ontkoppelen"]) {
+        (
+            "met digitaal_archief waar het bestand aan is gekoppeld",
+            "in het digitaal archief waar het bestand aan is gekoppeld",
+        )
     } else if starts(&["archief"]) {
-        "met digitaal_archief of het bestand er staat"
+        (
+            "met digitaal_archief of het bestand er staat",
+            "in het digitaal archief of het bestand er staat",
+        )
     } else {
-        "met de tool die dit onderdeel leest, of in e-Boekhouden zelf, wat er nu staat"
+        (
+            "met de tool die dit onderdeel leest, of in e-Boekhouden zelf, wat er nu staat",
+            "wat er nu staat",
+        )
     }
+}
+
+pub(crate) fn where_to_look(tool: &str) -> &'static str {
+    looks(tool).0
 }
 
 /// Stops a write tool's task when its MCP call ends before the task gave an answer, as long as the change
@@ -3685,6 +3726,7 @@ impl EbMcp {
                     .log
                     .finish_mcp(run.id, Outcome::Error, None, Some(note.clone()));
                 if let Some(id) = proposal {
+                    let note = unknown_for_the_owner(tool, &message);
                     self.state.approvals.finish_unknown(id, &value, note, now);
                 }
                 CallToolResult::error(vec![ContentBlock::text(value.to_string())])
@@ -3736,6 +3778,7 @@ impl EbMcp {
                 .finish_mcp(entry, Outcome::Error, None, Some(note.clone()));
         }
         let approvals = &self.state.approvals;
+        let note = unknown_for_the_owner(&tool, CUT_OFF);
         approvals.finish_unknown(id, &value, note, now_ms());
         approvals.ended(id, true, value.to_string());
     }
@@ -4515,11 +4558,31 @@ fn outcome_unknown(data: &Value) -> Option<String> {
     )
 }
 
-/// What the history and the AI client read of a change that went out without a clear answer.
+/// What the AI client reads of a change that went out without a clear answer.
 pub(crate) fn unknown_note(tool: &str, message: &str) -> String {
     format!(
-        "De wijziging is naar e-Boekhouden gestuurd, maar er kwam geen duidelijk antwoord, dus of zij is uitgevoerd is onbekend ({message}). {NOT_AGAIN} {}.",
+        "{} {NOT_AGAIN} {}.",
+        nobody_knows(message),
         where_to_look(tool)
+    )
+}
+
+/// The same for the owner, as the history keeps it (`Record::note`): what a client may not do and which tools it has says nothing there.
+pub(crate) fn unknown_for_the_owner(tool: &str, message: &str) -> String {
+    let message = match message {
+        CUT_OFF => "EB MCP brak het af voordat het klaar was",
+        message => message,
+    };
+    format!(
+        "{} Kijk eerst in e-Boekhouden {}, voordat iemand het opnieuw laat doen.",
+        nobody_knows(message),
+        looks(tool).1
+    )
+}
+
+fn nobody_knows(message: &str) -> String {
+    format!(
+        "De wijziging is naar e-Boekhouden gestuurd, maar er kwam geen duidelijk antwoord, dus of zij is uitgevoerd is onbekend ({message})."
     )
 }
 
@@ -6785,7 +6848,11 @@ impl EbMcp {
                 let answer = this
                     .change(&run, "POST", "factuur/bulkverwerk", Some(&built.body))
                     .await?;
-                write::factuur_verwerkt(&answer, &nummer)?;
+                if !write::factuur_verwerkt(&answer, &nummer)? {
+                    return Err(run.nobody_knows(format!(
+                        "e-Boekhouden zei niet of factuur {nummer} is verwerkt"
+                    )));
+                }
                 // The booking stands by now: a number that cannot be read is no reason to call it failed.
                 let query = grid(Some(50), None).map(|mut q| {
                     q.push(("factuur".to_owned(), nummer.clone()));
@@ -9132,6 +9199,42 @@ mod tests {
                 .contains("leeg")
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The owner reads where to look in e-Boekhouden, and nothing of calls and tools. Every tool that changes something.
+    #[test]
+    fn what_nobody_knows_is_told_to_the_owner_in_his_words() {
+        let tools = EbMcp::routers().list_all();
+        let reads = |tool: &rmcp::model::Tool| {
+            let hints = tool.annotations.as_ref();
+            hints.and_then(|hints| hints.read_only_hint) == Some(true)
+        };
+        let names: Vec<&str> = tools
+            .iter()
+            .filter(|tool| !reads(tool))
+            .map(|tool| tool.name.as_ref())
+            .collect();
+        assert!(names.len() > 80, "{names:?}");
+        for tool in names.into_iter().chain([""]) {
+            for why in ["Geen verbinding", CUT_OFF] {
+                let said = unknown_for_the_owner(tool, why);
+                assert!(said.contains("). Kijk eerst in e-Boekhouden "), "{said}");
+                for not in ["aanroep", " tool", "_", "gebruiker", "met mutaties"] {
+                    assert!(!said.contains(not), "{not}: {said}");
+                }
+                assert!(unknown_note(tool, why).contains(NOT_AGAIN));
+            }
+        }
+        // By its name one looks like another.
+        for (tool, look) in [
+            ("factuuradres_wijzigen", "Boekhouden wat er nu staat"),
+            ("factuur_verwerken", "of de factuur is verwerkt"),
+            ("archief_koppelen", "aan is gekoppeld"),
+            ("archief_uploaden", "of het bestand er staat"),
+        ] {
+            let said = unknown_for_the_owner(tool, "x");
+            assert!(said.contains(look), "{said}");
+        }
     }
 
     #[test]

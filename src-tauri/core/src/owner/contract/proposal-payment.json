@@ -116,5 +116,8 @@
   "before": null,
   "mail": null,
   "paper": null,
-  "stopped": null
+  "stopped": null,
+  "ended_at": null,
+  "said": null,
+  "settled_at": null
 }

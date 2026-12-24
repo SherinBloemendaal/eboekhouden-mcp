@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use uuid::Uuid;
 
 use crate::accounts::{Account, AccountInput, AccountStore, Kind, Level, Rights, Store};
-use crate::approvals::{self, Approvals, Status};
+use crate::approvals::{self, Approvals, Record};
 use crate::creds::{self, ServerCredentials};
 use crate::secrets::SecretStore;
 
@@ -62,7 +62,7 @@ pub fn history_open(data: &std::path::Path) -> Result<String, String> {
     let lines: Vec<String> = history(data)?
         .history(None)
         .into_iter()
-        .filter(|record| record.status == Status::Unknown && record.settled_at.is_none())
+        .filter(Record::to_settle)
         .map(|record| {
             let proposal = record.proposal;
             format!(

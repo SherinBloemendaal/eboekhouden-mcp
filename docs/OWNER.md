@@ -177,13 +177,13 @@ Three pull requests: the queue (a no and a sending back for one version, the mar
 | Call | Here |
 |---|---|
 | `GET /status` | How many wait, whether the yes is on |
-| `GET /proposals` | What waits and runs, from memory. It never asks e-Boekhouden anything |
+| `GET /proposals` | What waits and runs, and beside it `unsettled`: what ended `onbekend` and nobody looked at yet, however old. From memory: it never asks e-Boekhouden anything |
 | `GET /proposals/{id}` | One, also when it ended |
 | `POST /proposals/{id}/look` | `Approvals::look`. It does not sign in: `Work::Look` says so, and the run it starts keeps `revive` out. 25 seconds at most, and then `not_looked` with `busy`; the look goes on by itself, and one at a time for each proposal |
 | `GET /proposals/{id}/paper?version=N&shown=S` | The bytes that go along, for that version. `shown` is a SHA-256 over all that is given of a proposal: a number can come back after a damaged history, and this cannot |
 | `DELETE /proposals/{id}?version=N&shown=S` | A no for that version, under the one lock. **Also after a yes, as long as nothing left:** `sending` takes the turn, looks whether that yes still holds, marks the change as leaving and writes it, all under one lock, and says no when the yes is over. (Now `holds` and `sending` are two locks, and a no between them would be told as "niets gewijzigd" while the request goes.) `not_sent` takes the mark off. From the mark on, and for a change without a yes, it is 409 `running`. A question that is open in a client hears it at once |
 | `POST /proposals/{id}/return` | Back to the agent, only of one that waits. The remark is told as one that came through Gideon |
-| `POST /proposals/{id}/settle` | `Approvals::settle` |
+| `POST /proposals/{id}/settle` | `Approvals::settle`. It stays `onbekend` and goes out of `unsettled`, and from then on the days count that its contents are kept |
 | `GET /history` | What ended, 50 at a time, by when it ended and its number: a no to many has one moment. With `search`. `failed_calls` from the request log: only of tools that read |
 | `POST /prepare`, `POST /confirm` | 403 `confirm_off` until step D |
 
@@ -194,6 +194,9 @@ is the only file that knows the shapes of Gideon.
 stay in `words` as well. A warning names the other proposals it is about (`proposals`), only those that can still be opened, and the mutation that the one it is about made. A yes says only the kind and the words of it.
 
 **A payment of an invoice that waits itself** says so (`invoice_waits`), by the relation and the number of the invoice, out of what waits: no call. Who gives the invoice its yes and then the payment did the last one knowing the first, so that makes no new version. A no to the invoice does, and so does a look once it is booked. A booking an account lets go without a yes is not held up by it.
+
+**What nobody knows the end of** stands in `unsettled` until the owner looked. Nothing takes it out before that: not its age, not the 2000 changes the history has, not Leegmaken. A damaged history does not either: the file that says that it left stays in the folder until the owner looked. One of which those files could not be read after a stop is in it with little more than its number, and with a company that is in no list. When the program stopped while it ran, its end is the moment of the next start, and its words say so. A proposal says when it ended, when the owner looked and
+what its line in the history says (`ended_at`, `settled_at`, `said`): for this one where to look, in words for the owner. An agent hears in the answer to its call where to look with its tools. None of the three is in `shown`.
 
 **How each proposal can be approved** (`ways`): the chat takes only adding and changing, for half an hour, and no more once a client put the question to the user. Empty for one that could not be made anew, that ended, and for all while the owner stopped it. One that became another waits as a new version, and takes a yes as any other.
 

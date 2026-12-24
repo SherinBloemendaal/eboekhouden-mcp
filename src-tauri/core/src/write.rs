@@ -2942,9 +2942,9 @@ pub fn factuur_verwerk(id: u64, row: &Value, books: &Books) -> Result<Built, Str
     })
 }
 
-/// What `factuur/bulkverwerk` answered for one invoice: `{verwerkt, errors, invoicesWithDivergentGbid}`. An error
-/// unless exactly this invoice was processed.
-pub fn factuur_verwerkt(answer: &Value, nummer: &str) -> Result<(), String> {
+/// What `factuur/bulkverwerk` answered for one invoice: `{verwerkt, errors, invoicesWithDivergentGbid}`. An error when it was not
+/// processed, and `false` when the answer does not say it.
+pub fn factuur_verwerkt(answer: &Value, nummer: &str) -> Result<bool, String> {
     if answer
         .get("invoicesWithDivergentGbid")
         .and_then(Value::as_u64)
@@ -2971,12 +2971,7 @@ pub fn factuur_verwerkt(answer: &Value, nummer: &str) -> Result<(), String> {
             errors.join("; ")
         ));
     }
-    match answer.get("verwerkt").and_then(Value::as_u64) {
-        Some(1) => Ok(()),
-        _ => Err(format!(
-            "e-Boekhouden gaf geen duidelijk antwoord op het verwerken van factuur {nummer}: onbekend of hij verwerkt is. Probeer het niet opnieuw, maar kijk eerst bij facturen of verwerkt gevuld is."
-        )),
-    }
+    Ok(answer.get("verwerkt").and_then(Value::as_u64) == Some(1))
 }
 
 /// The number of the mutatie Factuur verstuurd (soort 2) of this invoice in a page of `mutatie/gridtable`.
@@ -4173,9 +4168,12 @@ mod tests {
                 &json!({"verwerkt": 1, "errors": [], "invoicesWithDivergentGbid": 0}),
                 "F01237"
             ),
-            Ok(())
+            Ok(true)
         );
-        assert_eq!(factuur_verwerkt(&json!({"verwerkt": 1}), "F01237"), Ok(()));
+        assert_eq!(
+            factuur_verwerkt(&json!({"verwerkt": 1}), "F01237"),
+            Ok(true)
+        );
         let divergent = factuur_verwerkt(
             &json!({"verwerkt": 0, "invoicesWithDivergentGbid": 1}),
             "F01237",
@@ -4192,8 +4190,7 @@ mod tests {
             "e-Boekhouden heeft factuur F01237 niet verwerkt: Factuur F01237: de periode is afgesloten"
         );
         for vague in [json!({"verwerkt": 0}), json!(null), json!({"verwerkt": 2})] {
-            let unknown = factuur_verwerkt(&vague, "F01237").unwrap_err();
-            assert!(unknown.contains("onbekend of hij verwerkt is"), "{unknown}");
+            assert_eq!(factuur_verwerkt(&vague, "F01237"), Ok(false), "{vague}");
         }
     }
 
