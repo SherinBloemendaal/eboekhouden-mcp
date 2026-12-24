@@ -1,11 +1,18 @@
 //! What may not be written down with a proposal: a password, a token, a code. It is known by the name it stands under in a
-//! record, a header or a url, or by what stands before it in a text. This finds what carries such a name; a secret in the
-//! middle of a sentence without one is not to be told from any other word.
+//! record, a header or a url, or by what stands before it in a text.
+//!
+//! It is a net with holes, and not a promise. A name counts as a whole word, and an ordinary word that can mean something
+//! else (`token`, `sleutel`, `pin`) only where it is a name of a field, or where what follows is written as a code: a proposal
+//! that holds a secret is not kept on the disk, so a false hit costs an ordinary proposal its week, and the folder is only
+//! for its user to read. What it does not see is in docs/APPROVAL.md.
 //!
 //! In its place comes `HIDDEN`, the same for every value, since a hash of a code of four digits is as good as the code.
 //! Where a look has to see that such a value became another one (approvals.rs, `Shown`), it is a hash with a random key
 //! that is only in the memory of this program (`marked`). On the disk it is `HIDDEN` again (`plain`), so after a restart
 //! nobody can tell whether it changed, and it counts as changed.
+//!
+//! A text can be as long as a call, and anyone may have written it. So it is gone through once: after what was found the search
+//! goes on behind it, and nothing looks further back or ahead than a fixed number of characters without getting on.
 
 use std::sync::LazyLock;
 
@@ -17,60 +24,120 @@ pub const HIDDEN: &str = "[verborgen]";
 /// How a mark begins (`marked`).
 const MARK: &str = "[verborgen:";
 
-/// Names that hold one of these are of a secret. Without the signs between the words, in small letters.
-const PARTS: [&str; 22] = [
+/// How many characters follow in a mark, before its `]`.
+const MARK_LENGTH: usize = 24;
+
+/// Names that say it by themselves, wherever they stand. Without the signs between the words, in small letters.
+const SURE: [&str; 29] = [
+    "wachtwoord",
     "password",
     "passwd",
     "passphrase",
     "passcode",
-    "wachtwoord",
-    "wachtzin",
-    "token",
-    "cookie",
-    "secret",
-    "geheim",
+    "pwd",
+    "pincode",
+    "beveiligingscode",
     "authorization",
-    "credential",
+    "apikey",
+    "apisleutel",
+    "accesskey",
+    "secretkey",
+    "privatekey",
+    "clientsecret",
+    "authtoken",
+    "accesstoken",
+    "refreshtoken",
+    "idtoken",
+    "sessiontoken",
+    "csrftoken",
+    "xsrftoken",
+    "bearertoken",
     "sessionhash",
     "sessionkey",
     "sessionid",
-    "sleutel",
-    "apikey",
-    "accesskey",
-    "privatekey",
-    "beveiligingscode",
-    "pincode",
+    "setcookie",
     "jwt",
+    "cvc",
 ];
 
-/// Names that are too short to look for inside another one.
-const WHOLE: [&str; 9] = [
-    "pwd", "pw", "pass", "pin", "otp", "cvc", "cvv", "bearer", "sig",
-];
-
-/// The words of a sentence after which a code can stand without a `:` or a `=`.
-const SPOKEN: [&str; 9] = [
-    "wachtwoord",
-    "password",
-    "pincode",
-    "pin",
-    "beveiligingscode",
+/// Names that are ordinary words as well: "Sleutel: bij de buren", "Pin: 30,00".
+const ALSO_A_WORD: [&str; 12] = [
     "token",
+    "secret",
+    "cookie",
+    "credential",
+    "credentials",
     "sleutel",
-    "apikey",
-    "pwd",
+    "geheim",
+    "pass",
+    "pin",
+    "otp",
+    "sig",
+    "signature",
 ];
 
-fn is_secret(name: &str) -> bool {
-    let name: String = name
-        .chars()
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect();
-    WHOLE.contains(&name.as_str())
-        || name.ends_with("pwd")
-        || name.ends_with("signature")
-        || PARTS.iter().any(|part| name.contains(part))
+/// The words after which the secret can follow in a sentence.
+const SPOKEN: [&str; 4] = ["wachtwoord", "password", "pincode", "beveiligingscode"];
+
+/// How sure a name is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Of {
+    /// A secret, whatever it is.
+    Secret,
+    /// One where it is the name of a field, and else when the value is written as one.
+    Perhaps,
+}
+
+/// The words of a name: `portaalWachtwoord`, `X-Api-Key`, `client_secret`.
+fn words(name: &str) -> Vec<String> {
+    let mut words = vec![String::new()];
+    let mut small = false;
+    for c in name.chars() {
+        if !c.is_alphanumeric() || c.is_uppercase() && small {
+            words.push(String::new());
+        }
+        if c.is_alphanumeric()
+            && let Some(word) = words.last_mut()
+        {
+            word.extend(c.to_lowercase());
+        }
+        small = c.is_lowercase() || c.is_ascii_digit();
+    }
+    words.retain(|word| !word.is_empty());
+    words
+}
+
+/// Whether a name is that of a secret, by its last words: `tokenType` says what kind of token, and not which.
+fn name_of(name: &str) -> Option<Of> {
+    let words = words(name);
+    // "inlogwachtwoord" is nothing else.
+    if words
+        .iter()
+        .any(|word| word.ends_with("wachtwoord") || word.ends_with("password"))
+    {
+        return Some(Of::Secret);
+    }
+    (0..words.len())
+        .rev()
+        .take(3)
+        .map(|from| words[from..].concat())
+        .find_map(|last| {
+            if SURE.contains(&last.as_str()) {
+                Some(Of::Secret)
+            } else if ALSO_A_WORD.contains(&last.as_str()) {
+                Some(Of::Perhaps)
+            } else {
+                None
+            }
+        })
+}
+
+/// Written as a code, and not as a word, a number or the number of an order: letters and digits together, and long.
+fn is_code(value: &str) -> bool {
+    value.len() >= 16
+        && value.contains(|c: char| c.is_ascii_digit())
+        && value.contains(|c: char| c.is_ascii_alphabetic())
+        && !value.contains(['@', ',', '/'])
 }
 
 /// A copy with `instead` in the place of every secret, at any depth and inside texts.
@@ -84,14 +151,15 @@ pub fn hide(value: &Value, instead: &dyn Fn(&str) -> String) -> Value {
     match value {
         Value::Object(map) => {
             // A header or a line: the name in one field, what it holds in another.
-            let named = ["name", "naam", "label", "key"]
-                .iter()
-                .any(|key| map.get(*key).and_then(Value::as_str).is_some_and(is_secret));
+            let named = ["name", "naam", "label", "key"].iter().any(|key| {
+                let name = map.get(*key).and_then(Value::as_str);
+                name.and_then(name_of) == Some(Of::Secret)
+            });
             Value::Object(
                 map.iter()
                     .map(|(key, value)| {
-                        let secret =
-                            is_secret(key) || named && ["value", "waarde"].contains(&key.as_str());
+                        let secret = name_of(key).is_some()
+                            || named && ["value", "waarde"].contains(&key.as_str());
                         let kept = if secret {
                             replaced(value)
                         } else {
@@ -120,7 +188,10 @@ pub fn marked(value: &Value) -> Value {
     hide(value, &|secret| {
         let mut keyed = KEY.to_vec();
         keyed.extend(secret.as_bytes());
-        format!("{MARK}{}]", &crate::proposals::sha256(&keyed)[..24])
+        format!(
+            "{MARK}{}]",
+            &crate::proposals::sha256(&keyed)[..MARK_LENGTH]
+        )
     })
 }
 
@@ -147,45 +218,57 @@ fn hide_in(text: &str, instead: &dyn Fn(&str) -> String) -> String {
 /// Where the secrets in a text are, in order and apart.
 fn secrets(text: &str) -> Vec<(usize, usize)> {
     let mut found = Vec::new();
-    // Most texts have none of the signs a secret stands behind.
     let bytes = text.as_bytes();
-    for (at, byte) in bytes.iter().enumerate() {
-        match byte {
-            b'=' | b':' => found.extend(after_sign(text, at, 1)),
-            b'%' if ["%3d", "%3a"].iter().any(|s| starts(text, at, s)) => {
-                found.extend(after_sign(text, at, 3));
+    let mut at = 0;
+    // Up to here no web token begins: what is one run of signs is not gone through again from every word in it.
+    let mut no_token = 0;
+    while at < bytes.len() {
+        let here = match bytes[at] {
+            b'=' | b':' => after_sign(text, at, 1),
+            b'%' if starts(text, at, "%3d") || starts(text, at, "%3a") => after_sign(text, at, 3),
+            b'[' if text[at..].starts_with(MARK) => mark(text, at),
+            b'a'..=b'z' | b'A'..=b'Z' if !in_a_word(text, at) => {
+                let end = word_end(text, at);
+                let mut here = after_word(text, at, end);
+                if here.is_none() && at >= no_token {
+                    here = web_token(text, at, &mut no_token);
+                }
+                match here {
+                    Some(here) => Some(here),
+                    // Nothing begins in the middle of a word.
+                    None => {
+                        at = end;
+                        continue;
+                    }
+                }
             }
-            // A mark of this program, wherever it stands.
-            b'[' if starts_exactly(text, at, MARK) => {
-                found.extend(text[at..].find(']').map(|length| (at, at + length + 1)));
+            _ => None,
+        };
+        match here {
+            Some((from, to)) if from < to => {
+                if &text[from..to] != HIDDEN {
+                    found.push((from, to));
+                }
+                at = to;
             }
-            b'e' if starts_exactly(text, at, "eyJ") && !in_a_word(text, at) => {
-                found.extend(web_token(text, at));
-            }
-            b'a'..=b'z' | b'A'..=b'Z' if !in_a_word(text, at) => found.extend(after_word(text, at)),
-            _ => {}
+            _ => at += 1,
         }
     }
-    found.retain(|(from, to)| from < to && &text[*from..*to] != HIDDEN);
-    found.sort_unstable();
-    let mut apart: Vec<(usize, usize)> = Vec::new();
-    for (from, to) in found {
-        match apart.last_mut() {
-            Some(last) if from < last.1 => last.1 = last.1.max(to),
-            _ => apart.push((from, to)),
-        }
-    }
-    apart
+    found
+}
+
+/// What the search looks at, one character or a fixed few at a time: the tests count it, so a text that makes it look
+/// again and again at the same is seen without a clock.
+#[inline]
+fn looked(#[allow(unused_variables)] count: usize) {
+    #[cfg(test)]
+    tests::WORK.set(tests::WORK.get() + count);
 }
 
 fn starts(text: &str, at: usize, with: &str) -> bool {
     text.as_bytes()
         .get(at..at + with.len())
         .is_some_and(|part| part.eq_ignore_ascii_case(with.as_bytes()))
-}
-
-fn starts_exactly(text: &str, at: usize, with: &str) -> bool {
-    text.as_bytes()[at..].starts_with(with.as_bytes())
 }
 
 fn in_a_word(text: &str, at: usize) -> bool {
@@ -195,134 +278,294 @@ fn in_a_word(text: &str, at: usize) -> bool {
         .is_some_and(char::is_alphanumeric)
 }
 
-/// Past the white space, quotes and tags that can stand between a name and its value.
-fn skip(text: &str, mut at: usize) -> usize {
-    loop {
+fn word_end(text: &str, at: usize) -> usize {
+    until(text, at, |c| !c.is_alphanumeric())
+}
+
+/// How much of a value is looked at to tell whether it is a secret. Only one that is gets followed to its end, and the search
+/// goes on behind it.
+const ENOUGH: usize = 300;
+
+/// The first characters of a text.
+fn first(text: &str, from: usize) -> &str {
+    let end = text[from..].char_indices().nth(ENOUGH);
+    &text[from..end.map_or(text.len(), |(length, _)| from + length)]
+}
+
+/// Up to the first character that is one of these, or the end of the text.
+fn until(text: &str, from: usize, stops: impl Fn(char) -> bool) -> usize {
+    let to = text[from..]
+        .find(stops)
+        .map_or(text.len(), |length| from + length);
+    looked(to - from + 1);
+    to
+}
+
+/// A mark of this program, wherever it stands.
+fn mark(text: &str, at: usize) -> Option<(usize, usize)> {
+    looked(MARK.len() + MARK_LENGTH);
+    let end = at + MARK.len() + MARK_LENGTH;
+    (text.as_bytes().get(end) == Some(&b']')).then_some((at, end + 1))
+}
+
+/// Past the white space, quotes and tags that can stand between a name and its value. `lines`: also to the next line.
+fn skip(text: &str, mut at: usize, lines: bool) -> usize {
+    /// More than this between a name and its value is no name and value.
+    const LONGEST: usize = 400;
+    let stop = at + LONGEST;
+    while at < stop {
+        looked(1);
         let rest = &text[at..];
-        if rest.starts_with(['"', '\'', '\\', ' ', '\t', '\u{a0}']) {
+        if rest.starts_with(['"', '\'', '\\', ' ', '\t', '\u{a0}'])
+            || lines && rest.starts_with(['\n', '\r'])
+        {
             at += rest.chars().next().map_or(0, char::len_utf8);
         } else if starts(text, at, "&nbsp;") || starts(text, at, "&quot;") {
             at += 6;
-        } else if let Some(end) = tag(rest) {
-            at += end;
+        } else if let Some(length) = tag(rest) {
+            at += length;
         } else {
-            return at;
+            break;
         }
     }
+    at
 }
 
-/// How long the tag is that a text begins with. No tag that hides a value goes on for longer than this.
+/// How long a tag is at most: none that stands between a name and its value goes on for longer.
+const TAG: usize = 200;
+
+/// How long the tag is that a text begins with.
 fn tag(text: &str) -> Option<usize> {
-    let inside = text.strip_prefix('<')?;
-    let end = inside.char_indices().take(300).find(|(_, c)| *c == '>')?.0;
-    Some(end + 2)
+    let bytes = text.as_bytes();
+    if bytes.first() != Some(&b'<') {
+        return None;
+    }
+    let length = bytes.iter().take(TAG).position(|b| *b == b'>');
+    looked(length.unwrap_or(TAG));
+    length.map(|end| end + 1)
+}
+
+/// The text without the tags it ends with.
+fn before_tags(mut text: &str) -> &str {
+    for _ in 0..4 {
+        let bytes = text.as_bytes();
+        if bytes.last() != Some(&b'>') {
+            break;
+        }
+        let begin = bytes.iter().rev().take(TAG).position(|b| *b == b'<');
+        looked(begin.unwrap_or(TAG));
+        let Some(length) = begin else { break };
+        text = text[..text.len() - length - 1].trim_end_matches(' ');
+    }
+    text
 }
 
 /// `name=value`, `name: value`, `"name": "value"`: the value, when the name is one of a secret.
 fn after_sign(text: &str, at: usize, sign: usize) -> Option<(usize, usize)> {
+    /// In bytes. Longer is no name but the end of a file in base64.
     const LONGEST: usize = 40;
-    let mut before = text[..at].trim_end_matches(['"', '\'', '\\', ' ', '\u{a0}']);
-    while before.ends_with('>') {
-        before = before[..before.rfind('<')?].trim_end();
+    const GAP: usize = 8;
+    let quote = ['"', '\'', '\\'];
+    // Not further back than a name and what can stand between it and the sign.
+    let mut before = &text[..at];
+    for _ in 0..GAP {
+        match before.chars().next_back() {
+            Some(c) if quote.contains(&c) || matches!(c, ' ' | '\u{a0}') => {
+                before = &before[..before.len() - c.len_utf8()];
+            }
+            _ => break,
+        }
     }
+    let in_quotes = text[before.len()..at].contains(quote);
+    before = before_tags(before);
     let part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '.');
-    let name = before
-        .char_indices()
-        .rev()
-        .take(LONGEST + 1)
-        .take_while(|(_, c)| part(*c))
-        .last()
-        .map(|(from, _)| &before[from..])?;
-    // Longer is no name but the end of a file in base64.
-    if name.chars().count() > LONGEST || !is_secret(name) {
-        return None;
+    let mut from = before.len();
+    for c in before.chars().rev().take_while(|c| part(*c)) {
+        looked(1);
+        from -= c.len_utf8();
+        if before.len() - from > LONGEST {
+            return None;
+        }
     }
+    let mut name = &before[from..];
+    // `%3Ftoken`: a sign of a url, written out.
+    if before[..from].ends_with('%') {
+        name = name.get(2..)?;
+    }
+    // "je wachtwoord is: Welkom"
+    let said = ["is", "luidt"].contains(&name.to_lowercase().as_str());
+    if said {
+        name = last_word(&before[..from])?;
+        SPOKEN
+            .contains(&name.to_lowercase().as_str())
+            .then_some(())?;
+    }
+    let of = name_of(name)?;
     let after = at + sign;
-    let in_url = !text[at..].starts_with(':');
     if text[after..].starts_with(['=', '/']) {
         return None;
     }
-    let from = skip(text, after);
-    let to = end(text, from, in_url);
+    // `name=` is the name of a field, and so is one in quotes.
+    let is_field = !text[at..].starts_with(':') || in_quotes;
+    let from = skip(text, after, of == Of::Secret && !is_field);
+    let in_url = !text[at..].starts_with(':');
+    let value = value_of(text, from, in_url);
     // "Authorization: Bearer abc": the word says how it is written, and the next one is the secret.
-    let scheme = ["bearer", "basic", "digest", "token"]
+    if ["bearer", "basic", "digest", "token"]
         .iter()
-        .any(|scheme| text[from..to].eq_ignore_ascii_case(scheme));
-    if scheme {
-        let next = skip(text, to);
-        let last = end(text, next, false);
-        return (next < last).then_some((next, last));
+        .any(|scheme| value.eq_ignore_ascii_case(scheme))
+    {
+        let next = skip(text, from + value.len(), false);
+        return Some((next, value_end(text, next, false)));
     }
-    Some((from, to))
+    let is = match of {
+        _ if is_field => true,
+        Of::Perhaps => is_code(value),
+        // "Wachtwoord: volgt", and a line that ends with nothing behind the name.
+        Of::Secret => {
+            !SAID.contains(&word_of(value))
+                && (!text[after..from].contains('\n') || alone(text, from + value.len()))
+        }
+    };
+    is.then(|| (from, value_end(text, from, in_url)))
 }
 
-fn end(text: &str, from: usize, in_url: bool) -> usize {
-    text[from..]
-        .find(|c: char| {
-            c.is_whitespace()
-                || matches!(c, '"' | '\'' | '<' | '>')
-                || in_url && matches!(c, '&' | ';' | '#')
-        })
-        .map_or(text.len(), |length| from + length)
+/// The word that a text ends with.
+fn last_word(text: &str) -> Option<&str> {
+    const LONGEST: usize = 20;
+    let text = text.trim_end_matches([' ', '\u{a0}']);
+    let mut from = text.len();
+    for (nth, c) in text.chars().rev().enumerate() {
+        looked(1);
+        if !c.is_alphanumeric() {
+            break;
+        }
+        if nth == LONGEST {
+            return None;
+        }
+        from -= c.len_utf8();
+    }
+    Some(&text[from..])
+}
+
+/// Whether nothing else stands on the line.
+fn alone(text: &str, at: usize) -> bool {
+    let rest = first(text, at).trim_start_matches([' ', '\t', '\r']);
+    looked(ENOUGH);
+    rest.is_empty() || rest.starts_with(['\n', '<'])
+}
+
+/// The value that begins here, or as much of it as is looked at.
+fn value_of(text: &str, from: usize, in_url: bool) -> &str {
+    let first = first(text, from);
+    &first[..value_end(first, 0, in_url)]
+}
+
+fn value_end(text: &str, from: usize, in_url: bool) -> usize {
+    until(text, from, |c| {
+        c.is_whitespace()
+            || matches!(c, '"' | '\'' | '<' | '>')
+            || in_url && matches!(c, '&' | ';' | '#')
+    })
 }
 
 /// What stands after a word on its own: `Bearer abc`, `wachtwoord is Welkom01`, and the password in `https://name:password@`.
-fn after_word(text: &str, at: usize) -> Option<(usize, usize)> {
-    let length = text[at..]
-        .find(|c: char| !c.is_alphanumeric())
-        .unwrap_or(text.len() - at);
-    if length > 20 {
+fn after_word(text: &str, at: usize, end: usize) -> Option<(usize, usize)> {
+    if end - at > 20 {
         return None;
     }
-    let (word, after) = (text[at..at + length].to_lowercase(), at + length);
-    if text[after..].starts_with("://") {
-        let from = after + 3;
-        let host = text[from..]
-            .find(|c: char| c.is_whitespace() || matches!(c, '/' | '"' | '\'' | '<' | '>'))
-            .map_or(text.len(), |length| from + length);
-        let at = text[from..host].rfind('@')? + from;
-        let colon = text[from..at].find(':')? + from;
-        return Some((colon + 1, at));
+    let word = text[at..end].to_lowercase();
+    if text[end..].starts_with("://") {
+        let from = end + 3;
+        let host = first(text, from);
+        let host = &host[..until(host, 0, |c| {
+            c.is_whitespace() || matches!(c, '/' | '"' | '\'' | '<' | '>')
+        })];
+        let sign = host.rfind('@')?;
+        let colon = host[..sign].find(':')?;
+        return Some((from + colon + 1, from + sign));
     }
-    let from = skip(text, after);
-    if from == after {
+    let spoken = SPOKEN.contains(&word.as_str());
+    if !spoken && word != "bearer" && word != "basic" {
         return None;
     }
-    let to = end(text, from, false);
-    let value = &text[from..to];
-    let coded = value.contains(|c: char| c.is_ascii_digit());
-    match word.as_str() {
-        "bearer" => Some((from, to)),
-        "basic" if coded || value.ends_with('=') => Some((from, to)),
-        word if SPOKEN.contains(&word) => {
-            // "wachtwoord is Welkom01"
-            let (from, to) = if value.eq_ignore_ascii_case("is") {
-                let from = skip(text, to);
-                (from, end(text, from, false))
-            } else {
-                (from, to)
-            };
-            let value = &text[from..to];
-            (value.chars().count() >= 3 && value.contains(|c: char| c.is_ascii_digit()))
-                .then_some((from, to))
-        }
-        _ => None,
+    let from = skip(text, end, false);
+    if from == end {
+        return None;
     }
+    let value = value_of(text, from, false);
+    if !spoken {
+        let is = is_code(value) || word == "basic" && value.len() >= 8 && value.ends_with('=');
+        return is.then(|| (from, value_end(text, from, false)));
+    }
+    if ["is", "luidt"].contains(&value.to_lowercase().as_str()) {
+        let from = skip(text, from + value.len(), false);
+        let is = !is_said_of_it(value_of(text, from, false));
+        return is.then(|| (from, value_end(text, from, false)));
+    }
+    let digits = value.chars().filter(char::is_ascii_digit).count();
+    let letters = value.contains(char::is_alphabetic);
+    let is = value.chars().count() >= 4 && digits > 0 && (letters || digits == value.len());
+    is.then(|| (from, value_end(text, from, false)))
 }
 
-/// A JSON web token, known by how it is written: `eyJ..` and three parts with a dot between them.
-fn web_token(text: &str, at: usize) -> Option<(usize, usize)> {
-    let to = text[at..]
-        .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')))
-        .map_or(text.len(), |length| at + length);
-    let parts: Vec<&str> = text[at..to].split('.').collect();
-    (parts.len() >= 3 && parts[..2].iter().all(|part| part.len() >= 8)).then_some((at, to))
+/// Words that stand after "wachtwoord" and are not one.
+const SAID: [&str; 28] = [
+    "", "niet", "nog", "nu", "al", "weer", "ook", "geen", "goed", "fout", "juist", "correct",
+    "nodig", "zoek", "kwijt", "de", "het", "een", "te", "zie", "volgt", "onbekend", "per", "via",
+    "opnieuw", "door", "met", "wordt",
+];
+
+fn word_of(value: &str) -> &str {
+    value.trim_end_matches(['.', ',', '!', '?', ')', ';'])
+}
+
+/// What a sentence says of a password without naming it: "je wachtwoord is verlopen", "is niet juist".
+fn is_said_of_it(value: &str) -> bool {
+    let word = word_of(value);
+    SAID.contains(&word)
+        || word.chars().all(char::is_lowercase)
+            && (word.chars().count() < 4
+                || [
+                    "ge", "ver", "her", "be", "on", "aan", "in", "af", "min", "max",
+                ]
+                .iter()
+                .any(|begin| word.starts_with(begin)))
+}
+
+/// A JSON web token, known by how it is written: `eyJ..` and three parts with a dot between them. When it is none, `none`
+/// is where the first part ended: no other begins in it either.
+fn web_token(text: &str, at: usize, none: &mut usize) -> Option<(usize, usize)> {
+    if !text[at..].starts_with("eyJ") {
+        return None;
+    }
+    let part = |from| {
+        until(text, from, |c| {
+            !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        })
+    };
+    let one = part(at);
+    *none = one;
+    if one - at < 8 || !text[one..].starts_with('.') {
+        return None;
+    }
+    let two = part(one + 1);
+    if two - one < 9 || !text[two..].starts_with('.') {
+        return None;
+    }
+    Some((at, part(two + 1)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::cell::Cell;
+
+    thread_local! {
+        /// How much the search looked at.
+        pub(super) static WORK: Cell<usize> = const { Cell::new(0) };
+    }
 
     #[test]
     fn hides_what_stands_under_the_name_of_a_secret() {
@@ -406,7 +649,7 @@ mod tests {
                 "curl -H 'authorization: basic [verborgen]'",
             ),
             (
-                "gebruik Bearer abcdef daarvoor",
+                "gebruik Bearer 9f8e7d6c5b4a39281706 daarvoor",
                 "gebruik Bearer [verborgen] daarvoor",
             ),
             ("Basic bGlzYTpnZWhlaW0=", "Basic [verborgen]"),
@@ -433,6 +676,29 @@ mod tests {
             ),
             ("de pincode is 1234.", "de pincode is [verborgen]"),
             ("pincode 1234", "pincode [verborgen]"),
+            (
+                "Je wachtwoord is Welkom01. Groet",
+                "Je wachtwoord is [verborgen] Groet",
+            ),
+            ("je wachtwoord is hondje", "je wachtwoord is [verborgen]"),
+            ("je wachtwoord is: hondje", "je wachtwoord is: [verborgen]"),
+            (
+                "Wachtwoord:\nWelkom01\nGroet, Lisa",
+                "Wachtwoord:\n[verborgen]\nGroet, Lisa",
+            ),
+            (
+                "Wachtwoord:\r\n\r\n  hondje",
+                "Wachtwoord:\r\n\r\n  [verborgen]",
+            ),
+            (
+                "Wachtwoord:<br>\n<b>hondje</b> daarna",
+                "Wachtwoord:<br>\n<b>[verborgen]</b> daarna",
+            ),
+            ("token: 9f8e7d6c5b4a39281706", "token: [verborgen]"),
+            (
+                "Cookie: sessie=9f8e7d6c5b4a; a=1",
+                "Cookie: [verborgen] a=1",
+            ),
             (
                 "sleutel=a sleutel=b",
                 "sleutel=[verborgen] sleutel=[verborgen]",
@@ -466,6 +732,31 @@ mod tests {
             "JVBERi0xLjQKJcOkw7zDtsOfpwd=",
             "eyJ is geen token",
             "12:30 uur, a=b",
+            "Secretariaat: 050-1234567",
+            "Sleuteldienst: Van Dam BV",
+            "Huissleutel: 2 stuks",
+            "Cookies: 3 dozen",
+            "Sleutel: bij de buren",
+            "Sleutels: 3",
+            "Pin: 1250",
+            "Betaald per pin: 30,00",
+            "Pas: 1234, passage: 12",
+            "Geheim: verrassing voor Jan",
+            "Tokens: 100 stuks",
+            "Secret Santa: 25 euro",
+            "Credentials BV: 2 dagen",
+            "Signature: lederen tas 2026",
+            "Passe-partout: 40x50",
+            "Pass: 2 personen",
+            "Basic onderhoud-2026",
+            "Bearer bonds 2026",
+            "Token: https://x.example/2026/munt",
+            "Je wachtwoord is verlopen.",
+            "Het wachtwoord is niet juist",
+            "Wachtwoord vergeten: bel 050-1234567",
+            "Wachtwoord: volgt per post",
+            "Wachtwoord:\n\nMet vriendelijke groet",
+            "Wachtwoord instellen 2 uur",
         ] {
             assert_eq!(plain(&json!(text)), json!(text));
             assert!(!has(&json!(text)), "{text}");
@@ -510,5 +801,94 @@ mod tests {
             plain(&text),
             json!("https://x.example/?token=[verborgen]&b=2")
         );
+    }
+
+    /// Twice as long is twice as much to look at, and not four times, whatever stands in it: a call can be 4 MB, and what is
+    /// in it is looked at before anything else.
+    #[test]
+    fn a_text_is_gone_through_once() {
+        let spaces = " ".repeat(500);
+        let mark = format!("{MARK}{}", "a".repeat(MARK_LENGTH));
+        let mut parts: Vec<String> = [
+            ":",
+            "=",
+            "%3d",
+            "[verborgen:",
+            "[verborgen:]",
+            "a",
+            "ab ",
+            "\"",
+            "\\",
+            "é",
+            "<",
+            ">",
+            "<b>",
+            ">:",
+            "<:",
+            "&nbsp;",
+            "\n",
+            "is ",
+            "is: ",
+            "https://",
+            "https://a:",
+            "https://a:b@",
+            "a@",
+            "eyJ",
+            "eyJ-",
+            "eyJ.",
+            "eyJhbGciOi.",
+            "eyJhbGciOi-",
+            "eyJhbGciOi.eyJhbGciOi.",
+            "eyJhbGciOi.eyJ-",
+            "Bearer",
+            "Bearer ",
+            "Bearer-",
+            "basic ",
+            "wachtwoord is ",
+            "wachtwoord is-",
+            "wachtwoord: volgt ",
+            "wachtwoord:\n",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        for name in SURE.iter().chain(&ALSO_A_WORD).chain(&SPOKEN) {
+            for after in [
+                ":", "=", ": ", "%3a", "", " ", "-", "\":\"", "<b>:", ":<b>", ":\n", ":a-", " is",
+                " is ", " is: ", ".", ":é",
+            ] {
+                parts.push(format!("{name}{after}"));
+            }
+            parts.push(format!("{name}:{spaces}"));
+        }
+        parts.push(format!("pin{spaces}:"));
+        parts.push(format!("<{spaces}"));
+        parts.push(format!("pin:<{spaces}"));
+        parts.push(mark.clone());
+        parts.push(format!("{mark}]"));
+        let work = |text: &str| {
+            WORK.set(0);
+            has(&json!(text));
+            WORK.get()
+        };
+        for part in &parts {
+            // On its own, and behind what could be the begin of something long.
+            for begin in [
+                "",
+                "pin:",
+                "wachtwoord:",
+                "https://",
+                "eyJhbGciOi",
+                "<",
+                "[verborgen:",
+            ] {
+                let of = |size: usize| format!("{begin}{}", part.repeat(size / part.len()));
+                let (once, twice) = (work(&of(3_000)), work(&of(6_000)));
+                assert!(
+                    twice <= 2 * once + once / 10 + 2_000 && twice <= 250 * 6_000,
+                    "{begin:?} and {part:?}: {once} and {twice}"
+                );
+            }
+        }
+        assert!(work("pin:pin:") > 0, "it counts");
     }
 }
