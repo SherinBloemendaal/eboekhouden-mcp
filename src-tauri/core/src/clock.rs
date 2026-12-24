@@ -98,7 +98,7 @@ impl Seen {
             return Some(now);
         }
         match self.last {
-            Some(last) if now.saturating_add(BACK) >= last => {
+            Some(last) if now + BACK >= last => {
                 if !self.goes_on(last, now) {
                     return None;
                 }
@@ -307,6 +307,17 @@ mod tests {
                 assert!(seen.believed.is_none_or(|at| at <= START + STEP), "{step}");
                 assert!(seen.proved <= ONE_STEP, "{step}");
             }
+        }
+        // A program that looks every minute rests as well: a night of sleep is taken at once, each day.
+        let mut seen = believing(START);
+        let mut now = START;
+        for day in 0..5 {
+            for _ in 0..40 {
+                now += MINUTE;
+                assert!(seen.see(now, MINUTE).is_some());
+            }
+            now += DAY - 40 * MINUTE;
+            assert!(seen.see(now, MINUTE).is_some(), "{day}");
         }
         // A step that is not taken yet is after half an hour, and nothing of it is lost.
         let mut seen = believing(START);
