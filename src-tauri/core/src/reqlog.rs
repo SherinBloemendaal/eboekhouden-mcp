@@ -41,11 +41,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::clock::{self, DAY};
 use crate::ebapi::ApiCall;
 use crate::logstore;
 use crate::state::now_ms;
 
 pub const CAPACITY: usize = 1000;
+/// The shortest time the calls can be kept, whatever the settings say, in days.
+pub const LEAST_DAYS: u32 = 1;
 /// Bodies larger than this are kept as a shortened copy.
 const BODY_LIMIT: usize = 256 * 1024;
 const DURATIONS_KEPT: usize = 500;
@@ -369,6 +372,7 @@ impl RequestLog {
 
     /// `open`, that leaves the calls in `waiting` waiting: their proposals outlived the restart.
     pub fn open_with(&self, file: PathBuf, waiting: &[u64]) {
+        logstore::sweep_half(&file);
         match logstore::read(&file) {
             Ok(Some(snapshot)) => {
                 let restored = self.restore(snapshot, waiting);
@@ -791,9 +795,46 @@ impl RequestLog {
     pub fn clear(&self) {
         self.entries.lock().unwrap().clear();
         self.changed();
+        if let Some(file) = self.file.get() {
+            logstore::remove_aside(file);
+        }
         if let Err(e) = self.save() {
             log::warn!("request log: the cleared log could not be saved: {e}");
         }
+    }
+
+    /// Forgets the calls that began `days` or more before `now`, a time that can be believed (clock.rs). One that still runs, or
+    /// whose change waits, stays. The statistics keep counting. How many went.
+    pub fn forget(&self, now: u64, days: u32) -> usize {
+        let after = u64::from(days.max(LEAST_DAYS)) * DAY;
+        let (gone, dated) = {
+            let mut entries = self.entries.lock().unwrap();
+            let before = entries.len();
+            let mut dated = false;
+            entries.retain_mut(|entry| {
+                let at = match entry {
+                    Entry::Mcp(e) if matches!(e.outcome, Outcome::Running | Outcome::Waiting) => {
+                        return true;
+                    }
+                    Entry::Mcp(e) => &mut e.at,
+                    Entry::Eb(e) => &mut e.at,
+                };
+                // Made by a clock that was wrong: it counts from now, or it would stay for years, or go at once.
+                if clock::is_no_date(*at, now) {
+                    *at = now;
+                    dated = true;
+                }
+                now.saturating_sub(*at) < after
+            });
+            (before - entries.len(), dated)
+        };
+        if gone > 0 || dated {
+            self.changed();
+        }
+        if let Some(file) = self.file.get() {
+            logstore::forget_aside(file, now);
+        }
+        gone
     }
 
     /// The statistics over everything counted, or with `since` (an hour since the epoch) over the hours from

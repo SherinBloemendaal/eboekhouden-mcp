@@ -31,6 +31,7 @@ use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
+use crate::clock::{self, DAY};
 use crate::hidden;
 use crate::logstore;
 use crate::proposals::{self, Folder, NotOpen, Saved, State};
@@ -57,6 +58,13 @@ const FORGOTTEN: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 const FAR: u64 = 1_000_000;
 /// How many records the history keeps. Older answered ones go first; waiting and running ones stay.
 pub const CAPACITY: usize = 2000;
+/// The shortest time the history is kept whole, whatever the settings say, in days. What prevents that a thing is done twice needs
+/// two weeks: a proposal waits a week, and is held against what went out in the week before it was asked. And a clock can be
+/// a week ahead before it has to prove itself (clock.rs).
+pub const LEAST_DAYS: u32 = 30;
+/// How the user said yes other than in EB MCP's own windows; behind it stands in which client, and in the chat his words.
+pub const BY_QUESTION: &str = "Akkoord via de vraag in";
+pub const IN_THE_CHAT: &str = "Akkoord in de chat via";
 /// The format of the history file. A file with another number is not read.
 pub const FORMAT: u32 = 1;
 /// The format of the lines of an export.
@@ -403,6 +411,14 @@ impl Known {
         }
     }
 
+    /// Without the names of what it was about.
+    fn without_names(&self) -> Self {
+        Self {
+            concerns: Vec::new(),
+            ..self.clone()
+        }
+    }
+
     pub fn concerning(mut self, concerns: Vec<Concern>) -> Self {
         self.concerns = concerns;
         self
@@ -745,6 +761,13 @@ pub struct Record {
     /// and the user's words as it quoted them. `None` for an answer given in EB MCP itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approved_in_chat: Option<String>,
+    /// The user looked what became of a change that ended `onbekend` (`Approvals::settle`). It stays `onbekend`; from here on it
+    /// counts how long its contents are kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settled_at: Option<u64>,
+    /// Its contents were removed because of their age, or by Leegmaken: what is left says that something happened, and not what.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub forgotten: bool,
 }
 
 /// A proposal with its technical data, as the history keeps it and `approval_get` shows it.
@@ -762,9 +785,111 @@ pub struct Detail {
     pub finished_at: Option<u64>,
     #[serde(default)]
     pub known: Known,
+    /// From when on it counts how long its contents are kept, when the moment it was decided was written by a clock that was wrong.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counts_from: Option<u64>,
 }
 
 impl Detail {
+    /// Since when nothing has to be done with it any more. `None` as long as it waits, runs, or nobody looked what became of it.
+    fn over_since(&self) -> Option<u64> {
+        let record = &self.record;
+        match record.status {
+            Status::Waiting | Status::Running => None,
+            Status::Unknown => record.settled_at,
+            _ => Some(
+                record
+                    .decided_at
+                    .unwrap_or(record.proposal.asked_at)
+                    .max(self.finished_at.unwrap_or(0)),
+            ),
+        }
+    }
+
+    /// What is left of it once its contents go: the number, the dates, the company, what kind of change it was, what came of it
+    /// and how it was approved. Every field is named here, so a new one has to be thought of.
+    fn without_contents(&self) -> Detail {
+        let Record {
+            proposal,
+            decided_at,
+            decision,
+            status,
+            error: _,
+            note,
+            remark: _,
+            version,
+            bulk,
+            approved_in_chat,
+            settled_at,
+            forgotten: _,
+        } = &self.record;
+        let Proposal {
+            id,
+            account_id,
+            account,
+            client: _,
+            tool,
+            title: _,
+            lines: _,
+            danger,
+            asked_at,
+            file: _,
+            statement: _,
+            revision,
+            stopped: _,
+            expires_at: _,
+        } = proposal;
+        Detail {
+            record: Record {
+                proposal: Proposal {
+                    id: *id,
+                    account_id: *account_id,
+                    account: account.clone(),
+                    client: String::new(),
+                    tool: tool.clone(),
+                    title: crate::tools::kind_of_change(tool),
+                    lines: Vec::new(),
+                    danger: *danger,
+                    asked_at: *asked_at,
+                    file: None,
+                    statement: None,
+                    revision: *revision,
+                    stopped: None,
+                    expires_at: None,
+                },
+                decided_at: *decided_at,
+                decision: *decision,
+                status: *status,
+                error: None,
+                // Done, but for a part of it: that is what came of it.
+                note: note
+                    .as_ref()
+                    .filter(|_| *status == Status::Done)
+                    .map(|_| "Een deel van deze wijziging is niet uitgevoerd.".to_owned()),
+                remark: None,
+                version: version.clone(),
+                bulk: *bulk,
+                approved_in_chat: approved_in_chat.as_ref().map(|how| {
+                    if how.starts_with(BY_QUESTION) {
+                        "Akkoord via een vraag in de AI-client"
+                    } else {
+                        "Akkoord in de chat"
+                    }
+                    .to_owned()
+                }),
+                settled_at: *settled_at,
+                forgotten: true,
+            },
+            args: Value::Null,
+            body: Value::Null,
+            result: None,
+            log_id: None,
+            finished_at: self.finished_at,
+            known: Known::default(),
+            counts_from: self.counts_from,
+        }
+    }
+
     /// The record as it is written to the history file or an export: without a link to pay something. In
     /// memory the result keeps it, because `akkoord_status` is how the AI client gets the outcome of a
     /// change that waited, and for a payment link the link is that outcome. After a restart it is gone.
@@ -1115,6 +1240,8 @@ struct Inner {
     yeses: u64,
     /// The calls that stay open for a proposal.
     listeners: BTreeMap<u64, Vec<oneshot::Sender<Told>>>,
+    /// The numbers whose records were cleared: their files go once the history on the disk is without them (`save`).
+    cleared: Vec<u64>,
     /// What was put to the user a while ago, for how long it rests.
     questions: Vec<Questions>,
     /// The changes with a file in the folder of proposals, and how far that file says they are.
@@ -1201,6 +1328,8 @@ fn unreadable(id: u64, now: u64) -> Detail {
             bulk: false,
             version: APP_VERSION.to_owned(),
             approved_in_chat: None,
+            settled_at: None,
+            forgotten: false,
         },
         args: Value::Null,
         body: Value::Null,
@@ -1208,6 +1337,7 @@ fn unreadable(id: u64, now: u64) -> Detail {
         log_id: None,
         finished_at: None,
         known: Known::default(),
+        counts_from: None,
     };
     stopped_while_running(&mut detail, now);
     detail
@@ -1358,6 +1488,7 @@ impl Default for Approvals {
                 running: BTreeMap::new(),
                 yeses: 0,
                 listeners: BTreeMap::new(),
+                cleared: Vec::new(),
                 questions: Vec::new(),
                 on_disk: BTreeMap::new(),
                 records: VecDeque::new(),
@@ -1503,6 +1634,8 @@ impl Approvals {
                 version: APP_VERSION.to_owned(),
                 bulk: false,
                 approved_in_chat: None,
+                settled_at: None,
+                forgotten: false,
             },
             args: kept(&technical.args),
             body: kept(&technical.body),
@@ -1510,6 +1643,7 @@ impl Approvals {
             log_id: technical.log_id,
             finished_at: None,
             known: technical.known,
+            counts_from: None,
         }
     }
 
@@ -1982,6 +2116,100 @@ impl Approvals {
             });
         }
         over
+    }
+
+    /// Removes the contents of what was over `days` or more before `now`, a time that can be believed (clock.rs), and leaves that it
+    /// happened. What waits, runs, or is `onbekend` until the user settled it stays whole. How many.
+    pub fn forget_contents(&self, now: u64, days: u32) -> usize {
+        let after = u64::from(days.max(LEAST_DAYS)) * DAY;
+        let (mut cut, mut dated) = (0, false);
+        for detail in &mut self.lock().records {
+            let Some(over) = detail.over_since() else {
+                continue;
+            };
+            // Also one that was cleared, and is still known.
+            if detail.record.forgotten && detail.known == Known::default() {
+                continue;
+            }
+            let since = detail.counts_from.unwrap_or(over);
+            if clock::is_no_date(since, now) {
+                detail.counts_from = Some(now);
+                dated = true;
+            } else if now.saturating_sub(since) >= after {
+                *detail = detail.without_contents();
+                cut += 1;
+            }
+        }
+        if cut > 0 || dated {
+            self.changed();
+        }
+        if let Some(file) = self.file.get() {
+            logstore::forget_aside(file, now);
+        }
+        if cut > 0 {
+            log::info!(
+                "approvals: the contents of {cut} change(s) are gone, they were older than {days} days"
+            );
+        }
+        cut
+    }
+
+    /// Leegmaken: removes what is over, in memory and on the disk, at once. What waits, runs or is `onbekend` stays. So does that a
+    /// change was carried out while another one waited, without its contents: that one may turn out to be the same
+    /// (`second_now`). How many went. Compressing takes time: async code calls this through `spawn_blocking`.
+    pub fn clear(&self) -> Result<usize, String> {
+        let gone = {
+            let mut inner = self.lock();
+            let inner = &mut *inner;
+            let open = |d: &Detail| d.record.status.open();
+            let since = inner
+                .records
+                .iter()
+                .filter(|d| open(d))
+                .map(|d| d.record.proposal.asked_at)
+                .min();
+            let before = inner.records.len();
+            let cleared = &mut inner.cleared;
+            inner.records.retain_mut(|detail| {
+                if open(detail) || detail.record.status == Status::Unknown {
+                    return true;
+                }
+                let done = detail.record.status == Status::Done;
+                if done && since.is_some_and(|since| detail.finished_at >= Some(since)) {
+                    let known = detail.known.without_names();
+                    *detail = detail.without_contents();
+                    detail.known = known;
+                    return true;
+                }
+                cleared.push(detail.record.proposal.id);
+                false
+            });
+            before - inner.records.len()
+        };
+        self.changed();
+        self.save()?;
+        if let Some(file) = self.file.get() {
+            logstore::remove_aside(file);
+        }
+        Ok(gone)
+    }
+
+    /// The user looked in e-Boekhouden what became of a change that ended `onbekend`. It stays `onbekend`, and goes on counting as one
+    /// that may have come through; only from now on it counts how long its contents are kept.
+    pub fn settle(&self, id: u64, now: u64) -> Result<(), String> {
+        {
+            let mut inner = self.lock();
+            let record = inner
+                .record_mut(id)
+                .map(|detail| &mut detail.record)
+                .ok_or_else(|| format!("Voorstel {id} staat niet in de geschiedenis."))?;
+            if record.status != Status::Unknown {
+                return Err(format!("Van voorstel {id} is de uitkomst al bekend."));
+            }
+            record.settled_at.get_or_insert(now);
+        }
+        self.changed();
+        Ok(())
     }
 
     /// Ends what waited longer than `WAITS`. How many.
@@ -3093,6 +3321,7 @@ impl Approvals {
 
     /// `open`, that leaves the records in `kept` as they are: they have a file that says more.
     fn load(&self, file: PathBuf, kept: &BTreeSet<u64>) {
+        logstore::sweep_half(&file);
         match logstore::read_versioned::<Snapshot>(&file, FORMAT) {
             Ok(Some(snapshot)) => {
                 let (count, lapsed) = self.restore(snapshot, kept, now_ms());
@@ -3187,7 +3416,7 @@ impl Approvals {
         if changes == self.saved.load(Ordering::SeqCst) {
             return Ok(false);
         }
-        let (snapshot, ended) = {
+        let (snapshot, ended, cleared) = {
             let inner = self.lock();
             let ended: Vec<(u64, Status)> = inner
                 .records
@@ -3203,12 +3432,18 @@ impl Approvals {
                 next: inner.next,
                 records: inner.records.iter().map(Detail::for_disk).collect(),
             };
-            (snapshot, ended)
+            (snapshot, ended, inner.cleared.clone())
         };
         logstore::write_gz(file, &snapshot)?;
         // The history on the disk has them now, so their files can go.
         if let Some(folder) = self.folder.get() {
             let mut inner = self.lock();
+            // Only those that were cleared before it was written: a file that says how it ended would bring it back.
+            for id in cleared {
+                folder.remove(id);
+                inner.on_disk.remove(&id);
+                inner.cleared.retain(|c| *c != id);
+            }
             for (id, status) in ended {
                 folder.remove_waiting(id);
                 // `tidy` removes it once it does not count any more.
@@ -3616,6 +3851,8 @@ mod tests {
                 version: "0.4.0".into(),
                 bulk: true,
                 approved_in_chat: None,
+                settled_at: None,
+                forgotten: false,
             },
             args: Value::Null,
             body: Value::Null,
@@ -3623,6 +3860,7 @@ mod tests {
             log_id: Some(4),
             finished_at: Some(3),
             known: Known::default(),
+            counts_from: None,
         })
         .unwrap();
         saved.as_object_mut().unwrap().remove("bulk");

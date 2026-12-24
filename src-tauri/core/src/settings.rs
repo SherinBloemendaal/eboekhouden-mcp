@@ -12,6 +12,28 @@ pub const IDLE_CHOICES: [u32; 4] = [15, 30, 60, 240];
 /// How many minutes a tool call may wait for the user's approval (Instellingen, Akkoord).
 pub const WAIT_CHOICES: [u32; 4] = [1, 2, 5, 10];
 
+/// How many days the history of approvals keeps its contents, as Instellingen offers it. A server takes any number from
+/// `approvals::LEAST_DAYS` on.
+pub const HISTORY_CHOICES: [u32; 4] = [30, 90, 180, 365];
+/// The same for the request log, whose calls go as a whole.
+pub const REQUEST_CHOICES: [u32; 4] = [7, 14, 30, 90];
+
+/// How long contents are kept, in days (Sherin, 2026-12-24: 90 for the history).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Keep {
+    pub history_days: u32,
+    pub request_days: u32,
+}
+
+impl Default for Keep {
+    fn default() -> Self {
+        Self {
+            history_days: 90,
+            request_days: 14,
+        }
+    }
+}
+
 /// Systeem, Licht or Donker (Instellingen, Cmd+,).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -45,6 +67,19 @@ pub struct Settings {
     pub wait_for_approval: bool,
     /// How long a call waits at most before it answers with status wacht after all. One of `WAIT_CHOICES`.
     pub wait_minutes: u32,
+    /// How many days a change in the history of approvals keeps its contents. One of `HISTORY_CHOICES`.
+    pub history_days: u32,
+    /// How many days a call stays in the request log. One of `REQUEST_CHOICES`.
+    pub request_days: u32,
+}
+
+impl Settings {
+    pub fn keep(&self) -> Keep {
+        Keep {
+            history_days: self.history_days,
+            request_days: self.request_days,
+        }
+    }
 }
 
 impl Default for Settings {
@@ -57,6 +92,8 @@ impl Default for Settings {
             notify_approvals: true,
             wait_for_approval: false,
             wait_minutes: 5,
+            history_days: Keep::default().history_days,
+            request_days: Keep::default().request_days,
         }
     }
 }
@@ -69,10 +106,18 @@ pub struct SettingsStore {
 impl SettingsStore {
     pub fn open(dir: &Path) -> Self {
         let path = dir.join("settings.json");
-        let value = fs::read_to_string(&path)
+        let mut value: Settings = fs::read_to_string(&path)
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or_default();
+        // What goes by these does not come back, so a number nobody could choose counts for nothing.
+        let keep = Keep::default();
+        if !HISTORY_CHOICES.contains(&value.history_days) {
+            value.history_days = keep.history_days;
+        }
+        if !REQUEST_CHOICES.contains(&value.request_days) {
+            value.request_days = keep.request_days;
+        }
         Self {
             path,
             value: Mutex::new(value),
@@ -89,6 +134,12 @@ impl SettingsStore {
         }
         if !WAIT_CHOICES.contains(&settings.wait_minutes) {
             return Err("Kies 1, 2, 5 of 10 minuten".into());
+        }
+        if !HISTORY_CHOICES.contains(&settings.history_days) {
+            return Err("Kies 30, 90, 180 of 365 dagen".into());
+        }
+        if !REQUEST_CHOICES.contains(&settings.request_days) {
+            return Err("Kies 7, 14, 30 of 90 dagen".into());
         }
         let text = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
         let tmp = self.path.with_extension("json.tmp");
@@ -126,6 +177,8 @@ mod tests {
                 notify_approvals: false,
                 wait_for_approval: true,
                 wait_minutes: 2,
+                history_days: 365,
+                request_days: 7,
             })
             .unwrap();
         assert!(!SettingsStore::open(&dir).get().notify_approvals);
@@ -158,6 +211,8 @@ mod older_files {
                 // Waiting for approval in the call is new and off: a file from before it answers at once, as it did.
                 wait_for_approval: false,
                 wait_minutes: 5,
+                history_days: 90,
+                request_days: 14,
             }
         );
         let kept: Settings = serde_json::from_str(r#"{"keepSignedIn": true}"#).unwrap();
@@ -183,6 +238,36 @@ mod older_files {
             serde_json::from_str(r#"{"waitForApproval": true, "waitMinutes": 10}"#).unwrap();
         assert!(on.wait_for_approval);
         assert_eq!(on.wait_minutes, 10);
+    }
+
+    /// Contents that go do not come back: only a number that can be chosen counts, also in a file that was changed by hand.
+    #[test]
+    fn keeps_contents_for_a_time_that_can_be_chosen() {
+        let dir = std::env::temp_dir().join(format!("ebmcp-settings-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let store = SettingsStore::open(&dir);
+        assert_eq!(store.get().keep(), Keep::default());
+        for (history_days, request_days) in [(0, 14), (29, 14), (90, 0), (90, 1)] {
+            let settings = Settings {
+                history_days,
+                request_days,
+                ..Settings::default()
+            };
+            assert!(store.set(settings.clone()).is_err());
+            let text = serde_json::to_string(&settings).unwrap();
+            fs::write(dir.join("settings.json"), text).unwrap();
+            assert_eq!(SettingsStore::open(&dir).get().keep(), Keep::default());
+        }
+        let chosen = Settings {
+            history_days: 30,
+            request_days: 7,
+            ..Settings::default()
+        };
+        store.set(chosen.clone()).unwrap();
+        assert_eq!(SettingsStore::open(&dir).get(), chosen);
+        assert!(HISTORY_CHOICES[0] >= crate::approvals::LEAST_DAYS);
+        assert!(REQUEST_CHOICES[0] >= crate::reqlog::LEAST_DAYS);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

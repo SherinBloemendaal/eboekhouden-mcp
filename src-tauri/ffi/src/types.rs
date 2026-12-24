@@ -527,6 +527,10 @@ pub struct Settings {
     pub notify_approvals: bool,
     pub wait_for_approval: bool,
     pub wait_minutes: u32,
+    /// How many days the history of approvals keeps the contents of a change: 30, 90, 180 or 365.
+    pub history_days: u32,
+    /// How many days a call stays in the request log: 7, 14, 30 or 90.
+    pub request_days: u32,
 }
 
 impl From<settings::Settings> for Settings {
@@ -539,6 +543,8 @@ impl From<settings::Settings> for Settings {
             notify_approvals,
             wait_for_approval,
             wait_minutes,
+            history_days,
+            request_days,
         } = value;
         Self {
             idle_minutes,
@@ -548,6 +554,8 @@ impl From<settings::Settings> for Settings {
             notify_approvals,
             wait_for_approval,
             wait_minutes,
+            history_days,
+            request_days,
         }
     }
 }
@@ -562,6 +570,8 @@ impl From<Settings> for settings::Settings {
             notify_approvals,
             wait_for_approval,
             wait_minutes,
+            history_days,
+            request_days,
         } = value;
         Self {
             idle_minutes,
@@ -571,6 +581,8 @@ impl From<Settings> for settings::Settings {
             notify_approvals,
             wait_for_approval,
             wait_minutes,
+            history_days,
+            request_days,
         }
     }
 }
@@ -781,6 +793,10 @@ pub struct ApprovalRecord {
     pub bulk: bool,
     /// Approved through the chat: which AI client passed the user's yes on, and the words it quoted.
     pub approved_in_chat: Option<String>,
+    /// The user looked what became of a change with an unknown outcome.
+    pub settled_at: Option<u64>,
+    /// Its contents were removed: only that it happened is left.
+    pub forgotten: bool,
 }
 
 impl From<approvals::Record> for ApprovalRecord {
@@ -796,6 +812,8 @@ impl From<approvals::Record> for ApprovalRecord {
             version,
             bulk,
             approved_in_chat,
+            settled_at,
+            forgotten,
         } = record;
         Self {
             proposal: proposal.into(),
@@ -808,6 +826,8 @@ impl From<approvals::Record> for ApprovalRecord {
             version,
             bulk,
             approved_in_chat,
+            settled_at,
+            forgotten,
         }
     }
 }
@@ -834,6 +854,7 @@ impl From<approvals::Detail> for ApprovalDetail {
             finished_at,
             // Only for the core, to know the same change again.
             known: _,
+            counts_from: _,
         } = detail;
         Self {
             record: record.into(),

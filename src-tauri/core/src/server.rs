@@ -21,6 +21,9 @@
 //!   requests of this computer only; a container has to bind every address to be reached at all, so the image
 //!   sets `0.0.0.0:47821` (server.Dockerfile).
 //! - `EB_MCP_KEEP_SIGNED_IN` (default `true`): Blijf ingelogd. With `false`, `EB_MCP_IDLE_MINUTES` (default 30).
+//! - `EB_MCP_HISTORY_DAYS` (default 90, at least 30): how many days a change in the history of approvals keeps its contents
+//!   (names, amounts, texts) after it was decided. `EB_MCP_REQUEST_DAYS` (default 14, at least 1): how many days a call
+//!   stays in the request log.
 //! - `EB_MCP_CHAT_APPROVAL` (default `false`): Akkoord in de chat. There is no window to approve in, so a change
 //!   that needs approval is refused. With `true`, adding and changing wait until the AI client calls
 //!   `akkoord_geven`, which it may do only after the user said yes to that change in the chat (tools.rs). The
@@ -51,6 +54,7 @@ use uuid::Uuid;
 
 use crate::accounts::AccountStore;
 use crate::ebapi::EbClient;
+use crate::settings::Keep;
 use crate::signin::{SessionJar, SigninEvent, SigninView};
 use crate::state::{AppEvent, AppState};
 use crate::{approvals, creds, mcp, signin};
@@ -63,6 +67,7 @@ pub struct Config {
     pub hosts: Vec<String>,
     pub keep_signed_in: bool,
     pub idle_minutes: u32,
+    pub keep: Keep,
     pub chat_approval: bool,
     pub client_approval: crate::state::ClientApproval,
     pub files: Option<PathBuf>,
@@ -118,6 +123,20 @@ impl Config {
                 .ok_or("EB_MCP_IDLE_MINUTES is geen positief aantal minuten")?,
             None => 30,
         };
+        let keep = Keep {
+            history_days: days(
+                &var,
+                "EB_MCP_HISTORY_DAYS",
+                approvals::LEAST_DAYS,
+                Keep::default().history_days,
+            )?,
+            request_days: days(
+                &var,
+                "EB_MCP_REQUEST_DAYS",
+                crate::reqlog::LEAST_DAYS,
+                Keep::default().request_days,
+            )?,
+        };
         let chat_approval = flag(var("EB_MCP_CHAT_APPROVAL"), false, "EB_MCP_CHAT_APPROVAL")?;
         let client_approval = client_approval(var("EB_MCP_CLIENT_APPROVAL"))?;
         let files = match var("EB_MCP_FILES")
@@ -143,6 +162,7 @@ impl Config {
                 hosts,
                 keep_signed_in,
                 idle_minutes,
+                keep,
                 chat_approval,
                 client_approval,
                 files,
@@ -392,6 +412,27 @@ fn client_approval(value: Option<String>) -> Result<crate::state::ClientApproval
     }
 }
 
+/// How many days contents are kept. Too few is refused and not raised in silence: who set it has to know that it does not hold.
+fn days(
+    var: &impl Fn(&str) -> Option<String>,
+    name: &str,
+    least: u32,
+    default: u32,
+) -> Result<u32, String> {
+    /// A hundred years: more is a mistake.
+    const MOST: u32 = 36_500;
+    let Some(value) = given(var, name) else {
+        return Ok(default);
+    };
+    value
+        .parse()
+        .ok()
+        .filter(|days| (least..=MOST).contains(days))
+        .ok_or_else(|| {
+            format!("{name} is geen aantal dagen van {least} tot en met {MOST}: {value:?}")
+        })
+}
+
 fn flag(value: Option<String>, default: bool, name: &str) -> Result<bool, String> {
     match value
         .as_deref()
@@ -451,6 +492,7 @@ pub async fn run(config: Config, accounts: AccountStore) -> Result<(), String> {
     state.set_headless();
     state.set_chat_approval(config.chat_approval);
     state.set_client_approval(config.client_approval);
+    state.set_keep(config.keep);
     state.take_up(&config.data);
     crate::tools::limit_files_to(config.files.clone());
 
@@ -529,6 +571,18 @@ pub async fn run(config: Config, accounts: AccountStore) -> Result<(), String> {
             .as_ref()
             .map_or("uit".to_owned(), |f| f.display().to_string()),
     );
+    log::info!(
+        "de geschiedenis van akkoorden houdt haar inhoud {} dagen en de verzoeken blijven {} dagen (EB_MCP_HISTORY_DAYS, EB_MCP_REQUEST_DAYS); exports en back-ups ruimt EB MCP niet op",
+        config.keep.history_days,
+        config.keep.request_days
+    );
+    if let Some(at) = state.forgetting_starts_at() {
+        log::warn!(
+            "vanaf {} gaat voor het eerst weg wat ouder is, en dat komt niet terug: bewaar voor die tijd een kopie van {} of kies meer dagen",
+            approvals::moment(at),
+            config.data.display()
+        );
+    }
     if !missing.is_empty() {
         log::warn!(
             "no credentials in the environment or in the server's store for: {}",
@@ -681,6 +735,7 @@ mod tests {
             "the client asking the user is asked for"
         );
         assert_eq!(config.files, None, "no folder to read or save files in");
+        assert_eq!(config.keep, Keep::default());
         assert_eq!(
             config.credentials.get(&id),
             Some(&("dion@example.nl".to_owned(), "geheim".to_owned()))
@@ -790,6 +845,39 @@ mod tests {
         assert!(error.contains("EB_MCP_FILES"), "{error}");
         let file = env(dir.join("accounts.json").display().to_string());
         assert!(Config::from(|n| file.get(n).cloned()).is_err());
+    }
+
+    /// Contents that go do not come back, so a number that does not hold is refused and not made to fit.
+    #[test]
+    fn takes_how_long_contents_are_kept() {
+        let (dir, _) = dir_with_account();
+        let config = |history: &str, requests: &str| {
+            let env: HashMap<&str, String> = [
+                ("EB_MCP_TOKEN", "x".repeat(40)),
+                ("EB_MCP_DATA", dir.display().to_string()),
+                ("EB_MCP_HISTORY_DAYS", history.to_owned()),
+                ("EB_MCP_REQUEST_DAYS", requests.to_owned()),
+            ]
+            .into();
+            Config::from(|n| env.get(n).cloned()).map(|(config, _)| config.keep)
+        };
+        let keep = |history_days, request_days| Keep {
+            history_days,
+            request_days,
+        };
+        assert_eq!(config("400", " 1 "), Ok(keep(400, 1)));
+        assert_eq!(config("", ""), Ok(Keep::default()));
+        for (history, requests, name) in [
+            ("29", "14", "EB_MCP_HISTORY_DAYS"),
+            ("0", "14", "EB_MCP_HISTORY_DAYS"),
+            ("altijd", "14", "EB_MCP_HISTORY_DAYS"),
+            ("90", "0", "EB_MCP_REQUEST_DAYS"),
+            ("90", "-1", "EB_MCP_REQUEST_DAYS"),
+            ("90", "99999", "EB_MCP_REQUEST_DAYS"),
+        ] {
+            let why = config(history, requests).unwrap_err();
+            assert!(why.contains(name), "{why}");
+        }
     }
 
     #[test]

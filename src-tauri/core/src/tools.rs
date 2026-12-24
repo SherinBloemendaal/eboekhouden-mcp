@@ -2442,7 +2442,7 @@ impl EbMcp {
             break;
         }
         if asked_all {
-            let how = format!("Akkoord via de vraag in {client}");
+            let how = format!("{} {client}", approvals::BY_QUESTION);
             match approvals.approve_in_chat(id, Some(revision), how, now_ms()) {
                 Ok(()) => log::info!("proposal {id} approved through the client's question"),
                 Err(NotApproved::Changed(_)) => return self.waiting_answer(id, None),
@@ -4525,6 +4525,11 @@ fn proposal_status(detail: &approvals::Detail, full: bool) -> Value {
     if let Some(remark) = &record.remark {
         value["opmerking_van_de_gebruiker"] = json!(remark);
     }
+    if record.forgotten {
+        value["let_op"] = json!(
+            "De inhoud van deze wijziging is verwijderd (bewaartijd voorbij, of de geschiedenis is leeggemaakt). Alleen nummer, datum, bedrijf, soort en uitkomst staan er nog. Kijk voor de rest in e-Boekhouden."
+        );
+    }
     if let Some(how) = &record.approved_in_chat {
         value["akkoord_in_de_chat"] = json!(how);
     }
@@ -4581,6 +4586,21 @@ pub fn tool_count() -> usize {
         .iter()
         .filter(|t| !SERVER_ONLY.contains(&t.name.as_ref()))
         .count()
+}
+
+/// What kind of change a tool makes, in the words it is known by ("Mutatie toevoegen"), and nothing of what one change was about.
+pub(crate) fn kind_of_change(tool: &str) -> String {
+    static KINDS: std::sync::LazyLock<std::collections::HashMap<String, String>> =
+        std::sync::LazyLock::new(|| {
+            let tools = EbMcp::routers().list_all().into_iter();
+            tools
+                .filter_map(|tool| Some((tool.name.into_owned(), tool.annotations?.title?)))
+                .collect()
+        });
+    KINDS
+        .get(tool)
+        .map_or("Wijziging", String::as_str)
+        .to_owned()
 }
 
 /// Whether a tool changes something at e-Boekhouden through `write_tool`: it is not a read, and none of the
@@ -4722,9 +4742,16 @@ impl EbMcp {
                 })
             })
             .collect();
+        let keep = self.state.keep();
         let value = json!({
             "app": "EB MCP",
             "versie": env!("CARGO_PKG_VERSION"),
+            "bewaartijd": {
+                "geschiedenis_dagen": keep.history_days,
+                "verzoeken_dagen": keep.request_days,
+                // Said before the first of it goes: on a server nobody reads it in a window.
+                "ruimt_voor_het_eerst_op": self.state.forgetting_starts_at().and_then(local_time),
+            },
             "alleen_lezen": !can_write,
             "wacht_op_akkoord": match self.state.approval_wait() {
                 Some(wait) => format!("ja, hooguit {}", minutes(wait)),
@@ -4961,7 +4988,8 @@ impl EbMcp {
             ));
         }
         let how = format!(
-            "Akkoord in de chat via {}: {words:?}",
+            "{} {}: {words:?}",
+            approvals::IN_THE_CHAT,
             client_name(&context)
         );
         match self
