@@ -307,9 +307,9 @@ thread_local! {
     static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// What stands in a `<style>`.
+/// What stands in a `<style>` itself: that is its style sheet, and not what stands in an element inside it (in an svg).
 fn sheet(style: ego_tree::NodeRef<'_, Node>) -> String {
-    let texts = style.descendants().filter_map(|n| n.value().as_text());
+    let texts = style.children().filter_map(|n| n.value().as_text());
     texts.map(|text| &**text).collect()
 }
 

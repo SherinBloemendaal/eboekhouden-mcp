@@ -531,6 +531,8 @@ fn says_that_styling_can_hide_a_text() {
         "<font color=white>dag</font>",
         "<body text=\"#fefefe\">dag",
         "<table bgcolor=black><tr><td>dag</table>",
+        "<p style=\"background:var(--a, #000)\">dag</p>",
+        "<style>*{content:'/*';color:#fff;x:'*/'}</style><p>dag</p>",
         "<p style='font-size:0'>dag</p>",
         "<p style='position:absolute;left:-9999px'>dag</p>",
         "<style>.x{color:white}</style><p class=x>dag</p>",
@@ -582,6 +584,9 @@ fn a_colour_that_nobody_sets_is_no_warning() {
         link("<div style=\"display:none\"><style>*{--linkColor:#fff}</style></div>"),
         link("<svg><style>*{--linkColor:#fff}</style></svg>"),
         format!("{}<style>*{{--linkColor:#fff}}</style>", link("")),
+        // Its own text alone is the style sheet: what stands in an element inside it is not in between.
+        link("<svg><style>*{-<g>x</g>-linkColor:#fff}</style></svg>"),
+        link("<svg><style>a{}<style>*{--linkColor:#fff}</style></style></svg>"),
         // Or fetched.
         link("<style>@import url(https://x.example/a.css);</style>"),
         link("<link rel=\"StyleSheet\" href=\"https://x.example/a.css\">"),
