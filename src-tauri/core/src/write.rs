@@ -5299,7 +5299,7 @@ mod tests {
                     .iter()
                     .enumerate()
                     .map(|(n, date)| json!({"id": n, "nummer": format!("Hosting {n}"), "relatie": format!("De Eik {n}"), "relatieId": 900 + n,
-                        "bedragExcl": 12.5 + n as f64, "bedragIncl": 15.13 + n as f64, "totaal": 15.13 + n as f64, "startDatum": "2025-01-01T00:00:00",
+                        "bedragExcl": 12.5 + n as f64, "bedragIncl": 15.25 + n as f64, "totaal": 15.25 + n as f64, "startDatum": "2025-01-01T00:00:00",
                         "expiratieDatum": format!("{date}T00:00:00"), "eindDatum": null, "per": "Jaar", "perMonth": 1.04, "emailen": 0,
                         "geenFactuur": 0, "incasso": 0, "printen": 0}))
                     .collect(),
@@ -5322,6 +5322,10 @@ mod tests {
             );
         }
         assert!(!built.lines.iter().any(|l| l.value.contains("De Eik 0")));
+        assert_eq!(
+            built.lines[2].value,
+            "Hosting 1, relatie De Eik 1, 13,50 excl. btw, 16,25 incl. btw, per jaar, start 01-01-2025, prolongatiedatum 01-11-2026"
+        );
         // When it is not certain which ones they are, nothing is proposed.
         let refused = |aantal: u64, venster: Venster, list: Value| {
             let args = AbonnementenFacturerenArgs {
