@@ -261,14 +261,7 @@ of a password with spaces in it, a secret in a file that goes along, and one tha
 **One program at a time** has the folder, by a lock. A server that finds it in use waits 15 seconds for the one before it, and
 then does not start. The lock is one of the system: a container on a Mac does not see the one of a program beside it.
 
-**What stays elsewhere, and for how long.** These files go; two others beside them stay, and this did not change:
-
-- The history (`approvals.json.gz`): the last 2000 changes, however old. The words of each proposal whole (names, addresses, IBANs,
-  amounts, the text of a mail), the arguments and the request without secrets (a text over 2000 characters shortened when the whole is
-  over 256 kB), what e-Boekhouden answered, and the words of a yes in the chat.
-- The request log (`request-log.json.gz`): the last 1000 calls, however old, with what AI clients asked and what e-Boekhouden answered,
-  shortened in the same way. Cookies and the authorization header are masked. Leegmaken in the app empties it.
-- An export is a file of its own, in Downloads, and stays until somebody removes it.
+**What stays elsewhere** is under "How long contents are kept", below.
 
 **An old copy of the data folder** has the waiting proposals of the moment it was made, and nothing in it says what was carried out since. So
 before an EB MCP starts on a copy that is put back, withdraw all that waits in it. There is no command of the program for that; removing the
@@ -291,7 +284,7 @@ or runs (`akkoord_status`) and settle it in e-Boekhouden: as long as 0.9 runs, i
 without a question on an account that needs no approval.
 
 The tests for this are in `core/src/again/tests/disk.rs`, `folder.rs`, `second.rs` and `starts.rs`; the last one starts the server and the app as they
-are. Three are run by hand:
+are. These are run by hand:
 
 ```sh
 # On a disk of 2 MB of its own, which it fills.
@@ -299,7 +292,45 @@ TMPDIR=<folder on it> cargo test -p eb-mcp-core --lib full_disk -- --ignored
 # With EB MCP 0.9.1 in between: its Approvals::open and save on the same folder.
 EB_DIR=<empty folder> cargo test -p eb-mcp-core --lib the_way_back_writes -- --ignored
 EB_DIR=<that folder> cargo test -p eb-mcp-core --lib the_way_back_reads -- --ignored
+# The same with cut_down_writes and cut_down_reads (again/tests/kept.rs), for a history that was cut down.
 ```
+
+## How long contents are kept
+
+Two files hold what was in the books, and both forget (`forget_contents` in `approvals.rs`, `forget` in `reqlog.rs`):
+
+| | What is in it | How long | What is left |
+|---|---|---|---|
+| The history (`approvals.json.gz`) | The last 2000 changes: the words of each proposal (names, addresses, IBANs, amounts, the text of a mail), the arguments and the request without secrets, what e-Boekhouden answered, the words of a yes in the chat | 90 days after it was over | The number, the dates, the company as it is called in EB MCP, the kind of change ("Factuur mailen"), the outcome, and how it was approved |
+| The request log (`request-log.json.gz`) | The last 1000 calls: what AI clients asked and what e-Boekhouden answered, also when they only looked something up | 14 days after it began | Nothing. The counts of the Dashboard go on |
+
+- The days are set in the app at Instellingen, Bewaren: 30, 90, 180 or 365 and 7, 14, 30 or 90. On a server they are `EB_MCP_HISTORY_DAYS` (30 or more) and
+  `EB_MCP_REQUEST_DAYS` (1 or more). Fewer is refused at the start and never counts.
+- **Never twice stays as strong as it was.** That needs two weeks: a proposal waits a week, and is held against what went out in the week before it was
+  asked. So the history keeps 30 days at least, whatever a settings file says.
+- **What is open stays whole**, however old: what waits, what runs, and an `onbekend` until the user says that he looked ("Ik heb het nagekeken" in the app,
+  `eb-mcp-server history settle <number>` on a server that is off). It stays `onbekend` and goes on warning for its week; only from then on its 90 days count.
+- **Leegmaken** takes away at once what is over. What waits, runs or is `onbekend` stays, and so does, without its contents, that a change was
+  carried out while another one waited: that other one may turn out to be the same. On a server that is off: `eb-mcp-server history clear`.
+- The program does this every minute, so it does not need a restart.
+
+**It is said before it begins.** The first time a version with this starts, nothing goes for a week. In that week the app shows a banner at each start
+with the day it begins and what can be done, and so does Instellingen; a server writes it in its log and `status` has it (`bewaartijd`).
+
+**A clock that runs ahead throws nothing away** (`core/src/clock.rs`). What goes does not come back, so the time has to be one that can be believed: it goes on from
+the last one that was, by a week at most. After a larger jump, also one back, the clock has to go on from there for a week and on several days before anything goes. `clock.json` in the
+data folder has what is known of it. So a computer that was off for a month cleans up a week late. A change that was decided by a wrong clock counts from when that is seen. What
+this does not catch: a clock that stays wrong for a week. By then signing in at e-Boekhouden does not work either.
+
+**The old text leaves the disk.** Both files are written anew and renamed over the old one. What was half written when the program was killed (`.approvals.json.gz.<uuid>.tmp`) goes at the next
+start. A file that could not be read is set aside as `.damaged` and goes after a week, or with Leegmaken. A disk can still have parts of a file that was
+removed; only encryption of the disk helps against that.
+
+**What EB MCP does not clean up:** exports in Downloads, and copies somebody made of the data folder (Time Machine, `~/.eb-mcp.backup-*` of the steps in the README). Who
+puts such a copy back has the old contents again; what is too old goes within a minute after the clock is believed.
+
+**The way back** to 0.9 needs nothing. It reads a change that was cut down as one without lines, keeps it, and drops that its contents went and that an `onbekend` one was
+looked at. The newer version cuts it down again; for the second the user has to say it once more. 0.9 itself forgets nothing. Tried with the real 0.9.1 (`cut_down_writes`, `cut_down_reads`).
 
 ## Putting the question again
 
