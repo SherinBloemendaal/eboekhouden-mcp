@@ -35,7 +35,7 @@ public enum AccountTexts {
                   explanation: "Mail, Peppol, het incasso- of betaalbestand en berichten aan de accountant. Gaat nooit zonder akkoord.",
                   levels: [.off, .ask]),
         RightKind(id: \.heavy, label: "Ingrijpend",
-                  explanation: "Crediteren, in bulk factureren of boeken, afboeken, open posten verrekenen, de beginbalans, bedrijfsgegevens en een btw-aangifte verwerken. Gaat nooit zonder akkoord.",
+                  explanation: "Crediteren, in bulk factureren of boeken, afboeken, open posten verrekenen, de beginbalans, bedrijfsgegevens, de opmaak van facturen en een btw-aangifte verwerken. Gaat nooit zonder akkoord.",
                   levels: [.off, .ask]),
     ]
 

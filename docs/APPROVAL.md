@@ -34,7 +34,10 @@ of their own), the layout of a template, and the lists behind the changes where 
 (importregels verwerken, abonnementen factureren, afschrijvingen boeken).
 
 **A bank line that is gone** is said to be booked already. e-Boekhouden does not say which mutation did it; when exactly
-one mutation of that day has that amount, its number is given, and otherwise none.
+one mutation of that day has that amount and moved money the same way, its number is given, and otherwise none. An invoice of that amount paid nothing.
+
+**What the proposal of a booking says goes along, and nothing else** (`Mutatie::lines` and `Mutatie::body` ask the same). A `relatie_id`, `factuur` or `termijn` that the kind does
+not take is refused. An edit says right below each thing what it was, and names what goes.
 
 **A file** goes out with the bytes that were shown, whatever is on the disk or at the upload service by then.
 
@@ -125,6 +128,13 @@ and nothing beside it, and no other IBAN stands anywhere in the file; one amount
 while the sum stays right. **Names are not compared**: the bank pays to the IBAN, and e-Boekhouden writes a name its own way (shorter,
 without accents), so another spelling says nothing of where the money goes.
 
+### A right that goes down
+
+A company's rights are looked at when a change is built, at the gate, and once more when its turn under the rate limit has come, right before its first request (`ebapi::leaving_if`). A change without a
+yes needs `auto` each time, so one that began before the user chose "vragen" does not go. After its first request a change goes on to its end: half of it is worse.
+
+The layout of an invoice (`sjabloon_wijzigen` with `opmaak`) always asks: the bank account an invoice is paid to stands in it, and a mail of an invoice does not show it.
+
 ### Looking changes nothing
 
 The look runs all a tool does before `approve`, so none of that may change anything at e-Boekhouden. Every request that
@@ -165,6 +175,7 @@ and after the yes the period is opened and exactly that is put in it.
   An invoice that was made and booked as a sales invoice (`factuur_verwerken`) is not held against a mutation made by hand yet.
 - **It is looked up at three moments:** when a change is asked, when another one ended, and at the yes itself, under the lock of the queue. A proposal remembers of which others it said so, by their numbers, also on the disk: one more makes a new version, and a yes to the one before it sends nothing. So of two
   yeses right after each other the second one finds the first on its way.
+- **An `onbekend` stays in the history** until somebody looked at it and a week has passed, however full the history is. Of a full history what was never carried out goes first. At most 500 changes wait for one company.
 - **Of a change about several things each is remembered.** After an `onbekend` of `facturen_mailen` a mail of one of those invoices,
   or of another set with one of them in it, says so. The same for `aanmaning_versturen` and `betaalbestand_maken`, by invoice.
 - The very same change is known by its arguments, without what says nothing (null, empty), and by what the tool builds from

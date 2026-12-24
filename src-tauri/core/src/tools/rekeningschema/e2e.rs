@@ -680,7 +680,7 @@ async fn kostenplaatsen_change_only_after_approval_and_go_on_a_mutatie_line() {
             .proposal
             .lines
             .iter()
-            .any(|l| l.label == "Regel 1" && l.value.ends_with("kostenplaats Projecten>Noord")),
+            .any(|l| l.label == "Regel 1" && l.value.contains("kostenplaats Projecten>Noord")),
         "{:?}",
         history.proposal.lines
     );
@@ -710,7 +710,7 @@ async fn an_edited_mutatie_keeps_or_names_its_kostenplaats() {
     assert!(
         last_lines(&h)
             .iter()
-            .any(|l| l.label == "Regel 1" && l.value.ends_with("kostenplaats Projecten>Noord")),
+            .any(|l| l.label == "Regel 1" && l.value.contains("kostenplaats Projecten>Noord")),
         "{:?}",
         last_lines(&h)
     );

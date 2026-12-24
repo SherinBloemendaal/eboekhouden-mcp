@@ -357,7 +357,7 @@ async fn what_was_deleted_again_can_be_booked_anew() {
     );
     fake.answer(
         "GET mutatie/gridtable",
-        day(json!([[41, 3908, "2026-11-06T00:00:00", 1284.29]])),
+        day(json!([[41, 3908, "2026-11-06T00:00:00", 1284.29, 6]])),
     );
     fake.answer("POST mutatie/bulk/delete", json!({"removedIds": [41]}));
     let deleted = talk.call("mutatie_verwijderen", json!({"nr": 3908})).await;

@@ -263,8 +263,8 @@ impl EbClient {
             call.error = Some("Ongeldig pad".into());
             return call;
         };
-        if let Err(late) = in_time() {
-            call.error = Some(late);
+        if let Err(why) = may_leave() {
+            call.error = Some(why);
             return call;
         }
         let started = Instant::now();
@@ -434,8 +434,8 @@ impl EbClient {
             went: false,
             unclear: false,
         };
-        if let Err(late) = in_time() {
-            call.error = Some(late);
+        if let Err(why) = may_leave() {
+            call.error = Some(why);
             return call;
         }
         match crate::hub::invoke(&self.base, cookies, hub, target, argument).await {
@@ -505,8 +505,8 @@ impl EbClient {
         // A change that must leave soon after the look it follows does not wait longer than that for its turn.
         let patience = left().map_or(patience, |left| patience.min(left));
         let permit = self.limiter.acquire(patience).await;
-        if let Err(late) = in_time() {
-            call.error = Some(late);
+        if let Err(why) = may_leave() {
+            call.error = Some(why);
             return call;
         }
         let _permit = match permit {
@@ -1522,6 +1522,20 @@ pub async fn leaving_by<T>(by: TokioInstant, call: impl Future<Output = T>) -> T
     LEAVE_BY.scope(by, call).await
 }
 
+/// Whether something may still happen, or why not.
+pub type Still = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
+
+tokio::task_local! {
+    /// What is asked once more when the turn of the running task's call has come (`leaving_if`).
+    static STILL: Still;
+}
+
+/// Runs `call`, which does not leave when `still` says no by the time its turn has come: that can be a minute after it was
+/// allowed.
+pub async fn leaving_if<T>(still: Still, call: impl Future<Output = T>) -> T {
+    STILL.scope(still, call).await
+}
+
 /// How long the running task's call has left; `None` when nothing limits it.
 fn left() -> Option<Duration> {
     LEAVE_BY
@@ -1529,11 +1543,11 @@ fn left() -> Option<Duration> {
         .ok()
 }
 
-/// Whether the running task's call may still leave.
-fn in_time() -> Result<(), String> {
+/// Whether the running task's call may still leave: asked right before it does.
+fn may_leave() -> Result<(), String> {
     match left() {
         Some(left) if left.is_zero() => Err(TOO_LATE.into()),
-        _ => Ok(()),
+        _ => STILL.try_with(|still| still()).unwrap_or(Ok(())),
     }
 }
 
