@@ -459,7 +459,8 @@ mod tests {
                 get(|| async {
                     axum::Json(serde_json::json!({
                         "colMetadata": [{"name": "id"}, {"name": "datum"}, {"name": "rekening"}, {"name": "mutDatum"}, {"name": "mutBedrag"}, {"name": "mutOmschrijving"}, {"name": "mutFactuur"}, {"name": "grootboekId"}, {"name": "opmerking"}, {"name": "hasFiles"}, {"name": "verwerkFailureReason"}],
-                        "data": [[465233844u64, "2026-11-10T08:00:00", "NL00BANK0123456789", "2026-11-06T00:00:00", -2.0, "BCK*Parkeergarage Dams Groningen", "", 11, null, null, null]],
+                        "data": [[465233844u64, "2026-11-10T08:00:00", "NL00BANK0123456789", "2026-11-06T00:00:00", -2.0, "BCK*Parkeergarage Dams Groningen", "", 11, null, null, null],
+                                 [465233845u64, "2026-11-10T08:00:00", "NL00BANK0123456789", "2026-11-06T00:00:00", -2.0, "BCK*Parkeergarage Dams Groningen", "", 11, null, null, null]],
                         "rowCount": 1, "offset": 0, "limit": 2000
                     }))
                 }),
@@ -559,7 +560,7 @@ mod tests {
             let call = post(
                 serde_json::json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": "mutatie_toevoegen", "arguments": {
                     "soort": "geld_uitgegeven", "datum": "2026-11-06", "rekening": "1010", "omschrijving": "Parkeergarage",
-                    "regels": [{"tegenrekening": "4550", "bedrag": 2}], "bankregel_id": 465233844u64
+                    "regels": [{"tegenrekening": "4550", "bedrag": 2}], "bankregel_id": 465233844u64 + u64::from(id == 5)
                 }}}),
                 session.clone(),
             );
@@ -810,7 +811,8 @@ mod tests {
         assert_eq!(detail.body, request);
         assert_eq!(detail.args["omschrijving"], "Parkeergarage");
 
-        // Without approval the booking goes straight through, and the history says so.
+        // Without approval the booking goes straight through, and the history says so. It is of another bank line:
+        // the same one again would be asked.
         set_write(Rights::AUTO);
         let (is_error, text) = book(5).await;
         assert!(!is_error, "{text}");

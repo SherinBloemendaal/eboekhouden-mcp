@@ -156,6 +156,15 @@ and after the yes the period is opened and exactly that is put in it.
 - **A change that ended `onbekend` counts for a week as one that may have come through.** The very same change then asks, also
   where the account needs no approval, and the proposal says that an earlier try may have gone through. A change that ran when
   EB MCP stopped is `onbekend` too.
+- **What is booked is there once, whatever its words are** (`write::once_only`, from the request itself). Three things make two bookings the same: the relatie with the
+  invoice number and whether it came in or went out, the bank line, and the relatie (or the account, when none goes along) with the kind, the amount and the day. Two different bank lines are always two things. A booking of something that was booked,
+  is being booked or ended `onbekend` says so with the number and the day of that mutation ("Let op, al gedaan"). Of two that wait the later one names the other, and the first one does from its next version on. This goes as far back as the history has contents:
+  not to what was cleared, or went after its days (90, unless set otherwise). A proposal that said it already goes on saying it. A booking of 0.9 is known by its request.
+  Where the account needs no approval it is asked. It is a warning and forbids nothing: two real invoices can have the same amount and day, and a yes to the version that says it books it.
+  Where nobody can approve it is refused then, and the user does it in e-Boekhouden. A mutation that was deleted here again does not count, and an edited mutation is known by what it became and not by what it was.
+  An invoice that was made and booked as a sales invoice (`factuur_verwerken`) is not held against a mutation made by hand yet.
+- **It is looked up at three moments:** when a change is asked, when another one ended, and at the yes itself, under the lock of the queue. A proposal remembers of which others it said so, by their numbers, also on the disk: one more makes a new version, and a yes to the one before it sends nothing. So of two
+  yeses right after each other the second one finds the first on its way.
 - **Of a change about several things each is remembered.** After an `onbekend` of `facturen_mailen` a mail of one of those invoices,
   or of another set with one of them in it, says so. The same for `aanmaning_versturen` and `betaalbestand_maken`, by invoice.
 - The very same change is known by its arguments, without what says nothing (null, empty), and by what the tool builds from

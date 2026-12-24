@@ -342,7 +342,7 @@ pub struct RelatiesArgs {
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct AkkoordStatusArgs {
-    /// Het voorstel_id uit het antwoord van een tool die iets wijzigt. Zonder: alle voorstellen van de laatste 24 uur.
+    /// Het voorstel_id uit het antwoord van een tool die iets wijzigt. Zonder: alles wat nog wacht of loopt, en alle voorstellen van de laatste 24 uur.
     pub voorstel_id: Option<u64>,
 }
 
@@ -1072,6 +1072,20 @@ impl Run {
         }
     }
 
+    /// What this booking puts in the books once (`write::once_only`): another one of the same says so, whatever its words are.
+    /// `was`: the mutation an edit begins from.
+    fn books_once(&self, tool: &str, body: &Value, was: Option<&Value>) {
+        if let Some(write) = &self.write
+            && let Some(concerns) = approvals::Concern::of_booking(self.account.id, tool, body, was)
+        {
+            write
+                .concerns
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .extend(concerns);
+        }
+    }
+
     /// What is read from here on decides the next request: that leaves within `AppState::fresh` of this moment, or not
     /// at all. Without it the moment of the last read counts, whatever that was about.
     fn deciding(&self) {
@@ -1292,6 +1306,8 @@ const NOT_APPROVED: &str =
     "EB MCP hield deze wijziging tegen: er is geen akkoord voor. Er is niets gewijzigd.";
 /// Why a change was held back at the last moment: that it leaves could not be written down.
 const NOT_NOTED: &str = "EB MCP kon niet op de schijf vastleggen dat deze wijziging vertrekt en heeft haar daarom niet verstuurd; kijk of de datamap vol of niet te beschrijven is.";
+/// Under this name `mutatie_wijzigen` notes the mutation it begins from (`Run::also`).
+pub(crate) const THE_MUTATION: &str = "de mutatie";
 /// Under this name a tool notes the bank line it books (`Run::also`).
 const BANK_LINE: &str = "de bankregel";
 /// The answer of a write tool whose task stopped halfway (a panic, or the app shutting down).
@@ -2443,7 +2459,9 @@ impl EbMcp {
             let how = format!("{} {client}", approvals::BY_QUESTION);
             match approvals.approve_in_chat(id, Some(revision), how, now_ms()) {
                 Ok(()) => log::info!("proposal {id} approved through the client's question"),
-                Err(NotApproved::Changed(_)) => return self.waiting_answer(id, None),
+                Err(NotApproved::Changed(now)) => {
+                    return self.waiting(id, None, self.overtaken(id, now));
+                }
                 // Somebody else was first: what came of that follows.
                 Err(NotApproved::Gone) => {}
             }
@@ -2479,6 +2497,21 @@ impl EbMcp {
                 _ = progress.tick() => {}
             }
         }
+    }
+
+    /// What the client has to know when the user said yes to a version that something else overtook meanwhile. `None` when the
+    /// proposal itself says what became different (`Proposal::stopped`).
+    fn overtaken(&self, id: u64, now: u64) -> Option<String> {
+        let proposal = self.state.approvals.get(id)?.record.proposal;
+        let what = if proposal.why_it_waits().is_some() {
+            "Zeg de gebruiker wat er in voor_de_gebruiker staat."
+        } else {
+            "Een waarschuwing die in de vraag stond geldt niet meer, want die andere wijziging ging niet door. Zeg dat de gebruiker."
+        };
+        proposal.stopped.is_none().then(|| format!(
+            "Er is niets gewijzigd: intussen gebeurde er iets anders, en het voorstel is nu versie {now}. {what} \
+             Is de wijziging dan nog nodig, leg haar opnieuw voor met akkoord_opnieuw_vragen (voorstel_id {id}); is zij niet meer nodig, trek haar in met akkoord_intrekken. Doe deze aanroep niet opnieuw."
+        ))
     }
 
     /// The answer of a tool whose change waits for the user: not an error, and it says how to follow up.
@@ -2599,7 +2632,7 @@ impl EbMcp {
             );
         }
         format!(
-            "Er is geen voorstel met id {id} in EB MCP. akkoord_status zonder voorstel_id geeft de voorstellen van de laatste 24 uur."
+            "Er is geen voorstel met id {id} in EB MCP. akkoord_status zonder voorstel_id geeft alles wat nog wacht of loopt, en de voorstellen van de laatste 24 uur."
         )
     }
 
@@ -2929,12 +2962,13 @@ impl EbMcp {
                     return Ok(());
                 }
                 Err((approvals::NotAlone::Same(first), ..)) => return same(first),
-                // It may have come through the time before, so this one is asked, whatever the account allows.
-                Err((approvals::NotAlone::TriedBefore, back_ask, back)) => {
+                // It may be there already, so this one is asked, whatever the account allows.
+                Err((approvals::NotAlone::Before(why), back_ask, back)) => {
                     (ask, technical) = (back_ask, back);
                     if let Some(message) = self.state.cannot_approve(danger, run.can_ask) {
                         return Err(Halt::Refused(format!(
-                            "Precies deze wijziging ging kort geleden al naar e-Boekhouden zonder duidelijk antwoord, dus zij kan al gebeurd zijn. Daarom vraagt zij nu akkoord. {NOT_AGAIN} {}. {message}",
+                            "Deze wijziging kan er al zijn: {}. Daarom vraagt zij nu akkoord. {NOT_AGAIN} {}. {message}",
+                            why.replace('\n', ". "),
                             where_to_look(tool)
                         )));
                     }
@@ -4799,7 +4833,7 @@ impl EbMcp {
     }
 
     #[tool(
-        description = "Hoe het staat met wijzigingen die op het akkoord van de gebruiker in EB MCP wachten of wachtten. Met voorstel_id (uit het antwoord van een tool die iets wijzigt): dat ene voorstel met zijn status, wat er gevraagd is en, zodra het is uitgevoerd, het resultaat of de fout. Zonder voorstel_id: alle voorstellen van de laatste 24 uur met hun status, ook wijzigingen die zonder akkoord zijn doorgevoerd. Statussen: wacht, bezig, uitgevoerd, mislukt, onbekend (naar e-Boekhouden gestuurd, maar of het is uitgevoerd is niet zeker: kijk eerst voordat je het opnieuw probeert), geweigerd, vervallen, ingetrokken, teruggestuurd (de gebruiker stuurde het terug met een opmerking). Leest alleen; vraag niet telkens opnieuw als de status wacht is, de gebruiker beslist in zijn eigen tempo.",
+        description = "Hoe het staat met wijzigingen die op het akkoord van de gebruiker in EB MCP wachten of wachtten. Met voorstel_id (uit het antwoord van een tool die iets wijzigt): dat ene voorstel met zijn status, wat er gevraagd is en, zodra het is uitgevoerd, het resultaat of de fout. Zonder voorstel_id: alles wat nog wacht of loopt, en alle voorstellen van de laatste 24 uur met hun status, ook wijzigingen die zonder akkoord zijn doorgevoerd. Statussen: wacht, bezig, uitgevoerd, mislukt, onbekend (naar e-Boekhouden gestuurd, maar of het is uitgevoerd is niet zeker: kijk eerst voordat je het opnieuw probeert), geweigerd, vervallen, ingetrokken, teruggestuurd (de gebruiker stuurde het terug met een opmerking). Leest alleen; vraag niet telkens opnieuw als de status wacht is, de gebruiker beslist in zijn eigen tempo.",
         annotations(
             title = "Akkoord status",
             read_only_hint = true,
@@ -4824,11 +4858,12 @@ impl EbMcp {
                 }
             },
             None => {
+                // What is not over is told however old it is: a proposal waits for days.
                 let since = crate::state::now_ms().saturating_sub(24 * 60 * 60 * 1000);
                 let list: Vec<Value> = self
                     .state
                     .approvals
-                    .since(since)
+                    .open_or_since(since)
                     .iter()
                     .map(|detail| self.status_of(detail, false))
                     .collect();
@@ -5793,6 +5828,7 @@ impl EbMcp {
                 if let Some((id, f)) = &uploaded {
                     built.lines.push(line("Upload", f.line(id)));
                 }
+                run.books_once(TOOL, &built.body, None);
                 this.approve(&run, TOOL, &built, false).await?;
                 let mut booked = this
                     .change(&run, "POST", "mutatie", Some(&built.body))
@@ -5847,7 +5883,8 @@ impl EbMcp {
                     .await?;
                 let open = this.open_posten_van(&run, &args, &model).await?;
                 let built = write::mutatie_gewijzigd(&args, &model, &books, open.as_deref())?;
-                run.also("de mutatie", &model);
+                run.also(THE_MUTATION, &model);
+                run.books_once(TOOL, &built.body, Some(&model));
                 this.approve(&run, TOOL, &built, false).await?;
                 // The invoices may have been paid or changed while the proposal waited.
                 let open = this.open_posten_van(&run, &args, &model).await?;
@@ -7901,7 +7938,7 @@ impl ServerHandler for EbMcp {
                  Heeft de gebruiker wachten in de aanroep aangezet (status zegt het bij wacht_op_akkoord), dan blijft de aanroep eerst open tot de gebruiker in EB MCP beslist (hooguit een paar minuten) en geeft hij dan de uitkomst zelf: uitgevoerd met het resultaat, of geweigerd; pas als de gebruiker in die tijd niet beslist, komt status wacht. \
                  Doe de aanroep dan niet opnieuw, en ook niet als je client hem afbrak: de wijziging wacht al. \
                  Vertel de gebruiker dat er in EB MCP een wijziging op akkoord wacht, ga gerust verder met ander werk, \
-                 en vraag de uitkomst later op met akkoord_status (met voorstel_id voor één voorstel en zijn resultaat; zonder voor alles van de laatste 24 uur). \
+                 en vraag de uitkomst later op met akkoord_status (met voorstel_id voor één voorstel en zijn resultaat; zonder voor alles wat nog wacht en alles van de laatste 24 uur). \
                  Klopt een voorstel dat nog wacht niet, of is het niet meer nodig, trek het dan zelf in met akkoord_intrekken (met een korte reden) in plaats van de gebruiker te vragen het te weigeren; na goedkeuring kan dat niet meer. \
                  Een geïmporteerde bankregel verwerken kan: bankregels geeft de onverwerkte regels met hun id, en mutatie_toevoegen met bankregel_id boekt de mutatie en verwerkt de regel in één keer, bij elke soort, ook een factuurbetaling. \
                  Boek geld van een bankregel nooit zonder bankregel_id: dan blijft de regel open staan en dreigt een dubbele boeking. \

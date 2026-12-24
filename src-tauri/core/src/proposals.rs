@@ -71,13 +71,17 @@ pub struct Again {
     /// The user was told that the same waits already, that a look could not be made, and that the same may have gone out
     /// before (`tried_before`). Not in which words: those would be words of the file.
     pub beside: bool,
+    /// Which others did the same, and whether each was done or still ran when this was written.
+    #[serde(default)]
+    pub done: Vec<(u64, bool)>,
     pub tried: bool,
     pub blocked: bool,
     pub by_question: bool,
     /// Whose sign-in it was asked for (`identity`), without naming it.
     pub identity: String,
     /// The same, or a part of it, went out before without a clear answer.
-    pub tried_before: bool,
+    #[serde(default)]
+    pub tried_before: Vec<(u64, bool)>,
     /// What the user last said yes to, and whether there was such a yes: a difference is told against it.
     pub seen: Shown,
     pub answered: bool,
