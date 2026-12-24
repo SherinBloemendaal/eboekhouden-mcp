@@ -81,7 +81,7 @@ final class AppModel {
         look = core.menubar(updateWaiting: false)
         settings = core.settingsGet()
         screen = Launch.firstScreen ?? .dashboard
-        notice = core.startupNotice()
+        notice = Launch.showsFirstWeek ? core.forgettingNotice() : core.startupNotice()
         reload()
         // `--demo --pane signin`: the demo's sign-in of Groenrijk, which asks for a code, started from the panel.
         if Launch.isDemo, Launch.firstPane == "signin", let groenrijk = accounts.first(where: { $0.session == nil }) {

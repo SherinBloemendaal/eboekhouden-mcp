@@ -108,7 +108,7 @@ pub struct AccountView {
 }
 
 /// "Vanaf 31 december ruimt EB MCP op", with what goes and what can be done about it.
-fn forgetting_words(at: u64, keep: crate::settings::Keep) -> String {
+pub fn forgetting_words(at: u64, keep: crate::settings::Keep) -> String {
     const MONTHS: [&str; 12] = [
         "januari",
         "februari",

@@ -9,7 +9,7 @@ import type { GlassAnswer } from '../lib/glass'
 import { timeline, type Entry, type StatsView } from '../lib/log'
 import type { ServerInfo } from '../lib/server'
 import type { Channel } from '../lib/updates'
-import { accounts, approvalRecord, clients, history, logEntries, queue, serverInfo, settings, SHOWCASE_ENTRY, stats } from './fixtures'
+import { accounts, approvalRecord, clients, forgettingNotice, history, logEntries, queue, serverInfo, settings, SHOWCASE_ENTRY, stats } from './fixtures'
 
 type Args = Record<string, unknown>
 
@@ -18,8 +18,8 @@ const reads: Record<string, (args: Args) => unknown> = {
   accounts_list: (): AccountView[] => accounts,
   settings_get: (): Settings => settings,
   server_info: (): ServerInfo => serverInfo,
-  startup_notice: (): string | null => null,
-  forgetting_notice: (): string | null => null,
+  startup_notice: (): string | null => (new URLSearchParams(location.search).has('first-week') ? forgettingNotice : null),
+  forgetting_notice: (): string | null => forgettingNotice,
   approvals_clear: (): number => 0,
   running_calls: (): number => 0,
   autostart_get: (): boolean => true,
@@ -88,7 +88,8 @@ mockIPC((cmd, payload) => answer(cmd, (payload ?? {}) as Args), { shouldMockEven
  * Demo-only parameters, in the address before the hash (demo.html?open=2304#/verzoeken), for what the app shows
  * only after a click. `open`: the MCP call Verzoeken opens, by its id, or "showcase" for the one picked in the
  * fixtures. `expand`: also unfold its e-Boekhouden calls in the list. Akkoord needs none: the app's own
- * `#/akkoord?open=<id>` opens a proposal. `lights=0` (above) leaves out the window buttons.
+ * `#/akkoord?open=<id>` opens a proposal. `lights=0` (above) leaves out the window buttons. `first-week`: with the
+ * banner of the first week, before EB MCP cleans up for the first time.
  */
 async function openRequest(): Promise<void> {
   const params = new URLSearchParams(location.search)
