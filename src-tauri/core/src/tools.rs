@@ -2399,19 +2399,22 @@ impl EbMcp {
                     _ = progress.tick() => {}
                 }
             };
-            match answered.map(|answer| answer.action) {
+            let answered = answered.map(|answer| answer.action);
+            if !matches!(
+                answered,
+                Ok(ElicitationAction::Accept | ElicitationAction::Decline)
+            ) {
+                approvals.question_closed(id);
+            }
+            match answered {
                 // A yes to this part; the next one is asked, and nothing happens yet.
                 Ok(ElicitationAction::Accept) => continue,
                 Ok(ElicitationAction::Decline) => {
                     approvals.end(id, Answer::Refused(CLIENT_DECLINED.to_owned()), now_ms());
                 }
                 // Nobody said yes and nobody said no.
-                Ok(_) => {
-                    approvals.question_closed(id);
-                    return self.waiting_answer(id, None);
-                }
+                Ok(_) => return self.waiting_answer(id, None),
                 Err(error) => {
-                    approvals.question_closed(id);
                     log::info!(
                         "proposal {id}: its question got no answer ({error}); it goes on waiting"
                     );

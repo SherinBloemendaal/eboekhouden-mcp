@@ -190,7 +190,17 @@ async fn both_programs_take_up_what_was_kept() {
         }
         // A second one waits for the first to stop, and then does not start.
         let mut second = Program(start());
-        assert!(!second.0.wait().unwrap().success(), "{program}");
+        let ended = loop {
+            if let Some(ended) = second.0.try_wait().unwrap() {
+                break ended;
+            }
+            assert!(
+                tokio::time::Instant::now() < until,
+                "a second {program} runs"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+        assert!(!ended.success(), "{program}");
         assert_eq!(status(waits).await["status"], "wacht");
         drop(running);
         let state = started(&dir, &fake.base);
