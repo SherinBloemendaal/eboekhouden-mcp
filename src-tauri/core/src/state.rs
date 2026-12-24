@@ -100,6 +100,7 @@ pub struct AppState {
     approval_wait_secs: AtomicU64,
     /// How long contents are kept (Instellingen, Bewaren; on a server its settings).
     keep: std::sync::Mutex<Keep>,
+    unsure_how_long: AtomicBool,
     /// Whether the time can be believed by which they go.
     clock: crate::clock::Clock,
     /// Akkoord in de chat (`eb-mcp-server`): there is no window to approve in, so the AI client approves a
@@ -184,6 +185,7 @@ impl AppState {
             sign_in: OnceLock::new(),
             approval_wait_secs: AtomicU64::new(0),
             keep: Default::default(),
+            unsure_how_long: AtomicBool::new(false),
             clock: Default::default(),
             chat_approval: AtomicBool::new(false),
             headless: AtomicBool::new(false),
@@ -231,6 +233,12 @@ impl AppState {
         self.minute_at(now_ms());
     }
 
+    /// As if the program ran that long since its last minute.
+    #[cfg(test)]
+    pub(crate) fn runs_on(&self, ms: u64) {
+        self.clock.ran.fetch_add(ms, Ordering::SeqCst);
+    }
+
     pub(crate) fn minute_at(&self, now: u64) {
         let mut changed = self.approvals.tidy(now) > 0;
         // Contents go for good, so only by a time that can be believed.
@@ -251,6 +259,15 @@ impl AppState {
     /// How long the contents of the history and the request log are kept.
     pub fn keep(&self) -> Keep {
         *self.keep.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Whether those are the longest there are, since it could not be read what was chosen.
+    pub fn unsure_how_long(&self) -> bool {
+        self.unsure_how_long.load(Ordering::Relaxed)
+    }
+
+    pub fn set_unsure_how_long(&self, unsure: bool) {
+        self.unsure_how_long.store(unsure, Ordering::Relaxed);
     }
 
     pub fn set_keep(&self, keep: Keep) {

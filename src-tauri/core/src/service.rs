@@ -130,12 +130,24 @@ pub fn forgetting_words(at: u64, keep: crate::settings::Keep) -> String {
         .map(|at| at.with_timezone(&chrono::Local))
         .map(|at| format!("{} {}", at.day(), MONTHS[at.month0() as usize]))
         .unwrap_or_default();
-    let days = |days: u32| match days {
-        365 => "1 jaar".to_owned(),
-        days => format!("{days} dagen"),
-    };
     format!(
         "Vanaf {day} ruimt EB MCP op. Van wijzigingen ouder dan {} gaan de namen, bedragen en teksten weg. Verzoeken ouder dan {} gaan helemaal weg. Dit komt niet terug. Wil je iets houden? Maak dan eerst een export, of kies bij Instellingen een langere tijd.",
+        days(keep.history_days),
+        days(keep.request_days)
+    )
+}
+
+fn days(days: u32) -> String {
+    match days {
+        365 => "1 jaar".to_owned(),
+        days => format!("{days} dagen"),
+    }
+}
+
+/// That it is not known how long the user wanted to keep contents.
+fn unsure_words(keep: crate::settings::Keep) -> String {
+    format!(
+        "EB MCP kon niet lezen hoelang je gegevens wilt bewaren. Voor de zekerheid bewaart het nu de geschiedenis {} en verzoeken {}. Kies opnieuw bij Instellingen, Bewaren.",
         days(keep.history_days),
         days(keep.request_days)
     )
@@ -193,6 +205,7 @@ impl Service {
         app_state.take_up(&dir);
         app_state.set_approval_wait(approval_wait(&settings.get()));
         app_state.set_keep(settings.get().keep());
+        app_state.set_unsure_how_long(settings.unsure_how_long());
         // Calls logged by 0.4.0 carry no wait yet: their proposals' records know when it began and ended.
         for detail in app_state.approvals.since(0) {
             let record = &detail.record;
@@ -580,6 +593,8 @@ impl Service {
         self.settings.set(value)?;
         // From the next minute on.
         self.state.set_keep(keep);
+        self.state
+            .set_unsure_how_long(self.settings.unsure_how_long());
         // Tool calls that start from now on wait this long; a call that waits already keeps its own limit.
         self.state.set_approval_wait(wait);
         Ok(before)
@@ -766,14 +781,16 @@ impl Service {
         written.map_err(|e| format!("De export kon niet worden bewaard: {e}"))
     }
 
-    /// What the user has to know before old contents go for the first time, in his words. `None` once that began, and when there
-    /// is nothing that can go.
+    /// What the user has to know of how long contents are kept, in his words: that it could not be read what he chose, and before
+    /// old contents go for the first time that they will. `None` when there is neither.
     pub fn forgetting_notice(&self) -> Option<String> {
-        let at = self.state.forgetting_starts_at()?;
-        if self.state.log.is_empty() && self.state.approvals.history(Some(1)).is_empty() {
-            return None;
-        }
-        Some(forgetting_words(at, self.state.keep()))
+        let keep = self.state.keep();
+        let unsure = self.state.unsure_how_long().then(|| unsure_words(keep));
+        let empty = self.state.log.is_empty() && self.state.approvals.history(Some(1)).is_empty();
+        let begins = self.state.forgetting_starts_at().filter(|_| !empty);
+        let begins = begins.map(|at| forgetting_words(at, keep));
+        let words: Vec<String> = [unsure, begins].into_iter().flatten().collect();
+        (!words.is_empty()).then(|| words.join("\n\n"))
     }
 
     /// Leegmaken: the history of approvals, on the disk as well. What waits, runs or is `onbekend` stays. How many went.
@@ -1164,6 +1181,13 @@ mod tests {
                 request_days: 14,
             },
         );
+        let unsure = unsure_words(crate::settings::Keep {
+            history_days: 365,
+            request_days: 90,
+        });
+        for part in ["kon niet lezen", "1 jaar", "90 dagen", "Kies opnieuw"] {
+            assert!(unsure.contains(part), "{unsure}");
+        }
         for part in [
             "Vanaf 31 december ",
             "wijzigingen ouder dan 1 jaar",

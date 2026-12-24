@@ -2312,9 +2312,7 @@ impl EbMcp {
     ) -> CallToolResult {
         let refused = |text: String| CallToolResult::error(vec![ContentBlock::text(text)]);
         let not_waiting = |detail: Option<approvals::Detail>| match detail {
-            None => refused(format!(
-                "Er is geen voorstel met id {id} in EB MCP. akkoord_status zonder voorstel_id geeft de voorstellen van de laatste 24 uur."
-            )),
+            None => refused(self.no_such(id)),
             Some(detail) => refused(format!(
                 "Voorstel {id} wacht niet op akkoord (status: {}); er is niets gevraagd. akkoord_status zegt wat ermee gebeurde.",
                 detail.record.status.dutch()
@@ -2590,6 +2588,19 @@ impl EbMcp {
     /// Whether a yes in the chat (`akkoord_geven`) approves this proposal.
     fn in_chat(&self, id: u64) -> bool {
         self.state.chat_approval() && !self.state.approvals.by_question(id)
+    }
+
+    /// The answer for a number that is not in the history. One that was given out before may well have been carried out: the
+    /// history was cleared, or it is one of long ago.
+    fn no_such(&self, id: u64) -> String {
+        if (1..=self.state.approvals.last_id()).contains(&id) {
+            return format!(
+                "Voorstel {id} staat niet meer in de geschiedenis van EB MCP: die is leeggemaakt, of het was te lang geleden. Wat ervan is gekomen, is hier niet bekend. De wijziging kan zijn uitgevoerd. Vraag haar NIET zomaar opnieuw aan, want dan kan het twee keer gebeuren: kijk eerst in e-Boekhouden, of vraag het de gebruiker."
+            );
+        }
+        format!(
+            "Er is geen voorstel met id {id} in EB MCP. akkoord_status zonder voorstel_id geeft de voorstellen van de laatste 24 uur."
+        )
     }
 
     /// Until when a yes to a proposal counts. In the chat it has to come much sooner than the proposal lapses.
@@ -4751,6 +4762,9 @@ impl EbMcp {
                 "verzoeken_dagen": keep.request_days,
                 // Said before the first of it goes: on a server nobody reads it in a window.
                 "ruimt_voor_het_eerst_op": self.state.forgetting_starts_at().and_then(local_time),
+                "let_op": self.state.unsure_how_long().then_some(
+                    "Wat de gebruiker koos, was niet te lezen. EB MCP bewaart daarom zo lang mogelijk, tot hij opnieuw kiest bij Instellingen, Bewaren. Zeg hem dat."
+                ),
             },
             "alleen_lezen": !can_write,
             "wacht_op_akkoord": match self.state.approval_wait() {
@@ -4804,9 +4818,9 @@ impl EbMcp {
                     value
                 }
                 None => {
-                    return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
-                        "Er is geen voorstel met id {id} in EB MCP. akkoord_status zonder voorstel_id geeft de voorstellen van de laatste 24 uur."
-                    ))]));
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(
+                        self.no_such(id),
+                    )]));
                 }
             },
             None => {
@@ -4865,9 +4879,7 @@ impl EbMcp {
                     value.to_string(),
                 )]))
             }
-            Err(approvals::NotWithdrawn::Unknown) => refused(format!(
-                "Er is geen voorstel met id {id} in EB MCP. akkoord_status zonder voorstel_id geeft de voorstellen van de laatste 24 uur."
-            )),
+            Err(approvals::NotWithdrawn::Unknown) => refused(self.no_such(id)),
             Err(approvals::NotWithdrawn::NotWaiting(status)) => refused(format!(
                 "Voorstel {id} wacht niet meer op akkoord (status: {}), dus het is niet in te trekken. {}",
                 status.dutch(),
@@ -4947,9 +4959,7 @@ impl EbMcp {
             words
         };
         let Some(detail) = self.state.approvals.get(id) else {
-            return refused(format!(
-                "Er is geen voorstel met id {id} in EB MCP. akkoord_status zonder voorstel_id geeft de voorstellen van de laatste 24 uur."
-            ));
+            return refused(self.no_such(id));
         };
         if detail.record.status != approvals::Status::Waiting {
             return refused(format!(
