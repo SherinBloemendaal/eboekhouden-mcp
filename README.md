@@ -168,7 +168,7 @@ The steps for a Mac that runs the image with `docker compose` from `~/.eb-mcp` (
    rm -rf ~/.eb-mcp/data-trial
    ```
 
-   The answer must be `{"name":"eb-mcp-server","version":"0.10.1"}` (or the version you installed), and the start line in the terminal must count your accounts and say `akkoord via de client alles`. Stop here when it does not.
+   The answer must be `{"name":"eb-mcp-server","version":"0.11.0"}` (or the version you installed), and the start line in the terminal must count your accounts and say `akkoord via de client alles`. Stop here when it does not.
 
 6. **Switch.** Stop the container, keeping it for the way back, and turn the service on at the same port and data folder.
 
@@ -177,7 +177,7 @@ The steps for a Mac that runs the image with `docker compose` from `~/.eb-mcp` (
    ~/.local/bin/eb-mcp-server service on --env-file ~/.eb-mcp/server.env
    ```
 
-   `service on` must end with `eb-mcp-server 0.10.1 antwoordt op http://127.0.0.1:47821/mcp`. When it says that something else answers there, the container still holds the port.
+   `service on` must end with `eb-mcp-server 0.11.0 antwoordt op http://127.0.0.1:47821/mcp`. When it says that something else answers there, the container still holds the port.
 
 7. **Check.**
 
