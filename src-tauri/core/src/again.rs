@@ -131,6 +131,8 @@ async fn lane(
             }
             Work::Look(look) => {
                 let looked = match state.approvals.open_of(look.id) {
+                    // Nobody waits for it any more, and before it began there is nothing to finish: what comes after it goes first.
+                    _ if look.done.is_closed() => Looked::Done,
                     Some((_, revision)) => {
                         one(&state, &peer, look.id, Turn::Look(revision), look.sign_in).await
                     }
@@ -252,6 +254,7 @@ fn changed(label: &str, was: Option<&str>, now: Option<&str>) -> Differs {
         was: was.map(str::to_owned),
         now: now.map(str::to_owned),
         text: None,
+        amounts: false,
     }
 }
 
@@ -345,6 +348,7 @@ pub(crate) fn differs(was: &Shown, now: &Shown) -> Vec<Differs> {
             was: None,
             now: None,
             text: Some("de regels staan in een andere volgorde".into()),
+            amounts: false,
         });
     }
     found
@@ -377,6 +381,7 @@ fn leaves(name: &str, was: &Value, now: &Value, found: &mut Vec<Differs>) {
                     was: None,
                     now: None,
                     text: Some(format!("{name}: andere velden")),
+                    amounts: false,
                 });
             }
         }
@@ -405,6 +410,7 @@ fn leaves(name: &str, was: &Value, now: &Value, found: &mut Vec<Differs>) {
                     was: None,
                     now: None,
                     text: Some(format!("{name}: een andere volgorde")),
+                    amounts: false,
                 });
             }
         }
@@ -429,21 +435,39 @@ fn leaves(name: &str, was: &Value, now: &Value, found: &mut Vec<Differs>) {
                     text: Some(format!(
                         "{name}: hierin staat iets dat EB MCP verbergt (een wachtwoord, token of code), en dat is veranderd of na een herstart van EB MCP niet meer te vergelijken"
                     )),
+                    amounts: false,
                 });
                 return;
             }
+            let field = name.rsplit(", ").next().unwrap_or(name);
             let word = |v: &Value| match v {
                 Value::Null => None,
                 Value::String(text) => Some(text.clone()),
-                // An amount, as the user writes it: 108,90.
-                Value::Number(n) if n.is_f64() && crate::cents::of(v).is_some() => {
-                    crate::cents::of(v).map(crate::statement::euro)
-                }
+                // An amount, as the user writes it: 108,90. A quantity is none: 1,5.
+                Value::Number(n) => Some(match crate::cents::of(v) {
+                    Some(cents) if is_money(field) => crate::statement::euro(cents),
+                    _ => n.to_string().trim_end_matches(".0").replace('.', ","),
+                }),
                 other => Some(other.to_string()),
             };
-            found.push(changed(name, word(&seen).as_deref(), word(&is).as_deref()));
+            let money = |v: &Value| {
+                v.is_null() || (v.is_number() && is_money(field) && crate::cents::of(v).is_some())
+            };
+            found.push(Differs {
+                amounts: money(&seen) && money(&is),
+                ..changed(name, word(&seen).as_deref(), word(&is).as_deref())
+            });
         }
     }
+}
+
+/// Whether a field of e-Boekhouden with this name holds an amount: the sort of its number does not say it, since 121,00 comes as 121 and a
+/// quantity as 1.5.
+fn is_money(field: &str) -> bool {
+    let field = field.to_lowercase();
+    ["bedrag", "prijs", "totaal", "tarief", "openstaand"]
+        .iter()
+        .any(|name| field.contains(name))
 }
 
 /// Whether each thing in a list has an id, and no two the same.
@@ -492,8 +516,10 @@ pub(crate) fn cannot(why: Why, said: String, mutation: Option<Booked>) -> Stoppe
             now: None,
             // The tool's own words, whole: they say what to do.
             text: Some(said),
+            amounts: false,
         }],
         seen: false,
+        before: false,
     }
 }
 

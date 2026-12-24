@@ -26,6 +26,11 @@ const USAGE: &str = "Gebruik:
   eb-mcp-server service on [--env-file <bestand>]  de server op de achtergrond zetten, of opnieuw starten
   eb-mcp-server service off                        de dienst stoppen en weghalen
   eb-mcp-server service status                     of de dienst draait, en welke versie antwoordt
+  eb-mcp-server service socket on --user <naam>    de wachtende wijzigingen laten zien aan een app van een andere
+                                                   gebruiker van deze computer (Gideon); akkoord geven kan daar niet
+  eb-mcp-server service socket renew               die app een nieuw geheim geven
+  eb-mcp-server service socket off
+  eb-mcp-server service socket status
   eb-mcp-server account list
   eb-mcp-server account add <naam> --username <gebruikersnaam> [--change <niveau>] [--delete <niveau>]
                                    [--send <niveau>] [--heavy <niveau>]
@@ -39,7 +44,7 @@ const USAGE: &str = "Gebruik:
   eb-mcp-server requests clear                     de verzoeken leegmaken; dit kan niet terug
   eb-mcp-server --version
 
-Een niveau is off (uit), ask (vragen) of auto. Elke opdracht met account, history of requests neemt ook
+Een niveau is off (uit), ask (vragen) of auto. Elke opdracht met service socket, account, history of requests neemt ook
 --env-file; zonder leest hij het instellingenbestand van de dienst. Voor history en requests moet de server uit staan. Een wachtwoord wordt gevraagd, of gelezen van de standaardinvoer.";
 
 /// What the program was asked to do, from its arguments.
@@ -55,6 +60,10 @@ enum Command {
     },
     ServiceOff,
     ServiceStatus,
+    Socket {
+        env_file: Option<PathBuf>,
+        action: SocketAction,
+    },
     Account {
         env_file: Option<PathBuf>,
         action: Action,
@@ -63,6 +72,14 @@ enum Command {
         env_file: Option<PathBuf>,
         action: HistoryAction,
     },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum SocketAction {
+    On { user: String },
+    Off,
+    Renew,
+    Status,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -177,7 +194,30 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Command, String> {
         },
         ["service", "off"] => Command::ServiceOff,
         ["service", "status"] => Command::ServiceStatus,
-        ["service", ..] => return Err("Kies service on, service off of service status.".into()),
+        ["service", "socket", ref rest @ ..] => {
+            let action = match *rest {
+                ["on"] => SocketAction::On {
+                    user: options
+                        .take("user")?
+                        .ok_or("service socket on vraagt --user <naam van de gebruiker>.")?,
+                },
+                ["off"] => SocketAction::Off,
+                ["renew"] => SocketAction::Renew,
+                ["status"] => SocketAction::Status,
+                _ => {
+                    return Err(
+                        "Kies service socket on --user <naam>, off, renew of status.".into(),
+                    );
+                }
+            };
+            Command::Socket {
+                env_file: options.env_file()?,
+                action,
+            }
+        }
+        ["service", ..] => {
+            return Err("Kies service on, service off, service status of service socket.".into());
+        }
         ["account", ref rest @ ..] => {
             let action = match *rest {
                 ["list"] => Action::List,
@@ -292,6 +332,7 @@ async fn main() {
         Command::ServiceOn { env_file } => report(service_on(env_file).await),
         Command::ServiceOff => report(service_off()),
         Command::ServiceStatus => report(service_status().await),
+        Command::Socket { env_file, action } => report(socket(env_file, action).await),
         Command::Account { env_file, action } => report(account(env_file, action)),
         Command::History { env_file, action } => report(history(env_file, action)),
     };
@@ -546,6 +587,65 @@ fn history(env_file: Option<PathBuf>, action: HistoryAction) -> Result<i32, Stri
     Ok(0)
 }
 
+/// The socket for an app of the owner that runs as another user (owner/door.rs). The server sees within seconds what is set here.
+#[cfg(unix)]
+async fn socket(env_file: Option<PathBuf>, action: SocketAction) -> Result<i32, String> {
+    use eb_mcp_core::owner::door::{self, Door};
+    let service = background::installed().ok().flatten();
+    let settings = settings_of(env_file, service.as_ref())?;
+    let data = server::data_folder(&|name: &str| settings.var(name))?;
+    let is_off = "De socket staat uit: eb-mcp-server service socket on --user <naam> zet hem aan.";
+    match action {
+        SocketAction::On { user } => {
+            let new = Door::of(&user, Path::new(door::FOLDER))?;
+            door::on(&data, &new)?;
+            println!(
+                "De socket staat aan voor {user}: {}",
+                new.socket().display()
+            );
+            println!(
+                "Het geheim staat in {}, en alleen {user} kan het lezen.",
+                new.secret_file().display()
+            );
+            println!(
+                "Een app van {user} kan daarmee zien wat er wacht, het weigeren en het terugsturen. Akkoord geven kan er niet mee."
+            );
+        }
+        SocketAction::Off => {
+            let left = door::off(&data)?;
+            println!("De socket staat uit.");
+            if let Some(left) = left {
+                eprintln!("{left}");
+            }
+        }
+        SocketAction::Renew => {
+            let door = door::door(&data)?.ok_or(is_off)?;
+            door.renew()?;
+            println!("Er is een nieuw geheim. Het vorige werkt niet meer.");
+        }
+        SocketAction::Status => {
+            let Some(door) = door::door(&data)? else {
+                println!("{is_off}");
+                return Ok(1);
+            };
+            println!("Gebruiker:     {}", door.user);
+            println!("Socket:        {}", door.socket().display());
+            let open = door.is_open().await;
+            match &open {
+                Ok(()) => println!("Antwoord:      open"),
+                Err(why) => println!("Antwoord:      dicht. {why}"),
+            }
+            return Ok(i32::from(open.is_err()));
+        }
+    }
+    Ok(0)
+}
+
+#[cfg(not(unix))]
+async fn socket(_: Option<PathBuf>, _: SocketAction) -> Result<i32, String> {
+    Err("Deze socket is er alleen op een Mac en op Linux.".into())
+}
+
 fn account(env_file: Option<PathBuf>, action: Action) -> Result<i32, String> {
     let service = background::installed().ok().flatten();
     let settings = settings_of(env_file, service.as_ref())?;
@@ -685,6 +785,24 @@ mod tests {
         assert_eq!(of(&["service", "status"]), Ok(Command::ServiceStatus));
         assert!(of(&["service"]).is_err());
         assert!(of(&["service", "restart"]).is_err());
+        let socket = |action| {
+            Ok(Command::Socket {
+                env_file: None,
+                action,
+            })
+        };
+        let user = "_gideon".to_owned();
+        assert_eq!(
+            of(&["service", "socket", "on", "--user", "_gideon"]),
+            socket(SocketAction::On { user })
+        );
+        assert_eq!(
+            of(&["service", "socket", "renew"]),
+            socket(SocketAction::Renew)
+        );
+        assert!(of(&["service", "socket", "on"]).is_err(), "for whom");
+        assert!(of(&["service", "socket"]).is_err());
+        assert!(of(&["service", "socket", "off", "--user", "_gideon"]).is_err());
         assert!(of(&["service", "off", "--env-file", "env"]).is_err());
     }
 

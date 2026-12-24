@@ -1,0 +1,121 @@
+{
+  "id": "4429",
+  "version": 2,
+  "shown": "6259121a2e9a217476a986575ad4c5c3d139d0805368edd3ccd5a89fdf8e192e",
+  "state": "waiting",
+  "company": {
+    "id": "c-verhuur",
+    "name": "Noordduin Verhuur"
+  },
+  "right": "change",
+  "about": "Kraanbedrijf Hoogland",
+  "what": "Factuur ontvangen",
+  "total": null,
+  "client": "Claude",
+  "label": "Inkoop december",
+  "made_at": "2026-12-23T11:50:00Z",
+  "expires_at": "2026-12-30T11:50:00Z",
+  "batch": null,
+  "for_good": false,
+  "warnings": [
+    {
+      "kind": "not_looked",
+      "text": "De laatste keer kon dit niet opnieuw worden opgebouwd."
+    }
+  ],
+  "words": [
+    {
+      "label": "Soort",
+      "value": "Factuur ontvangen"
+    },
+    {
+      "label": "Datum",
+      "value": "20-12-2026"
+    },
+    {
+      "label": "Rekening",
+      "value": "1600 Crediteuren"
+    },
+    {
+      "label": "Relatie",
+      "value": "655"
+    },
+    {
+      "label": "Factuur",
+      "value": "KH-9981"
+    },
+    {
+      "label": "Betalingstermijn",
+      "value": "14 dagen"
+    },
+    {
+      "label": "Bedragen",
+      "value": "exclusief btw"
+    },
+    {
+      "label": "Regel 1",
+      "value": "7020 Huur materieel: 640,00 (BTW verlegd)"
+    },
+    {
+      "label": "Bijlage",
+      "value": "KH-9981.heic (2,3 MB), komt na de boeking in het digitaal archief en wordt aan de mutatie gekoppeld"
+    },
+    {
+      "label": "Let op",
+      "value": "De laatste keer kon dit niet opnieuw worden opgebouwd."
+    }
+  ],
+  "booking": {
+    "day": "2026-12-20",
+    "term_days": 14,
+    "relation": {
+      "id": "655",
+      "name": null
+    },
+    "invoice": "KH-9981",
+    "account": {
+      "code": "1600",
+      "name": "Crediteuren"
+    },
+    "text": null,
+    "with_vat": false,
+    "lines": [
+      {
+        "ledger": {
+          "code": "7020",
+          "name": "Huur materieel"
+        },
+        "amount": "64000",
+        "vat": "BTW verlegd",
+        "text": null
+      }
+    ],
+    "payments": [],
+    "vat": null,
+    "bank": null
+  },
+  "mail": null,
+  "paper": {
+    "name": "KH-9981.heic",
+    "bytes": 2310144,
+    "content_type": "image/heic",
+    "sha256": "176c5a7fe8d1504ccd3761eebc1943cf400f899c3cac2a9bf5e4d4061661b659"
+  },
+  "stopped": {
+    "why": "changed",
+    "found_at": "2026-12-23T13:02:00Z",
+    "after_yes": false,
+    "shows": "before",
+    "mutation": null,
+    "differs": [
+      {
+        "field": "other",
+        "label": "Relatie",
+        "was": null,
+        "now": null,
+        "amounts": false,
+        "text": "Relatie 655 is er niet meer in e-Boekhouden."
+      }
+    ]
+  }
+}

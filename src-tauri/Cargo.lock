@@ -1337,6 +1337,7 @@ dependencies = [
  "html5ever",
  "http-body-util",
  "keyring",
+ "libc",
  "log",
  "objc2",
  "objc2-foundation",

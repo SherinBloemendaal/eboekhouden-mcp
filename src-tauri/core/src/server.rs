@@ -590,6 +590,17 @@ pub async fn run(config: Config, accounts: AccountStore) -> Result<(), String> {
         );
     }
 
+    // The lock on the proposals is ours by now, so a socket that is there is one of a server that ended.
+    #[cfg(unix)]
+    let owner = {
+        let (stop, stops) = tokio::sync::watch::channel(false);
+        let serving = state.clone();
+        let calls: crate::owner::door::Calls =
+            Arc::new(move |secret| crate::owner::api::calls(serving.clone(), secret));
+        let keeps = tokio::spawn(crate::owner::door::keep(config.data.clone(), calls, stops));
+        (stop, keeps)
+    };
+
     let router = mcp::router_with(
         state.clone(),
         Arc::new(RwLock::new(config.token)),
@@ -601,6 +612,11 @@ pub async fn run(config: Config, accounts: AccountStore) -> Result<(), String> {
         served = mcp::serve_at(config.listen, router) => served.map_err(|e| format!("de server stopte: {e}")),
         _ = stopped() => Ok(()),
     };
+    #[cfg(unix)]
+    {
+        let _ = owner.0.send(true);
+        let _ = owner.1.await;
+    }
     state.sign_out_all("eb-mcp-server stopt");
     save(&state).await;
     result

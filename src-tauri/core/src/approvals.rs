@@ -188,6 +188,9 @@ pub struct Stopped {
     /// The user saw the version it differs from, since there was a yes to it.
     #[serde(default)]
     pub seen: bool,
+    /// It could not be made anew, so the proposal is still what it was before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub before: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -217,6 +220,9 @@ pub struct Differs {
     pub was: Option<String>,
     pub now: Option<String>,
     pub text: Option<String>,
+    /// `was` and `now` are amounts as this program writes them ("1.284,29"), and not words that look like one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub amounts: bool,
 }
 
 /// How many things that differ the one sentence names.
@@ -1031,7 +1037,7 @@ impl Detail {
     }
 
     /// The number of the mutation the change made, or made something else of.
-    fn mutation(&self) -> Option<u64> {
+    pub fn mutation(&self) -> Option<u64> {
         let made = self.result.as_ref()?["data"]["mutNr"].as_u64();
         made.or_else(|| self.args["nr"].as_u64())
     }
@@ -1060,6 +1066,19 @@ impl Detail {
             Some((y, m, d)) => format!("mutatie {number} van {d:02}-{m:02}-{y}, "),
             None => format!("mutatie {number}, "),
         }
+    }
+
+    /// When it ended.
+    pub fn ended_at(&self) -> u64 {
+        let record = &self.record;
+        self.finished_at
+            .or(record.decided_at)
+            .unwrap_or(record.proposal.asked_at)
+    }
+
+    /// Its place among what ended: the whole second, and its number.
+    pub fn place_in_time(&self) -> (u64, u64) {
+        (self.ended_at() / 1000, self.record.proposal.id)
     }
 
     /// Since when nothing has to be done with it any more. `None` as long as it waits, runs, or nobody looked what became of it.
@@ -1408,6 +1427,45 @@ struct Waiting {
     unkept: Option<Unkept>,
 }
 
+/// What a line warns of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mind {
+    /// It may have been carried out before.
+    TriedBefore,
+    /// The same waits as well.
+    Second,
+    AlreadyDone,
+    /// It ends with the program.
+    NotKept,
+    NotLooked,
+    /// What the tool itself says.
+    Other,
+}
+
+/// The file a proposal takes along, without its bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Paper {
+    pub name: String,
+    pub bytes: u64,
+    /// The media type, told from the bytes, when it is one that can be shown.
+    pub content_type: Option<String>,
+    pub sha256: String,
+}
+
+/// A proposal with all an app of the owner shows of it, and the word over that (`AsShown`).
+#[derive(Clone, Debug)]
+pub struct Whole {
+    pub record: Record,
+    /// As they are, while it waits. The record of one that ended has them without what looks like a secret.
+    pub facts: Option<Facts>,
+    pub minds: Vec<(Mind, Line)>,
+    pub paper: Option<Paper>,
+    /// It could not be made anew, so what is shown is what it was before.
+    pub before: bool,
+    pub word: String,
+}
+
 /// A look that could not be made.
 #[derive(Clone, Debug)]
 struct Tried {
@@ -1588,13 +1646,21 @@ impl Waiting {
 
     /// The lines of the proposal as the user reads them: what the queue has to say first, then the tool's own.
     fn lines(&self, stopped: Option<&Stopped>) -> Vec<Line> {
+        presented(self.said(stopped).into_iter().map(|(_, l)| l).collect())
+    }
+
+    /// The same, with for each line that says to look first of which kind it is. That comes from where it is made, and not from its
+    /// words. What a tool begins with "Let op" is `Mind::Other`.
+    fn said(&self, stopped: Option<&Stopped>) -> Vec<(Option<Mind>, Line)> {
         let made = match &self.statement {
             Some(statement) => statement.lines(),
             None => self.kept.shown.lines.clone(),
         };
         let mut lines = Vec::new();
-        lines.extend(stopped.map(|s| line("Let op, veranderd", s.words())));
-        lines.extend(self.tried.as_ref().map(|Tried { had_yes, why }| match had_yes {
+        let mut mind = |kind, line| lines.extend(Option::map(line, |line| (kind, line)));
+        // Told on its own (`Proposal::stopped`).
+        mind(None, stopped.map(|s| line("Let op, veranderd", s.words())));
+        let tried = self.tried.as_ref().map(|Tried { had_yes, why }| match had_yes {
             true => line(
                 NOT_LOOKED,
                 format!("na het akkoord kon EB MCP dit niet eerst nakijken in e-Boekhouden, dus er is niets verstuurd: {why}"),
@@ -1603,13 +1669,18 @@ impl Waiting {
                 NOT_CHECKED,
                 format!("EB MCP kon net niet in e-Boekhouden kijken of dit nog klopt: {why}"),
             ),
-        }));
-        lines.extend(self.tried_before.as_ref().map(|tried| tried.line.clone()));
-        lines.extend(self.done.as_ref().map(|done| done.line.clone()));
-        lines.extend(self.waits.as_ref().map(|waits| waits.line.clone()));
-        lines.extend(self.unkept.map(Self::words_of));
-        lines.extend(made);
-        presented(lines)
+        });
+        mind(Some(Mind::NotLooked), tried);
+        let of = |one: &Option<Already>| one.as_ref().map(|one| one.line.clone());
+        mind(Some(Mind::TriedBefore), of(&self.tried_before));
+        mind(Some(Mind::AlreadyDone), of(&self.done));
+        mind(Some(Mind::Second), of(&self.waits));
+        mind(Some(Mind::NotKept), self.unkept.map(Self::words_of));
+        for line in made {
+            let kind = line.label.starts_with("Let op").then_some(Mind::Other);
+            mind(kind, Some(line));
+        }
+        lines
     }
 
     /// What is another than what the user last said yes to.
@@ -1621,6 +1692,7 @@ impl Waiting {
             mutation: None,
             differs,
             seen: self.answered,
+            before: false,
         })
     }
 }
@@ -1822,6 +1894,7 @@ fn believed(detail: &mut Detail, waiting: &mut Waiting, now: u64) {
             mutation: None,
             differs: Vec::new(),
             seen: waiting.answered,
+            before: false,
         });
         stopped.why = before.map_or(Why::Changed, |stopped| stopped.why);
         stopped.differs.insert(
@@ -1831,6 +1904,7 @@ fn believed(detail: &mut Detail, waiting: &mut Waiting, now: u64) {
                 was: None,
                 now: None,
                 text: Some("EB MCP kon dit niet meer maken zoals het er staat. Dat was voordat EB MCP opnieuw startte".into()),
+                amounts: false,
             },
         );
         proposal.stopped = Some(stopped);
@@ -3400,6 +3474,79 @@ impl Approvals {
         Some(Self::word(&inner, detail))
     }
 
+    /// What waits or runs, the oldest first, whole.
+    pub fn open_whole(&self) -> Vec<Whole> {
+        let inner = self.lock();
+        let open = |d: &&Detail| d.record.status.open();
+        let mut all: Vec<Whole> = inner
+            .records
+            .iter()
+            .filter(open)
+            .map(|detail| Self::whole_of(&inner, detail))
+            .collect();
+        all.sort_by_key(|one| one.record.proposal.id);
+        all
+    }
+
+    /// One proposal whole, also when it ended.
+    pub fn whole(&self, id: u64) -> Option<Whole> {
+        let inner = self.lock();
+        let detail = inner.records.iter().find(|d| d.record.proposal.id == id)?;
+        Some(Self::whole_of(&inner, detail))
+    }
+
+    fn whole_of(inner: &Inner, detail: &Detail) -> Whole {
+        let proposal = &detail.record.proposal;
+        let id = &proposal.id;
+        let waiting = inner.pending.get(id).or_else(|| inner.running.get(id));
+        let minds = waiting.map_or_else(Vec::new, |waiting| {
+            let (kinds, lines): (Vec<_>, Vec<_>) =
+                waiting.said(proposal.stopped.as_ref()).into_iter().unzip();
+            let lines = kinds.into_iter().zip(presented(lines));
+            lines.filter_map(|(kind, l)| Some((kind?, l))).collect()
+        });
+        let hash = waiting.and_then(|w| w.file_hash.clone());
+        Whole {
+            record: detail.record.clone(),
+            facts: match waiting {
+                Some(waiting) => waiting.kept.shown.facts.clone(),
+                None => detail.facts.clone(),
+            },
+            minds,
+            // A statement is no paper that is shown: what goes out of it is in its words.
+            paper: proposal
+                .file
+                .as_ref()
+                .zip(hash)
+                .map(|(file, sha256)| Paper {
+                    name: readable::one_line(&file.name),
+                    bytes: file.size,
+                    content_type: file.kind.clone(),
+                    sha256,
+                }),
+            // One from the file of 0.10 does not say it itself.
+            before: proposal.stopped.as_ref().is_some_and(|s| s.before)
+                || waiting.is_some_and(|w| w.blocked),
+            word: Self::word(inner, detail),
+        }
+    }
+
+    /// The bytes of the file that goes along with a proposal as it was shown: those that would go out. `Ok(None)` when it has none.
+    pub fn paper_shown(
+        &self,
+        id: u64,
+        seen: AsShown<'_>,
+    ) -> Result<Option<Arc<[u8]>>, NotAnswered> {
+        let inner = self.lock();
+        match Self::answerable(&inner, id, seen) {
+            // Looking at it is no answer: it can be on its way.
+            Ok(_) | Err(NotAnswered::Running) => {}
+            Err(why) => return Err(why),
+        }
+        let waiting = inner.pending.get(&id).or_else(|| inner.running.get(&id));
+        Ok(waiting.and_then(|w| w.file.clone()))
+    }
+
     /// The word of a proposal as if its record were this one.
     #[cfg(test)]
     pub fn word_for_test(&self, id: u64, detail: &Detail) -> String {
@@ -3580,6 +3727,7 @@ impl Approvals {
                     mutation: None,
                     differs: Vec::new(),
                     seen: waiting.answered,
+                    before: false,
                 });
                 stopped.differs.insert(
                     0,
@@ -3588,6 +3736,7 @@ impl Approvals {
                         was: Some(was),
                         now: Some(is),
                         text: None,
+                        amounts: false,
                     },
                 );
             }
@@ -3613,6 +3762,7 @@ impl Approvals {
     pub fn blocked(&self, id: u64, turn: Turn, mut stopped: Stopped) {
         self.reopen(id, turn, |waiting, proposal| {
             stopped.seen = waiting.answered;
+            stopped.before = true;
             if let Some(found) = waiting.changed(stopped.at) {
                 stopped.differs.extend(found.differs);
             }
@@ -4016,6 +4166,27 @@ impl Approvals {
             })
             .map(|(_, d)| d.record.clone())
             .collect()
+    }
+
+    /// What ended, the latest first: by the whole second in which it did, and then by its number, since a no to many has one moment.
+    /// `before`: only what comes after this place in that order. At most `limit` that `wanted` takes, and whether there are more.
+    pub fn ended_whole(
+        &self,
+        before: Option<(u64, u64)>,
+        limit: usize,
+        wanted: &dyn Fn(&Detail) -> bool,
+    ) -> (Vec<Detail>, bool) {
+        let inner = self.lock();
+        let mut found: Vec<&Detail> = inner
+            .records
+            .iter()
+            .filter(|d| !d.record.status.open())
+            .filter(|d| before.is_none_or(|before| d.place_in_time() < before))
+            .collect();
+        found.sort_by_key(|d| std::cmp::Reverse(d.place_in_time()));
+        let mut found = found.into_iter().filter(|d| wanted(d));
+        let page = found.by_ref().take(limit).cloned().collect();
+        (page, found.next().is_some())
     }
 
     /// One proposal with its technical data.
@@ -5333,6 +5504,7 @@ mod tests {
             was: was.map(str::to_owned),
             now: now.map(str::to_owned),
             text: None,
+            amounts: false,
         };
         let long = "woord ".repeat(100);
         proposal.stopped = Some(Stopped {
@@ -5345,6 +5517,7 @@ mod tests {
                     was: None,
                     now: None,
                     text: Some("De relatie heeft geen e-mailadres.\nAkkoord: ja".into()),
+                    amounts: false,
                 },
                 differs("Bericht", Some("kort"), Some(&long)),
                 differs("de factuur, totaal", None, Some("2,00")),
@@ -5353,6 +5526,7 @@ mod tests {
                 differs("de factuur, datum", Some("1"), Some("2")),
             ],
             seen: true,
+            before: false,
         });
         assert_eq!(
             proposal.why_it_waits().unwrap(),

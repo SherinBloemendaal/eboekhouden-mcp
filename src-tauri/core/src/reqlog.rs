@@ -151,6 +151,31 @@ pub struct EbEntry {
     pub signin: bool,
 }
 
+impl EbEntry {
+    /// Whether e-Boekhouden said something about what it has, as `ApiCall::unread` has it.
+    fn answered(&self) -> bool {
+        self.error.is_none() || !matches!(self.status, 0..=399 | 401 | 408 | 429 | 500..)
+    }
+
+    /// Nobody was signed in, or not any more.
+    fn signed_out(&self) -> bool {
+        let session = self.headers.iter().any(|(name, _)| name == "Authorization");
+        matches!(self.status, 300..=399 | 401) || (self.status == 0 && !session)
+    }
+}
+
+/// Calls that only read and got no answer of use, of one company and for one reason.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FailedReads {
+    /// The name of the company, as the log has it.
+    pub account: String,
+    pub count: u64,
+    pub said: String,
+    pub last_at: u64,
+    /// Whether signing in would help.
+    pub sign_in: bool,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Entry {
@@ -748,6 +773,62 @@ impl RequestLog {
         // log in between is followed by another.
         self.changed();
         id
+    }
+
+    /// The calls since `since` that only read and got no answer of use from e-Boekhouden, together for one company and one reason, the
+    /// latest first. `changes`: whether a tool changes something. That somebody was not signed in is left out once e-Boekhouden
+    /// answered that company again.
+    pub fn failed_reads(&self, since: u64, changes: &dyn Fn(&str) -> bool) -> Vec<FailedReads> {
+        let entries = self.entries.lock().unwrap();
+        let calls: HashMap<u64, &EbEntry> = entries
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Eb(e) => Some((e.id, e)),
+                Entry::Mcp(_) => None,
+            })
+            .collect();
+        let answered = |account: &str| {
+            let of = calls
+                .values()
+                .filter(|e| e.account.as_deref() == Some(account) && e.answered());
+            of.map(|e| e.at).max().unwrap_or(0)
+        };
+        let mut found: Vec<FailedReads> = Vec::new();
+        for entry in entries.iter().rev() {
+            let Entry::Mcp(call) = entry else { continue };
+            if call.at < since || call.outcome != Outcome::Error || changes(&call.tool) {
+                continue;
+            }
+            let failed = call.calls.iter().filter_map(|id| calls.get(id));
+            let Some(failed) = failed.into_iter().find(|e| !e.answered()) else {
+                continue;
+            };
+            let (Some(account), Some(said)) = (&failed.account, &failed.error) else {
+                continue;
+            };
+            let sign_in = failed.signed_out();
+            if sign_in && answered(account) > failed.at {
+                continue;
+            }
+            match found
+                .iter_mut()
+                .find(|f| f.account == *account && f.said == *said)
+            {
+                Some(one) => {
+                    one.count += 1;
+                    one.last_at = one.last_at.max(failed.at);
+                }
+                None => found.push(FailedReads {
+                    account: account.clone(),
+                    count: 1,
+                    said: said.clone(),
+                    last_at: failed.at,
+                    sign_in,
+                }),
+            }
+        }
+        found.sort_by_key(|one| std::cmp::Reverse(one.last_at));
+        found
     }
 
     /// Newest first, without bodies.
