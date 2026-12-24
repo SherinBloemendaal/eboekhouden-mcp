@@ -3,21 +3,76 @@
 
 /// Styling that a mail somebody typed does not have: a light or an unknown colour of the text, a dark one behind it, letters of next
 /// to nothing, a place of its own or off the page, or anything that makes a text transparent, cut off or turned.
-pub fn can_hide(css: &str) -> bool {
+///
+/// `unset`: nothing in the message can set a custom property (`may_set`), so `var(--name)` has no value anywhere.
+pub fn can_hide(css: &str, unset: bool) -> bool {
     let css = without_comments(&css.to_ascii_lowercase());
     // A name or a value written with escapes.
     css.contains('\\')
         || css.split([';', '{', '}']).any(|declaration| {
             declaration
                 .split_once(':')
-                .is_some_and(|(name, value)| hides(name.trim(), value.trim()))
+                .is_some_and(|(name, value)| hides(name.trim(), value.trim(), unset))
         })
 }
 
-fn hides(name: &str, value: &str) -> bool {
+/// Whether this style can give a custom property (`--name`) a value, for any element: every `--` that is not the name in a
+/// `var()` counts, also in a comment, and so does what is written with escapes or fetched from somewhere else.
+pub fn may_set(css: &str) -> bool {
+    let css = css.to_ascii_lowercase();
+    if css.contains('\\') || css.contains("@import") {
+        return true;
+    }
+    let mut rest = css.as_str();
+    while let Some(at) = rest.find("--") {
+        let (before, after) = (&rest[..at], &rest[at + 2..]);
+        rest = if before.trim_end_matches(' ').ends_with("var(") {
+            after.trim_start_matches(in_a_name)
+        } else if before.ends_with("<!") || after.starts_with('>') {
+            // `<!--` and `-->`, that Word puts around a style.
+            after
+        } else {
+            return true;
+        };
+    }
+    false
+}
+
+fn in_a_name(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '-' | '_')
+}
+
+/// What a colour is when no custom property is set: a `var()` is what stands behind its comma, and without that the colour of
+/// what it stands in.
+fn without_variables(colour: &str) -> &str {
+    let mut colour = colour;
+    loop {
+        let Some(inside) = colour
+            .strip_prefix("var(")
+            .and_then(|rest| rest.strip_suffix(')'))
+        else {
+            return colour;
+        };
+        let Some(name) = inside.trim_start().strip_prefix("--") else {
+            return colour;
+        };
+        let rest = name.trim_start_matches(in_a_name);
+        if rest.len() == name.len() {
+            return colour;
+        }
+        match rest.trim_start().strip_prefix(',') {
+            Some(fallback) => colour = fallback.trim(),
+            None if rest.trim().is_empty() => return "inherit",
+            None => return colour,
+        }
+    }
+}
+
+fn hides(name: &str, value: &str, unset: bool) -> bool {
     let value = value.trim_end_matches("!important").trim();
     let unknown = value.contains("var(") || value.contains("calc(");
     match name {
+        "color" if unset => shade(without_variables(value)) != Shade::Dark,
         "color" | "-webkit-text-fill-color" => shade(value) != Shade::Dark,
         "background" | "background-color" => parts(value)
             .iter()
@@ -209,7 +264,8 @@ mod tests {
             "/* x */color/* y */:/* z */#fff",
             ".a{color:#111}.b{color:#fff}",
         ] {
-            assert!(can_hide(css), "{css}");
+            assert!(can_hide(css, false), "{css}");
+            assert!(can_hide(css, true) || css == "color:var(--x)", "{css}");
         }
     }
 
@@ -231,7 +287,82 @@ mod tests {
             "font:normal 12px/18px Arial",
             "/* Font Definitions */ @font-face {font-family:Calibri; panose-1:2 15 5 2 2 2 4 3 2 4;} p.MsoNormal {margin:0cm; font-size:11.0pt;} a:link {color:blue;} @page WordSection1 {size:612.0pt 792.0pt;}",
         ] {
-            assert!(!can_hide(css), "{css}");
+            assert!(!can_hide(css, false) && !can_hide(css, true), "{css}");
+        }
+    }
+
+    /// Without a value it is the colour of what it stands in, and what stands behind the comma is judged as any colour.
+    #[test]
+    fn a_colour_without_a_value_is_the_one_around_it() {
+        for css in [
+            "color:var(--linkColor)",
+            "COLOR : VAR( --linkColor ) !important",
+            "color:var(--a, #333)",
+            "color:var(--a, var(--b, rgb(1, 2, 3)))",
+            "color:var(--a,var(--b))",
+        ] {
+            assert!(!can_hide(css, true), "{css}");
+            assert!(can_hide(css, false), "{css}");
+        }
+        for css in [
+            "color:var(--a, white)",
+            "color:VAR(--A,WHITE)",
+            "color:var(--a, var(--b, #fff))",
+            "color:var(--a,)",
+            "color:var(--a, unknown)",
+            "color:var(--a) white",
+            "color:var(--)",
+            "color:var(a)",
+            "color:v\\61r(--a)",
+            "color:#fff;color:var(--a)",
+            // In every other place it stays unknown.
+            "-webkit-text-fill-color:var(--a)",
+            "font-size:var(--a)",
+            "margin-left:var(--a)",
+            "opacity:var(--a)",
+        ] {
+            assert!(can_hide(css, true), "{css}");
+        }
+        // As deep as a message can be long.
+        let deep = 10_000;
+        let of = |colour: &str| {
+            format!(
+                "color:{}{colour}{}",
+                "var(--a,".repeat(deep),
+                ")".repeat(deep)
+            )
+        };
+        assert!(!can_hide(&of("#333"), true) && can_hide(&of("#fff"), true));
+    }
+
+    #[test]
+    fn knows_what_can_set_a_custom_property() {
+        for css in [
+            "--x:#fff",
+            "color:red;--X : white",
+            ":root{--x:#fff}",
+            "@property --x {syntax:'<color>';inherits:true;initial-value:white}",
+            "@import url(https://x.example/a.css);",
+            "@IMPORT 'a.css';",
+            "\\2d\\2dx:#fff",
+            "-\\2d x:#fff",
+            "color:var(--y);--x:#fff",
+            "/*var(*/--x:#fff",
+            "content:\"/*\";--x:#fff;/**/",
+            "<!----x:#fff",
+            "<!/**/--x:#fff",
+            "color:var(--a--b);/**/--x/**/:/**/#fff",
+        ] {
+            assert!(may_set(css), "{css}");
+        }
+        for css in [
+            "",
+            "color:var(--linkColor)",
+            "color:var( --a, var(--b--c))",
+            "<!-- p.MsoNormal {margin:0cm; color:#111} -->",
+            "margin-left:-3px;-webkit-hyphens:none",
+        ] {
+            assert!(!may_set(css), "{css}");
         }
     }
 }
