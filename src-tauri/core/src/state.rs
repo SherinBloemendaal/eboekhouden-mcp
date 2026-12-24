@@ -741,6 +741,7 @@ impl AppState {
         // e-Boekhouden dropped the session on this very call. A read is asked again after one sign-in; a change
         // is never sent twice by EB MCP, whatever the answer was.
         if method == "GET"
+            && !crate::ebapi::is_a_change()
             && matches!(call.status, 300..=399 | 401)
             && self.revive(account_id).await
         {
@@ -1278,6 +1279,16 @@ mod tests {
         let call = state.api_get(id, "lezen", &[], None, "test").await;
         assert!(call.error.unwrap().starts_with("Niet ingelogd bij"));
         assert_eq!(started.load(Ordering::SeqCst), 1);
+
+        // Nor is a change that e-Boekhouden takes as a GET, while a read of the same is.
+        state.revived.lock().unwrap().clear();
+        state.jar_put("oud", vec![("auth-token".into(), "oud".into())]);
+        state.add_session(id, "A", "oud");
+        let read = state.api_get(id, "lezen", &[], None, "test");
+        let call = crate::ebapi::leaving_if(Arc::new(|| Ok(())), read).await;
+        assert_eq!((call.status, call.went), (401, true));
+        assert_eq!(started.load(Ordering::SeqCst), 1, "it is not sent again");
+        state.revived.lock().unwrap().insert(id, Instant::now());
 
         // Later it may try again; a sign-in that fails leaves the call failing, without a loop.
         state.revived.lock().unwrap().clear();
