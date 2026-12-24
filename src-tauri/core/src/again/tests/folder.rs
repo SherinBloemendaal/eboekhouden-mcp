@@ -779,12 +779,13 @@ async fn nothing_of_a_secret_is_in_the_folder() {
     fake.answer("GET relatie/3", relatie("4711", "hunter3"));
     let id = fake.talk().await.call("factuur_mailen", mail()).await.id();
     fake.answer("POST factuur/mail", json!({"__wait": true}));
+    // All but the lock, that holds nothing and that Windows lets nobody else read.
     let all = |fake: &Fake| -> String {
         std::fs::read_dir(Folder::path(&fake.dir))
             .unwrap()
-            .map(|e| {
-                String::from_utf8_lossy(&std::fs::read(e.unwrap().path()).unwrap()).into_owned()
-            })
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| !path.ends_with("lock"))
+            .map(|path| String::from_utf8_lossy(&std::fs::read(path).unwrap()).into_owned())
             .collect()
     };
     let clean = |text: &str| {
