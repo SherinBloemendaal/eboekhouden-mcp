@@ -1,0 +1,90 @@
+{
+  "id": "4386",
+  "version": 1,
+  "shown": "6d1f0c5b7a9e3428d0b1c6f7e8a95243bb70d1e2f3c4a5968778695a4b3c2d1e",
+  "state": "unknown",
+  "company": {
+    "id": "c-duinzicht",
+    "name": "Duinzicht Beheer"
+  },
+  "right": "change",
+  "about": "Bakkerij Zonneveld",
+  "what": "Geld uitgegeven",
+  "total": "3840",
+  "client": "Claude",
+  "label": "Bankregels december",
+  "made_at": "2026-12-23T08:41:00Z",
+  "expires_at": "2026-12-30T11:20:00Z",
+  "batch": null,
+  "for_good": false,
+  "ways": [],
+  "warnings": [],
+  "words": [
+    {
+      "label": "Soort",
+      "value": "Geld uitgegeven"
+    },
+    {
+      "label": "Datum",
+      "value": "21-12-2026"
+    },
+    {
+      "label": "Rekening",
+      "value": "1010 Bank"
+    },
+    {
+      "label": "Bankregel",
+      "value": "21-12-2026, -38,40: BAKKERIJ ZONNEVELD DUINZICHT (id 765); deze boeking verwerkt hem"
+    },
+    {
+      "label": "Bedragen",
+      "value": "inclusief btw"
+    },
+    {
+      "label": "Regel 1",
+      "value": "4550 Kantinekosten: 38,40 (BTW laag 9%)"
+    },
+    {
+      "label": "Totaal",
+      "value": "38,40"
+    }
+  ],
+  "booking": {
+    "day": "2026-12-21",
+    "term_days": null,
+    "relation": null,
+    "invoice": null,
+    "account": {
+      "code": "1010",
+      "name": "Bank"
+    },
+    "text": null,
+    "with_vat": true,
+    "lines": [
+      {
+        "ledger": {
+          "code": "4550",
+          "name": "Kantinekosten"
+        },
+        "amount": "3840",
+        "vat": "BTW laag 9%",
+        "text": null
+      }
+    ],
+    "payments": [],
+    "vat": null,
+    "bank": {
+      "id": "765",
+      "day": "2026-12-21",
+      "amount": "-3840",
+      "text": "BAKKERIJ ZONNEVELD DUINZICHT"
+    }
+  },
+  "before": null,
+  "mail": null,
+  "paper": null,
+  "stopped": null,
+  "ended_at": "2026-12-23T08:52:00Z",
+  "said": "De wijziging is naar e-Boekhouden gestuurd, maar er kwam geen duidelijk antwoord, dus of zij is uitgevoerd is onbekend (Geen verbinding met e-Boekhouden). Kijk eerst in e-Boekhouden bij de mutaties, op de datum en het bedrag, en of een bankregel die erbij hoorde nog openstaat, voordat iemand het opnieuw laat doen.",
+  "settled_at": null
+}

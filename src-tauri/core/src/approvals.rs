@@ -966,6 +966,13 @@ impl Decision {
     }
 }
 
+impl Record {
+    /// Whether nobody looked yet what became of it, while nobody knows that.
+    pub fn to_settle(&self) -> bool {
+        self.status == Status::Unknown && self.settled_at.is_none()
+    }
+}
+
 /// A proposal in the history, as `approvals_history` lists it: without the technical data.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1486,6 +1493,8 @@ pub struct Paper {
 #[derive(Clone, Debug)]
 pub struct Whole {
     pub record: Record,
+    /// `None` as long as it waits or runs.
+    pub ended_at: Option<u64>,
     /// As they are, while it waits. The record of one that ended has them without what looks like a secret.
     pub facts: Option<Facts>,
     pub minds: Vec<Warning>,
@@ -1854,11 +1863,17 @@ pub struct Put {
 
 /// A change that was on its way when EB MCP stopped: nobody knows whether it came through.
 fn stopped_while_running(detail: &mut Detail, now: u64) {
-    let note = crate::tools::unknown_note(&detail.record.proposal.tool, STOPPED_WHILE_RUNNING);
+    let tool = &detail.record.proposal.tool;
+    let note = crate::tools::unknown_note(tool, STOPPED_WHILE_RUNNING);
+    // Its end has the time of now, and it can have stopped days ago.
+    let when = format!(
+        "{STOPPED_WHILE_RUNNING}, en dat kan eerder zijn geweest dan de tijd die erbij staat"
+    );
+    let to_the_owner = crate::tools::unknown_for_the_owner(tool, &when);
     let record = &mut detail.record;
     record.status = Status::Unknown;
     record.error = None;
-    record.note = Some(note.clone());
+    record.note = Some(to_the_owner);
     detail.result = Some(json!({"status": Status::Unknown.dutch(), "let_op": note}));
     detail.finished_at = Some(now);
 }
@@ -1924,6 +1939,9 @@ fn unreadable(id: u64, now: u64) -> Detail {
         some_done: false,
     };
     stopped_while_running(&mut detail, now);
+    detail.record.note = Some(format!(
+        "{STOPPED_WHILE_RUNNING}, en de bestanden ervan zijn niet meer te lezen. Er kan iets zijn veranderd. Kijk in e-Boekhouden wat er is gewijzigd rond het moment dat EB MCP stopte. Dat kan eerder zijn dan de tijd die erbij staat."
+    ));
     detail
 }
 
@@ -3289,7 +3307,10 @@ impl Approvals {
                         .records
                         .iter()
                         .find(|d| d.record.proposal.id == id)
-                        .is_some_and(|d| d.record.status.open() || Self::recent_unknown(d, now))
+                        .is_some_and(|d| {
+                            let open = d.record.status.open() || d.record.to_settle();
+                            open || Self::recent_unknown(d, now)
+                        })
             });
         }
         over
@@ -3772,18 +3793,20 @@ impl Approvals {
         Some(Self::word(&inner, detail))
     }
 
-    /// What waits or runs, the oldest first, whole.
-    pub fn open_whole(&self) -> Vec<Whole> {
+    /// What waits or runs, and what nobody looked at yet of what ended without anyone knowing how. Each the oldest first, whole. Under
+    /// one lock, so one that ends meanwhile is in one of the two.
+    pub fn open_and_unsettled(&self) -> (Vec<Whole>, Vec<Whole>) {
         let inner = self.lock();
-        let open = |d: &&Detail| d.record.status.open();
-        let mut all: Vec<Whole> = inner
-            .records
-            .iter()
-            .filter(open)
-            .map(|detail| Self::whole_of(&inner, detail))
-            .collect();
-        all.sort_by_key(|one| one.record.proposal.id);
-        all
+        let all = |which: &dyn Fn(&Detail) -> bool| {
+            let those = inner.records.iter().filter(|detail| which(detail));
+            let mut all: Vec<Whole> = those.map(|detail| Self::whole_of(&inner, detail)).collect();
+            all.sort_by_key(|one| one.record.proposal.id);
+            all
+        };
+        (
+            all(&|d| d.record.status.open()),
+            all(&|d| d.record.to_settle()),
+        )
     }
 
     /// One proposal whole, also when it ended.
@@ -3820,6 +3843,7 @@ impl Approvals {
         let hash = waiting.and_then(|w| w.file_hash.clone());
         Whole {
             record: detail.record.clone(),
+            ended_at: (!detail.record.status.open()).then(|| detail.ended_at()),
             facts: match waiting {
                 Some(waiting) => waiting.kept.shown.facts.clone(),
                 None => detail.facts.clone(),
@@ -4497,7 +4521,11 @@ impl Approvals {
             }
         }
         if sent {
-            self.finish_unknown(id, &Value::Null, why.to_owned(), now);
+            let tool = self.get(id).map(|detail| detail.record.proposal.tool);
+            let tool = tool.unwrap_or_default();
+            let to_the_client = json!({"status": Status::Unknown.dutch(), "let_op": crate::tools::unknown_note(&tool, why)});
+            let note = crate::tools::unknown_for_the_owner(&tool, why);
+            self.finish_unknown(id, &to_the_client, note, now);
         } else {
             self.finish(id, Err(why.to_owned()), now);
         }
@@ -4590,8 +4618,7 @@ impl Approvals {
             .enumerate()
             // What somebody still has to look at is told however many came after it.
             .filter(|(nth, d)| {
-                let to_settle = d.record.status == Status::Unknown && d.record.settled_at.is_none();
-                *nth < limit.unwrap_or(CAPACITY) || limit.is_none() && to_settle
+                *nth < limit.unwrap_or(CAPACITY) || limit.is_none() && d.record.to_settle()
             })
             .map(|(_, d)| d.record.clone())
             .collect()

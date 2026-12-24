@@ -172,7 +172,7 @@ async fn killed_between_the_request_and_the_answer_it_is_unknown() {
         );
         let note = record.note.unwrap();
         assert!(
-            note.contains("NIET opnieuw") && note.contains("bankregels"),
+            note.contains("in e-Boekhouden bij de mutaties") && note.contains("kan eerder zijn"),
             "{note}"
         );
         assert_eq!(again.state.approvals.count(), 0);

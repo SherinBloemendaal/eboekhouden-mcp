@@ -90,5 +90,8 @@
     "shows": "before",
     "mutation": null,
     "differs": []
-  }
+  },
+  "ended_at": null,
+  "said": null,
+  "settled_at": null
 }

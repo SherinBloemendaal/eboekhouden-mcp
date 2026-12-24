@@ -6,7 +6,9 @@
 use serde_json::{Value, json};
 
 use crate::accounts::{Account, Kind, Level};
-use crate::approvals::{Decision, Detail, Differs, Place, Put, Status, Stopped, Whole, Why};
+use crate::approvals::{
+    Decision, Detail, Differs, Place, Put, Record, Status, Stopped, Whole, Why,
+};
 use crate::readable;
 use crate::reqlog::FailedReads;
 use crate::state::{AppState, ClientApproval, SignedIn, now_ms};
@@ -148,6 +150,10 @@ pub fn proposal(state: &AppState, ways: &Ways, whole: &Whole) -> Value {
     let mut all = shown(whole);
     all["ways"] = json!(ways.for_one(whole));
     all["before"] = state.pasts.of(whole);
+    let record = &whole.record;
+    all["ended_at"] = json!(whole.ended_at.map(moment));
+    all["said"] = json!(said(record));
+    all["settled_at"] = json!(record.settled_at.map(moment));
     all
 }
 
@@ -204,6 +210,17 @@ pub fn shown(whole: &Whole) -> Value {
     })
 }
 
+/// Why it did not go, or where to look. That the owner said no himself needs no words.
+fn said(record: &Record) -> Option<String> {
+    let said = match record.status {
+        Status::Refused if record.place.is_some() => None,
+        Status::Refused | Status::Failed | Status::Lapsed => record.error.as_ref(),
+        Status::Done | Status::Unknown => record.note.as_ref(),
+        _ => None,
+    };
+    said.map(|said| readable::one_line(said))
+}
+
 /// One change that ended, as a line of the history.
 pub fn change(detail: &Detail) -> Value {
     let record = &detail.record;
@@ -230,13 +247,6 @@ pub fn change(detail: &Detail) -> Value {
         Place::Chat => "chat",
         Place::Gideon => "gideon",
     });
-    // Why it did not go, or where to look. That the owner said no himself needs no words.
-    let said = match record.status {
-        Status::Refused if record.place.is_some() => None,
-        Status::Refused | Status::Failed | Status::Lapsed => record.error.as_ref(),
-        Status::Done | Status::Unknown => record.note.as_ref(),
-        _ => None,
-    };
     let mutation = (record.status == Status::Done).then(|| detail.mutation());
     json!({
         "id": proposal.id.to_string(),
@@ -251,7 +261,7 @@ pub fn change(detail: &Detail) -> Value {
         "total": facts.and_then(|f| f.total),
         "client": line(&proposal.client),
         "ended_at": moment(detail.ended_at()),
-        "said": said.map(|said| line(said)),
+        "said": said(record),
         "mutation": mutation.flatten(),
         "settled_at": record.settled_at.map(moment),
         "forgotten": record.forgotten,

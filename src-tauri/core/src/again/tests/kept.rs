@@ -57,7 +57,7 @@ fn save(state: &AppState) {
 }
 
 /// Lets a minute pass twice a day from now, for this many days. The moment after them.
-fn days_pass(state: &AppState, from: u64, days: u64) -> u64 {
+pub(super) fn days_pass(state: &AppState, from: u64, days: u64) -> u64 {
     for half in 0..=days * 2 {
         state.runs_on(DAY / 2);
         state.minute_at(from + half * DAY / 2);

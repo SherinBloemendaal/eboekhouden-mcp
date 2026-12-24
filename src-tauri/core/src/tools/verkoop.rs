@@ -584,9 +584,7 @@ impl EbMcp {
                     return Err(Halt::Error(format!("e-Boekhouden heeft het incassobestand niet gemaakt: {e}")));
                 }
                 Err(Halt::Error(e) | Halt::Refused(e) | Halt::Held(e)) => {
-                    return Err(Halt::Error(format!(
-                        "Of het incassobestand is gemaakt, is niet zeker ({e}). Kijk in e-Boekhouden onder Facturen > Incassobestand > Oude incassobestanden voordat je het opnieuw probeert."
-                    )));
+                    return Err(run.nobody_knows(e));
                 }
             };
             let name = made.as_str().unwrap_or_default().to_owned();

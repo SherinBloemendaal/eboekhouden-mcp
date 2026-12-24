@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use super::shapes::Ways;
 use super::{booking, past, right, shapes, yeses};
 use crate::accounts::{Kind, Level, NotLess};
-use crate::approvals::{AsShown, Looked, NotAnswered, Place, Status};
+use crate::approvals::{AsShown, Looked, NotAnswered, Place, Status, Whole};
 use crate::ebapi::Unread;
 use crate::service::{returned_message, returned_remark};
 use crate::state::{AppEvent, AppState, NotStarted, SignedIn, now_ms};
@@ -478,10 +478,15 @@ async fn sign_out(
 
 async fn proposals(State(state): State<Arc<AppState>>, RawQuery(given): RawQuery) -> Response {
     answer(query(given.as_deref(), []).map(|[]| {
-        let all = state.approvals.open_whole();
+        let (open, unsettled) = state.approvals.open_and_unsettled();
         let ways = Ways::of(&state);
+        let told = |all: &[Whole]| -> Vec<Value> {
+            let one = |one| shapes::proposal(&state, &ways, one);
+            all.iter().map(one).collect()
+        };
         json!({
-            "proposals": all.iter().map(|one| shapes::proposal(&state, &ways, one)).collect::<Vec<_>>(),
+            "proposals": told(&open),
+            "unsettled": told(&unsettled),
             "last_tries": booking::last_tries(&state),
         })
     }))

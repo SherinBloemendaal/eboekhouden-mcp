@@ -166,5 +166,8 @@
     "content_type": "application/pdf",
     "sha256": "df9d69d826562955b9567bb5573926d773476e08b538f92bb24247f4cee0c208"
   },
-  "stopped": null
+  "stopped": null,
+  "ended_at": null,
+  "said": null,
+  "settled_at": null
 }

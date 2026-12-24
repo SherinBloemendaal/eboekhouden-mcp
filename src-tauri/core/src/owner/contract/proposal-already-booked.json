@@ -94,5 +94,8 @@
       "total": "41261"
     },
     "differs": []
-  }
+  },
+  "ended_at": null,
+  "said": null,
+  "settled_at": null
 }
