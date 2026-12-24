@@ -163,7 +163,7 @@ Three pull requests: the queue (a no and a sending back for one version, the mar
 
 **The door** (`owner/door.rs`). Off until `eb-mcp-server service socket on --user _gideon`. `off`, `renew` and `status` beside it.
 
-- `/usr/local/var/eb-mcp-owner`, made once by root with the command that is printed, with `run/api.sock` (0660) and `run/secret` (0640), of the group of
+- `/usr/local/var/eb-mcp-owner`, made once by root with the command that is printed, and in it, made by the server, `run/api.sock` (0660) and `run/secret` (0640), of the group of
   that user. Every rule of `second.rs` of mail-mcp holds: the user has a group of its own, no folder above can be written by others, no link is followed, who is let in is
   who the system says the connection is of, at most 32 at once.
 - There is no other door: one for the own user would be a second set of rules to guard, for nobody. A test makes its own.

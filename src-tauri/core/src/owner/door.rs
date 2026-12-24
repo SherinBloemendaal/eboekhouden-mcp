@@ -1,7 +1,7 @@
 //! The socket for the owner: for one other user of this computer, in a folder of its own outside the data folder.
 //!
-//! Root makes that folder once, with `run/` in it, and there stand `api.sock` and `secret`. It belongs to the user of the server,
-//! so nobody else puts a socket or a secret there, and to the group of the other user, who can only read.
+//! Root makes that folder once, and the server makes `run/` in it, with `api.sock` and `secret`. The folder belongs to the user of the
+//! server, so nobody else puts a socket or a secret there, and to the group of the other user, who can only read.
 //!
 //! What lets somebody in is who he is, as the system says it of the connection. The secret comes after that. It is not the token of
 //! `/mcp`, and is read at each call, so a new one counts at once.
@@ -12,7 +12,7 @@
 //! The same rules as the second socket of mail-mcp (`src/second.rs` there), since Gideon uses both.
 
 use std::io::{Read, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
@@ -54,6 +54,32 @@ pub struct Door {
     pub folder: PathBuf,
 }
 
+/// What is wrong with the folders, and what to do about it.
+#[derive(Debug, PartialEq, Eq)]
+struct Wrong {
+    what: String,
+    /// Nothing when it says so itself.
+    todo: String,
+}
+
+impl Wrong {
+    fn new(what: String, todo: impl Into<String>) -> Wrong {
+        Wrong {
+            what,
+            todo: todo.into(),
+        }
+    }
+}
+
+impl From<Wrong> for String {
+    fn from(wrong: Wrong) -> String {
+        match wrong.todo.as_str() {
+            "" => wrong.what,
+            todo => format!("{} {todo}", wrong.what),
+        }
+    }
+}
+
 /// The user this program runs as.
 fn me() -> u32 {
     // SAFETY: it has no conditions and cannot fail.
@@ -62,6 +88,98 @@ fn me() -> u32 {
 
 fn failed(what: &str, why: std::io::Error) -> String {
     format!("{what}: {why}")
+}
+
+/// Whether a folder has an access control list, which can let others in whatever its mode says. No link is followed.
+#[cfg(target_os = "macos")]
+fn has_list(folder: &Path) -> std::io::Result<bool> {
+    use std::os::unix::ffi::OsStrExt;
+    /// `ACL_TYPE_EXTENDED` of `sys/acl.h`, the only kind a Mac has.
+    const EXTENDED: libc::c_int = 0x100;
+    unsafe extern "C" {
+        fn acl_get_link_np(path: *const libc::c_char, kind: libc::c_int) -> *mut libc::c_void;
+        fn acl_free(list: *mut libc::c_void) -> libc::c_int;
+    }
+    let path = std::ffi::CString::new(folder.as_os_str().as_bytes())?;
+    // SAFETY: the path ends with a zero and lives until the call is over, and a list that is given is freed once.
+    let list = unsafe { acl_get_link_np(path.as_ptr(), EXTENDED) };
+    if !list.is_null() {
+        // SAFETY: see above.
+        unsafe { acl_free(list) };
+        return Ok(true);
+    }
+    let why = std::io::Error::last_os_error();
+    match why.raw_os_error() {
+        // There is no list, or the disk has none.
+        Some(libc::ENOENT | libc::ENOTSUP) => Ok(false),
+        _ => Err(why),
+    }
+}
+
+/// Whether a folder has an access control list, for itself or for what is made in it. No link is followed.
+#[cfg(target_os = "linux")]
+fn has_list(folder: &Path) -> std::io::Result<bool> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(folder.as_os_str().as_bytes())?;
+    for name in [c"system.posix_acl_access", c"system.posix_acl_default"] {
+        // SAFETY: both texts end with a zero, and with no room the call only says how long the value is.
+        let long =
+            unsafe { libc::lgetxattr(path.as_ptr(), name.as_ptr(), std::ptr::null_mut(), 0) };
+        if long >= 0 {
+            return Ok(true);
+        }
+        let why = std::io::Error::last_os_error();
+        // There is no list, or the disk has none.
+        if !matches!(why.raw_os_error(), Some(libc::ENODATA | libc::ENOTSUP)) {
+            return Err(why);
+        }
+    }
+    Ok(false)
+}
+
+/// Not known here, so it is taken to have one.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn has_list(_: &Path) -> std::io::Result<bool> {
+    Ok(true)
+}
+
+/// What is at this path, which has to be a folder and not a link to one. `None` when nothing is there.
+fn folder_at(path: &Path) -> Result<Option<std::fs::Metadata>, Wrong> {
+    const NOT_HERE: &str = "Dit is niet de plek voor de socket.";
+    match std::fs::symlink_metadata(path) {
+        Ok(is) if is.is_dir() => Ok(Some(is)),
+        Ok(is) if is.is_symlink() => Err(Wrong::new(
+            format!(
+                "{} is een koppeling, en de socket volgt er geen.",
+                path.display()
+            ),
+            NOT_HERE,
+        )),
+        Ok(_) => Err(Wrong::new(
+            format!("{} is geen map.", path.display()),
+            NOT_HERE,
+        )),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(Wrong::new(
+            failed(&format!("{} is niet te lezen", path.display()), e),
+            "",
+        )),
+    }
+}
+
+/// Whether this can be the name of a user, as systems give them. What is kept of a door stands in a file every program of the user of the
+/// server can write in, and the name is shown to people.
+fn is_a_name(user: &str) -> bool {
+    !user.is_empty()
+        && user
+            .chars()
+            .all(|one| one.is_alphanumeric() || "._-".contains(one))
+}
+
+/// Whether a path can be shown as it is: a line break in it could show a line of its own among what the program says.
+fn is_printable(path: &Path) -> bool {
+    path.to_str()
+        .is_some_and(|text| text.chars().all(|one| !one.is_control()))
 }
 
 /// How the systems say that there is no such user or group.
@@ -240,130 +358,142 @@ impl Door {
         self.run().join("secret")
     }
 
-    /// What to do when the folder is not as it has to be: a command for root, that he can run without giving anything away or breaking
-    /// anything.
+    /// What only root can put right. `of_root`: whether nobody but root can put something else in the place of the folder.
     ///
-    /// Making the folder is only safe where there is nothing yet, below folders that are of root alone. In one that is there somebody who
-    /// runs as the user of the server can put a link in the place of `run`, and `install -d` follows it as root and gives away what it
-    /// leads to. So one that is there is set aside first, as a whole: that only touches the folder above it, which is of root. Only one
-    /// of that user, or a link: which folder it is stands in a file he can write in, and moving `/usr/local` away breaks the computer.
-    fn for_root(&self) -> String {
-        let there = std::fs::symlink_metadata(&self.folder).ok();
-        self.advice(
-            self.only_root_above(),
-            there.map(|is| is.uid() == me() || is.is_symlink()),
-        )
-    }
-
-    /// `ours`: `None` when nothing is there, else whether it is of the user of the server, or a link.
-    fn advice(&self, only_root_above: bool, ours: Option<bool>) -> String {
-        let quoted = |path: &Path| format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"));
-        match ours {
-            _ if !only_root_above => format!(
-                "De map waar zij in staat moet van root zijn, en voor niemand anders te wijzigen: {}.",
-                self.folder.parent().unwrap_or(&self.folder).display()
-            ),
-            Some(false) => {
-                "Zij is van iemand anders, dus laat haar staan: dit is niet de plek voor de socket."
-                    .into()
-            }
-            Some(true) => {
-                let mut aside = self.folder.clone().into_os_string();
-                aside.push(
-                    chrono::Local::now()
-                        .format(".oud-%Y%m%d-%H%M%S")
-                        .to_string(),
-                );
-                format!(
-                    "Root moet haar eerst in haar geheel opzij zetten: sudo mv {} {}. Geef daarna deze opdracht opnieuw.",
-                    quoted(&self.folder),
-                    quoted(Path::new(&aside))
-                )
-            }
-            // `run` first: until the last moment all of it is of root, and nobody can put a link in it. On Linux a file gets the group of
-            // its folder only when the folder says so (the 2 of 2750); on a Mac it always does.
-            None => format!(
-                "Root maakt haar een keer: sudo install -d -o {} -g {} -m 2750 {} {}",
+    /// The command names that one folder and nothing in it. The folder is of the user of the server from the moment root made it, and
+    /// whoever runs as that user can put a link in it at once: root would follow it, and give away what it leads to. So `run/` is made
+    /// here (`make_run`). It is only named for the folder everybody has: another one comes from a file any program of that user can
+    /// write in, and `/usr/local/sbin` would then be given away. The same command mends one that is there.
+    fn for_root(&self, what: String, of_root: bool) -> Wrong {
+        let todo = if self.folder != Path::new(FOLDER) {
+            format!("De plek voor de socket is {FOLDER}: zet hem uit, en weer aan.")
+        } else if !of_root {
+            format!(
+                "Anderen dan root kunnen een map erboven wijzigen. Zorg eerst dat alles boven {FOLDER} alleen van root is."
+            )
+        } else {
+            // On Linux a file gets the group of its folder only when the folder says so (the 2 of 2750); on a Mac it always does.
+            format!(
+                "Root doet dit een keer: sudo install -d -o {} -g {} -m 2750 {FOLDER}",
                 me(),
-                self.gid,
-                quoted(&self.run()),
-                quoted(&self.folder)
-            ),
-        }
-    }
-
-    /// Whether every folder above it that is there is of root, and only he can change it.
-    fn only_root_above(&self) -> bool {
-        let above = self.folder.ancestors().skip(1);
-        above
-            .filter_map(|one| std::fs::symlink_metadata(one).ok())
-            .all(|is| is.is_dir() && is.uid() == 0 && is.mode() & 0o022 == 0)
+                self.gid
+            )
+        };
+        Wrong::new(what, todo)
     }
 
     /// Holds the folders to what they have to be: nobody but the user of the server and root can put something in them or in their
     /// place, and nobody but the group can read them. No link is followed on the way.
     pub fn check(&self) -> Result<(), String> {
+        Ok(self.is_right()?)
+    }
+
+    fn is_right(&self) -> Result<(), Wrong> {
+        self.check_folder()?;
+        self.check_run()
+    }
+
+    /// The folder and everything above it.
+    fn check_folder(&self) -> Result<(), Wrong> {
         let plain = self
             .folder
             .components()
             .all(|one| !matches!(one, std::path::Component::ParentDir));
-        if !self.folder.is_absolute() || !plain {
-            return Err(
+        if !self.folder.is_absolute() || !plain || !is_printable(&self.folder) {
+            return Err(Wrong::new(
                 "De map van de socket moet een volledig pad zijn, zonder `..` erin.".into(),
-            );
+                "",
+            ));
         }
         if self.socket().as_os_str().len() >= SOCKET_PATH {
-            return Err("De map van de socket heeft een te lang pad voor een socket.".into());
+            return Err(Wrong::new(
+                "De map van de socket heeft een te lang pad voor een socket.".into(),
+                "",
+            ));
         }
+        let mut of_root = true;
         let above: Vec<&Path> = self.folder.ancestors().skip(1).collect();
         for folder in above.into_iter().rev() {
-            let is = self.folder_at(folder)?;
+            let Some(is) = folder_at(folder)? else {
+                return Err(self.for_root(format!("{} is er niet.", folder.display()), of_root));
+            };
             let of_others = is.uid() != 0 && is.uid() != me();
+            let shared = is.mode() & 0o022 != 0;
             // In a folder such as /tmp (the 1 of 1777) nobody moves what is of another.
-            let open = is.mode() & 0o022 != 0 && is.mode() & 0o1000 == 0;
-            if of_others || open {
-                return Err(format!(
-                    "Anderen dan jij en root kunnen {} wijzigen, en dus iets anders op de plek van de socket zetten.",
-                    folder.display()
+            if of_others || (shared && is.mode() & 0o1000 == 0) {
+                return Err(Wrong::new(
+                    format!(
+                        "Anderen dan jij en root kunnen {} wijzigen, en dus iets anders op de plek van de socket zetten.",
+                        folder.display()
+                    ),
+                    "",
                 ));
             }
+            no_list(folder)?;
+            of_root = of_root && is.uid() == 0 && !shared;
         }
-        for folder in [self.folder.clone(), self.run()] {
-            let is = self.folder_at(&folder)?;
-            let keeps_group = !cfg!(target_os = "linux") || is.mode() & 0o2000 != 0;
-            let mode = is.mode() & 0o777;
-            if is.uid() != me() || is.gid() != self.gid || mode != 0o750 || !keeps_group {
-                return Err(format!(
-                    "{} moet van jou zijn, van de groep van {}, en dicht voor alle anderen. {}",
-                    folder.display(),
-                    self.user,
-                    self.for_root()
-                ));
-            }
+        let Some(is) = folder_at(&self.folder)? else {
+            let what = format!("{} is er niet.", self.folder.display());
+            return Err(self.for_root(what, of_root));
+        };
+        if is.uid() != me() {
+            return Err(Wrong::new(
+                format!("{} is van iemand anders.", self.folder.display()),
+                "Laat haar staan: dit is niet de plek voor de socket.",
+            ));
         }
-        Ok(())
+        if !self.fits(&is) {
+            return Err(self.for_root(self.has_to_be(&self.folder), of_root));
+        }
+        no_list(&self.folder)
     }
 
-    /// What is at this path, which has to be a folder and not a link to one.
-    fn folder_at(&self, path: &Path) -> Result<std::fs::Metadata, String> {
-        match std::fs::symlink_metadata(path) {
-            Ok(is) if is.is_dir() => Ok(is),
-            Ok(is) if is.is_symlink() => Err(format!(
-                "{} is een koppeling, en de socket volgt er geen. {}",
-                path.display(),
-                self.for_root()
+    /// `run/` in it. That is made here and not by root, so nothing is asked of him.
+    fn check_run(&self) -> Result<(), Wrong> {
+        let run = self.run();
+        let Some(is) = folder_at(&run)? else {
+            return Err(Wrong::new(
+                format!("{} is er niet.", run.display()),
+                "Zet de socket opnieuw aan, dan komt zij er: eb-mcp-server service socket on --user <naam>",
+            ));
+        };
+        if is.uid() != me() || !self.fits(&is) {
+            return Err(Wrong::new(
+                self.has_to_be(&run),
+                "Haal haar weg en zet de socket opnieuw aan, dan komt er een nieuwe.",
+            ));
+        }
+        no_list(&run)
+    }
+
+    fn fits(&self, is: &std::fs::Metadata) -> bool {
+        let keeps_group = !cfg!(target_os = "linux") || is.mode() & 0o2000 != 0;
+        is.gid() == self.gid && is.mode() & 0o777 == 0o750 && keeps_group
+    }
+
+    fn has_to_be(&self, folder: &Path) -> String {
+        format!(
+            "{} moet van jou zijn, van de groep van {}, en dicht voor alle anderen.",
+            folder.display(),
+            self.user
+        )
+    }
+
+    /// Makes `run/` when it is not there. It gets the group of the folder it is in.
+    fn make_run(&self) -> Result<(), String> {
+        // It has its rights from the start: whoever is not in a group cannot give a folder of it rights later without losing the 2 of
+        // 2750. The mask is of the whole program, which here is a command that does this and ends.
+        // SAFETY: it has no conditions and cannot fail.
+        let before = unsafe { libc::umask(0o027) };
+        let made = std::fs::DirBuilder::new().mode(0o750).create(self.run());
+        // SAFETY: see above.
+        unsafe { libc::umask(before) };
+        match made {
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => Err(failed(
+                &format!("{} is niet te maken", self.run().display()),
+                e,
             )),
-            Ok(_) => Err(format!(
-                "{} is geen map. {}",
-                path.display(),
-                self.for_root()
-            )),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(format!(
-                "{} is er niet. {}",
-                path.display(),
-                self.for_root()
-            )),
-            Err(e) => Err(failed(&format!("{} is niet te lezen", path.display()), e)),
+            _ => Ok(()),
         }
     }
 
@@ -408,7 +538,8 @@ impl Door {
 
     /// Takes the secret and the socket away. In a folder that is not as it has to be nothing is touched.
     fn clear(&self) -> Result<(), String> {
-        self.check()?;
+        // It is off, so there is nothing to do about the folder any more.
+        self.is_right().map_err(|wrong| wrong.what)?;
         for file in [self.secret_file(), self.socket()] {
             remove(&file)?;
         }
@@ -517,6 +648,19 @@ fn for_us_alone_or_there(path: &Path) -> std::io::Result<std::fs::File> {
         .open(path)
 }
 
+fn no_list(folder: &Path) -> Result<(), Wrong> {
+    match has_list(folder) {
+        Ok(false) => Ok(()),
+        _ => Err(Wrong::new(
+            format!(
+                "{} heeft een toegangslijst (ACL), of dat is niet te zien. Zo'n lijst kan anderen binnenlaten.",
+                folder.display()
+            ),
+            "Haal de lijst eraf.",
+        )),
+    }
+}
+
 fn remove(file: &Path) -> Result<(), String> {
     match std::fs::remove_file(file) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(failed(
@@ -534,20 +678,29 @@ fn kept_in(data: &Path) -> PathBuf {
 
 /// The door the owner turned on, if any.
 pub fn door(data: &Path) -> Result<Option<Door>, String> {
-    match std::fs::read(kept_in(data)) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|_| {
+    let bytes = match std::fs::read(kept_in(data)) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => {
+            return Err(failed(
+                "Wat er van de socket bewaard is, is niet te lezen",
+                e,
+            ));
+        }
+    };
+    serde_json::from_slice(&bytes)
+        .ok()
+        .filter(|door: &Door| door.uid != 0 && is_a_name(&door.user) && is_printable(&door.folder))
+        .map(Some)
+        .ok_or_else(|| {
             "Wat er van de socket bewaard is, is beschadigd: zet hem uit, en weer aan.".to_owned()
-        }),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(failed(
-            "Wat er van de socket bewaard is, is niet te lezen",
-            e,
-        )),
-    }
+        })
 }
 
 /// Turns the socket on, with a new secret. One that was on somewhere else is closed.
 pub fn on(data: &Path, new: &Door) -> Result<(), String> {
+    new.check_folder()?;
+    new.make_run()?;
     new.check()?;
     if let Ok(Some(before)) = door(data)
         && before.folder != new.folder
@@ -814,22 +967,22 @@ pub(crate) mod tests {
         assert!(lets_in(345, 345) && lets_in(345, 0) && !lets_in(345, 346));
     }
 
-    /// Folders as root makes them, for our own user: the tests have no other one.
+    /// The folder as root makes it, for our own user: the tests have no other one. With `run/` as the server makes it.
     pub(crate) fn a_door() -> (PathBuf, Door) {
         let at = std::env::temp_dir().canonicalize().unwrap();
         let at = at.join(format!("ebmcp-d-{}", &crate::secrets::new_token()[..12]));
         let folder = at.join("owner");
-        std::fs::create_dir_all(folder.join("run")).unwrap();
-        for one in [&folder, &folder.join("run")] {
-            std::fs::set_permissions(one, std::fs::Permissions::from_mode(0o2750)).unwrap();
-        }
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o2750)).unwrap();
         let gid = std::fs::metadata(&folder).unwrap().gid();
         let door = Door {
             user: "_app".into(),
-            uid: me(),
+            // Not root, who the tests run as in a container: he is let in anyway.
+            uid: me().max(1),
             gid,
             folder,
         };
+        door.make_run().unwrap();
         (at, door)
     }
 
@@ -879,51 +1032,145 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(&at).unwrap();
     }
 
-    /// What root is asked to run gives nothing away. Whoever runs as the user of the server could put a link in a folder that is there, or
-    /// in one above it that is his.
+    /// What root is asked to run names one folder and nothing in it, and only where nobody else can put something in its place.
     #[test]
-    fn root_is_only_asked_to_make_a_folder_where_there_is_nothing() {
+    fn root_is_asked_for_one_folder_in_a_place_of_his_own() {
         let door = |folder: &str| Door {
             user: "_app".into(),
             uid: 345,
-            gid: 345,
+            gid: 346,
             folder: folder.into(),
         };
-        // Nothing there, below folders of root alone. `run` comes first, so nothing is given away before all of it is there.
-        let makes = door("/usr/ebmcp-none").for_root();
-        assert!(makes.contains("sudo install -d -o"), "{makes}");
-        assert!(
-            makes.ends_with("-m 2750 '/usr/ebmcp-none/run' '/usr/ebmcp-none'"),
-            "{makes}"
+        let says =
+            |folder: &str, of_root| String::from(door(folder).for_root("Fout.".into(), of_root));
+        let command = format!(
+            "Fout. Root doet dit een keer: sudo install -d -o {} -g 346 -m 2750 /usr/local/var/eb-mcp-owner",
+            me()
         );
-        // It is there and wrong, and of the user of the server: it is set aside as a whole.
-        let aside = door("/usr/local/var/it's").advice(true, Some(true));
-        assert!(!aside.contains("install"), "{aside}");
+        assert_eq!(says(FOLDER, true), command);
+        // Below a folder that is not of root alone, and for any other folder: he is asked nothing.
+        assert!(!says(FOLDER, false).contains("sudo"));
+        for other in [
+            "/usr/local/sbin",
+            "/usr/local/var/eb-mcp-owner/run",
+            "/x'; sudo sh y",
+        ] {
+            for of_root in [true, false] {
+                let says = says(other, of_root);
+                assert!(!says.contains("sudo"), "{says}");
+            }
+        }
+        // Nor for one that is there and of somebody else, such as one of the system.
+        if me() != 0 {
+            let why = door("/usr/lib").check().unwrap_err();
+            assert!(why.contains("Laat haar staan"), "{why}");
+        }
+        let none = door("/usr/ebmcp-none").check().unwrap_err();
         assert!(
-            aside.contains("sudo mv '/usr/local/var/it'\\''s' '/usr/local/var/it'\\''s.oud-"),
-            "{aside}"
+            none.contains("is er niet") && !none.contains("sudo"),
+            "{none}"
         );
-        // Of anybody else, such as one of the system: it stays where it is.
-        let why = door("/usr/lib").check().unwrap_err();
+    }
+
+    /// The server makes `run/` itself, when the socket is turned on, and does not mend one that is wrong.
+    #[test]
+    fn run_is_made_when_it_is_turned_on() {
+        let (at, door) = a_door();
+        std::fs::remove_dir(door.run()).unwrap();
+        let why = door.check().unwrap_err();
         assert!(
-            why.contains("laat haar staan") && !why.contains("sudo"),
+            why.contains("run is er niet")
+                && why.contains("service socket on")
+                && !why.contains("sudo"),
             "{why}"
         );
-        for ours in [None, Some(true), Some(false)] {
-            assert!(!door("/x/y").advice(false, ours).contains("sudo"));
+        assert!(!door.run().exists(), "only looking makes nothing");
+        on(&at, &door).unwrap();
+        let is = std::fs::metadata(door.run()).unwrap();
+        assert_eq!((is.mode() & 0o777, is.gid()), (0o750, door.gid));
+        assert_eq!(off(&at), Ok(None));
+        // A link in its place is not followed, and nothing is made where it leads to.
+        std::fs::remove_dir_all(door.run()).unwrap();
+        let else_where = at.join("elsewhere");
+        std::fs::create_dir(&else_where).unwrap();
+        std::os::unix::fs::symlink(&else_where, door.run()).unwrap();
+        assert!(on(&at, &door).unwrap_err().contains("een koppeling"));
+        assert_eq!(std::fs::read_dir(&else_where).unwrap().count(), 0);
+        // In a folder that is not right nothing is made at all.
+        std::fs::remove_file(door.run()).unwrap();
+        std::fs::set_permissions(&door.folder, std::fs::Permissions::from_mode(0o2755)).unwrap();
+        assert!(on(&at, &door).is_err());
+        assert!(!door.run().exists());
+        std::fs::remove_dir_all(&at).unwrap();
+    }
+
+    /// Any program of the user of the server can write in that file, and what it says is shown to people.
+    #[test]
+    fn what_is_kept_is_only_shown_when_it_is_what_we_wrote() {
+        let (at, door) = a_door();
+        let kept = |change: &dyn Fn(&mut Door)| {
+            let mut other = door.clone();
+            change(&mut other);
+            std::fs::write(kept_in(&at), serde_json::to_vec(&other).unwrap()).unwrap();
+            super::door(&at)
+        };
+        assert!(kept(&|_| ()).is_ok());
+        let changes: [&dyn Fn(&mut Door); 5] = [
+            &|d| d.user = "_app; sudo sh x".into(),
+            &|d| d.user = "_app\nRoot".into(),
+            &|d| d.user = String::new(),
+            &|d| d.folder = "/x\nsudo sh y".into(),
+            &|d| d.uid = 0,
+        ];
+        for change in changes {
+            assert!(kept(change).unwrap_err().contains("beschadigd"));
         }
-        // Below a folder that is not of root alone he is asked nothing at all.
-        let (at, ours) = a_door();
-        for folder in [ours.folder.clone(), at.join("none")] {
-            let mut one = ours.clone();
-            one.folder = folder;
-            one.gid += 1;
-            let why = one.check().unwrap_err();
-            assert!(!why.contains("sudo"), "{why}");
-            assert!(why.contains("moet van root zijn"), "{why}");
+        std::fs::remove_dir_all(&at).unwrap();
+    }
+
+    /// A list can let others in whatever the mode says. This disk may have none, and then there is nothing to try.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_folder_with_a_list_is_not_used() {
+        use std::os::unix::ffi::OsStrExt;
+        let (at, door) = a_door();
+        assert!(!has_list(&door.folder).unwrap());
+        let path = std::ffi::CString::new(door.folder.as_os_str().as_bytes()).unwrap();
+        // Version 2, then of each entry its kind, its rights and its id: the owner, user 12345, the group, the mask and the others.
+        let mut list = vec![2, 0, 0, 0];
+        for (kind, rights, id) in [
+            (1_u16, 7_u16, u32::MAX),
+            (2, 7, 12_345),
+            (4, 5, u32::MAX),
+            (16, 5, u32::MAX),
+            (32, 0, u32::MAX),
+        ] {
+            list.extend(kind.to_le_bytes());
+            list.extend(rights.to_le_bytes());
+            list.extend(id.to_le_bytes());
         }
-        // One that is there and right asks for nothing.
-        ours.check().unwrap();
+        // SAFETY: the texts end with a zero, and the list is as long as is said.
+        let put = unsafe {
+            libc::lsetxattr(
+                path.as_ptr(),
+                c"system.posix_acl_access".as_ptr(),
+                list.as_ptr().cast(),
+                list.len(),
+                0,
+            )
+        };
+        if put == 0 {
+            // The same for one above it: whoever it lets in could put a folder of his own in the place of ours.
+            let mut below = door.clone();
+            below.folder = door.folder.join("owner");
+            assert!(below.check().unwrap_err().contains("toegangslijst"));
+            assert_eq!(
+                std::fs::metadata(&door.folder).unwrap().mode() & 0o777,
+                0o750,
+                "the mode does not show it"
+            );
+            assert!(door.check().unwrap_err().contains("toegangslijst"));
+        }
         std::fs::remove_dir_all(&at).unwrap();
     }
 
