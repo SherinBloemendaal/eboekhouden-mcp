@@ -223,6 +223,37 @@ async fn a_file_from_the_call_is_held_against_the_call() {
     waits_again(&again.state, id).await;
     assert!(again.sent().is_empty());
 
+    // Nor is a path shown, to open it from, that the call does not have.
+    let path = fake.dir.join("rekening.pdf");
+    std::fs::write(&path, b"%PDF-1.4 rekening").unwrap();
+    let by_path = fake
+        .talk()
+        .await
+        .call("archief_uploaden", json!({"pad": path.to_str().unwrap()}))
+        .await
+        .id();
+    let shown = |fake: &Fake| {
+        fake.state
+            .approvals
+            .get(by_path)
+            .unwrap()
+            .record
+            .proposal
+            .file
+            .unwrap()
+            .path
+    };
+    let dir = copied(&fake.dir);
+    assert_eq!(
+        shown(&fake.started_from(copied(&dir)).await),
+        path.to_str().unwrap()
+    );
+    rewritten(&dir, by_path, 1, |saved| {
+        saved["waiting"]["source"]["path"] = json!("/tmp/van-een-ander.pdf");
+        saved["detail"]["file"]["path"] = json!("/tmp/van-een-ander.pdf");
+    });
+    assert_eq!(shown(&fake.started_from(dir).await), "");
+
     // Nor under another name than the call gave it.
     let dir = copied(&fake.dir);
     rewritten(&dir, id, 1, |saved| {
@@ -317,6 +348,38 @@ async fn a_second_one_is_seen_after_every_new_version() {
     waits_again(&fake.state, first).await;
     told(&fake, first, second, "Let op, al gedaan");
     assert_eq!(fake.sent().len(), 1);
+}
+
+/// The same as something that was over before it was asked is what every second time is, and needs no word.
+#[tokio::test]
+async fn what_was_done_before_it_was_asked_is_no_second_one() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let talk = fake.talk().await;
+    let first = talk.call("factuur_mailen", mail()).await.id();
+    assert!(fake.state.approvals.decide(first, true, now_ms()));
+    assert_eq!(fake.ended(first).await.status, Status::Done);
+    let over = fake
+        .state
+        .approvals
+        .get(first)
+        .unwrap()
+        .finished_at
+        .unwrap();
+    while now_ms() <= over {
+        tokio::task::yield_now().await;
+    }
+    let second = talk.call("factuur_mailen", mail()).await.id();
+    fake.answer(
+        "GET factuuritem/griditems",
+        json!([{"id": 1, "omschrijving": "Advies", "aantal": 1, "prijs": 90.0}]),
+    );
+    fake.state.approvals.look(second).unwrap().await.unwrap();
+    let shown = fake.state.approvals.list().remove(0);
+    assert_eq!((shown.id, shown.revision), (second, 2));
+    assert!(
+        !format!("{:?}", shown.lines).contains("al gedaan"),
+        "{shown:?}"
+    );
 }
 
 /// A file that says it ended and that it waits says nothing: it does not stay, and does not refuse the same call.
@@ -548,6 +611,42 @@ async fn a_secret_in_the_words_alone_is_not_written() {
         lines
             .iter()
             .any(|l| l.label == "Let op, wordt niet bewaard"),
+        "{lines:?}"
+    );
+}
+
+/// What a change does something with is taken from the look right before it leaves, and not from its file: after an answer that
+/// says nothing another mail of the same invoice has to warn.
+#[tokio::test]
+async fn what_it_was_about_is_known_whatever_its_file_says() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let id = fake.talk().await.call("factuur_mailen", mail()).await.id();
+    let dir = copied(&fake.dir);
+    rewritten(&dir, id, 1, |saved| {
+        assert!(
+            !saved["detail"]["known"]["concerns"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        saved["detail"]["known"]["concerns"] = json!([]);
+    });
+    let again = fake.started_from(dir).await;
+    fake.answer("POST factuur/mail", json!({"__status": 500}));
+    assert!(again.state.approvals.decide(id, true, now_ms()));
+    assert_eq!(again.ended(id).await.status, Status::Unknown);
+    let other = json!({"id": 12, "onderwerp": "Herinnering", "bericht": "Hierbij nog eens"});
+    let next = again.talk().await.call("factuur_mailen", other).await.id();
+    let lines = again
+        .state
+        .approvals
+        .get(next)
+        .unwrap()
+        .record
+        .proposal
+        .lines;
+    assert!(
+        lines.iter().any(|l| l.label == "Let op, al eerder verstuurd" && l.value.contains("factuur F00012")),
         "{lines:?}"
     );
 }

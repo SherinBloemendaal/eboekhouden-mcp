@@ -934,4 +934,19 @@ async fn a_question_rests_a_minute_at_most() {
             "{times}: {rest:?}"
         );
     }
+    // Closed in another conversation it rests there, and not longer here.
+    let rest = || approvals.put_question(id, Some("a")).unwrap_err();
+    let before = rest();
+    let since = std::time::Instant::now();
+    while since.elapsed() < Duration::from_millis(50) {
+        tokio::task::yield_now().await;
+    }
+    approvals.question_closed(id, Some("b"));
+    assert!(rest() <= before - Duration::from_millis(50));
+    // An hour later nobody counts any more.
+    let hour = 60 * 60 * 1000;
+    approvals.tidy(now_ms() + hour / 2);
+    assert!(approvals.put_question(id, Some("a")).is_err());
+    approvals.tidy(now_ms() + hour + 1000);
+    assert!(approvals.put_question(id, Some("a")).is_ok());
 }
