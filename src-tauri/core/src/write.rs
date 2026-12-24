@@ -1303,10 +1303,42 @@ pub struct Once {
     pub name: String,
     /// The bank line that proves it is this one: two of them are two things, whatever else is equal.
     pub bankregel: Option<u64>,
+    /// For an invoice: its relatie with its number, in each loose way of reading it.
+    pub numbers: Vec<String>,
+}
+
+/// An invoice number as somebody else may write it: only its digits, and its groups of digits without the zeros in front. When one of
+/// the two is the same, 2026-0141, 2026.141, 20260141 and F2026-0141 are one invoice until somebody says that they are not. Without
+/// any digit its letters.
+fn loose(number: &str) -> Vec<String> {
+    let plain = crate::readable::plain(number).to_lowercase();
+    let groups: Vec<&str> = plain
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|group| !group.is_empty())
+        // A year that is written against the number is a group of its own: 20260141.
+        .flat_map(|group| {
+            let year = group.len() > 4 && (group.starts_with("19") || group.starts_with("20"));
+            let (year, rest) = group.split_at(if year { 4 } else { 0 });
+            [year, rest]
+        })
+        .filter(|group| !group.is_empty())
+        .collect();
+    if groups.is_empty() {
+        let letters: String = plain.chars().filter(|c| c.is_alphanumeric()).collect();
+        return vec![format!("letters {letters}")];
+    }
+    let short: Vec<&str> = groups.iter().map(|g| g.trim_start_matches('0')).collect();
+    let digits = groups.concat();
+    vec![
+        format!("cijfers {}", digits.trim_start_matches('0')),
+        format!("groepen {}", short.join(" ")),
+    ]
 }
 
 /// `Once::what` of a bank line.
 pub const BANK_LINE: &str = "bankregel boeken";
+/// `Once::what` of an amount on a day.
+pub const AMOUNT: &str = "bedrag boeken";
 
 /// The cents of a line with its btw, by the percentage its code is named after: 121,00 incl. and 100,00 excl. are one amount. Only to
 /// know a booking by, and never to show as what e-Boekhouden makes of it: a cent more or less is known as another one.
@@ -1346,6 +1378,10 @@ pub fn once_only(body: &Value) -> Vec<Once> {
         (!known.is_empty()).then_some((known, shown))
     };
     let cents = |value: &Value| crate::cents::of(value);
+    let numbers = |relatie: u64, number: &str| -> Vec<String> {
+        let loose = loose(number);
+        loose.iter().map(|n| format!("{relatie} {n}")).collect()
+    };
     let rows = body["mutatieRegels"]
         .as_array()
         .map_or(&[][..], Vec::as_slice);
@@ -1360,6 +1396,7 @@ pub fn once_only(body: &Value) -> Vec<Once> {
             which: format!("{nr} {relatie} {known}"),
             name: format!("factuur {shown} van relatie {relatie}"),
             bankregel,
+            numbers: numbers(relatie, &shown),
         });
     }
     if let Some(id) = bankregel {
@@ -1368,6 +1405,7 @@ pub fn once_only(body: &Value) -> Vec<Once> {
             which: id.to_string(),
             name: format!("bankregel {id}"),
             bankregel,
+            numbers: Vec::new(),
         });
     }
     if soort.is_betaling() {
@@ -1392,12 +1430,13 @@ pub fn once_only(body: &Value) -> Vec<Once> {
                     crate::statement::euro(bedrag)
                 ),
                 bankregel,
+                numbers: numbers(relatie, &shown),
             });
         }
         // The same money to the same one on the same day, whatever invoice it names.
         for (relatie, totaal) in per_relatie.into_iter().filter(|(_, totaal)| *totaal != 0) {
             found.push(Once {
-                what: "bedrag boeken",
+                what: AMOUNT,
                 which: format!("{nr} relatie {relatie} {totaal} {datum}"),
                 name: format!(
                     "{} van {} op {datum} bij relatie {relatie}",
@@ -1405,6 +1444,7 @@ pub fn once_only(body: &Value) -> Vec<Once> {
                     crate::statement::euro(totaal)
                 ),
                 bankregel,
+                numbers: Vec::new(),
             });
         }
     } else if let Some(totaal) = rows
@@ -1426,7 +1466,7 @@ pub fn once_only(body: &Value) -> Vec<Once> {
             None => (format!("rekening {rekening}"), String::new()),
         };
         found.push(Once {
-            what: "bedrag boeken",
+            what: AMOUNT,
             which: format!("{nr} {which} {totaal} {datum}"),
             name: format!(
                 "{} van {} op {datum}{bij}",
@@ -1434,6 +1474,7 @@ pub fn once_only(body: &Value) -> Vec<Once> {
                 crate::statement::euro(totaal)
             ),
             bankregel,
+            numbers: Vec::new(),
         });
     }
     found
@@ -4475,6 +4516,43 @@ mod tests {
             "EX",
             "memoriaal is always EX"
         );
+    }
+
+    #[test]
+    fn a_number_that_is_written_another_way_is_the_same_number() {
+        let same = |a: &str, b: &str| loose(a).iter().any(|n| loose(b).contains(n));
+        for other in [
+            "2026-141",
+            "2026.0141",
+            "20260141",
+            "F2026-0141",
+            "f 2026 0141",
+            "2026\u{2011}0141",
+            "2026-0141\u{200b}",
+            "\u{ff12}026-0141",
+        ] {
+            assert!(same("2026-0141", other), "{other}");
+        }
+        for other in ["2026-0142", "2025-0141", "2026-1041", "141"] {
+            assert!(!same("2026-0141", other), "{other}");
+        }
+        // Each with each, and not only with the one that has all its zeros.
+        let one = [
+            "2026-0141",
+            "2026-141",
+            "2026141",
+            "20260141",
+            "F-2026/141",
+            "F2026.0141",
+            "INV 2026_141",
+        ];
+        for (a, b) in one.iter().flat_map(|a| one.map(|b| (*a, b))) {
+            assert!(same(a, b), "{a} {b}");
+        }
+        // The year behind another group.
+        assert!(same("RE2-2026-141", "RE2-20260141") && !same("RE2-2026-141", "RE2-20260142"));
+        assert!(!same("20260141", "20260142") && !same("F-2026/141", "F-2026/142"));
+        assert!(same("Proforma", "pro forma") && !same("Proforma", "Aanbetaling"));
     }
 
     /// Two entries that come to nothing are not the same because they are of one day.

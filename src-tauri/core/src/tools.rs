@@ -1029,6 +1029,8 @@ struct Progress {
     same: Option<u64>,
     /// `approve` let the change go: what kind it is.
     allowed: Option<Kind>,
+    /// Why its first request did not leave after that: the right went down before its turn.
+    held: Option<String>,
     /// Its first request was let go.
     sent: bool,
     /// A request went out and no clear answer came: nobody knows whether it was carried out.
@@ -3119,12 +3121,10 @@ impl EbMcp {
     }
 
     /// Why a change that was let go did not leave after all: the right went down before its turn. A tool that cannot tell would call
-    /// that `onbekend`.
+    /// that `onbekend`. Such a tool has to ask it: `end_write` does not.
     fn held_back(&self, run: &Run) -> Option<String> {
         let progress = run.write.as_ref()?.progress();
-        let kind = progress.allowed.filter(|_| !progress.sent)?;
-        drop(progress);
-        self.still_allowed(run, kind).err()
+        progress.held.clone().filter(|_| !progress.sent)
     }
 
     /// The gate every request that changes something passes, whatever way it goes to e-Boekhouden. Nothing
@@ -3146,7 +3146,11 @@ impl EbMcp {
         if progress.sent {
             return Ok(write.redo.as_ref().and(deciding).and_then(by));
         }
-        self.still_allowed(run, kind).map_err(Halt::Refused)?;
+        // For every first request anew: the one before it can have been held back.
+        progress.held = self.still_allowed(run, kind).err();
+        if let Some(why) = &progress.held {
+            return Err(Halt::Refused(why.clone()));
+        }
         // The very yes that has it running, asked under the lock of the queue.
         if let Some(redo) = &write.redo
             && !self
@@ -3209,7 +3213,9 @@ impl EbMcp {
         let first = run.write.as_ref().is_some_and(|w| !w.progress().sent);
         let by = self.let_go(run)?;
         let kind = run.write.as_ref().and_then(|w| w.progress().allowed);
+        let held: Arc<Mutex<Option<String>>> = Arc::default();
         let still: crate::ebapi::Still = {
+            let held = held.clone();
             let (state, account) = (self.state.clone(), run.account.id);
             let had_yes = run.write.as_ref().is_some_and(|w| w.redo.is_some());
             Arc::new(move || match kind {
@@ -3219,7 +3225,9 @@ impl EbMcp {
                     if let Some(meanwhile) = &*state.at_turn.lock().unwrap() {
                         meanwhile();
                     }
-                    allowed_now(&state, account, kind, had_yes)
+                    let allowed = allowed_now(&state, account, kind, had_yes);
+                    *held.lock().unwrap_or_else(|e| e.into_inner()) = allowed.clone().err();
+                    allowed
                 }
                 _ => Ok(()),
             })
@@ -3230,6 +3238,13 @@ impl EbMcp {
             None => call.await,
         };
         self.went(run, first, &call);
+        if let (true, Some(write)) = (first, &run.write) {
+            write.progress().held = held.lock().unwrap_or_else(|e| e.into_inner()).take();
+        }
+        #[cfg(test)]
+        if let Some(meanwhile) = &*self.state.after_turn.lock().unwrap() {
+            meanwhile();
+        }
         Ok(call)
     }
 
@@ -3323,10 +3338,6 @@ impl EbMcp {
         let proposal = run.proposal();
         let now = now_ms();
         let unclear = run.write.as_ref().is_some_and(|w| w.progress().unclear);
-        let result = match self.held_back(run) {
-            Some(why) => Err(Halt::Refused(why)),
-            None => result,
-        };
         let answer = match result {
             Ok(data) => {
                 let mut value = json!({ "account": run.account.label, "administratie": run.account.administration, "gedaan": done, "data": data });

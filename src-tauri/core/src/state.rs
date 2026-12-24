@@ -118,6 +118,9 @@ pub struct AppState {
     /// What happens in a test at the moment the turn of a change has come.
     #[cfg(test)]
     pub at_turn: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+    /// And right after its first request came back, or was held back.
+    #[cfg(test)]
+    pub after_turn: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     /// When EB MCP last signed an account in again by itself after its session expired (`revive`).
     revived: Mutex<HashMap<Uuid, Instant>>,
 }
@@ -196,6 +199,8 @@ impl AppState {
             fresh: AtomicU64::new(crate::again::FRESH.as_millis() as u64),
             #[cfg(test)]
             at_turn: Mutex::default(),
+            #[cfg(test)]
+            after_turn: Mutex::default(),
             revived: Mutex::default(),
         }
     }
