@@ -13,7 +13,7 @@ members = [".", "core", "ffi", "bridge"]
 
 # One version for the app, the core and the bridge: a release bumps it here.
 [workspace.package]
-version = "0.12.0"
+version = "0.13.0"
 edition = "2024"
 rust-version = "1.90"
 
