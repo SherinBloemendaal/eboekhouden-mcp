@@ -519,13 +519,16 @@ fn builds_a_payment_file_only_for_posten_that_can_be_paid() {
     }];
     let warned = betaalbestand(&again, wie, "NL20INGB0001234567", false, false).unwrap();
     assert!(
-        warned.lines.iter().any(|l| l.label == "Let op"
-            && l.value.contains("INK-1")
-            && l.value.contains("al een betaalopdracht")),
+        warned
+            .lines
+            .iter()
+            .any(|l| l.label == "Let op, al een betaalopdracht"
+                && l.value.contains("INK-1")
+                && l.value.contains("al een betaalopdracht")),
         "{:?}",
         warned.lines
     );
-    assert!(built.lines.iter().all(|l| l.label != "Let op"));
+    assert!(built.lines.iter().all(|l| !l.label.starts_with("Let op")));
     // Sent on to the bank: the title and a line say so.
     let sent = betaalbestand(&posten, wie, "NL20INGB0001234567", true, true).unwrap();
     assert_eq!(

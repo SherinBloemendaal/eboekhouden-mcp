@@ -883,8 +883,9 @@ pub(super) fn betaalbestand(
         ));
         if !post.betaalopdracht.is_empty() {
             // e-Boekhouden itself only shows an icon for this; a second file for the same invoice pays it twice.
+            // The label has its comma, so the apps show it in the question of Alles goedkeuren as well.
             lines.push(line(
-                "Let op",
+                "Let op, al een betaalopdracht",
                 format!(
                     "voor factuur {} is op {} al een betaalopdracht gemaakt. Kijk of die al bij de bank staat of is betaald voordat je dit goedkeurt",
                     post.factuur,
