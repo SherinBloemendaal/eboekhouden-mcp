@@ -118,14 +118,14 @@ extension StatusColor {
     }
 }
 
-/// A small coloured word beside a name: grey, the accent colour, or orange when it warns.
+/// A small coloured word beside a name: grey, blue, or orange when it warns.
 struct Chip: View {
     enum Tone { case plain, info, warn, ok, bad }
     let text: String
     var tone: Tone = .plain
     @Environment(\.backgroundProminence) private var prominence
 
-    /// The chip of a status: running and sent back on the accent colour, set aside plain.
+    /// The chip of a status: running and sent back in blue, set aside plain.
     init(_ text: String, status: StatusTone) {
         self.text = text
         switch status {
@@ -166,7 +166,8 @@ struct Chip: View {
     private var background: AnyShapeStyle {
         switch tone {
         case .plain: AnyShapeStyle(.fill.tertiary)
-        case .info: AnyShapeStyle(.tint.opacity(0.12))
+        // Blue and not the accent colour: its text is, and the two have to be read together whatever the user chose.
+        case .info: AnyShapeStyle(.blue.opacity(0.12))
         case .warn: AnyShapeStyle(.orange.opacity(0.14))
         case .ok: AnyShapeStyle(.green.opacity(0.14))
         case .bad: AnyShapeStyle(.red.opacity(0.12))
