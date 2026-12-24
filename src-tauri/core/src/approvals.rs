@@ -943,6 +943,16 @@ impl Waiting {
             || hidden::has(&read(&self.seen))
     }
 
+    /// The words for one that waits beside another of the same.
+    fn told(others: &str) -> Line {
+        line(
+            "Let op, een tweede",
+            format!(
+                "precies dezelfde wijziging wacht al als {others}. Na akkoord op allebei wordt het twee keer gedaan"
+            ),
+        )
+    }
+
     /// What the file of the proposal holds of it.
     fn saved(&self) -> Option<proposals::Again> {
         if self.holds_a_secret() {
@@ -963,13 +973,12 @@ impl Waiting {
             shown: shown(&self.kept.shown),
             source: self.kept.source.as_ref().map(proposals::SavedSource::of),
             statement: self.statement.as_ref().map(proposals::SavedStatement::of),
-            beside: self.beside.clone(),
-            tried: self.tried.clone(),
-            differed: self.differed,
+            beside: self.beside.is_some(),
+            tried: self.tried.is_some(),
             blocked: self.blocked,
             by_question: self.by_question,
             identity: self.identity.clone(),
-            tried_before: self.tried_before.clone(),
+            tried_before: self.tried_before.is_some(),
             seen: shown(&self.seen),
             answered: self.answered,
             asked: self.asked,
@@ -998,11 +1007,19 @@ impl Waiting {
             statement,
             // A session does not outlive the program, and is no thing to write down.
             conversation: None,
-            beside: saved.beside,
-            tried: saved.tried,
-            differed: saved.differed,
+            beside: saved.beside.then(|| Self::told("een ander voorstel")),
+            tried: saved
+                .tried
+                .then(|| "dat was voordat EB MCP opnieuw startte".to_owned()),
+            // The version says so (`believed`).
+            differed: false,
             blocked: saved.blocked,
-            tried_before: saved.tried_before,
+            tried_before: saved.tried_before.then(|| {
+                line(
+                    TRIED_BEFORE,
+                    "deze wijziging, of een deel ervan, ging al eerder naar e-Boekhouden zonder duidelijk antwoord, en kan dus al gebeurd zijn. Dan gebeurt het nu twee keer. Kijk eerst in e-Boekhouden",
+                )
+            }),
             seen: saved.seen,
             answered: saved.answered,
             // No yes outlives the program: one that had not sent anything has to be given again.
@@ -1070,6 +1087,9 @@ enum Taken {
     Unknown,
     Over,
 }
+
+/// The label of the line that says that a change may have been carried out before.
+const TRIED_BEFORE: &str = "Let op, al eerder verstuurd";
 
 /// How a question was put to the user.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1182,11 +1202,31 @@ fn believed(detail: &mut Detail, waiting: &mut Waiting, now: u64) {
     proposal.asked_at = proposal.asked_at.min(now);
     let longest = proposal.asked_at + WAITS.as_millis() as u64;
     proposal.expires_at = Some(proposal.expires_at.map_or(longest, |at| at.min(longest)));
-    if !waiting.blocked {
-        let at = proposal.stopped.as_ref().map_or(now, |stopped| stopped.at);
-        proposal.stopped = waiting.changed(at);
+    let before = proposal.stopped.take();
+    let at = before.as_ref().map_or(now, |stopped| stopped.at.min(now));
+    proposal.stopped = waiting.changed(at);
+    if waiting.blocked {
+        // Why it could not be made any more is a text; the next look finds it again.
+        let mut stopped = proposal.stopped.take().unwrap_or(Stopped {
+            why: Why::Changed,
+            at,
+            mutation: None,
+            differs: Vec::new(),
+            seen: waiting.answered,
+        });
+        stopped.why = before.map_or(Why::Changed, |stopped| stopped.why);
+        stopped.differs.insert(
+            0,
+            Differs {
+                label: "Nu".into(),
+                was: None,
+                now: None,
+                text: Some("EB MCP kon dit niet meer maken zoals het er staat. Dat was voordat EB MCP opnieuw startte".into()),
+            },
+        );
+        proposal.stopped = Some(stopped);
     }
-    waiting.differed |= proposal.revision > 1;
+    waiting.differed = proposal.revision > 1;
     let concerns = std::mem::take(&mut detail.known.concerns);
     detail.known = Known::asked(proposal.account_id, &proposal.tool, &waiting.kept.raw)
         .built(
@@ -1499,25 +1539,16 @@ impl Approvals {
 
     /// What the user reads when the same change waits already, as `same`.
     fn second(same: &[(u64, u64)]) -> Option<Line> {
-        (!same.is_empty()).then(|| {
-            line(
-                "Let op, een tweede",
-                format!(
-                    "precies dezelfde wijziging wacht al als {}. Na akkoord op allebei wordt het twee keer gedaan",
-                    Self::named(same)
-                ),
-            )
-        })
+        (!same.is_empty()).then(|| Waiting::told(&Self::named(same)))
     }
 
     /// What the user reads when this change, or a part of it, went out not long ago and nobody knows whether it came through.
     fn warning(inner: &Inner, tool: &str, known: &Known, now: u64) -> Option<Line> {
-        const LABEL: &str = "Let op, al eerder verstuurd";
         let look = crate::tools::where_to_look(tool);
         let tried = Self::unknown_same(inner, known, now);
         if !tried.is_empty() {
             return Some(line(
-                LABEL,
+                TRIED_BEFORE,
                 format!(
                     "precies dezelfde wijziging ging al naar e-Boekhouden als {}, en er kwam geen duidelijk antwoord. Zij kan dus al gebeurd zijn, en dan gebeurt het nu twee keer. Kijk eerst {look}",
                     Self::named(&tried)
@@ -1538,7 +1569,7 @@ impl Approvals {
             .collect();
         (!shared.is_empty()).then(|| {
             line(
-                LABEL,
+                TRIED_BEFORE,
                 format!(
                     "een deel hiervan ging al naar e-Boekhouden zonder duidelijk antwoord, en kan dus al gebeurd zijn. Dan gebeurt het nu twee keer. Kijk eerst {look}\n{}",
                     shared.join("\n")
@@ -1688,10 +1719,6 @@ impl Approvals {
             log::warn!("proposal {id} is not on the disk as it is now: {e}");
         }
         if state == State::Ended {
-            if detail.record.status == Status::Unknown {
-                // What it is known by stays as long as it counts, also when an older EB MCP rewrites the history.
-                let _ = folder.put_sent(id, &detail);
-            }
             if put.is_ok() {
                 folder.remove_file(id);
             } else if before != Some(State::Sending) {
@@ -3776,6 +3803,23 @@ mod tests {
             proposal.why_it_waits().unwrap(),
             "\"Mail\" is niet uitgevoerd: in e-Boekhouden is intussen veranderd: De relatie heeft geen e-mailadres. / Akkoord: ja; Bericht (te lang voor hier; het staat in het voorstel); totaal van de factuur (stond er niet, is nu 2,00); en nog meer."
         );
+    }
+
+    /// What a change is known by stands in the history. A code that is in it cannot be found from that: another code gives the
+    /// same.
+    #[test]
+    fn what_a_change_is_known_by_says_nothing_of_a_secret() {
+        let account = Uuid::new_v4();
+        let of = |pin: &str| {
+            let raw =
+                json!({"id": 3, "pincode": pin, "url": format!("https://x.example/?token={pin}")});
+            let shown = Shown {
+                body: raw.clone(),
+                ..Shown::default()
+            };
+            Known::asked(account, "relatie_wijzigen", &raw).built(account, "x", &shown, None)
+        };
+        assert_eq!(of("4711"), of("4712"));
     }
 
     /// Another change that does the same with one of the same things asks as well, also where it would run by itself.

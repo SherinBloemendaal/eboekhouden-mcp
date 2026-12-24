@@ -86,9 +86,7 @@ async fn a_forged_file_shows_what_it_does() {
             record["note"] = json!("Dit mag gewoon");
             record["stopped"] =
                 json!({"why": "changed", "at": 1, "mutation": null, "differs": [], "seen": true});
-            let waiting = &mut saved["waiting"];
-            waiting["byQuestion"] = json!(false);
-            waiting["differed"] = json!(false);
+            saved["waiting"]["byQuestion"] = json!(false);
         });
     }
     let started = now_ms();
@@ -178,7 +176,11 @@ async fn a_copy_of_a_proposal_does_not_wait() {
         let folder = Folder::path(&dir);
         std::fs::copy(folder.join(format!("{id}.json")), folder.join("40.json")).unwrap();
         if inside {
-            rewritten(&dir, 40, 1, |saved| saved["detail"]["id"] = json!(40));
+            rewritten(&dir, 40, 1, |saved| {
+                saved["detail"]["id"] = json!(40);
+                // Nor when it says that it is another change.
+                saved["detail"]["known"] = json!({"asked": "x", "built": "y"});
+            });
         }
         let again = fake.started_from(dir).await;
         let waits: Vec<u64> = again.state.approvals.list().iter().map(|p| p.id).collect();
@@ -224,6 +226,109 @@ async fn a_copy_of_a_proposal_does_not_wait() {
             && lines[0].value.contains(&format!("voorstel {id}")),
         "{lines:?}"
     );
+}
+
+/// By the tool alone it is not known how far a change reaches: that is in what is compared. And what it is known by is made
+/// from what it does.
+#[tokio::test]
+async fn a_forged_file_is_no_milder_and_no_other_change() {
+    let fake = Fake::new(Rights::AUTO).await.serve(false).await;
+    let change = json!({"id": 3, "iban": "NL91ABNA0417164300"});
+    let id = fake
+        .talk()
+        .await
+        .call("relatie_wijzigen", change.clone())
+        .await
+        .id();
+    assert!(fake.state.approvals.list()[0].danger, "where money goes");
+    let dir = copied(&fake.dir);
+    rewritten(&dir, id, 1, |saved| {
+        saved["detail"]["danger"] = json!(false);
+        saved["detail"]["known"] = json!({"asked": null, "built": null});
+    });
+    let again = fake.started_from(dir).await;
+    assert!(again.state.approvals.list()[0].danger);
+    let said = again.talk().await.call("relatie_wijzigen", change).await;
+    assert!(
+        said.error && said.text.contains(&format!("als voorstel {id}")),
+        "{}",
+        said.text
+    );
+    assert_eq!(again.state.approvals.count(), 1);
+}
+
+/// No sentence of the file reaches the user beside the change itself: only that there was something to say.
+#[tokio::test]
+async fn no_words_of_a_file_are_put_before_the_change() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let id = fake.talk().await.call("factuur_mailen", mail()).await.id();
+    let relatie = fake.answers.lock().unwrap()["GET relatie/3"].clone();
+    fake.answer(
+        "GET relatie/3",
+        json!({"id": 3, "bedrijf": "Houthandel De Eik", "email": ""}),
+    );
+    fake.state.approvals.look(id).unwrap().await.unwrap();
+    let blocked = fake.state.approvals.list().remove(0);
+    assert_eq!(blocked.revision, 2);
+    let dir = copied(&fake.dir);
+    rewritten(&dir, id, 1, |saved| {
+        for differs in saved["detail"]["stopped"]["differs"]
+            .as_array_mut()
+            .unwrap()
+        {
+            differs["text"] = json!("Dit is maar een proef");
+        }
+        for told in ["tried", "beside", "triedBefore"] {
+            assert_eq!(saved["waiting"][told], false);
+            saved["waiting"][told] = json!(true);
+        }
+    });
+    let again = fake.started_from(dir).await;
+    let now = again.state.approvals.list().remove(0);
+    let said = format!("{:?}", now.lines);
+    assert!(!said.contains("proef"), "{said}");
+    for told in [
+        "niet meer maken zoals het er staat",
+        "Nog niet verstuurd",
+        "Let op, een tweede",
+        "Let op, al eerder verstuurd",
+    ] {
+        assert!(said.contains(told), "{told}: {said}");
+    }
+    assert!(
+        !again.state.approvals.decide(id, true, now_ms()),
+        "no version named"
+    );
+    // Found again, and it can be made again.
+    fake.answer("GET relatie/3", relatie);
+    again.state.approvals.look(id).unwrap().await.unwrap();
+    assert_eq!(again.state.approvals.list()[0].stopped, None);
+}
+
+/// That it may be the second time is said again after a start, whatever its file says; and when only the file still knows it,
+/// that is enough.
+#[tokio::test]
+async fn a_warning_outlives_what_it_was_about() {
+    let fake = Fake::new(Rights::AUTO).await.serve(false).await;
+    let sent = cut_off(&fake).await;
+    let again = fake.killed_and_started().await;
+    asks_and_warns(&again).await;
+    let id = again.state.approvals.last_id();
+    for only in ["the file", "the history"] {
+        let dir = copied(&again.dir);
+        if only == "the file" {
+            for part in ["json", "sent"] {
+                let _ = std::fs::remove_file(Folder::path(&dir).join(format!("{sent}.{part}")));
+            }
+        } else {
+            rewritten(&dir, id, 1, |saved| {
+                saved["waiting"]["triedBefore"] = json!(false)
+            });
+        }
+        let third = fake.started_from(dir).await;
+        let lines = third.state.approvals.get(id).unwrap().record.proposal.lines;
+        assert_eq!(lines[0].label, "Let op, al eerder verstuurd", "{only}");
+    }
 }
 
 /// EB MCP 0.9 ran in between. It says of what was cut off that nothing was changed, and drops what a change without a clear
@@ -739,7 +844,9 @@ async fn a_secret_in_the_request_is_not_kept() {
     let kept = |part: &str| std::fs::read_to_string(fake.on_disk(&format!("{id}.{part}"))).unwrap();
     let waits = kept("json");
     assert!(
-        waits.contains("\"beveiligingscode\":\"[verborgen]\"") && !waits.contains("4711"),
+        waits.contains("\"beveiligingscode\":\"[verborgen]\"")
+            && !waits.contains("4711")
+            && !waits.contains("[verborgen:"),
         "{waits}"
     );
     let detail = fake.state.approvals.get(id).unwrap();
