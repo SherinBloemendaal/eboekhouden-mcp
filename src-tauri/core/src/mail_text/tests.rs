@@ -534,6 +534,8 @@ fn says_that_styling_can_hide_a_text() {
         "<p style='font-size:0'>dag</p>",
         "<p style='position:absolute;left:-9999px'>dag</p>",
         "<style>.x{color:white}</style><p class=x>dag</p>",
+        "<div style=\"display:none\"><style>.x{color:white}</style></div><p class=x>dag</p>",
+        "<div hidden>niets<svg><STYLE>.x{color:white}</STYLE></svg></div><p class=x>dag</p>",
     ] {
         assert!(warned(html), "{html}");
     }

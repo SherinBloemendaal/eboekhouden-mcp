@@ -307,6 +307,12 @@ thread_local! {
     static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// What stands in a `<style>`.
+fn sheet(style: ego_tree::NodeRef<'_, Node>) -> String {
+    let texts = style.descendants().filter_map(|n| n.value().as_text());
+    texts.map(|text| &**text).collect()
+}
+
 /// Whether anything in the message can give a CSS custom property a value: a style of any element, a style sheet wherever it
 /// stands, or one from somewhere else.
 fn sets_a_property(dom: &Html) -> bool {
@@ -321,12 +327,8 @@ fn sets_a_property(dom: &Html) -> bool {
                 .iter()
                 .any(|(k, value)| str::eq_ignore_ascii_case(&k.local, key) && says(value))
         };
-        let sheet = || -> String {
-            let texts = node.descendants().filter_map(|n| n.value().as_text());
-            texts.map(|text| &**text).collect()
-        };
         has("style", &style::may_set)
-            || name.eq_ignore_ascii_case("style") && style::may_set(&sheet())
+            || name.eq_ignore_ascii_case("style") && style::may_set(&sheet(node))
             || name.eq_ignore_ascii_case("link")
                 && has("rel", &|rel| {
                     rel.to_ascii_lowercase().contains("stylesheet")
@@ -399,6 +401,10 @@ pub fn read(html: &str) -> Result<Message, String> {
                             (key.to_ascii_lowercase(), &**value)
                         })
                         .collect();
+                    // It counts for the whole message, also when it stands in what is not shown.
+                    if name == "style" {
+                        message.can_hide |= style::can_hide(&sheet(node), unset);
+                    }
                     if hidden.is_none() {
                         let what = hidden_element(&name).or_else(|| {
                             attributes
@@ -463,7 +469,6 @@ pub fn read(html: &str) -> Result<Message, String> {
                     for url in urls(&text) {
                         add(&mut message.links, &url);
                     }
-                    message.can_hide |= what == "stijl" && style::can_hide(&text, unset);
                     message.apart.push(format!("{what}: {}", one_line(&text)));
                 }
             }
