@@ -39,7 +39,7 @@ import Testing
         #expect([.done, .failed, .refused, .lapsed, .withdrawn, .returned].allSatisfy { ApprovalTexts.isOver($0) })
         let settings = EbMcp.demo().settingsGet()
         #expect(settings.historyDays == 90 && settings.requestDays == 14)
-        #expect(EbMcp.demo().forgettingNotice() == nil)
+        #expect(EbMcp.demo().forgettingNotice()?.contains("ruimt EB MCP op") == true)
     }
 
     @Test func theRequestLogListsNewestFirstWithoutBodies() throws {

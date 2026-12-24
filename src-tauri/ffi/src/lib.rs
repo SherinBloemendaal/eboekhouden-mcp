@@ -616,7 +616,7 @@ impl EbMcp {
     pub fn forgetting_notice(&self) -> Option<String> {
         match &self.backend {
             Backend::Live(live) => live.service.forgetting_notice(),
-            Backend::Demo(_) => None,
+            Backend::Demo(demo) => Some(demo.forgetting_notice()),
         }
     }
 

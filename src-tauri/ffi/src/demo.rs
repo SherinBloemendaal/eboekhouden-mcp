@@ -362,6 +362,10 @@ struct RecordSpec {
     remark: Option<&'static str>,
     bulk: bool,
     body: Option<Value>,
+    note: Option<&'static str>,
+    revision: u64,
+    /// Its contents were cleaned up.
+    forgotten: bool,
 }
 
 fn spec(
@@ -389,6 +393,9 @@ fn spec(
         remark: None,
         bulk: false,
         body: None,
+        note: None,
+        revision: 1,
+        forgotten: false,
     }
 }
 
@@ -412,7 +419,7 @@ fn record(clock: &Clock, spec: RecordSpec) -> ApprovalDetail {
                 id: spec.id,
                 account_id: id_of(spec.account).into(),
                 account: spec.account.into(),
-                client: CLIENT.into(),
+                client: if spec.forgotten { "" } else { CLIENT }.into(),
                 tool: spec.tool.into(),
                 title: spec.title,
                 lines: spec
@@ -427,7 +434,7 @@ fn record(clock: &Clock, spec: RecordSpec) -> ApprovalDetail {
                 asked_at,
                 file: None,
                 statement: None,
-                revision: 1,
+                revision: spec.revision,
                 expires_at: matches!(spec.status, ApprovalStatus::Waiting)
                     .then(|| asked_at + 7 * 24 * 60 * 60 * 1000),
             },
@@ -435,13 +442,13 @@ fn record(clock: &Clock, spec: RecordSpec) -> ApprovalDetail {
             decision: spec.decision,
             status: spec.status,
             error: spec.error.map(str::to_owned),
-            note: None,
+            note: spec.note.map(str::to_owned),
             remark: spec.remark.map(str::to_owned),
             version: VERSION.into(),
             bulk: spec.bulk,
             approved_in_chat: None,
             settled_at: None,
-            forgotten: false,
+            forgotten: spec.forgotten,
         },
         args_json: entry.map_or_else(|| json_text(&json!({})), |e| e.args_json.clone()),
         body_json: json_text(&spec.body.unwrap_or(Value::Null)),
@@ -842,6 +849,17 @@ impl Demo {
                 .filter(|a| a.session.is_some())
                 .count(),
         }
+    }
+
+    /// What the app says in the first week, before old contents go for the first time.
+    pub fn forgetting_notice(&self) -> String {
+        eb_mcp_core::service::forgetting_words(
+            eb_mcp_core::state::now_ms() + 5 * 24 * 60 * MINUTE,
+            eb_mcp_core::settings::Keep {
+                history_days: self.settings.history_days,
+                request_days: self.settings.request_days,
+            },
+        )
     }
 
     pub fn history(&self, limit: Option<usize>) -> Vec<ApprovalRecord> {
@@ -1247,6 +1265,42 @@ fn log_and_records(clock: &Clock) -> (Vec<LogEntry>, Vec<ApprovalDetail>) {
     let ago = |hours: u64| Some(clock.minutes_ago(hours * HOUR_MINUTES));
     let d = |days| clock.dutch_day(days);
     let records = vec![
+        // Longer ago than the history keeps contents.
+        RecordSpec {
+            asked_at: ago(120 * 24),
+            decided_after_ms: Some(60_000),
+            danger: true,
+            forgotten: true,
+            ..spec(
+                12,
+                NOORDLICHT,
+                "factuur_mailen",
+                "Factuur mailen",
+                Vec::new(),
+                Some(Decision::Approved),
+                ApprovalStatus::Done,
+            )
+        },
+        // Nobody knows what came of it, and nobody looked yet.
+        RecordSpec {
+            asked_at: ago(49),
+            decided_after_ms: Some(42_000),
+            danger: true,
+            note: Some("Er kwam geen duidelijk antwoord van e-Boekhouden. De mail kan dus al verstuurd zijn. Kijk eerst in e-Boekhouden bij wat er is verstuurd."),
+            ..spec(
+                32,
+                NOORDLICHT,
+                "factuur_mailen",
+                "Factuur 2026-0139 mailen naar inkoop@example.nl",
+                lines(&[
+                    ("Aan", "inkoop@example.nl"),
+                    ("Onderwerp", "Factuur 2026-0139 van Studio Noordlicht"),
+                    ("Bijlage", "factuur 2026-0139 als pdf"),
+                ]),
+                Some(Decision::Approved),
+                ApprovalStatus::Unknown,
+            )
+        },
         RecordSpec {
             asked_at: ago(27),
             decided_after_ms: Some(95_000),
@@ -1450,12 +1504,18 @@ fn log_and_records(clock: &Clock) -> (Vec<LogEntry>, Vec<ApprovalDetail>) {
         RecordSpec {
             danger: true,
             entry: Some(mail),
+            revision: 2,
             ..spec(
                 43,
                 NOORDLICHT,
                 "factuur_mailen",
                 "Factuur 2026-0141 mailen naar administratie@example.nl",
                 lines(&[
+                    // A look after the first yes found something else: it waits again, as another version.
+                    (
+                        "Let op, veranderd",
+                        "in e-Boekhouden is dit nu anders dan wat je eerder zag. Er is niets verstuurd.\ntotaal van de factuur: was 1.210,00, is nu 1.089,00",
+                    ),
                     ("Aan", "administratie@example.nl"),
                     ("Van", "Studio Noordlicht <facturen@example.nl>"),
                     ("Onderwerp", "Factuur 2026-0141 van Studio Noordlicht"),
@@ -1622,9 +1682,14 @@ mod tests {
             demo.queue.iter().map(|p| p.id).collect::<Vec<_>>(),
             vec![41, 42, 43, 44, STATEMENT_ID]
         );
-        // Thirteen proposals in the history, newest first.
+        // Fifteen proposals in the history, newest first.
         let history = demo.history(None);
-        assert_eq!(history.len(), 13);
+        assert_eq!(history.len(), 15);
+        // One of each new screen: cleaned up, unknown, and one that waits as another version.
+        assert!(history[14].forgotten && history[14].proposal.lines.is_empty());
+        assert_eq!(history[13].status, ApprovalStatus::Unknown);
+        assert_eq!(demo.queue[2].revision, 2);
+        assert!(demo.forgetting_notice().contains("90 dagen"));
         assert_eq!(history[0].proposal.id, STATEMENT_ID);
         assert_eq!(demo.history(Some(3)).len(), 3);
         // Sixteen MCP calls, numbered from 2301, newest first.

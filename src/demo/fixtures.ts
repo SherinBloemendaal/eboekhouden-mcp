@@ -305,16 +305,21 @@ interface RecordSpec {
   bulk?: boolean
   body?: unknown
   result?: unknown
+  note?: string
+  revision?: number
+  /** Its contents were cleaned up. */
+  forgotten?: boolean
 }
 
 function record(spec: RecordSpec): ApprovalDetail {
   const askedAt = spec.entry?.waitStartedAt ?? spec.entry?.at ?? spec.askedAt ?? NOW
   return {
     id: spec.id, accountId: ID[spec.account]!, account: spec.account, client: CLIENT, tool: spec.tool, title: spec.title,
+    ...(spec.forgotten ? { forgotten: true, client: '' } : {}),
     lines: spec.lines.map(([label, value]) => ({ label, value })), danger: spec.danger ?? false, askedAt,
     decidedAt: spec.decision === null ? null : askedAt + (spec.decidedAfterMs ?? spec.entry?.waitedMs ?? 0),
-    decision: spec.decision, status: spec.status, error: spec.error ?? null, note: null, remark: spec.remark ?? null,
-    version: VERSION, bulk: spec.bulk ?? false, revision: 1,
+    decision: spec.decision, status: spec.status, error: spec.error ?? null, note: spec.note ?? null, remark: spec.remark ?? null,
+    version: VERSION, bulk: spec.bulk ?? false, revision: spec.revision ?? 1,
     args: spec.entry?.args ?? {}, body: spec.body ?? null, result: spec.result ?? spec.entry?.result ?? null,
   }
 }
@@ -323,6 +328,18 @@ const HOUR = 60
 
 /** Every proposal, oldest first. */
 const records: ApprovalDetail[] = [
+  // Longer ago than the history keeps contents.
+  record({
+    id: 12, account: NOORDLICHT, tool: 'factuur_mailen', title: 'Factuur mailen', danger: true, askedAt: minutesAgo(120 * 24 * HOUR), lines: [],
+    decision: 'approved', status: 'done', decidedAfterMs: 60_000, forgotten: true,
+  }),
+  // Nobody knows what came of it, and nobody looked yet.
+  record({
+    id: 32, account: NOORDLICHT, tool: 'factuur_mailen', title: 'Factuur 2026-0139 mailen naar inkoop@example.nl', danger: true, askedAt: minutesAgo(49 * HOUR),
+    lines: [['Aan', 'inkoop@example.nl'], ['Onderwerp', 'Factuur 2026-0139 van Studio Noordlicht'], ['Bijlage', 'factuur 2026-0139 als pdf']],
+    decision: 'approved', status: 'unknown', decidedAfterMs: 42_000,
+    note: 'Er kwam geen duidelijk antwoord van e-Boekhouden. De mail kan dus al verstuurd zijn. Kijk eerst in e-Boekhouden bij wat er is verstuurd.',
+  }),
   record({
     id: 33, account: KORENBLOEM, tool: 'relatie_wijzigen', title: 'Relatie wijzigen: Zorgcentrum De Linde', askedAt: minutesAgo(27 * HOUR),
     lines: [['Relatie', 'Zorgcentrum De Linde'], ['Betalingstermijn', '14 dagen wordt 30 dagen'], ['E-mail', 'crediteuren@example.nl']],
@@ -382,8 +399,10 @@ const records: ApprovalDetail[] = [
     decision: null, status: 'waiting',
   }),
   record({
-    id: 43, account: NOORDLICHT, tool: 'factuur_mailen', title: 'Factuur 2026-0141 mailen naar administratie@example.nl', danger: true, entry: mail,
+    id: 43, account: NOORDLICHT, tool: 'factuur_mailen', title: 'Factuur 2026-0141 mailen naar administratie@example.nl', danger: true, entry: mail, revision: 2,
     lines: [
+      // A look after the first yes found something else: it waits again, as another version.
+      ['Let op, veranderd', 'in e-Boekhouden is dit nu anders dan wat je eerder zag. Er is niets verstuurd.\ntotaal van de factuur: was 1.210,00, is nu 1.089,00'],
       ['Aan', 'administratie@example.nl'], ['Van', 'Studio Noordlicht <facturen@example.nl>'], ['Onderwerp', 'Factuur 2026-0141 van Studio Noordlicht'],
       ['Bericht', 'Beste administratie, in de bijlage vind je factuur 2026-0141 voor het ontwerp van de jaarkalender. Met vriendelijke groet, Studio Noordlicht'],
       ['Bijlage', 'factuur 2026-0141 als pdf'], ['Let op', 'dit verstuurt echte e-mail en is niet terug te draaien'],
@@ -454,3 +473,6 @@ export const stats: StatsView = {
   tools: named((e) => e.tool), clients: named((e) => e.client), accounts: named((e) => e.account),
   statuses: [{ name: '200', count: ebCalls.length, eb: ebCalls.length }],
 }
+
+/** What the app says in the first week, before old contents go for the first time (service.rs, `forgetting_words`). */
+export const forgettingNotice = 'Vanaf 31 december ruimt EB MCP op. Van wijzigingen ouder dan 90 dagen gaan de namen, bedragen en teksten weg. Verzoeken ouder dan 14 dagen gaan helemaal weg. Dit komt niet terug. Wil je iets houden? Maak dan eerst een export, of kies bij Instellingen een langere tijd.'
