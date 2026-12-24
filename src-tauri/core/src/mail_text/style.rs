@@ -311,6 +311,7 @@ mod tests {
             "color:var(--a,)",
             "color:var(--a, unknown)",
             "color:var(--a) white",
+            "color:var(--a white)",
             "color:var(--)",
             "color:var(a)",
             "color:v\\61r(--a)",
