@@ -201,9 +201,9 @@ impl Clock {
         let ran = ran + self.ran.swap(0, std::sync::atomic::Ordering::SeqCst);
         let before = seen.rested;
         let time = seen.see(now, ran);
-        // How often it is written while nothing special happens. A program that is open for a short while each day gets to its
+        // How often it is written while nothing special happens. A program that is open for a few minutes each day gets to its
         // half hour as well.
-        let every = if before < REST { 10 } else { 60 } * MINUTE;
+        let every = if before < REST { 1 } else { 60 } * MINUTE;
         let mut written = self.written.lock().unwrap_or_else(|e| e.into_inner());
         // The first time this program looks, and a jump, since that is further than this.
         if now.abs_diff(*written) >= every
@@ -352,6 +352,36 @@ mod tests {
             opened,
             [false, false, false, false, true, false, false, false]
         );
+    }
+
+    /// It counts itself how long it ran, and not only what a test says.
+    #[test]
+    fn it_counts_how_long_it_ran() {
+        let clock = Clock::default();
+        *clock.seen.lock().unwrap() = believing(START);
+        assert_eq!(clock.see(START + DAY), None);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert_eq!(clock.see(START + DAY), None);
+        let seen = clock.seen.lock().unwrap();
+        assert!(seen.since >= 20 && seen.rested >= 20, "{seen:?}");
+    }
+
+    /// A few minutes a day add up to that half hour, over all the restarts: it gets there late, and not never.
+    #[test]
+    fn a_program_that_is_open_for_minutes_gets_there() {
+        let dir = std::env::temp_dir().join(format!("ebmcp-clock-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let believed = (0..60).find(|day| {
+            let clock = Clock::default();
+            clock.open(&dir);
+            (0..=3).any(|minute: u64| {
+                let ran = minute.min(1) * MINUTE;
+                clock.ran.store(ran, std::sync::atomic::Ordering::SeqCst);
+                clock.see(START + day * DAY + minute * MINUTE).is_some()
+            })
+        });
+        assert!(believed.is_some_and(|day| day >= 7), "{believed:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// No number makes it fail, whoever wrote it, and what this program cannot have written counts for nothing.
