@@ -12,6 +12,8 @@
 //! - it could not look (nobody signed in, no answer, too busy): nothing goes out, and the proposal goes on
 //!   waiting as it is. That yes is used up.
 //!
+//! A payment of an invoice that was a proposal itself is not looked at before that one is a booking: it waits again then as well.
+//!
 //! What a tool reads that is in neither its words nor its request, but decides what happens, it names itself
 //! (`Run::also`): the invoice a mail takes along, the lines of what is deleted.
 //!
@@ -157,6 +159,10 @@ async fn one(
     sign_in: bool,
 ) -> Looked {
     let send = matches!(turn, Turn::Yes(_));
+    if state.approvals.waits_for_its_invoice(id, turn) {
+        log::info!("proposal {id} pays an invoice that is no booking; nothing was sent");
+        return Looked::Not(Unread::InvoiceFirst);
+    }
     // A second look only when the change could not leave right after the first.
     for last in [false, true] {
         let Some(job) = state.approvals.job(id, turn) else {

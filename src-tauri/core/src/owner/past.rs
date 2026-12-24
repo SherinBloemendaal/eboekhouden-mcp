@@ -65,28 +65,27 @@ impl Pasts {
             .map_or(Value::Null, |(_, past)| past.clone())
     }
 
-    fn keep(&self, state: &AppState, id: u64, found: Option<(Asked, Value)>) {
+    fn keep(&self, state: &AppState, id: u64, found: (Asked, Value)) {
         let mut all = self.lock();
         all.retain(|id, _| state.approvals.open_of(*id).is_some());
-        match found {
-            Some(found) => all.insert(id, found),
-            None => all.remove(&id),
-        };
+        all.insert(id, found);
+    }
+
+    pub fn forget(&self, id: u64) {
+        self.lock().remove(&id);
     }
 }
 
-/// Reads it for a proposal that was just looked at. It does not sign in.
+/// Reads it for a proposal that was just looked at, after what was there was forgotten. It does not sign in.
 pub async fn read(state: &AppState, id: u64) {
     let Some(asked) = state.approvals.whole(id).as_ref().and_then(Asked::of) else {
         return;
     };
-    // Nothing of an earlier look stays when this one breaks off.
-    state.pasts.keep(state, id, None);
     let found = crate::state::without_signing_in(last(state, asked)).await;
     if let Some(last) = found {
         // Whether there is really nothing cannot be told from an empty list: nobody knows whether e-Boekhouden keeps it to a period.
         let past = json!({"new": false, "last": last});
-        state.pasts.keep(state, id, Some((asked, past)));
+        state.pasts.keep(state, id, (asked, past));
     }
 }
 

@@ -5,7 +5,7 @@ use super::*;
 use crate::proposals::Folder;
 
 /// An invoice of a relatie that came in.
-fn invoice(text: &str) -> Value {
+pub(super) fn invoice(text: &str) -> Value {
     json!({
         "soort": "factuur_ontvangen", "datum": "2026-11-06", "rekening": "1010", "relatie_id": 812,
         "factuur": "2026-0141", "omschrijving": text, "regels": [{"tegenrekening": "4550", "bedrag": 1284.29}]
@@ -1225,7 +1225,9 @@ async fn a_deleted_booking_stays_deleted_when_the_history_is_cleared() {
     assert_eq!(done_already(&fake, waits), None);
     assert_eq!(revision(&fake, waits), now);
     let kept = serde_json::to_string(&approvals.get(booked).unwrap()).unwrap();
-    assert!(!kept.contains("3908"), "{kept}");
+    // As a word of its own: an id or a hash can hold those four as well.
+    let words = kept.split(|c: char| !c.is_ascii_alphanumeric() && c != '-');
+    assert!(!words.into_iter().any(|word| word == "3908"), "{kept}");
 }
 
 /// An edit after which there is nothing left to know a mutation by: what it was can be booked again.

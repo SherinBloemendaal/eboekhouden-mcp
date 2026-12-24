@@ -402,6 +402,52 @@ async fn one_without_an_answer_is_not_known() {
     assert_eq!(open.fake.sent().len(), 2);
 }
 
+/// One yes to a payment and its invoice, the payment asked first. When the invoice does not become a booking the payment did not go
+/// either, and says why.
+#[tokio::test]
+async fn one_yes_to_an_invoice_and_its_payment() {
+    // Also when nobody looked at the payment since the invoice came, so that it does not name that one.
+    for (good, looks) in [(true, true), (false, true), (true, false), (false, false)] {
+        let fake = super::facts::with_btw(Rights::ASK).await;
+        let talk = fake.talk().await;
+        let pays = super::past::payment();
+        let pays = talk.call("mutatie_toevoegen", pays).await.id();
+        let invoice = super::facts::wood();
+        let invoice = talk.call("mutatie_toevoegen", invoice).await.id();
+        let open = on(fake).await;
+        let look = format!("/proposals/{pays}/look");
+        if looks {
+            assert_eq!(open.call("POST", &look).await.status, 200);
+        }
+        if !good {
+            open.fake.answer("POST mutatie", json!({"__status": 400}));
+        }
+        let statement = open.ask(&[pays, invoice]).await;
+        let said = open.confirm("/proposals", &statement).await.json();
+        let kinds = open.fake.sent();
+        let kinds = kinds.iter().map(|(_, body)| &body["mutatie"]["soort"]);
+        let kinds: Vec<_> = kinds.collect();
+        let part = |id: u64| {
+            let parts = said["parts"].as_array().unwrap().iter();
+            let id = json!(id.to_string());
+            parts.clone().find(|part| part["id"] == id).unwrap().clone()
+        };
+        if good {
+            assert_eq!(said["outcome"], "done", "{said}");
+            assert_eq!(kinds, [&json!(1), &json!(4)]);
+            continue;
+        }
+        assert_eq!(said["outcome"], "not_done", "{said}");
+        assert_eq!(part(invoice)["why"], "failed");
+        assert_eq!(part(pays)["why"], "other");
+        assert_eq!(kinds, [&json!(1)]);
+        let one = open.proposal(pays).await;
+        assert_eq!(one["state"], "waiting");
+        let why = format!("voorstel {invoice} was mislukt");
+        assert!(one["warnings"].to_string().contains(&why), "{one}");
+    }
+}
+
 /// The program stops while it carries a yes out. After it the try says how it ended, from what became of each.
 #[tokio::test]
 async fn a_yes_that_broke_off_is_told_after_a_restart() {

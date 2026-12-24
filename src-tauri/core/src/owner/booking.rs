@@ -224,6 +224,8 @@ async fn came_of(state: &AppState, id: u64, told: tokio::sync::oneshot::Receiver
         Ok(Told::Waits) => Ended::not_done(match state.approvals.why_not_sent(id) {
             Some(Unread::Stopped) => STOPPED,
             Some(Unread::Expired) => EXPIRED,
+            // The contract has no word of its own for it. The proposal says it, and that is on the screen after this.
+            Some(Unread::InvoiceFirst) => "other",
             Some(_) => "not_looked",
             None => CHANGED,
         }),

@@ -152,6 +152,8 @@ pub struct AppState {
     /// What happens in a test at the moment the turn of a change has come.
     #[cfg(test)]
     pub at_turn: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+    #[cfg(test)]
+    pub look_wait: Mutex<Option<Duration>>,
     /// And right after its first request came back, or was held back.
     #[cfg(test)]
     pub after_turn: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
@@ -234,6 +236,8 @@ impl AppState {
             #[cfg(test)]
             at_turn: Mutex::default(),
             #[cfg(test)]
+            look_wait: Mutex::default(),
+            #[cfg(test)]
             after_turn: Mutex::default(),
             yeses: OnceLock::new(),
             #[cfg(unix)]
@@ -289,6 +293,12 @@ impl AppState {
     pub fn keep_books(&self, account: Uuid, books: &crate::write::Books) {
         let mut all = self.books.lock().unwrap_or_else(|e| e.into_inner());
         all.insert(account, Arc::new(books.clone()));
+    }
+
+    /// Nothing of the books of a company stays that was removed.
+    fn forget_removed(&self) {
+        let mut all = self.books.lock().unwrap_or_else(|e| e.into_inner());
+        all.retain(|id, _| self.accounts.get(*id).is_some());
     }
 
     /// The ledgers as some call read them last. Nothing is built with these: what a change is made of is read for it.
@@ -446,6 +456,16 @@ impl AppState {
         Duration::from_millis(self.fresh.load(Ordering::Relaxed))
     }
 
+    /// How long the owner waits for a look (`owner::api::LOOK`).
+    #[cfg(unix)]
+    pub fn look_wait(&self) -> Duration {
+        #[cfg(test)]
+        if let Some(wait) = *self.look_wait.lock().unwrap() {
+            return wait;
+        }
+        crate::owner::api::LOOK
+    }
+
     #[cfg(test)]
     pub fn set_fresh(&self, fresh: Duration) {
         self.fresh
@@ -517,6 +537,7 @@ impl AppState {
     pub fn change_accounts<T>(&self, change: impl FnOnce(&AccountStore) -> T) -> T {
         let done = change(&self.accounts);
         self.end_what_is_not_allowed();
+        self.forget_removed();
         done
     }
 
@@ -528,6 +549,7 @@ impl AppState {
         }
         // Whether it was something else here says little: whatever changes the list in this program reads it too.
         self.end_what_is_not_allowed();
+        self.forget_removed();
         Ok(())
     }
 

@@ -6,7 +6,7 @@
 use serde_json::{Value, json};
 
 use crate::accounts::{Account, Kind, Level};
-use crate::approvals::{Decision, Detail, Differs, Place, Status, Stopped, Whole, Why};
+use crate::approvals::{Decision, Detail, Differs, Place, Put, Status, Stopped, Whole, Why};
 use crate::readable;
 use crate::reqlog::FailedReads;
 use crate::state::{AppState, ClientApproval, SignedIn, now_ms};
@@ -118,7 +118,15 @@ impl Ways {
         }
         let until = proposal.asked_at + crate::tools::CHAT_APPROVAL_MAX.as_millis() as u64;
         let chat = self.chat && !proposal.danger && !whole.by_question && self.now <= until;
-        Self::named(self.client.covers(proposal.danger), chat, self.gideon)
+        // One that is too long for a question is not put as one (`question::too_long`). With the most that can stand above it, for how
+        // often it will have been put by then is not known.
+        let most = Put {
+            times: u32::MAX,
+            elsewhere: true,
+        };
+        let fits = || crate::question::parts(proposal, most, self.now).is_some();
+        let client = self.client.covers(proposal.danger) && fits();
+        Self::named(client, chat, self.gideon)
     }
 
     fn named(client: bool, chat: bool, gideon: bool) -> Vec<&'static str> {

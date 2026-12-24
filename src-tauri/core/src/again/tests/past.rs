@@ -138,6 +138,17 @@ async fn what_cannot_be_told_of_before_is_null() {
     let (open, id) = with_a_past().await;
     let good = open.fake.answers.lock().unwrap()["GET mutatie/gridtable"].clone();
     let full: Vec<_> = (0..200).map(|n| ("2026-10-22", 1000 + n, 1, 1.0)).collect();
+    // Those that would be the last three can be read: it is null for the page being full.
+    let ledgers = ledger_ids(&open.fake);
+    for number in 1197..1200 {
+        let key = format!("GET mutatie/nr/{number}/model");
+        open.fake.answer(&key, booked_on(&[ledgers.0]));
+    }
+    open.fake
+        .answer("GET mutatie/gridtable", mutations(&full[1..]));
+    let last = open.looked(id).await["before"]["last"].clone();
+    assert_eq!(last[0]["mutation"], 1199, "one less is no full page");
+    open.fake.answer("GET mutatie/gridtable", good.clone());
     let mut no_kind = good.clone();
     no_kind["colMetadata"][4]["name"] = json!("iets");
     for (key, wrong) in [
@@ -156,6 +167,16 @@ async fn what_cannot_be_told_of_before_is_null() {
         assert_eq!(looked["state"], "waiting");
         open.fake.answer(key, right);
     }
+    // Nor is it there when the look itself does not succeed.
+    assert_ne!(open.looked(id).await["before"], Value::Null);
+    let right = open.fake.answers.lock().unwrap()["GET btwinfo/all"].clone();
+    open.fake
+        .answer("GET btwinfo/all", json!({"__status": 500}));
+    let said = open.call("POST", &format!("/proposals/{id}/look")).await;
+    assert_eq!(said.refused(), super::socket::is(409, "not_looked"));
+    assert_eq!(said.json()["proposal"]["before"], Value::Null);
+    assert_eq!(open.proposal(id).await["before"], Value::Null);
+    open.fake.answer("GET btwinfo/all", right);
     // Nothing of this kind: not that the relation is new, for the list can be kept to a period.
     open.fake.answer("GET mutatie/gridtable", mutations(&[]));
     assert_eq!(
@@ -198,17 +219,77 @@ async fn before_is_of_one_relation_and_without_the_mutation_itself() {
         )
         .await;
     assert!(!said.error, "{}", said.text);
-    let looked = open.looked(said.id()).await;
+    let id = said.id();
+    let looked = open.looked(id).await;
     let numbers = looked["before"]["last"]
         .as_array()
         .unwrap()
         .iter()
         .map(|one| one["mutation"].clone());
     assert_eq!(numbers.collect::<Vec<_>>(), [842, 840, 799], "{looked}");
+    // A yes finds it to be of another relation by now. What was read is of the one before.
+    let mut model = open.fake.answers.lock().unwrap()["GET mutatie/nr/871/model"].clone();
+    model["mutatie"]["relatieId"] = json!(900);
+    open.fake.answer("GET mutatie/nr/871/model", model);
+    let approvals = &open.fake.state.approvals;
+    assert_eq!(approvals.approve_shown(id, 1, now_ms()), Ok(()));
+    waits_again(&open, id).await;
+    let one = open.proposal(id).await;
+    assert_eq!((&one["version"], &one["before"]), (&json!(2), &Value::Null));
+}
+
+/// Until what had a yes waits again.
+async fn waits_again(open: &Open, id: u64) {
+    for _ in 0..500 {
+        if open.fake.state.approvals.get(id).unwrap().record.status == Status::Waiting {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("proposal {id} does not wait again");
+}
+
+/// Reading it signs nobody in, and takes no longer than what the look left of its time.
+#[tokio::test]
+async fn reading_what_was_before_starts_nothing_and_ends_in_time() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let (open, id) = with_a_past().await;
+    let good = open.fake.answers.lock().unwrap()["GET mutatie/gridtable"].clone();
+    let state = &open.fake.state;
+    *state.look_wait.lock().unwrap() = Some(Duration::from_millis(700));
+    open.fake
+        .answer("GET mutatie/gridtable", json!({"__wait": true}));
+    let began = std::time::Instant::now();
+    let looked = open.looked(id).await;
+    assert!(began.elapsed() < Duration::from_secs(5));
+    assert_eq!(
+        (&looked["before"], &looked["state"]),
+        (&Value::Null, &json!("waiting"))
+    );
+    *state.look_wait.lock().unwrap() = None;
+    open.fake.go_on.add_permits(9);
+    open.fake.answer("GET mutatie/gridtable", good);
+    assert_ne!(open.looked(id).await["before"], Value::Null);
+
+    let sign_ins = Arc::new(AtomicUsize::new(0));
+    state.on_sign_in({
+        let sign_ins = sign_ins.clone();
+        move |_| {
+            sign_ins.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    open.fake
+        .answer("GET mutatie/gridtable", json!({"__status": 401}));
+    assert_eq!(open.looked(id).await["before"], Value::Null);
+    assert_eq!(
+        state.signed_in(open.fake.account.id),
+        crate::state::SignedIn::Expired
+    );
+    assert_eq!(sign_ins.load(Ordering::SeqCst), 0);
 }
 
 /// The payment of an invoice that waits itself.
-fn payment() -> Value {
+pub(super) fn payment() -> Value {
     json!({
         "soort": "factuurbetaling_verstuurd", "datum": "2026-12-22", "rekening": "1010", "omschrijving": "Hout",
         "betalingen": [{"relatie_id": 812, "factuur": " he-26-4417", "bedrag": 1284.29}]
@@ -282,6 +363,315 @@ async fn a_payment_says_that_its_invoice_still_waits() {
     assert!(invoice_waits(&after).is_empty());
 }
 
+/// Only an invoice of the same company that is to be booked, and of the kind that this payment is for.
+#[tokio::test]
+async fn no_other_proposal_counts_as_the_invoice() {
+    let (open, waits) = with_a_past().await;
+    let fake = &open.fake;
+    let talk = fake.talk().await;
+    let paid = async |company: Option<&str>, invoice: &str, soort: &str| {
+        let mut call = payment();
+        call["betalingen"][0]["factuur"] = json!(invoice);
+        call["soort"] = json!(soort);
+        call["omschrijving"] = json!(format!("{soort} {invoice}"));
+        if let Some(company) = company {
+            call["account"] = json!(company);
+        }
+        let said = talk.call("mutatie_toevoegen", call).await;
+        assert!(!said.error, "{}", said.text);
+        invoice_waits(&open.proposal(said.id()).await)
+    };
+    let named = paid(None, "HE-26-4417", "factuurbetaling_verstuurd").await;
+    assert_eq!(named[0]["proposals"], json!([waits.to_string()]));
+    // It came in, so what somebody pays to us is no payment of it. A sales invoice of that number is.
+    let got = "factuurbetaling_ontvangen";
+    assert!(paid(None, "HE-26-4417", got).await.is_empty());
+    let sold = json!({
+        "soort": "factuur_verstuurd", "datum": "2026-12-17", "relatie_id": 812, "factuur": "V-1", "termijn": 30, "rekening": "1010",
+        "omschrijving": "Advies", "regels": [{"tegenrekening": "7010", "bedrag": 50, "btw_code": "GEEN"}]
+    });
+    let sold = talk.call("mutatie_toevoegen", sold).await;
+    assert!(!sold.error, "{}", sold.text);
+    let sold = json!([sold.id().to_string()]);
+    assert_eq!(paid(None, "V-1", got).await[0]["proposals"], sold);
+    // In a memoriaal can stand either.
+    let memo = json!({
+        "soort": "memoriaal", "datum": "2026-12-17", "relatie_id": 812, "factuur": "M-1", "rekening": "1600",
+        "omschrijving": "Verrekening", "regels": [{"tegenrekening": "7010", "bedrag": 50, "btw_code": "GEEN"}]
+    });
+    let memo = talk.call("mutatie_toevoegen", memo).await;
+    assert!(!memo.error, "{}", memo.text);
+    let memo = json!([memo.id().to_string()]);
+    for soort in [got, "factuurbetaling_verstuurd"] {
+        assert_eq!(paid(None, "M-1", soort).await[0]["proposals"], memo);
+    }
+    // One that changes a mutation is of an invoice that is booked.
+    let ledgers = ledger_ids(fake);
+    fake.answer(
+        "GET mutatie/nr/871/model",
+        json!({
+            "mutatie": {"nr": 871, "soort": 1, "datum": "2026-11-19T00:00:00", "rekening": 16, "relatieId": 812, "factuur": "HE-1", "termijn": 30, "omschrijving": "Hout", "inEx": "IN"},
+            "mutatieRegels": [{"index": 0, "tegenRekening": ledgers.0, "btwCode": "GEEN", "bedrag": 964.12}]
+        }),
+    );
+    let edit = json!({"nr": 871, "omschrijving": "Hout en verf"});
+    let edit = talk.call("mutatie_wijzigen", edit).await;
+    assert!(!edit.error, "{}", edit.text);
+    let whole = fake.state.approvals.whole(edit.id()).unwrap();
+    let edited = whole.facts.unwrap().booking.unwrap();
+    assert_eq!(edited.invoice.as_deref(), Some("HE-1"));
+    let pays = "factuurbetaling_verstuurd";
+    assert!(paid(None, "HE-1", pays).await.is_empty());
+    // Another company has a relation and an invoice of the same numbers.
+    let mut other = input(Rights::ASK);
+    other.label = "Atelier Zuid".into();
+    let other = fake.state.accounts.add(other).unwrap();
+    let jar = || vec![("auth-token".into(), "jwt".into())];
+    fake.state.jar_put("tweede", jar());
+    fake.state.add_session(other.id, &other.label, "tweede");
+    fake.state.set_administration(other.id, "Atelier Zuid B.V.");
+    assert!(
+        paid(Some("Atelier Zuid"), "HE-26-4417", pays)
+            .await
+            .is_empty()
+    );
+    // It is removed, and what was read of its books with it.
+    let state = &fake.state;
+    assert!(state.books_of(other.id).is_some());
+    state
+        .change_accounts(|accounts| accounts.remove(other.id))
+        .unwrap();
+    assert!(state.books_of(other.id).is_none());
+    assert!(state.books_of(fake.account.id).is_some());
+}
+
+/// A proposal for the payment of an invoice that waits, and that invoice, which came after it.
+async fn payment_and_invoice(fake: Fake) -> (Open, u64, u64) {
+    let talk = fake.talk().await;
+    let pays = talk.call("mutatie_toevoegen", payment()).await.id();
+    let invoice = super::facts::wood();
+    let invoice = talk.call("mutatie_toevoegen", invoice).await.id();
+    let open = Open::new(fake).await;
+    // What the look finds is another version: nobody who saw the one before says yes to it by that.
+    assert!(!invoice_waits(&open.looked(pays).await).is_empty());
+    assert!(!open.fake.state.approvals.decide(pays, true, now_ms()));
+    (open, pays, invoice)
+}
+
+/// Of which kind the mutations are that left, in their order.
+fn kinds(open: &Open) -> Vec<Value> {
+    let sent = open.fake.sent();
+    sent.iter()
+        .map(|(_, body)| body["mutatie"]["soort"].clone())
+        .collect()
+}
+
+/// With one yes to both the invoice goes first, also when the payment is the older one.
+#[tokio::test]
+async fn with_one_yes_the_invoice_goes_before_its_payment() {
+    let fake = super::facts::with_btw(Rights::ASK).await;
+    let (open, pays, invoice) = payment_and_invoice(fake).await;
+    let approvals = &open.fake.state.approvals;
+    let both = [(pays, Some(2)), (invoice, Some(1))];
+    let done = approvals.decide_all_shown(&both, true, now_ms());
+    assert_eq!((done.decided, done.gone), (vec![invoice, pays], vec![]));
+    assert_eq!(open.fake.ended(pays).await.status, Status::Done);
+    assert_eq!(kinds(&open), [1, 4]);
+}
+
+/// The invoice is no booking when the payment has its turn: then that one does not leave, whatever kept the invoice.
+#[tokio::test]
+async fn a_payment_does_not_leave_without_its_invoice() {
+    // A yes to the payment only. After the invoice was booked it goes, with a yes to that same version.
+    let fake = super::facts::with_btw(Rights::ASK).await;
+    let (open, pays, invoice) = payment_and_invoice(fake).await;
+    let approvals = &open.fake.state.approvals;
+    assert_eq!(approvals.approve_shown(pays, 2, now_ms()), Ok(()));
+    waits_again(&open, pays).await;
+    let one = open.proposal(pays).await;
+    assert_eq!(one["version"], 2);
+    let why = format!("er is niets verstuurd: voorstel {invoice} wachtte nog op akkoord");
+    let warnings = one["warnings"].as_array().unwrap();
+    let not_sent = warnings.iter().find(|one| one["kind"] == "not_looked");
+    let text = not_sent.unwrap()["text"].as_str().unwrap();
+    assert!(text.contains(&why), "{text}");
+    let told = approvals.get(pays).unwrap().record.proposal.why_it_waits();
+    assert!(told.as_ref().unwrap().contains(&why), "{told:?}");
+    assert!(open.fake.sent().is_empty());
+    assert!(approvals.decide(invoice, true, now_ms()));
+    open.fake.ended(invoice).await;
+    assert_eq!(approvals.approve_shown(pays, 2, now_ms()), Ok(()));
+    assert_eq!(open.fake.ended(pays).await.status, Status::Done);
+    assert_eq!(kinds(&open), [1, 4]);
+
+    for (answer, how) in [
+        (json!({"__status": 400}), "was mislukt"),
+        (json!({"__cut": true}), "was misschien geboekt"),
+    ] {
+        let fake = super::facts::with_btw(Rights::ASK).await;
+        let (open, pays, invoice) = payment_and_invoice(fake).await;
+        let good = open.fake.answers.lock().unwrap()["POST mutatie"].clone();
+        open.fake.answer("POST mutatie", answer);
+        open.fake.meanwhile("POST mutatie", 1, "POST mutatie", good);
+        let approvals = &open.fake.state.approvals;
+        let both = [(pays, Some(2)), (invoice, Some(1))];
+        let done = approvals.decide_all_shown(&both, true, now_ms());
+        assert_eq!(done.decided, [invoice, pays]);
+        open.fake.ended(invoice).await;
+        waits_again(&open, pays).await;
+        assert_eq!(kinds(&open), [1], "{how}");
+        // It is not the version any more that says that this invoice waits, and it says why nothing left.
+        let one = open.proposal(pays).await;
+        assert_eq!(one["version"], 3, "{how}");
+        assert!(invoice_waits(&one).is_empty(), "{one}");
+        let said = one["warnings"].to_string();
+        assert!(
+            said.contains(&format!("voorstel {invoice} {how}")),
+            "{said}"
+        );
+        // Who says yes to that has decided it himself.
+        assert_eq!(approvals.approve_shown(pays, 3, now_ms()), Ok(()));
+        assert_eq!(open.fake.ended(pays).await.status, Status::Done);
+        assert_eq!(kinds(&open), [1, 4], "{how}");
+    }
+}
+
+/// An invoice that is on its way at this moment is no booking yet either.
+#[tokio::test]
+async fn an_invoice_that_is_on_its_way_counts_as_well() {
+    let fake = super::facts::with_btw(Rights::ASK).await;
+    let talk = fake.talk().await;
+    let invoice = super::facts::wood();
+    let invoice = talk.call("mutatie_toevoegen", invoice).await.id();
+    fake.answer("POST mutatie", json!({"__wait": true}));
+    assert!(fake.state.approvals.decide(invoice, true, now_ms()));
+    for _ in 0..500 {
+        if !fake.sent().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let pays = talk.call("mutatie_toevoegen", payment()).await.id();
+    let open = Open::new(fake).await;
+    let warning = invoice_waits(&open.proposal(pays).await);
+    assert_eq!(warning[0]["proposals"], json!([invoice.to_string()]));
+    // With a yes it takes its turn after the invoice.
+    let approvals = &open.fake.state.approvals;
+    assert_eq!(approvals.approve_shown(pays, 1, now_ms()), Ok(()));
+    open.fake.go_on.add_permits(2);
+    assert_eq!(open.fake.ended(pays).await.status, Status::Done);
+    assert_eq!(kinds(&open), [1, 4]);
+}
+
+/// Nobody looked at the payment since its invoice came to wait, so it does not name that one. It does not leave before it all the same.
+#[tokio::test]
+async fn a_payment_waits_for_an_invoice_it_does_not_name() {
+    // One yes to both.
+    let fake = super::facts::with_btw(Rights::ASK).await;
+    let talk = fake.talk().await;
+    let pays = talk.call("mutatie_toevoegen", payment()).await.id();
+    let invoice = super::facts::wood();
+    let invoice = talk.call("mutatie_toevoegen", invoice).await.id();
+    let open = Open::new(fake).await;
+    let approvals = &open.fake.state.approvals;
+    let both = [(pays, Some(1)), (invoice, Some(1))];
+    let done = approvals.decide_all_shown(&both, true, now_ms());
+    assert_eq!((done.decided, done.gone), (vec![invoice, pays], vec![]));
+    assert_eq!(open.fake.ended(pays).await.status, Status::Done);
+    assert_eq!(kinds(&open), [1, 4]);
+
+    // The invoice does not become a booking. By the turn of the payment it waits no more, and it still counts.
+    for (answer, how) in [
+        (json!({"__status": 400}), "was mislukt"),
+        (json!({"__cut": true}), "was misschien geboekt"),
+    ] {
+        let fake = super::facts::with_btw(Rights::ASK).await;
+        let talk = fake.talk().await;
+        let pays = talk.call("mutatie_toevoegen", payment()).await.id();
+        let invoice = super::facts::wood();
+        let invoice = talk.call("mutatie_toevoegen", invoice).await.id();
+        let good = fake.answers.lock().unwrap()["POST mutatie"].clone();
+        fake.answer("POST mutatie", answer);
+        fake.meanwhile("POST mutatie", 1, "POST mutatie", good);
+        let open = Open::new(fake).await;
+        let approvals = &open.fake.state.approvals;
+        let both = [(pays, Some(1)), (invoice, Some(1))];
+        let done = approvals.decide_all_shown(&both, true, now_ms());
+        assert_eq!(done.decided, [invoice, pays]);
+        open.fake.ended(invoice).await;
+        waits_again(&open, pays).await;
+        assert_eq!(kinds(&open), [1], "{how}");
+        let one = open.proposal(pays).await;
+        assert_eq!(one["version"], 2, "{how}");
+        let said = one["warnings"].to_string();
+        assert!(
+            said.contains(&format!("voorstel {invoice} {how}")),
+            "{said}"
+        );
+        // A yes to the version he saw first does not send it.
+        let old = approvals.approve_shown(pays, 1, now_ms());
+        assert_eq!(old, Err(crate::approvals::NotApproved::Changed(2)));
+    }
+
+    // The invoice it named was taken back and asked anew.
+    for only_the_payment in [false, true] {
+        let fake = super::facts::with_btw(Rights::ASK).await;
+        let talk = fake.talk().await;
+        let first = super::facts::wood();
+        let first = talk.call("mutatie_toevoegen", first).await.id();
+        let pays = talk.call("mutatie_toevoegen", payment()).await.id();
+        let approvals = &fake.state.approvals;
+        approvals
+            .withdraw(first, "Verkeerd bedrag".into(), now_ms())
+            .unwrap();
+        let mut anew = super::facts::wood();
+        anew["omschrijving"] = json!("Hout");
+        let anew = talk.call("mutatie_toevoegen", anew).await.id();
+        let open = Open::new(fake).await;
+        let approvals = &open.fake.state.approvals;
+        let now = open.proposal(pays).await["version"].as_u64();
+        assert_eq!(now, Some(2));
+        if only_the_payment {
+            assert_eq!(approvals.approve_shown(pays, 2, now_ms()), Ok(()));
+            waits_again(&open, pays).await;
+            assert!(open.fake.sent().is_empty());
+            // The version he said yes to did not name that invoice, and this one does.
+            let one = open.proposal(pays).await;
+            assert_eq!(one["version"], 3);
+            assert_eq!(
+                invoice_waits(&one)[0]["proposals"],
+                json!([anew.to_string()])
+            );
+            let said = one["warnings"].to_string();
+            let why = format!("voorstel {anew} wachtte nog op akkoord");
+            assert!(said.contains(&why), "{said}");
+            continue;
+        }
+        let both = [(pays, now), (anew, Some(1))];
+        let done = approvals.decide_all_shown(&both, true, now_ms());
+        assert_eq!((done.decided, done.gone), (vec![anew, pays], vec![]));
+        assert_eq!(open.fake.ended(pays).await.status, Status::Done);
+        assert_eq!(kinds(&open), [1, 4]);
+    }
+}
+
+/// The look after a yes did not succeed. That makes no new version, though the invoice it names was booked by then.
+#[tokio::test]
+async fn a_yes_that_could_not_look_leaves_the_version() {
+    let fake = super::facts::with_btw(Rights::ASK).await;
+    let (open, pays, invoice) = payment_and_invoice(fake).await;
+    let approvals = &open.fake.state.approvals;
+    assert!(approvals.decide(invoice, true, now_ms()));
+    open.fake.ended(invoice).await;
+    open.fake
+        .answer("GET grootboekrekening/gridtable", json!({"__status": 500}));
+    assert_eq!(approvals.approve_shown(pays, 2, now_ms()), Ok(()));
+    waits_again(&open, pays).await;
+    let one = open.proposal(pays).await;
+    assert_eq!(one["version"], 2, "{one}");
+    assert_eq!(kinds(&open), [1]);
+}
+
 /// One that came to wait after it is named from the next look on.
 #[tokio::test]
 async fn an_invoice_that_came_later_is_named_at_the_next_look() {
@@ -332,6 +722,23 @@ async fn a_warning_leads_to_what_it_names() {
     assert_eq!(
         (&done["proposals"], &done["mutation"]),
         (&json!([first.to_string()]), &json!(3908))
+    );
+    // What only looks alike and was booked is still named as one beside it, and leads to no mutation.
+    let talk = open.fake.talk().await;
+    let mut alike = Vec::new();
+    for number in ["2026-1", "2026-2"] {
+        let mut call = super::twice::invoice("Hout");
+        call["factuur"] = json!(number);
+        alike.push(talk.call("mutatie_toevoegen", call).await.id());
+    }
+    assert!(open.fake.state.approvals.decide(alike[0], true, now_ms()));
+    open.fake.ended(alike[0]).await;
+    let one = open.proposal(alike[1]).await;
+    let all = one["warnings"].as_array().unwrap();
+    let beside = all.iter().find(|one| one["kind"] == "second").unwrap();
+    assert_eq!(
+        (&beside["proposals"], &beside["mutation"]),
+        (&json!([alike[0].to_string()]), &Value::Null)
     );
     // The history was cleared. That it was done stays, without its contents: it can still be opened, and which mutation it was is gone.
     open.fake.state.approvals.clear().unwrap();
@@ -385,6 +792,30 @@ async fn each_proposal_says_how_it_can_be_approved() {
         state.set_chat_approval(chat);
         assert_eq!(ways().await, (booking, mail), "{client:?} {chat}");
     }
+    let talk = open.fake.talk().await;
+    // After half an hour the word of a client does not count any more, and neither after its question was put.
+    state.set_client_approval(ClientApproval::Changes);
+    let half_an_hour = 30 * 60 * 1000;
+    state.approvals.age_for_test(booked, half_an_hour - 60_000);
+    assert_eq!(ways().await.0, json!(["client", "chat"]));
+    state.approvals.age_for_test(booked, 60_001);
+    assert_eq!(ways().await.0, json!(["client"]));
+    let mut again = booking();
+    again["omschrijving"] = json!("Parkeren, nog eens");
+    let asked = talk.call("mutatie_toevoegen", again).await.id();
+    assert_eq!(
+        open.proposal(asked).await["ways"],
+        json!(["client", "chat"])
+    );
+    state.approvals.put_question(asked, None).unwrap();
+    assert_eq!(open.proposal(asked).await["ways"], json!(["client"]));
+    // What is too long for a question can be asked of him nowhere but in a window.
+    state.set_client_approval(ClientApproval::All);
+    let mut long = mail();
+    long["bericht"] = json!("woord ".repeat(2500));
+    let long = talk.call("factuur_mailen", long).await;
+    assert!(!long.error, "{}", long.text);
+    assert_eq!(open.proposal(long.id()).await["ways"], json!([]));
     // On a stop nothing takes a yes.
     state.yeses().unwrap().stop().unwrap();
     assert_eq!(ways().await, (json!([]), json!([])));
