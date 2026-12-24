@@ -1440,12 +1440,17 @@ impl Inner {
     fn push(&mut self, detail: Detail) {
         self.records.push_back(detail);
         while self.records.len() > CAPACITY {
-            match self.records.iter().position(|d| !d.record.status.open()) {
-                Some(oldest) => {
-                    self.records.remove(oldest);
-                }
-                None => break,
-            }
+            // The oldest of what is over. Then of what is `onbekend` and was looked at, and only then of what nobody looked at: those
+            // say that something may have happened.
+            let oldest = |which: &dyn Fn(&Record) -> bool| {
+                self.records.iter().position(|d| which(&d.record))
+            };
+            let unknown = |r: &Record| r.status == Status::Unknown;
+            let found = oldest(&|r| !r.status.open() && !unknown(r))
+                .or_else(|| oldest(&|r| unknown(r) && r.settled_at.is_some()))
+                .or_else(|| oldest(&unknown));
+            let Some(oldest) = found else { break };
+            self.records.remove(oldest);
         }
     }
 }
@@ -2225,8 +2230,19 @@ impl Approvals {
                 .record_mut(id)
                 .map(|detail| &mut detail.record)
                 .ok_or_else(|| format!("Voorstel {id} staat niet in de geschiedenis."))?;
-            if record.status != Status::Unknown {
-                return Err(format!("Van voorstel {id} is de uitkomst al bekend."));
+            match record.status {
+                Status::Unknown => {}
+                Status::Waiting => {
+                    return Err(format!(
+                        "Voorstel {id} wacht nog op akkoord: er is nog niets mee gebeurd, dus er is niets na te kijken."
+                    ));
+                }
+                Status::Running => {
+                    return Err(format!(
+                        "Voorstel {id} loopt op dit moment; wacht tot de uitkomst er is."
+                    ));
+                }
+                _ => return Err(format!("Van voorstel {id} is de uitkomst al bekend.")),
             }
             record.settled_at.get_or_insert(now);
         }
@@ -4718,6 +4734,40 @@ mod tests {
         foreign.open(file.clone());
         assert!(foreign.history(None).is_empty());
         assert!(file.with_extension("gz.damaged").exists());
+    }
+
+    /// What is over goes first when there are too many, however new: an `onbekend` says that something may have happened, and goes
+    /// last of all when nobody looked at it.
+    #[test]
+    fn what_nobody_looked_at_goes_last() {
+        let approvals = Approvals::default();
+        let account = Uuid::new_v4();
+        let put = |n: usize, unknown: bool| {
+            let id = auto(&approvals, ask(account, &format!("Nr {n}")), technical(), 1);
+            if unknown {
+                approvals.finish_unknown(id, &json!({}), "kijk eerst".into(), 2);
+            } else {
+                approvals.finish(id, Ok(&json!({})), 2);
+            }
+            id
+        };
+        let (open, looked) = (put(1, true), put(2, true));
+        approvals.settle(looked, 3).unwrap();
+        for n in 0..CAPACITY + 5 {
+            put(n, false);
+        }
+        assert_eq!(approvals.history(None).len(), CAPACITY);
+        assert!(approvals.get(open).is_some() && approvals.get(looked).is_some());
+        // Until nothing else is left: then the one that was looked at, and then the oldest.
+        for n in 0..CAPACITY - 2 {
+            put(n, true);
+        }
+        assert!(approvals.get(open).is_some() && approvals.get(looked).is_some());
+        put(0, true);
+        assert!(approvals.get(open).is_some() && approvals.get(looked).is_none());
+        put(0, true);
+        assert!(approvals.get(open).is_none());
+        assert_eq!(approvals.history(None).len(), CAPACITY);
     }
 
     #[cfg(unix)]

@@ -36,10 +36,11 @@ const USAGE: &str = "Gebruik:
   eb-mcp-server history open                       wijzigingen waarvan de uitkomst nog moet worden nagekeken
   eb-mcp-server history settle <nummer>            zo'n wijziging is nagekeken in e-Boekhouden
   eb-mcp-server history clear                      de geschiedenis van akkoorden leegmaken; dit kan niet terug
+  eb-mcp-server requests clear                     de verzoeken leegmaken; dit kan niet terug
   eb-mcp-server --version
 
-Een niveau is off (uit), ask (vragen) of auto. Elke opdracht met account of history neemt ook --env-file;
-zonder leest hij het instellingenbestand van de dienst. Voor history moet de server uit staan. Een wachtwoord wordt gevraagd, of gelezen van de standaardinvoer.";
+Een niveau is off (uit), ask (vragen) of auto. Elke opdracht met account, history of requests neemt ook
+--env-file; zonder leest hij het instellingenbestand van de dienst. Voor history en requests moet de server uit staan. Een wachtwoord wordt gevraagd, of gelezen van de standaardinvoer.";
 
 /// What the program was asked to do, from its arguments.
 #[derive(Debug, PartialEq, Eq)]
@@ -69,6 +70,8 @@ enum HistoryAction {
     Open,
     Settle(u64),
     Clear,
+    /// Not the history but the request log.
+    ClearRequests,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -224,6 +227,11 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Command, String> {
                 action,
             }
         }
+        ["requests", "clear"] => Command::History {
+            env_file: options.env_file()?,
+            action: HistoryAction::ClearRequests,
+        },
+        ["requests", ..] => return Err("Kies requests clear.".into()),
         [first, ..] => return Err(format!("eb-mcp-server kent {first:?} niet.")),
     };
     options.done()?;
@@ -532,6 +540,7 @@ fn history(env_file: Option<PathBuf>, action: HistoryAction) -> Result<i32, Stri
             HistoryAction::Open => admin::history_open(&data)?,
             HistoryAction::Settle(id) => admin::history_settle(&data, id)?,
             HistoryAction::Clear => admin::history_clear(&data)?,
+            HistoryAction::ClearRequests => admin::requests_clear(&data)?,
         }
     );
     Ok(0)
@@ -696,8 +705,14 @@ mod tests {
             of(&["history", "clear"]),
             history(HistoryAction::Clear, None)
         );
+        assert_eq!(
+            of(&["requests", "clear"]),
+            history(HistoryAction::ClearRequests, None)
+        );
         for wrong in [
-            &["history"][..],
+            &["requests"][..],
+            &["requests", "open"],
+            &["history"],
             &["history", "settle"],
             &["history", "settle", "alles"],
             &["history", "clear", "12"],

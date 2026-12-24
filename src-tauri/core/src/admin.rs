@@ -20,13 +20,17 @@ use crate::secrets::SecretStore;
 
 /// The history of approvals in `data`, with the folder for this program alone. A server that runs has it, and has to stop first.
 fn history(data: &std::path::Path) -> Result<Approvals, String> {
-    use crate::proposals::NotOpen;
     if !approvals::history_file(data).exists() {
         return Err(format!(
             "In {} staat geen geschiedenis van akkoorden.",
             data.display()
         ));
     }
+    opened(data)
+}
+
+fn opened(data: &std::path::Path) -> Result<Approvals, String> {
+    use crate::proposals::NotOpen;
     let history = Approvals::default();
     history.open_in(data).map_err(|why| match why {
         NotOpen::InUse => {
@@ -77,7 +81,27 @@ pub fn history_settle(data: &std::path::Path, id: u64) -> Result<String, String>
 pub fn history_clear(data: &std::path::Path) -> Result<String, String> {
     let gone = history(data)?.clear()?;
     Ok(format!(
-        "{gone} wijzigingen zijn uit de geschiedenis gehaald. Wat wacht of onbekend is, blijft staan. Exports en back-ups ruimt EB MCP niet op."
+        "{gone} wijzigingen zijn uit de geschiedenis gehaald. Wat wacht of onbekend is, blijft staan. In de verzoeken staan de teksten nog, tot hun bewaartijd voorbij is; ook die leeg je met: eb-mcp-server requests clear. Exports en back-ups ruimt EB MCP niet op."
+    ))
+}
+
+/// Leegmaken of the request log from the command line.
+pub fn requests_clear(data: &std::path::Path) -> Result<String, String> {
+    let file = crate::logstore::log_file(data);
+    if !file.exists() {
+        return Err(format!("In {} staan geen verzoeken.", data.display()));
+    }
+    // Its lock says that no server runs here.
+    let history = opened(data)?;
+    let log = crate::reqlog::RequestLog::default();
+    log.open_with(file, &history.waiting_log_ids());
+    let gone = log.len();
+    log.clear();
+    if log.dirty() {
+        return Err("De verzoeken konden niet worden geschreven, dus ze staan er nog. Kijk of de datamap vol is of niet te beschrijven.".into());
+    }
+    Ok(format!(
+        "{gone} verzoeken zijn verwijderd. De tellingen blijven staan. Exports en back-ups ruimt EB MCP niet op."
     ))
 }
 
@@ -683,15 +707,33 @@ mod tests {
         // One that runs has the folder.
         let runs = Approvals::default();
         runs.open_in(&dir).unwrap();
+        let log = crate::reqlog::RequestLog::default();
+        log.open(crate::logstore::log_file(&dir));
+        log.start_mcp(
+            "Claude",
+            "relaties",
+            serde_json::json!({"naam": "De Eik"}),
+            None,
+        );
+        log.save().unwrap();
         for refused in [
             history_open(&dir),
             history_settle(&dir, 2),
             history_clear(&dir),
+            requests_clear(&dir),
         ] {
             assert!(refused.unwrap_err().contains("service off"));
         }
         drop(runs);
-        assert!(history_clear(&dir).unwrap().starts_with("2 wijzigingen"));
+        let cleared = history_clear(&dir).unwrap();
+        assert!(cleared.starts_with("2 wijzigingen") && cleared.contains("requests clear"));
+        // That one is another file, with the same words in it.
+        assert!(requests_clear(&dir).unwrap().starts_with("1 verzoeken"));
+        let log = crate::reqlog::RequestLog::default();
+        log.open(crate::logstore::log_file(&dir));
+        assert!(log.is_empty());
+        std::fs::remove_file(crate::logstore::log_file(&dir)).unwrap();
+        assert!(requests_clear(&dir).unwrap_err().contains("geen verzoeken"));
         let left = Approvals::default();
         left.open_in(&dir).unwrap();
         let left: Vec<u64> = left.history(None).iter().map(|r| r.proposal.id).collect();

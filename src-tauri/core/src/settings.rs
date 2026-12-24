@@ -5,6 +5,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -101,27 +102,58 @@ impl Default for Settings {
 pub struct SettingsStore {
     path: PathBuf,
     value: Mutex<Settings>,
+    unsure: AtomicBool,
 }
 
 impl SettingsStore {
     pub fn open(dir: &Path) -> Self {
         let path = dir.join("settings.json");
-        let mut value: Settings = fs::read_to_string(&path)
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default();
-        // What goes by these does not come back, so a number nobody could choose counts for nothing.
-        let keep = Keep::default();
+        let read = match fs::read_to_string(&path) {
+            // An object, and not a list: that would be read as one in which nothing was chosen.
+            Ok(text) => serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&text)
+                .and_then(|map| serde_json::from_value::<Settings>(map.into()))
+                .map_err(|e| e.to_string()),
+            // Nobody chose anything yet.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Settings::default()),
+            Err(e) => Err(e.to_string()),
+        };
+        // What goes by the days does not come back. So when it cannot be known what was chosen it is the longest there is, and
+        // the user has to hear it.
+        let longest = |choices: [u32; 4]| choices.into_iter().max().unwrap_or(u32::MAX);
+        let mut unsure = read.is_err();
+        let mut value = read.unwrap_or_else(|e| {
+            log::warn!("{} cannot be read: {e}", path.display());
+            Settings {
+                history_days: 0,
+                request_days: 0,
+                ..Settings::default()
+            }
+        });
         if !HISTORY_CHOICES.contains(&value.history_days) {
-            value.history_days = keep.history_days;
+            value.history_days = longest(HISTORY_CHOICES);
+            unsure = true;
         }
         if !REQUEST_CHOICES.contains(&value.request_days) {
-            value.request_days = keep.request_days;
+            value.request_days = longest(REQUEST_CHOICES);
+            unsure = true;
+        }
+        if unsure {
+            log::warn!(
+                "how long contents are kept could not be read; until it is chosen again it is {} days for the history and {} for the requests",
+                value.history_days,
+                value.request_days
+            );
         }
         Self {
             path,
             value: Mutex::new(value),
+            unsure: AtomicBool::new(unsure),
         }
+    }
+
+    /// Whether it could not be read how long contents are kept, and nobody chose it since.
+    pub fn unsure_how_long(&self) -> bool {
+        self.unsure.load(Ordering::SeqCst)
     }
 
     pub fn get(&self) -> Settings {
@@ -145,7 +177,12 @@ impl SettingsStore {
         let tmp = self.path.with_extension("json.tmp");
         fs::write(&tmp, text).map_err(|e| e.to_string())?;
         fs::rename(&tmp, &self.path).map_err(|e| e.to_string())?;
-        *self.value.lock().unwrap() = settings;
+        let mut value = self.value.lock().unwrap();
+        // Another setting that is saved is no choice of these.
+        if value.keep() != settings.keep() {
+            self.unsure.store(false, Ordering::SeqCst);
+        }
+        *value = settings;
         Ok(())
     }
 }
@@ -256,8 +293,66 @@ mod older_files {
             assert!(store.set(settings.clone()).is_err());
             let text = serde_json::to_string(&settings).unwrap();
             fs::write(dir.join("settings.json"), text).unwrap();
-            assert_eq!(SettingsStore::open(&dir).get().keep(), Keep::default());
+            // The other one stands: it could be read.
+            let of = |days: u32, choices: [u32; 4], longest: u32| {
+                if choices.contains(&days) {
+                    days
+                } else {
+                    longest
+                }
+            };
+            let store = SettingsStore::open(&dir);
+            assert!(store.unsure_how_long());
+            assert_eq!(
+                store.get().keep(),
+                Keep {
+                    history_days: of(history_days, HISTORY_CHOICES, 365),
+                    request_days: of(request_days, REQUEST_CHOICES, 90),
+                }
+            );
         }
+        // Nothing of it can be read: a file that is cut short, empty, of another form, or no file at all.
+        for text in [
+            "",
+            "{\"historyDays\": 36",
+            "[]",
+            r#"{"historyDays": "veel"}"#,
+        ] {
+            fs::write(dir.join("settings.json"), text).unwrap();
+            let store = SettingsStore::open(&dir);
+            let settings = store.get();
+            assert!(store.unsure_how_long(), "{text}");
+            assert_eq!(
+                (settings.history_days, settings.request_days),
+                (365, 90),
+                "{text}"
+            );
+            // Something else that is saved chooses nothing.
+            let other = Settings {
+                show_in_dock: !settings.show_in_dock,
+                ..settings
+            };
+            store.set(other.clone()).unwrap();
+            assert!(store.unsure_how_long());
+            store
+                .set(Settings {
+                    history_days: 180,
+                    ..other
+                })
+                .unwrap();
+            assert!(!store.unsure_how_long());
+            assert!(!SettingsStore::open(&dir).unsure_how_long());
+        }
+        fs::remove_file(dir.join("settings.json")).unwrap();
+        fs::create_dir(dir.join("settings.json")).unwrap();
+        assert!(SettingsStore::open(&dir).unsure_how_long());
+        fs::remove_dir(dir.join("settings.json")).unwrap();
+        // One that was never there is no doubt, and neither is one from before these could be chosen.
+        assert!(!SettingsStore::open(&dir).unsure_how_long());
+        fs::write(dir.join("settings.json"), r#"{"idleMinutes": 15}"#).unwrap();
+        let store = SettingsStore::open(&dir);
+        assert!(!store.unsure_how_long());
+        assert_eq!(store.get().keep(), Keep::default());
         let chosen = Settings {
             history_days: 30,
             request_days: 7,

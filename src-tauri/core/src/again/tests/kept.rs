@@ -59,6 +59,7 @@ fn save(state: &AppState) {
 /// Lets a minute pass twice a day from now, for this many days. The moment after them.
 fn days_pass(state: &AppState, from: u64, days: u64) -> u64 {
     for half in 0..=days * 2 {
+        state.runs_on(DAY / 2);
         state.minute_at(from + half * DAY / 2);
     }
     from + days * DAY
@@ -166,7 +167,8 @@ async fn what_is_not_settled_stays_whole() {
         let detail = state.approvals.get(id).unwrap();
         assert!(!detail.record.forgotten && !detail.args.is_null(), "{id}");
     }
-    assert!(state.approvals.settle(runs, after).is_err(), "it runs");
+    let why = state.approvals.settle(runs, after).unwrap_err();
+    assert!(why.contains("loopt"), "{why}");
     assert!(state.approvals.settle(99, after).is_err());
     state.approvals.settle(unknown, after).unwrap();
     // Once more does not begin the days anew.
@@ -555,4 +557,127 @@ async fn cut_down_reads() {
     // 0.9.1 dropped the mark, and it comes back with the next time that is looked. That the second one was settled is gone too.
     assert_eq!(approvals.forget_contents(now_ms(), 90), 1);
     assert!(of(1).record.forgotten && !of(2).record.forgotten);
+}
+
+/// What is not over cannot be looked at yet, and it says which of the two it is.
+#[tokio::test]
+async fn settling_says_why_not() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let id = fake.talk().await.call("factuur_mailen", mail()).await.id();
+    let approvals = &fake.state.approvals;
+    let why = approvals.settle(id, now_ms()).unwrap_err();
+    assert!(
+        why.contains("wacht nog") && !why.contains("al bekend"),
+        "{why}"
+    );
+    assert!(approvals.decide(id, false, now_ms()));
+    let why = approvals.settle(id, now_ms()).unwrap_err();
+    assert!(why.contains("al bekend"), "{why}");
+}
+
+/// A number that was given out and is gone may have been carried out: no tool says of it that it never was, also after a restart.
+#[tokio::test]
+async fn a_number_that_was_cleared_is_not_one_that_never_was() {
+    let fake = Fake::new(Rights::ASK).await.serve(true).await;
+    fake.state.set_chat_approval(true);
+    let talk = fake.talk().await;
+    let said = talk.asked("factuur_mailen", mail(), "accept", || {}).await;
+    assert!(!said.error, "{}", said.text);
+    let id = fake.state.approvals.last_id();
+    assert_eq!(fake.state.approvals.clear().unwrap(), 1);
+    let again = fake.killed_and_started_as_server().await;
+    again.state.set_chat_approval(true);
+    for state in [&fake, &again] {
+        let talk = state.talk().await;
+        for (tool, more) in [
+            ("akkoord_status", json!({})),
+            ("akkoord_opnieuw_vragen", json!({})),
+            ("akkoord_intrekken", json!({})),
+            ("akkoord_geven", json!({"antwoord_van_de_gebruiker": "ja"})),
+        ] {
+            let of = async |id: u64| {
+                let mut call = more.clone();
+                call["voorstel_id"] = json!(id);
+                let said = talk.call(tool, call).await;
+                assert!(said.error, "{tool}: {}", said.text);
+                said.text
+            };
+            let gone = of(id).await;
+            assert!(
+                gone.contains("leeggemaakt")
+                    && gone.contains("kan zijn uitgevoerd")
+                    && gone.contains("NIET zomaar opnieuw"),
+                "{tool}: {gone}"
+            );
+            for never in [0, id + 1] {
+                assert!(
+                    of(never).await.contains("Er is geen voorstel met id"),
+                    "{tool}"
+                );
+            }
+        }
+    }
+}
+
+/// Done, but for a part of it: that stays with the outcome, in words that name nothing. And after Leegmaken of one that was carried
+/// out while another waited, not even the name of what it was about is left.
+#[tokio::test]
+async fn what_is_left_names_nothing() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let talk = fake.talk().await;
+    let state = &fake.state;
+    // The booking stands, and its file does not come along.
+    fake.answer(
+        "POST folder/upload",
+        json!({"errorMessage": "vol", "saved": false}),
+    );
+    let mut call = booking();
+    call["bijlage_base64"] = json!("JVBERi0xLjQ=");
+    call["bijlage_naam"] = json!("bon-hunter.pdf");
+    let part = talk.call("mutatie_toevoegen", call).await.id();
+    assert!(state.approvals.decide(part, true, now_ms()));
+    let record = fake.ended(part).await;
+    assert_eq!(record.status, Status::Done);
+    assert!(record.note.is_some(), "{record:?}");
+    // One that waits, asked before the mail that is carried out.
+    let waits = talk.call("mutatie_toevoegen", booking()).await.id();
+    let mailed = talk.call("factuur_mailen", mail()).await.id();
+    assert!(state.approvals.decide(mailed, true, now_ms()));
+    assert_eq!(fake.ended(mailed).await.status, Status::Done);
+    let text = |id: u64| serde_json::to_string(&state.approvals.get(id).unwrap()).unwrap();
+    assert!(text(mailed).contains("factuur F00012"));
+    state.approvals.clear().unwrap();
+    assert_eq!(state.approvals.count(), 1, "{waits} waits");
+    let left = text(mailed);
+    assert!(state.approvals.get(mailed).unwrap().record.forgotten);
+    assert!(!left.contains("F00012"), "{left}");
+
+    let fresh = Fake::new(Rights::ASK).await.serve(false).await;
+    fresh.answer(
+        "POST folder/upload",
+        json!({"errorMessage": "vol", "saved": false}),
+    );
+    let mut call = booking();
+    call["bijlage_base64"] = json!("JVBERi0xLjQ=");
+    call["bijlage_naam"] = json!("bon-hunter.pdf");
+    let id = fresh
+        .talk()
+        .await
+        .call("mutatie_toevoegen", call)
+        .await
+        .id();
+    assert!(fresh.state.approvals.decide(id, true, now_ms()));
+    fresh.ended(id).await;
+    assert_eq!(
+        fresh
+            .state
+            .approvals
+            .forget_contents(now_ms() + 91 * DAY, 90),
+        1
+    );
+    let record = fresh.state.approvals.get(id).unwrap().record;
+    assert_eq!(
+        record.note.as_deref(),
+        Some("Een deel van deze wijziging is niet uitgevoerd.")
+    );
 }

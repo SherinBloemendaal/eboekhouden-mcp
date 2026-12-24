@@ -91,7 +91,11 @@ async fn both_programs_take_up_what_was_kept() {
         // The clock has proved itself before; the app reads the days in its settings, the server in its environment.
         let clock = json!({"format": 1, "believed": now_ms(), "last": null, "proved": 0});
         std::fs::write(crate::clock::file(&dir), clock.to_string()).unwrap();
-        std::fs::write(dir.join("settings.json"), r#"{"historyDays": 180}"#).unwrap();
+        std::fs::write(
+            dir.join("settings.json"),
+            r#"{"historyDays": 180, "requestDays": 5}"#,
+        )
+        .unwrap();
         let token =
             crate::secrets::load_or_create_token(crate::secrets::token_store(&dir).as_ref())
                 .unwrap();
@@ -222,6 +226,17 @@ async fn both_programs_take_up_what_was_kept() {
             assert!(tokio::time::Instant::now() < until, "{program}: {old}");
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+        // The app could not read one of the two, keeps that as long as it can, and says so.
+        let said: Value = serde_json::from_str(&call("status", json!({})).await).unwrap();
+        let kept = &said["bewaartijd"];
+        let is_app = program == "serves_as_the_app";
+        assert_eq!(kept["geschiedenis_dagen"], 180, "{kept}");
+        assert_eq!(
+            kept["verzoeken_dagen"],
+            if is_app { 90 } else { 14 },
+            "{kept}"
+        );
+        assert_eq!(kept["let_op"].is_string(), is_app, "{kept}");
         // A second one waits for the first to stop, and then does not start.
         let mut second = Program(start());
         let ended = loop {
