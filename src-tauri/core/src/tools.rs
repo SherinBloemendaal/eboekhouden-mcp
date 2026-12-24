@@ -1300,14 +1300,17 @@ const CUT_OFF: &str = "De aanroep is afgebroken voordat hij klaar was. Kijk in e
 /// The answer to a call that asks the very same as `first`, which has not ended.
 fn repeated(first: &approvals::Record, again: bool, now: u64) -> String {
     let id = first.proposal.id;
-    let how = if first.status == approvals::Status::Running {
-        "loopt op dit moment, als voorstel"
+    let (how, nothing) = if first.status == approvals::Status::Running {
+        ("loopt op dit moment, als voorstel", "")
     } else {
-        "wacht al op het akkoord van de gebruiker in EB MCP, als voorstel"
+        (
+            "wacht al op het akkoord van de gebruiker in EB MCP, als voorstel",
+            " en er is niets gewijzigd",
+        )
     };
     format!(
         "Dezelfde wijziging {how} {id}: {} geleden gevraagd door {}, misschien in een ander gesprek. Er is geen \
-         tweede voorstel gemaakt en er is niets gewijzigd. Vraag de uitkomst op met akkoord_status (voorstel_id \
+         tweede voorstel gemaakt{nothing}. Vraag de uitkomst op met akkoord_status (voorstel_id \
          {id}){}. Is echt een tweede, gelijke wijziging bedoeld, doe de aanroep dan opnieuw met {BESIDE}: {id}; het \
          voorstel zegt de gebruiker dan dat de eerste er ook nog staat.",
         crate::readable::ago(first.proposal.asked_at, now),
@@ -2079,7 +2082,13 @@ impl EbMcp {
         // Akkoord via de client: the AI client puts the change to the user itself, and the call stays open
         // until it answered.
         if self.asks_client(run.can_ask, id) {
-            return Ok(self.ask_client(context, &run.client, id, told).await);
+            // The first time: nothing to rest for.
+            let put = self
+                .state
+                .approvals
+                .put_question(id, run.conversation.as_deref())
+                .unwrap_or_default();
+            return Ok(self.ask_client(context, &run.client, id, put, told).await);
         }
         Ok(match wait_limit(self.state.approval_wait(), context) {
             None => self.waiting_answer(id, None),
@@ -2312,11 +2321,25 @@ impl EbMcp {
                     .to_owned(),
             );
         }
+        // Before the look: that reads at e-Boekhouden.
+        let put = match self
+            .state
+            .approvals
+            .put_question(id, conversation(context).as_deref())
+        {
+            Ok(put) => put,
+            Err(rest) => {
+                return refused(format!(
+                    "De vraag van voorstel {id} is net nog aan de gebruiker gesteld, dus er is nu niets gevraagd. Het voorstel wacht gewoon door; akkoord_status (voorstel_id {id}) zegt hoe het staat. Leg het op zijn vroegst over {} seconden opnieuw voor, en alleen als de gebruiker daarom vraagt: na elke keer duurt dat langer.",
+                    rest.as_millis().div_ceil(1000).max(1)
+                ));
+            }
+        };
         again::look(&self.state, id).await;
         let Some(told) = self.state.approvals.listen(id) else {
             return not_waiting(self.state.approvals.get(id));
         };
-        self.ask_client(context, client, id, told).await
+        self.ask_client(context, client, id, put, told).await
     }
 
     /// Akkoord via de client: sends the AI client a question with what proposal `id` does (MCP elicitation),
@@ -2325,12 +2348,14 @@ impl EbMcp {
     /// what was shown. Only "accept" to the last part, after "accept" to each before it, is the yes, for the revision
     /// the question showed; "decline" to any of them refuses it. Anything else (a question closed, no answer in time, an
     /// error, a client that stopped waiting) is no answer: the yeses to the parts before it are gone with it, and the proposal
-    /// goes on waiting; the call says so with its number. `told`: what comes of the proposal, here or another way.
+    /// goes on waiting; the call says so with its number. `put`: how often it was asked, and from where. `told`: what comes of the
+    /// proposal, here or another way.
     async fn ask_client(
         &self,
         context: &RequestContext<RoleServer>,
         client: &str,
         id: u64,
+        put: approvals::Put,
         mut told: oneshot::Receiver<Told>,
     ) -> CallToolResult {
         use rmcp::model::{ElicitRequestParams, ElicitationAction, ElicitationSchema};
@@ -2339,14 +2364,13 @@ impl EbMcp {
             Told::Waits => self.waiting_answer(id, None),
         };
         let approvals = &self.state.approvals;
-        approvals.put_by_question(id);
         let Some(shown) = approvals.get(id).map(|detail| detail.record.proposal) else {
             return CallToolResult::error(vec![ContentBlock::text(CUT_OFF.to_owned())]);
         };
         let revision = shown.revision;
         let mut progress = StillWaits::new(context, id, None);
         let mut asked_all = true;
-        let parts = crate::question::parts(&shown, now_ms());
+        let parts = crate::question::parts(&shown, put, now_ms());
         if parts.is_none() {
             asked_all = false;
             approvals.end(
@@ -2382,8 +2406,12 @@ impl EbMcp {
                     approvals.end(id, Answer::Refused(CLIENT_DECLINED.to_owned()), now_ms());
                 }
                 // Nobody said yes and nobody said no.
-                Ok(_) => return self.waiting_answer(id, None),
+                Ok(_) => {
+                    approvals.question_closed(id);
+                    return self.waiting_answer(id, None);
+                }
                 Err(error) => {
+                    approvals.question_closed(id);
                     log::info!(
                         "proposal {id}: its question got no answer ({error}); it goes on waiting"
                     );
@@ -2443,8 +2471,17 @@ impl EbMcp {
         };
         // It ended while this answer was made.
         if detail.record.decision.is_some() && detail.record.status != approvals::Status::Running {
-            let mut value = proposal_status(&detail, true);
+            let mut value = self.status_of(&detail, true);
             value["uitleg_status"] = json!(STATUS_WORDS);
+            return CallToolResult::success(vec![ContentBlock::text(value.to_string())]);
+        }
+        // There was a yes, in a window or in another conversation, and it is being carried out at this moment.
+        if detail.record.status == approvals::Status::Running {
+            let mut value = self.status_of(&detail, true);
+            value["uitleg_status"] = json!(STATUS_WORDS);
+            value["let_op"] = json!(format!(
+                "De gebruiker heeft dit voorstel ergens anders goedgekeurd en EB MCP voert het nu uit: het kan al gebeurd zijn. Doe deze aanroep niet opnieuw. Vraag de uitkomst zo op met akkoord_status (voorstel_id {id})."
+            ));
             return CallToolResult::success(vec![ContentBlock::text(value.to_string())]);
         }
         let proposal = &detail.record.proposal;
@@ -2461,16 +2498,8 @@ impl EbMcp {
             value["voor_de_gebruiker"] = json!(sentence);
         }
         // What went to the user as a question is only his to answer, also where the chat approves other changes.
-        let in_chat = self.state.chat_approval() && !self.state.approvals.by_question(id);
-        // A yes in the chat has to come much sooner than the proposal lapses.
-        value["wacht_tot"] = json!(
-            if in_chat {
-                Some(proposal.asked_at + CHAT_APPROVAL_MAX.as_millis() as u64)
-            } else {
-                proposal.expires_at
-            }
-            .and_then(local_time)
-        );
+        let in_chat = self.in_chat(id);
+        value["wacht_tot"] = json!(self.waits_until(&detail).and_then(local_time));
         if stopped || in_chat {
             value["regels"] = json!(proposal.lines);
         }
@@ -2524,6 +2553,32 @@ impl EbMcp {
             )
         });
         CallToolResult::success(vec![ContentBlock::text(value.to_string())])
+    }
+
+    /// Whether a yes in the chat (`akkoord_geven`) approves this proposal.
+    fn in_chat(&self, id: u64) -> bool {
+        self.state.chat_approval() && !self.state.approvals.by_question(id)
+    }
+
+    /// Until when a yes to a proposal counts. In the chat it has to come much sooner than the proposal lapses.
+    fn waits_until(&self, detail: &approvals::Detail) -> Option<u64> {
+        let record = &detail.record;
+        if record.status != approvals::Status::Waiting {
+            return None;
+        }
+        let lapses = record.proposal.expires_at;
+        if !self.in_chat(record.proposal.id) {
+            return lapses;
+        }
+        let in_chat = record.proposal.asked_at + CHAT_APPROVAL_MAX.as_millis() as u64;
+        Some(lapses.map_or(in_chat, |at| at.min(in_chat)))
+    }
+
+    /// `proposal_status`, with until when a yes counts: one moment, whoever asks.
+    fn status_of(&self, detail: &approvals::Detail, full: bool) -> Value {
+        let mut value = proposal_status(detail, full);
+        value["wacht_tot"] = json!(self.waits_until(detail).and_then(local_time));
+        value
     }
 
     /// Puts a file in the digitaal archief (`folder/upload`) after the approval. Its id there.
@@ -2725,8 +2780,8 @@ impl EbMcp {
         if !write.gate.commit() {
             return Err(Halt::Refused(ABANDONED.into()));
         }
-        // What is kept to compare with later stands on the disk, and no secret may.
-        let hashed = |value: &Value| approvals::hashed_secrets(value);
+        // What is kept to compare with later may hold no secret, only a mark that is another when it is.
+        let hashed = |value: &Value| crate::hidden::marked(value);
         let shown = Shown {
             title: built.title.clone(),
             lines: built.lines.clone(),
@@ -4380,7 +4435,6 @@ fn proposal_status(detail: &approvals::Detail, full: bool) -> Value {
         "account": record.proposal.account,
         "client": record.proposal.client,
         "gevraagd_op": local_time(record.proposal.asked_at),
-        "wacht_tot": record.proposal.expires_at.filter(|_| record.status == approvals::Status::Waiting).and_then(local_time),
         "beantwoord_op": record.decided_at.and_then(local_time),
         "besluit": record.decision.map(approvals::Decision::dutch),
         "fout": record.error,
@@ -4653,7 +4707,7 @@ impl EbMcp {
         let value = match args.voorstel_id {
             Some(id) => match self.state.approvals.get(id) {
                 Some(detail) => {
-                    let mut value = proposal_status(&detail, true);
+                    let mut value = self.status_of(&detail, true);
                     value["uitleg_status"] = json!(STATUS_WORDS);
                     value
                 }
@@ -4670,7 +4724,7 @@ impl EbMcp {
                     .approvals
                     .since(since)
                     .iter()
-                    .map(|detail| proposal_status(detail, false))
+                    .map(|detail| self.status_of(detail, false))
                     .collect();
                 json!({
                     "voorstellen": list,
@@ -4878,7 +4932,7 @@ impl EbMcp {
             tokio::time::sleep(Duration::from_millis(250)).await;
         };
         let mut value = detail
-            .map(|d| proposal_status(&d, true))
+            .map(|d| self.status_of(&d, true))
             .unwrap_or_else(|| json!({"voorstel_id": id}));
         value["uitleg_status"] = json!(STATUS_WORDS);
         if value["status"] == json!(approvals::Status::Waiting.dutch()) {

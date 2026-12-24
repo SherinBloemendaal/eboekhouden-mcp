@@ -31,6 +31,7 @@ use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
+use crate::hidden;
 use crate::logstore;
 use crate::proposals::{self, Folder, NotOpen, Saved, State};
 use crate::readable;
@@ -42,6 +43,8 @@ use crate::statement::Statement;
 pub const RECENT: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
 /// How long a proposal waits for the user.
 pub const WAITS: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
+/// How long the question of a proposal rests after the first time it was put to the user.
+const REST_MS: u64 = 5_000;
 /// How many records the history keeps. Older answered ones go first; waiting and running ones stay.
 pub const CAPACITY: usize = 2000;
 /// The format of the history file. A file with another number is not read.
@@ -76,6 +79,7 @@ pub fn turned_off(rights: crate::accounts::Rights, kind: crate::accounts::Kind) 
 pub const LAPSED_ACCOUNT_CHANGED: &str = "De inloggegevens van het account zijn gewijzigd voordat de gebruiker antwoordde; het voorstel is vervallen. Er is niets gewijzigd.";
 pub const LAPSED_RESTART: &str = "EB MCP is opnieuw gestart voordat de gebruiker antwoordde; het voorstel is vervallen. Er is niets gewijzigd.";
 pub const LAPSED_EXPIRED: &str = "Dit voorstel wachtte een week zonder antwoord en is vervallen. Er is niets gewijzigd. Is de wijziging nog nodig, vraag haar dan opnieuw aan.";
+pub const LAPSED_COPY: &str = "Precies deze wijziging wacht al in een ander voorstel; dit bestand was er een kopie van en telt niet. Er is niets gewijzigd.";
 pub const LAPSED_DAMAGED: &str = "EB MCP kon dit voorstel na een herstart niet meer lezen; het is vervallen. Er is niets gewijzigd.";
 /// Why the outcome of a change is not known: EB MCP stopped between its request and the answer.
 pub const STOPPED_WHILE_RUNNING: &str = "EB MCP stopte terwijl deze wijziging liep";
@@ -433,8 +437,10 @@ impl Known {
     }
 }
 
+/// It stands in the history. A secret goes in as if it were any other: a hash of a code of four digits is as good as the code.
+/// So two changes that differ in nothing but a secret are the same here, and the second one is asked.
 fn hash(value: &Value) -> String {
-    hex(value.to_string().as_bytes())
+    hex(hidden::plain(value).to_string().as_bytes())
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -760,6 +766,20 @@ impl Detail {
             ..self.clone()
         }
     }
+
+    /// The same for a file in the folder of proposals, without anything that looks like a secret, in whatever text.
+    fn for_folder(&self) -> Detail {
+        let whole = self.for_disk();
+        serde_json::to_value(&whole)
+            .ok()
+            .and_then(|value| serde_json::from_value(hidden::plain(&value)).ok())
+            .unwrap_or(Detail {
+                args: Value::Null,
+                body: Value::Null,
+                result: None,
+                ..whole
+            })
+    }
 }
 
 /// Why a waiting proposal ended without a yes.
@@ -894,9 +914,11 @@ struct Waiting {
     /// Its question was put to the user by an AI client: only an answer to that question, or a window, may
     /// approve it, and never the client's own word (`akkoord_geven`).
     by_question: bool,
+    /// How often its question was put to the user.
+    asked: u32,
+    /// When that was last, or when it was closed without an answer. In memory only.
+    asked_last: Option<std::time::Instant>,
     identity: String,
-    /// Its arguments hold what looks like a secret, so they are not written: it does not outlive the program.
-    memory_only: bool,
 }
 
 /// Lines as the user reads them: nothing in them hides, and a label is one line that ends at its own colon: an invoice number
@@ -912,16 +934,34 @@ fn presented(lines: Vec<Line>) -> Vec<Line> {
 }
 
 impl Waiting {
+    /// Whether what has to be written whole holds what looks like a secret: the arguments, to run them again, and what the
+    /// user read. Then none of it is written, and the proposal ends with the program.
+    fn holds_a_secret(&self) -> bool {
+        let read = |shown: &Shown| json!([shown.title, shown.lines]);
+        hidden::has(&self.kept.raw)
+            || hidden::has(&read(&self.kept.shown))
+            || hidden::has(&read(&self.seen))
+    }
+
     /// What the file of the proposal holds of it.
     fn saved(&self) -> Option<proposals::Again> {
-        if self.memory_only {
+        if self.holds_a_secret() {
             return None;
         }
+        // The marks in it end with the program (hidden.rs).
+        let shown = |shown: &Shown| Shown {
+            body: hidden::plain(&shown.body),
+            also: shown
+                .also
+                .iter()
+                .map(|(name, value)| (name.clone(), hidden::plain(value)))
+                .collect(),
+            ..shown.clone()
+        };
         Some(proposals::Again {
             raw: self.kept.raw.clone(),
-            shown: self.kept.shown.clone(),
+            shown: shown(&self.kept.shown),
             source: self.kept.source.as_ref().map(proposals::SavedSource::of),
-            previewed: self.file.is_some(),
             statement: self.statement.as_ref().map(proposals::SavedStatement::of),
             beside: self.beside.clone(),
             tried: self.tried.clone(),
@@ -930,8 +970,9 @@ impl Waiting {
             by_question: self.by_question,
             identity: self.identity.clone(),
             tried_before: self.tried_before.clone(),
-            seen: self.seen.clone(),
+            seen: shown(&self.seen),
             answered: self.answered,
+            asked: self.asked,
         })
     }
 
@@ -952,7 +993,8 @@ impl Waiting {
                 shown: saved.shown,
                 source,
             },
-            file: bytes.filter(|_| saved.previewed),
+            // Every file but a statement is shown before it goes: the statement has its sheet.
+            file: bytes.filter(|_| statement.is_none()),
             statement,
             // A session does not outlive the program, and is no thing to write down.
             conversation: None,
@@ -966,8 +1008,9 @@ impl Waiting {
             // No yes outlives the program: one that had not sent anything has to be given again.
             yes: 0,
             by_question: saved.by_question,
+            asked: saved.asked,
+            asked_last: None,
             identity: saved.identity,
-            memory_only: false,
         })
     }
 
@@ -1020,6 +1063,23 @@ struct Inner {
     records: VecDeque<Detail>,
 }
 
+/// What came of the files of one number at the start (`Approvals::take_in`).
+enum Taken {
+    Waits(Box<Detail>, Box<Waiting>),
+    /// It may have been carried out.
+    Unknown,
+    Over,
+}
+
+/// How a question was put to the user.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Put {
+    /// How often it was put, with this time.
+    pub times: u32,
+    /// It is known that the change was asked for in another conversation than this one.
+    pub elsewhere: bool,
+}
+
 /// A change that was on its way when EB MCP stopped: nobody knows whether it came through.
 fn stopped_while_running(detail: &mut Detail, now: u64) {
     let note = crate::tools::unknown_note(&detail.record.proposal.tool, STOPPED_WHILE_RUNNING);
@@ -1029,6 +1089,113 @@ fn stopped_while_running(detail: &mut Detail, now: u64) {
     record.note = Some(note.clone());
     detail.result = Some(json!({"status": Status::Unknown.dutch(), "let_op": note}));
     detail.finished_at = Some(now);
+}
+
+/// The same, for one that may have come to that already: then it stays as it was.
+fn came_to_nothing_known(detail: &mut Detail, now: u64) {
+    if detail.record.status != Status::Unknown {
+        stopped_while_running(detail, now);
+    }
+}
+
+fn lapsed(detail: &mut Detail, why: &str, now: u64) {
+    let record = &mut detail.record;
+    record.status = Status::Lapsed;
+    record.decision = Some(Decision::Lapsed);
+    record.decided_at = Some(now);
+    record.error = Some(why.to_owned());
+}
+
+/// A change of which nothing is left but its number: its files cannot be read, and the history does not have it yet.
+fn unreadable(id: u64, now: u64) -> Detail {
+    let mut detail = Detail {
+        record: Record {
+            proposal: Proposal {
+                id,
+                account_id: Uuid::nil(),
+                account: "onbekend".into(),
+                client: "onbekend".into(),
+                tool: String::new(),
+                title: "Een wijziging die EB MCP niet meer kan lezen".into(),
+                lines: Vec::new(),
+                danger: true,
+                asked_at: now,
+                file: None,
+                statement: None,
+                revision: 1,
+                stopped: None,
+                expires_at: None,
+            },
+            decided_at: None,
+            decision: None,
+            status: Status::Running,
+            error: None,
+            note: None,
+            remark: None,
+            bulk: false,
+            version: APP_VERSION.to_owned(),
+            approved_in_chat: None,
+        },
+        args: Value::Null,
+        body: Value::Null,
+        result: None,
+        log_id: None,
+        finished_at: None,
+        known: Known::default(),
+    };
+    stopped_while_running(&mut detail, now);
+    detail
+}
+
+/// A proposal from its file, that waits again. The file is not believed further than it has to be: it may have been changed, or
+/// come from another place. What the user reads is made anew from what is compared after his yes (`Shown`), so what a yes
+/// is given to is what is held against what the tool makes then. Nothing in it makes the question milder: what decides
+/// how it is asked follows from the tool, and a moment that has not come yet does not count. The account's own name and what its
+/// settings ask come after this (`check_accounts`). What cannot be checked is who asked it and when.
+fn believed(detail: &mut Detail, waiting: &mut Waiting, now: u64) {
+    use crate::accounts::Kind;
+    let record = &mut detail.record;
+    // A yes that led to nothing before the program stopped is used up.
+    record.status = Status::Waiting;
+    record.decision = None;
+    record.decided_at = None;
+    record.approved_in_chat = None;
+    record.bulk = false;
+    record.error = None;
+    record.note = None;
+    record.remark = None;
+    let proposal = &mut record.proposal;
+    let shown = &waiting.kept.shown;
+    proposal.title = readable::one_line(&shown.title);
+    proposal.danger = shown.danger || Kind::of(&proposal.tool, false) != Kind::Change;
+    proposal.statement = waiting.statement.as_ref().map(Statement::info);
+    proposal.file = match &waiting.kept.source {
+        Some(source) if waiting.statement.is_none() => {
+            let path = source.path.as_deref().unwrap_or(Path::new(""));
+            Some(Attachment {
+                sent: None,
+                ..Attachment::new(path, &source.name, &source.bytes)
+            })
+        }
+        _ => None,
+    };
+    proposal.asked_at = proposal.asked_at.min(now);
+    let longest = proposal.asked_at + WAITS.as_millis() as u64;
+    proposal.expires_at = Some(proposal.expires_at.map_or(longest, |at| at.min(longest)));
+    if !waiting.blocked {
+        let at = proposal.stopped.as_ref().map_or(now, |stopped| stopped.at);
+        proposal.stopped = waiting.changed(at);
+    }
+    waiting.differed |= proposal.revision > 1;
+    let concerns = std::mem::take(&mut detail.known.concerns);
+    detail.known = Known::asked(proposal.account_id, &proposal.tool, &waiting.kept.raw)
+        .built(
+            proposal.account_id,
+            &proposal.tool,
+            shown,
+            waiting.kept.source.as_ref(),
+        )
+        .concerning(concerns);
 }
 
 impl Inner {
@@ -1074,6 +1241,8 @@ pub struct Approvals {
     runner: OnceLock<mpsc::UnboundedSender<Work>>,
     /// The request log, whose entry of the call ends with its proposal.
     log: Option<Arc<RequestLog>>,
+    /// How long a question rests after the first time it was put.
+    rest_ms: AtomicU64,
 }
 
 impl Default for Approvals {
@@ -1095,6 +1264,7 @@ impl Default for Approvals {
             saving: Mutex::new(()),
             runner: OnceLock::new(),
             log: None,
+            rest_ms: AtomicU64::new(REST_MS),
         }
     }
 }
@@ -1109,24 +1279,14 @@ pub fn history_file(dir: &Path) -> PathBuf {
     })
 }
 
-/// A copy without secrets: the value under any key that names a password, token, cookie, session key or
-/// authorization is replaced by the mask, at any depth.
+/// A copy without secrets: the mask in the place of each (hidden.rs).
 pub fn scrub(value: &Value) -> Value {
-    without_secrets(value, &|_| MASK.to_owned())
+    hidden::hide(value, &|_| MASK.to_owned())
 }
 
-/// The same with the SHA-256 of the value in its place: what a proposal keeps to compare with later, where a
-/// secret may not stand and a mask would hide that it became another.
-pub fn hashed_secrets(value: &Value) -> Value {
-    without_secrets(value, &|secret| {
-        format!(
-            "sha256:{}",
-            proposals::sha256(secret.to_string().as_bytes())
-        )
-    })
-}
-
-fn without_secrets(value: &Value, instead: &dyn Fn(&Value) -> String) -> Value {
+/// The same for what a tool gave back, by the names alone: the AI client has to get the outcome of a change that waited, and
+/// a link in it is that outcome.
+fn scrub_result(value: &Value) -> Value {
     const SECRET_KEYS: [&str; 8] = [
         "password",
         "wachtwoord",
@@ -1144,20 +1304,15 @@ fn without_secrets(value: &Value, instead: &dyn Fn(&Value) -> String) -> Value {
                     let lower = key.to_ascii_lowercase().replace(['-', '_'], "");
                     let secret = SECRET_KEYS.iter().any(|s| lower.contains(s));
                     let kept = if secret && !value.is_null() {
-                        Value::String(instead(value))
+                        Value::String(MASK.to_owned())
                     } else {
-                        without_secrets(value, instead)
+                        scrub_result(value)
                     };
                     (key.clone(), kept)
                 })
                 .collect(),
         ),
-        Value::Array(items) => Value::Array(
-            items
-                .iter()
-                .map(|item| without_secrets(item, instead))
-                .collect(),
-        ),
+        Value::Array(items) => Value::Array(items.iter().map(scrub_result).collect()),
         other => other.clone(),
     }
 }
@@ -1165,6 +1320,10 @@ fn without_secrets(value: &Value, instead: &dyn Fn(&Value) -> String) -> Value {
 /// What the history keeps of a value: without secrets, and shortened when it is large.
 fn kept(value: &Value) -> Value {
     shorten(&scrub(value)).0
+}
+
+fn kept_result(value: &Value) -> Value {
+    shorten(&scrub_result(value)).0
 }
 
 /// A moment in the user's own time, "23-12-2026 19:40".
@@ -1268,51 +1427,8 @@ impl Approvals {
             {
                 return Err(NotUp::Same(*first));
             }
-            let named = |some: &[(u64, u64)]| {
-                some.iter()
-                    .map(|(id, at)| format!("voorstel {id} (gevraagd op {})", moment(*at)))
-                    .collect::<Vec<_>>()
-                    .join(" en ")
-            };
-            let beside = (!same.is_empty()).then(|| {
-                line(
-                    "Let op, een tweede",
-                    format!(
-                        "precies dezelfde wijziging wacht al als {}. Na akkoord op allebei wordt het twee keer gedaan",
-                        named(&same)
-                    ),
-                )
-            });
-            let tried = Self::unknown_same(&inner, &technical.known, now);
-            // Not the same change, and it does the same with one of the same things: mails an invoice that may be
-            // mailed already.
-            let shared = Self::unknown_shared(&inner, &technical.known, now);
-            let tried_before = (!shared.is_empty() && tried.is_empty()).then(|| {
-                let lines: Vec<String> = shared
-                    .iter()
-                    .map(|(id, at, names)| {
-                        format!("{} in voorstel {id} (gevraagd op {})", names.join(", "), moment(*at))
-                    })
-                    .collect();
-                line(
-                    "Let op, al eerder verstuurd",
-                    format!(
-                        "een deel hiervan ging al naar e-Boekhouden zonder duidelijk antwoord, en kan dus al gebeurd zijn. Dan gebeurt het nu twee keer. Kijk eerst {}\n{}",
-                        crate::tools::where_to_look(&ask.tool),
-                        lines.join("\n")
-                    ),
-                )
-            });
-            let tried_before = tried_before.or_else(|| (!tried.is_empty()).then(|| {
-                line(
-                    "Let op, al eerder verstuurd",
-                    format!(
-                        "precies dezelfde wijziging ging al naar e-Boekhouden als {}, en er kwam geen duidelijk antwoord. Zij kan dus al gebeurd zijn, en dan gebeurt het nu twee keer. Kijk eerst {}",
-                        named(&tried),
-                        crate::tools::where_to_look(&ask.tool)
-                    ),
-                )
-            }));
+            let beside = Self::second(&same);
+            let tried_before = Self::warning(&inner, &ask.tool, &technical.known, now);
             let kept = Kept {
                 raw: again.raw,
                 shown: Shown {
@@ -1340,8 +1456,9 @@ impl Approvals {
                 answered: false,
                 yes: 0,
                 by_question: false,
+                asked: 0,
+                asked_last: None,
                 identity: again.identity,
-                memory_only: scrub(&kept.raw) != kept.raw,
                 kept,
                 file,
                 statement,
@@ -1353,16 +1470,17 @@ impl Approvals {
             };
             detail.record.proposal.lines = waiting.lines(None);
             let proposal = detail.record.proposal.clone();
-            if waiting.memory_only {
+            let saved = waiting.saved();
+            if saved.is_none() {
                 log::warn!(
-                    "proposal {}: its arguments look like they hold a secret, so it is not kept on the disk",
+                    "proposal {}: it looks like it holds a secret, so it is not kept on the disk",
                     proposal.id
                 );
             } else if let Some(folder) = self.folder.get() {
                 let saved = Saved {
                     state: State::Waiting,
-                    detail: detail.for_disk(),
-                    waiting: waiting.saved(),
+                    detail: detail.for_folder(),
+                    waiting: saved,
                 };
                 let bytes = waiting.kept.source.as_ref().map(|s| &*s.bytes);
                 folder
@@ -1377,6 +1495,63 @@ impl Approvals {
         };
         self.changed();
         Ok((proposal, receiver))
+    }
+
+    /// What the user reads when the same change waits already, as `same`.
+    fn second(same: &[(u64, u64)]) -> Option<Line> {
+        (!same.is_empty()).then(|| {
+            line(
+                "Let op, een tweede",
+                format!(
+                    "precies dezelfde wijziging wacht al als {}. Na akkoord op allebei wordt het twee keer gedaan",
+                    Self::named(same)
+                ),
+            )
+        })
+    }
+
+    /// What the user reads when this change, or a part of it, went out not long ago and nobody knows whether it came through.
+    fn warning(inner: &Inner, tool: &str, known: &Known, now: u64) -> Option<Line> {
+        const LABEL: &str = "Let op, al eerder verstuurd";
+        let look = crate::tools::where_to_look(tool);
+        let tried = Self::unknown_same(inner, known, now);
+        if !tried.is_empty() {
+            return Some(line(
+                LABEL,
+                format!(
+                    "precies dezelfde wijziging ging al naar e-Boekhouden als {}, en er kwam geen duidelijk antwoord. Zij kan dus al gebeurd zijn, en dan gebeurt het nu twee keer. Kijk eerst {look}",
+                    Self::named(&tried)
+                ),
+            ));
+        }
+        // Not the same change, and it does the same with one of the same things: mails an invoice that may be mailed
+        // already.
+        let shared: Vec<String> = Self::unknown_shared(inner, known, now)
+            .iter()
+            .map(|(id, at, names)| {
+                format!(
+                    "{} in voorstel {id} (gevraagd op {})",
+                    names.join(", "),
+                    moment(*at)
+                )
+            })
+            .collect();
+        (!shared.is_empty()).then(|| {
+            line(
+                LABEL,
+                format!(
+                    "een deel hiervan ging al naar e-Boekhouden zonder duidelijk antwoord, en kan dus al gebeurd zijn. Dan gebeurt het nu twee keer. Kijk eerst {look}\n{}",
+                    shared.join("\n")
+                ),
+            )
+        })
+    }
+
+    fn named(some: &[(u64, u64)]) -> String {
+        some.iter()
+            .map(|(id, at)| format!("voorstel {id} (gevraagd op {})", moment(*at)))
+            .collect::<Vec<_>>()
+            .join(" en ")
     }
 
     /// The changes that are the very same and have not ended: they wait, or run at this moment. The id and when each
@@ -1477,37 +1652,59 @@ impl Approvals {
         let Some(detail) = inner.records.iter().find(|d| d.record.proposal.id == id) else {
             return Ok(());
         };
-        let waiting = inner.pending.get(&id).or_else(|| inner.running.get(&id));
-        let saved = Saved {
-            state,
-            detail: detail.for_disk(),
-            waiting: (state == State::Waiting)
-                .then(|| waiting.and_then(Waiting::saved))
-                .flatten(),
+        let detail = detail.for_folder();
+        let waiting = || {
+            let waiting = inner.pending.get(&id).or_else(|| inner.running.get(&id));
+            waiting.and_then(Waiting::saved)
         };
+        let of = |state: State| Saved {
+            state,
+            detail: detail.clone(),
+            waiting: (state == State::Waiting).then(waiting).flatten(),
+        };
+        let saved = of(state);
         // Not to be run again after a restart: then it had better have no file at all.
         if state == State::Waiting && saved.waiting.is_none() {
-            folder.remove(id);
-            inner.on_disk.remove(&id);
+            self.forget(inner, id);
             return Ok(());
         }
-        let put = folder.put(id, &saved, None);
+        let mut put = folder.put(id, &saved, None);
+        let mut now = put.is_ok().then_some(state).or(before);
+        if state == State::Sending
+            && put.is_ok()
+            && let Err(e) = folder.put_sent(id, &detail)
+        {
+            // Nothing leaves, so it is what it was. When that cannot be written either it says that it was sent, which is
+            // less than the truth and does no harm.
+            put = Err(e);
+            if before.is_none() {
+                folder.remove(id);
+                now = None;
+            } else if folder.put(id, &of(State::Waiting), None).is_ok() {
+                now = Some(State::Waiting);
+            }
+        }
         if let Err(e) = &put {
             log::warn!("proposal {id} is not on the disk as it is now: {e}");
         }
-        match (&put, state) {
-            (Ok(()), State::Ended) => folder.remove_file(id),
-            // It must not come back as if it still waited. One that was sent keeps saying so: at the next start nobody knows
-            // what came of it, and without its file it would seem that nothing was changed.
-            (Err(_), State::Ended) if before != Some(State::Sending) => {
-                folder.remove(id);
-                inner.on_disk.remove(&id);
+        if state == State::Ended {
+            if detail.record.status == Status::Unknown {
+                // What it is known by stays as long as it counts, also when an older EB MCP rewrites the history.
+                let _ = folder.put_sent(id, &detail);
             }
-            _ => {}
+            if put.is_ok() {
+                folder.remove_file(id);
+            } else if before != Some(State::Sending) {
+                // It must not come back as if it still waited. One that was sent keeps saying so: at the next start nobody
+                // knows what came of it, and without its file it would seem that nothing was changed.
+                folder.remove(id);
+                now = None;
+            }
         }
-        if put.is_ok() {
-            inner.on_disk.insert(id, state);
-        }
+        match now {
+            Some(state) => inner.on_disk.insert(id, state),
+            None => inner.on_disk.remove(&id),
+        };
         put
     }
 
@@ -1520,9 +1717,14 @@ impl Approvals {
     /// The request did not leave after all.
     pub fn not_sent(&self, id: u64) {
         let mut inner = self.lock();
-        if inner.running.contains_key(&id) {
-            let _ = self.keep(&mut inner, id, State::Waiting);
+        if !inner.running.contains_key(&id) {
+            return;
         }
+        // First: together with a file that says it waits, it says that it was sent.
+        if let Some(folder) = self.folder.get() {
+            folder.remove_sent(id);
+        }
+        let _ = self.keep(&mut inner, id, State::Waiting);
     }
 
     /// Takes a proposal off the disk: it does not outlive the program any more, and lapses at the next start.
@@ -1533,23 +1735,84 @@ impl Approvals {
         inner.on_disk.remove(&id);
     }
 
-    /// The question of this proposal is put to the user by an AI client.
-    pub fn put_by_question(&self, id: u64) {
+    /// How long the question of a proposal rests after it was put for the `asked`th time: twice as long each time.
+    fn rest(&self, asked: u32) -> std::time::Duration {
+        const LONGEST: std::time::Duration = std::time::Duration::from_secs(600);
+        let first = std::time::Duration::from_millis(self.rest_ms.load(Ordering::Relaxed));
+        let times = asked.saturating_sub(1).min(16);
+        (first * (1 << times)).min(LONGEST)
+    }
+
+    /// Sets how long a question rests after the first time it was put.
+    #[cfg(test)]
+    pub fn set_rest(&self, first: std::time::Duration) {
+        self.rest_ms
+            .store(first.as_millis() as u64, Ordering::Relaxed);
+    }
+
+    /// The question of this proposal is put to the user by an AI client, in this conversation. `Err`: it was put a moment ago,
+    /// and may be put again after this long. A proposal that does not wait any more has nothing to rest for.
+    pub fn put_question(
+        &self,
+        id: u64,
+        conversation: Option<&str>,
+    ) -> Result<Put, std::time::Duration> {
         let mut inner = self.lock();
-        let Some(waiting) = inner.pending.get_mut(&id) else {
-            return;
+        let rest = |waiting: &Waiting| {
+            let last = waiting.asked_last?;
+            self.rest(waiting.asked).checked_sub(last.elapsed())
         };
-        if !std::mem::replace(&mut waiting.by_question, true)
-            && self.keep(&mut inner, id, State::Waiting).is_err()
-        {
+        let Some(waiting) = inner.pending.get_mut(&id) else {
+            return Ok(Put::default());
+        };
+        if let Some(rest) = rest(waiting).filter(|rest| !rest.is_zero()) {
+            return Err(rest);
+        }
+        waiting.asked = waiting.asked.saturating_add(1);
+        waiting.asked_last = Some(std::time::Instant::now());
+        waiting.by_question = true;
+        let put = Put {
+            times: waiting.asked,
+            elsewhere: match (waiting.conversation.as_deref(), conversation) {
+                (Some(first), Some(now)) => first != now,
+                _ => false,
+            },
+        };
+        if self.keep(&mut inner, id, State::Waiting).is_err() {
             // After a restart it would not be known, and then the client's own word could approve it.
             self.forget(&mut inner, id);
+        }
+        Ok(put)
+    }
+
+    /// Its question was closed without a yes or a no: from now on it rests.
+    pub fn question_closed(&self, id: u64) {
+        if let Some(waiting) = self.lock().pending.get_mut(&id) {
+            waiting.asked_last = Some(std::time::Instant::now());
         }
     }
 
     /// Whether its question was ever put to the user by an AI client.
     pub fn by_question(&self, id: u64) -> bool {
         self.lock().pending.get(&id).is_some_and(|w| w.by_question)
+    }
+
+    /// What has to be done now and then as long as the program runs: ends what waited too long, and removes the files that count
+    /// for nothing any more. How many ended.
+    pub fn tidy(&self, now: u64) -> usize {
+        let over = self.expire(now);
+        if let Some(folder) = self.folder.get() {
+            let inner = self.lock();
+            folder.sweep_old(&|id| {
+                inner.on_disk.contains_key(&id)
+                    || inner
+                        .records
+                        .iter()
+                        .find(|d| d.record.proposal.id == id)
+                        .is_some_and(|d| d.record.status.open() || Self::recent_unknown(d, now))
+            });
+        }
+        over
     }
 
     /// Ends what waited longer than `WAITS`. How many.
@@ -1577,36 +1840,55 @@ impl Approvals {
             .is_some_and(|at| now >= at)
     }
 
-    /// Ends what may not wait any more by the account list as it is now: an account that is gone or no longer allows this
-    /// kind of change refuses it, and other sign-in details let it lapse. For the start of the program, since the
-    /// list can have changed while it did not run.
-    pub fn check_accounts(&self, accounts: &crate::accounts::AccountStore, now: u64) -> usize {
+    /// Holds what waits against the account list and the settings as they are now, for the start of the program: they can
+    /// have changed while it did not run, and what a file says of them counts for nothing. An account that is gone or no
+    /// longer allows this kind of change refuses it, and other sign-in details let it lapse. `by_question`: whether such a
+    /// change (`danger`) is put to the user in a question here; then only his answer to that counts. How many ended.
+    pub fn check_accounts(
+        &self,
+        accounts: &crate::accounts::AccountStore,
+        by_question: &dyn Fn(bool) -> bool,
+        now: u64,
+    ) -> usize {
         use crate::accounts::{Kind, Level};
         let mut inner = self.lock();
-        let ended: Vec<(u64, Answer)> = inner
-            .pending
-            .iter()
-            .filter_map(|(id, waiting)| {
-                let detail = inner.records.iter().find(|d| d.record.proposal.id == *id)?;
-                let proposal = &detail.record.proposal;
-                let kind = Kind::of(&proposal.tool, proposal.danger);
-                let answer = match accounts.get(proposal.account_id) {
-                    None => Answer::Refused(REFUSED_ACCOUNT_GONE.into()),
-                    Some(account) if account.rights.level(kind) == Level::Off => {
-                        Answer::Refused(turned_off(account.rights, kind))
+        let ids: Vec<u64> = inner.pending.keys().copied().collect();
+        let mut ended = 0;
+        for id in ids {
+            let (Some(waiting), Some(at)) = (
+                inner.pending.get(&id),
+                inner
+                    .records
+                    .iter()
+                    .position(|d| d.record.proposal.id == id),
+            ) else {
+                continue;
+            };
+            let identity = waiting.identity.clone();
+            let proposal = &mut inner.records[at].record.proposal;
+            let danger = proposal.danger;
+            let kind = Kind::of(&proposal.tool, danger);
+            let answer = match accounts.get(proposal.account_id) {
+                None => Some(Answer::Refused(REFUSED_ACCOUNT_GONE.into())),
+                Some(account) => {
+                    proposal.account = readable::one_line(&account.label);
+                    if account.rights.level(kind) == Level::Off {
+                        Some(Answer::Refused(turned_off(account.rights, kind)))
+                    } else if proposals::identity(&account) != identity {
+                        Some(Answer::Lapsed(LAPSED_ACCOUNT_CHANGED.into()))
+                    } else {
+                        None
                     }
-                    Some(account) if proposals::identity(&account) != waiting.identity => {
-                        Answer::Lapsed(LAPSED_ACCOUNT_CHANGED.into())
-                    }
-                    Some(_) => return None,
-                };
-                Some((*id, answer))
-            })
-            .collect();
-        for (id, answer) in &ended {
-            self.close(&mut inner, *id, answer.clone(), now, false);
+                }
+            };
+            if let Some(answer) = answer {
+                self.close(&mut inner, id, answer, now, false);
+                ended += 1;
+            } else if let Some(waiting) = inner.pending.get_mut(&id) {
+                waiting.by_question |= by_question(danger);
+            }
         }
-        ended.len()
+        ended
     }
 
     /// Tells the calls that stay open for a proposal.
@@ -1830,10 +2112,12 @@ impl Approvals {
             inner.pending.remove(&id)
         };
         let Some(mut waiting) = taken else { return };
+        let mut another = false;
         if let Some(detail) = inner.record_mut(id) {
             let record = &mut detail.record;
             let proposal = &mut record.proposal;
-            if change(&mut waiting, proposal) {
+            another = change(&mut waiting, proposal);
+            if another {
                 proposal.revision += 1;
             }
             proposal.lines = waiting.lines(proposal.stopped.as_ref());
@@ -1856,12 +2140,21 @@ impl Approvals {
             }
         }
         inner.pending.insert(id, waiting);
-        let _ = self.keep(&mut inner, id, State::Waiting);
+        self.keep_version(&mut inner, id, another);
         if had_yes {
             Self::tell(&mut inner, id, &Told::Waits);
         }
         drop(inner);
         self.changed();
+    }
+
+    /// Writes how a waiting proposal is now. `another`: it is another version. One that cannot be written may not outlive the
+    /// program: at the next start the version before it would be there, and the next number would be given out for a second
+    /// time, for something else.
+    fn keep_version(&self, inner: &mut Inner, id: u64, another: bool) {
+        if self.keep(inner, id, State::Waiting).is_err() && another {
+            self.forget(inner, id);
+        }
     }
 
     /// The tool built something else than what waited. The proposal is that now, and says what differs from what
@@ -1933,6 +2226,11 @@ impl Approvals {
     pub fn disk_full_for_test(&self, full: bool) {
         let folder = self.folder.get().unwrap();
         folder.full.store(full, Ordering::SeqCst);
+    }
+
+    #[cfg(test)]
+    pub fn folder_for_test(&self) -> &Folder {
+        self.folder.get().unwrap()
     }
 
     /// Makes a proposal look `ms` older, for tests of what an old proposal may not do.
@@ -2062,7 +2360,7 @@ impl Approvals {
         proposal.statement = Some(info);
         proposal.revision += 1;
         view.revision = proposal.revision;
-        let _ = self.keep(&mut inner, id, State::Waiting);
+        self.keep_version(&mut inner, id, true);
         drop(inner);
         self.changed();
         Some(Ok(view))
@@ -2138,7 +2436,7 @@ impl Approvals {
             Ok(result) => {
                 detail.record.status = Status::Done;
                 detail.record.note = note;
-                detail.result = Some(kept(result));
+                detail.result = Some(kept_result(result));
             }
             Err(message) => {
                 detail.record.status = Status::Failed;
@@ -2185,7 +2483,7 @@ impl Approvals {
         }
         detail.record.status = Status::Unknown;
         detail.record.note = Some(note);
-        detail.result = Some(kept(result));
+        detail.result = Some(kept_result(result));
         detail.finished_at = Some(now);
         let _ = self.keep(&mut inner, id, State::Ended);
         drop(inner);
@@ -2280,7 +2578,7 @@ impl Approvals {
         self.lock().next.saturating_sub(1)
     }
 
-    /// Opens what is kept in the data folder `dir`: the history, and the proposals with a file of their own. What
+    /// Opens what is kept in the data folder `dir`: the history, and the proposals with files of their own. What
     /// waited goes on waiting. What was being sent when EB MCP stopped comes back as `Unknown`. The folder is this
     /// program's alone from now on: `Err` when another has it, or when it cannot be used. Called once, at startup, before
     /// any tool call.
@@ -2289,79 +2587,230 @@ impl Approvals {
         let found = folder.all();
         self.load(
             history_file(dir),
-            &found.iter().map(|(id, _)| *id).collect(),
+            &found.iter().map(|kept| kept.id).collect(),
         );
         let now = now_ms();
-        let (mut waits, mut unknown) = (0, 0);
-        {
+        let (waits, unknown) = {
             let mut inner = self.lock();
-            for (id, found) in found {
-                inner.next = inner.next.max(id + 1);
-                // It ended, and the history has it: also when an older EB MCP, which knows no such files, let it
-                // lapse meanwhile. What was told to have ended never comes back.
-                if inner
-                    .record_mut(id)
-                    .is_some_and(|d| !d.record.status.open())
-                {
-                    folder.remove(id);
-                    continue;
+            let highest = found.last().map_or(0, |kept| kept.id);
+            inner.next = inner.next.max(highest + 1);
+            let mut waiting = Vec::new();
+            let mut unknown = 0;
+            for kept in found {
+                match self.take_in(&mut inner, &folder, kept, now) {
+                    Taken::Waits(detail, one) => waiting.push((*detail, *one)),
+                    Taken::Unknown => unknown += 1,
+                    Taken::Over => {}
                 }
-                let found = match found {
-                    Ok(found) => found,
-                    Err(why) => {
-                        // It may have been on its way, so nobody can say that nothing happened.
-                        log::warn!("proposal {id} is set aside, it cannot be read: {why}");
-                        if let Some(detail) = inner.record_mut(id) {
-                            stopped_while_running(detail, now);
-                            unknown += 1;
-                        }
-                        continue;
-                    }
-                };
-                let mut detail = found.saved.detail;
-                let waiting = match (found.saved.state, found.saved.waiting) {
-                    (State::Waiting, Some(saved)) => Waiting::from_saved(saved, found.bytes)
-                        .map_err(|why| log::warn!("proposal {id} cannot wait any more: {why}"))
-                        .ok(),
-                    _ => None,
-                };
-                match (found.saved.state, waiting) {
-                    (State::Waiting, Some(waiting)) => {
-                        let record = &mut detail.record;
-                        // A yes that led to nothing before the program stopped is used up.
-                        record.status = Status::Waiting;
-                        record.decision = None;
-                        record.decided_at = None;
-                        record.approved_in_chat = None;
-                        record.bulk = false;
-                        record.error = None;
-                        inner.pending.insert(id, waiting);
-                        waits += 1;
-                    }
-                    (State::Waiting, None) => {
-                        let record = &mut detail.record;
-                        record.status = Status::Lapsed;
-                        record.decision = Some(Decision::Lapsed);
-                        record.decided_at = Some(now);
-                        record.error = Some(LAPSED_DAMAGED.to_owned());
-                    }
-                    (State::Sending, _) => {
-                        stopped_while_running(&mut detail, now);
-                        unknown += 1;
-                    }
-                    (State::Ended, _) => {}
-                }
-                inner.on_disk.insert(id, found.saved.state);
-                inner.put_back(detail);
             }
-        }
+            // After the others, since they say what is not certain.
+            let mut waits = 0;
+            for (detail, one) in waiting {
+                waits += usize::from(Self::wait_on(&mut inner, &folder, detail, one, now));
+            }
+            (waits, unknown)
+        };
         if self.folder.set(folder).is_err() {
             log::warn!("approvals: opened twice, the first folder stays in use");
         }
+        {
+            // With the moments as they are believed now: by when it was asked a file and the history are known to be of the same
+            // change.
+            let mut inner = self.lock();
+            let ids: Vec<u64> = inner.pending.keys().copied().collect();
+            for id in ids {
+                let _ = self.keep(&mut inner, id, State::Waiting);
+            }
+        }
         self.changed();
         log::info!("approvals: {waits} proposal(s) go on waiting, {unknown} change(s) broke off");
-        self.expire(now);
+        self.tidy(now);
         Ok(())
+    }
+
+    /// What the files of one number say, held against the history.
+    fn take_in(
+        &self,
+        inner: &mut Inner,
+        folder: &Folder,
+        kept: proposals::Kept,
+        now: u64,
+    ) -> Taken {
+        let id = kept.id;
+        for why in [
+            kept.waiting.as_ref().and_then(|w| w.as_ref().err()),
+            kept.sent.as_ref().and_then(|s| s.as_ref().err()),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            log::warn!("a file of proposal {id} is set aside, it cannot be read: {why}");
+        }
+        let has_sent = kept.sent.is_some();
+        let sent = kept.sent.and_then(Result::ok);
+        let damaged = matches!(kept.waiting, Some(Err(_)));
+        let found = kept.waiting.and_then(Result::ok);
+        let state = found.as_ref().map(|f| f.saved.state);
+        let in_file = found.as_ref().map(|f| &f.saved.detail);
+        // It may have left, and no file says what came of it.
+        let left = match state {
+            Some(State::Ended) => in_file.is_some_and(|d| d.record.status == Status::Unknown),
+            Some(State::Sending) => true,
+            _ => has_sent,
+        };
+        // An older EB MCP, which knows no such files, can have given the number out once more. Then what the history has under it
+        // is another change, that ended with that program, and what waits here waits for a yes to the wrong number.
+        let asked_at = |d: &Detail| d.record.proposal.asked_at;
+        let of_file = sent.as_ref().or(in_file).map(asked_at);
+        if let Some(theirs) = inner.record_mut(id)
+            && of_file.is_some_and(|at| at != asked_at(theirs))
+        {
+            match theirs.record.status {
+                Status::Waiting => lapsed(theirs, LAPSED_RESTART, now),
+                Status::Running => stopped_while_running(theirs, now),
+                _ => {}
+            }
+        }
+        // It is over, and the history has it. What was told to have ended never comes back as something that waits.
+        let ended = inner
+            .record_mut(id)
+            .filter(|d| !d.record.status.open())
+            .cloned();
+        if let Some(over) = ended {
+            let from_file = sent.or_else(|| in_file.filter(|_| left).cloned());
+            let same = from_file
+                .as_ref()
+                .or(in_file)
+                .is_none_or(|d| d.record.proposal.asked_at == over.record.proposal.asked_at);
+            let status = over.record.status;
+            if left && !same {
+                let Some(mut detail) = from_file else {
+                    return Taken::Over;
+                };
+                let new = inner.next;
+                inner.next += 1;
+                detail.record.proposal.id = new;
+                came_to_nothing_known(&mut detail, now);
+                if let Some(note) = &mut detail.record.note {
+                    note.push_str(&format!(" Dit was eerder voorstel {id}; dat nummer is intussen van een andere wijziging."));
+                }
+                if folder.put_sent(new, &detail.for_folder()).is_ok() {
+                    folder.remove(id);
+                }
+                inner.put_back(detail);
+                return Taken::Unknown;
+            }
+            folder.remove_waiting(id);
+            // How it ended was written, and only the history did not have it yet.
+            if status == Status::Lapsed
+                && same
+                && state == Some(State::Ended)
+                && !left
+                && let Some(found) = found
+            {
+                folder.remove_sent(id);
+                inner.put_back(found.saved.detail);
+                return Taken::Over;
+            }
+            // An older EB MCP lets what ran lapse, and says that nothing was changed. The file knows better.
+            if left && matches!(status, Status::Lapsed | Status::Unknown) {
+                let mut detail = match (status, from_file) {
+                    // The history has it whole, but for what an older one left out.
+                    (Status::Unknown, Some(from_file)) => Detail {
+                        known: from_file.known,
+                        ..over.clone()
+                    },
+                    (_, Some(from_file)) => from_file,
+                    (_, None) => over.clone(),
+                };
+                came_to_nothing_known(&mut detail, now);
+                if !has_sent || status == Status::Lapsed {
+                    let _ = folder.put_sent(id, &detail.for_folder());
+                }
+                inner.put_back(detail);
+                return Taken::Unknown;
+            }
+            folder.remove_sent(id);
+            return Taken::Over;
+        }
+        if left || damaged && state.is_none() {
+            // Nobody can say how far a file was that cannot be read.
+            let mut detail = sent
+                .or_else(|| in_file.cloned())
+                .or_else(|| inner.record_mut(id).cloned())
+                .unwrap_or_else(|| unreadable(id, now));
+            came_to_nothing_known(&mut detail, now);
+            let _ = folder.put_sent(id, &detail.for_folder());
+            if let Some(state) = state {
+                inner.on_disk.insert(id, state);
+            }
+            inner.put_back(detail);
+            return Taken::Unknown;
+        }
+        let Some(proposals::Found { saved, bytes }) = found else {
+            return Taken::Over;
+        };
+        let mut detail = saved.detail;
+        inner.on_disk.insert(id, saved.state);
+        if saved.state == State::Waiting {
+            let waiting = saved
+                .waiting
+                .ok_or_else(|| "it does not say what waits".to_owned())
+                .and_then(|again| Waiting::from_saved(again, bytes));
+            match waiting {
+                Ok(mut waiting) => {
+                    believed(&mut detail, &mut waiting, now);
+                    return Taken::Waits(Box::new(detail), Box::new(waiting));
+                }
+                Err(why) => {
+                    log::warn!("proposal {id} cannot wait any more: {why}");
+                    lapsed(&mut detail, LAPSED_DAMAGED, now);
+                }
+            }
+        }
+        inner.put_back(detail);
+        Taken::Over
+    }
+
+    /// Lets a proposal from its file wait again. `false` when it is a copy of another one that waits: only when the user was
+    /// told of the two there may be two.
+    fn wait_on(
+        inner: &mut Inner,
+        folder: &Folder,
+        mut detail: Detail,
+        mut waiting: Waiting,
+        now: u64,
+    ) -> bool {
+        let id = detail.record.proposal.id;
+        let same: Vec<(u64, u64)> = Self::open_same(inner, &detail.known)
+            .into_iter()
+            .filter(|(other, _)| inner.pending.contains_key(other))
+            .collect();
+        if !same.is_empty() {
+            if waiting.beside.is_none() {
+                log::warn!(
+                    "proposal {id} is a copy of proposal {}, and is set aside",
+                    same[0].0
+                );
+                for part in [proposals::Part::Json, proposals::Part::File] {
+                    folder.set_aside(id, part);
+                }
+                inner.on_disk.remove(&id);
+                lapsed(&mut detail, LAPSED_COPY, now);
+                inner.put_back(detail);
+                return false;
+            }
+            waiting.beside = Self::second(&same);
+        }
+        let tool = &detail.record.proposal.tool;
+        if let Some(warning) = Self::warning(inner, tool, &detail.known, now) {
+            waiting.tried_before = Some(warning);
+        }
+        let proposal = &mut detail.record.proposal;
+        proposal.lines = waiting.lines(proposal.stopped.as_ref());
+        inner.put_back(detail);
+        inner.pending.insert(id, waiting);
+        true
     }
 
     /// The entries of the request log whose proposal still waits.
@@ -2475,12 +2924,12 @@ impl Approvals {
         }
         let (snapshot, ended) = {
             let inner = self.lock();
-            let ended: Vec<u64> = inner
+            let ended: Vec<(u64, Status)> = inner
                 .records
                 .iter()
                 .filter(|d| !d.record.status.open())
-                .map(|d| d.record.proposal.id)
-                .filter(|id| inner.on_disk.contains_key(id))
+                .map(|d| (d.record.proposal.id, d.record.status))
+                .filter(|(id, _)| inner.on_disk.contains_key(id))
                 .collect();
             let snapshot = Snapshot {
                 format: FORMAT,
@@ -2495,8 +2944,12 @@ impl Approvals {
         // The history on the disk has them now, so their files can go.
         if let Some(folder) = self.folder.get() {
             let mut inner = self.lock();
-            for id in ended {
-                folder.remove(id);
+            for (id, status) in ended {
+                folder.remove_waiting(id);
+                // `tidy` removes it once it does not count any more.
+                if status != Status::Unknown {
+                    folder.remove_sent(id);
+                }
                 inner.on_disk.remove(&id);
             }
         }

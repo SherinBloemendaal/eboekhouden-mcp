@@ -1214,6 +1214,7 @@ mod tests {
         assert!(state.cannot_approve(true, true).is_none());
         assert!(state.cannot_approve(true, false).is_some());
         state.set_client_approval(ClientApproval::Changes);
+        state.approvals.set_rest(std::time::Duration::ZERO);
 
         let account = state
             .accounts

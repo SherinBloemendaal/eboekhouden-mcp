@@ -2,7 +2,7 @@
 //! the proposal. A yes counts only for what was shown, so nothing is ever cut: what does not fit in one question
 //! goes in the next one, and what does not fit in `PARTS` of them is not asked at all.
 
-use crate::approvals::{Line, Proposal, moment};
+use crate::approvals::{Line, Proposal, Put, moment};
 use crate::readable;
 
 /// How long one question is at most, in characters: a client shows it in one card.
@@ -36,9 +36,9 @@ pub fn too_long(tool: &str) -> String {
     )
 }
 
-/// The questions for a proposal as it is now, in their order. The yes to the last one, after a yes to each before it, is the
+/// The questions for a proposal as it is now, in their order, with how often it was put before. The yes to the last one, after a yes to each before it, is the
 /// yes to the proposal. `None` when it does not fit.
-pub fn parts(proposal: &Proposal, now: u64) -> Option<Vec<String>> {
+pub fn parts(proposal: &Proposal, put: Put, now: u64) -> Option<Vec<String>> {
     let lines: Vec<Line> = proposal.lines.iter().map(short_label).collect();
     let age = if now.saturating_sub(proposal.asked_at) >= 60_000 {
         format!(
@@ -54,8 +54,18 @@ pub fn parts(proposal: &Proposal, now: u64) -> Option<Vec<String>> {
     } else {
         ""
     };
+    let again = if put.times > 1 {
+        format!("\nGesteld: voor de {}e keer", put.times)
+    } else {
+        String::new()
+    };
+    let elsewhere = if put.elsewhere {
+        "\nLet op: deze vraag komt uit een ander gesprek dan het gesprek dat de wijziging aanvroeg."
+    } else {
+        ""
+    };
     let about = format!(
-        "Account: {}\nVoorstel: {}, versie {}{age}{danger}",
+        "Account: {}\nVoorstel: {}, versie {}{age}{again}{elsewhere}{danger}",
         proposal.account, proposal.id, proposal.revision
     );
     let whole = format!(
@@ -165,6 +175,37 @@ fn length(text: &str) -> usize {
 mod tests {
     use super::*;
     use crate::approvals::line;
+
+    fn parts(proposal: &Proposal, now: u64) -> Option<Vec<String>> {
+        super::parts(proposal, Put::default(), now)
+    }
+
+    /// The user reads how often he was asked before, and when it is another conversation that asks, in every part.
+    #[test]
+    fn says_how_often_it_was_put_and_from_where() {
+        let short = proposal(vec![line("Aan", "info@deeik.example")]);
+        let long = proposal(vec![line("Bericht", "woord ".repeat(900))]);
+        let of = |proposal: &Proposal, times, elsewhere| {
+            super::parts(proposal, Put { times, elsewhere }, 1).unwrap()
+        };
+        for proposal in [&short, &long] {
+            for part in of(proposal, 1, false) {
+                assert!(!part.contains("Gesteld:") && !part.contains("ander gesprek"));
+            }
+            for part in of(proposal, 3, false) {
+                assert!(
+                    part.contains("\nGesteld: voor de 3e keer") && !part.contains("ander gesprek")
+                );
+            }
+            for part in of(proposal, 1, true) {
+                assert!(
+                    part.contains("\nLet op: deze vraag komt uit een ander gesprek"),
+                    "{part}"
+                );
+            }
+        }
+        assert!(of(&long, 12, true).len() > 1);
+    }
 
     fn proposal(lines: Vec<Line>) -> Proposal {
         serde_json::from_value(serde_json::json!({

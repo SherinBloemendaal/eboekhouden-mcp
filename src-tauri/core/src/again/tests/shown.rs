@@ -435,7 +435,9 @@ async fn every_one_of_many_differences_is_shown() {
     fake.answer("GET factuuritem/griditems", lines(4000.0));
     assert!(fake.state.approvals.decide(id, true, 1));
     let now = waits_again(&fake.state, id).await;
-    let asked = crate::question::parts(&now, 1).unwrap().concat();
+    let asked = crate::question::parts(&now, Default::default(), 1)
+        .unwrap()
+        .concat();
     for n in 1..=30 {
         for price in [4000 + n, 100 + n] {
             let shown = crate::statement::euro(price * 100);
@@ -607,4 +609,228 @@ async fn an_amount_that_changes_while_the_relaties_are_read_sends_no_reminder() 
         "{:?}",
         waits.lines
     );
+}
+
+/// Another conversation, or a window, said yes while the question was open here, and the change is on its way. An answer to
+/// the old question says that it is being carried out, and never that nothing was changed.
+#[tokio::test]
+async fn a_change_that_runs_is_not_said_to_be_nothing() {
+    for action in ["cancel", "accept"] {
+        let fake = Fake::new(Rights::ASK).await.serve(true).await;
+        let talk = fake.talk().await;
+        fake.answer("POST mutatie", json!({"__wait": true}));
+        // The answer to the question is given once the request of the other yes is in.
+        let call = fake
+            .post(Some(&talk.session), json!({"jsonrpc": "2.0", "id": 77, "method": "tools/call", "params": {"name": "mutatie_toevoegen", "arguments": booking()}}));
+        let mut call = call.await;
+        let mut text = String::new();
+        let question = loop {
+            text.push_str(&String::from_utf8_lossy(
+                &call.chunk().await.unwrap().unwrap(),
+            ));
+            let put = messages(&text)
+                .into_iter()
+                .find(|m| m["method"] == "elicitation/create");
+            if let Some(question) = put {
+                break question;
+            }
+        };
+        let id = fake.state.approvals.last_id();
+        fake.state.approvals.approve_shown(id, 1, now_ms()).unwrap();
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while fake.sent().is_empty() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        // The very same call, in another conversation.
+        let same = fake.talk().await.call("mutatie_toevoegen", booking()).await;
+        assert!(
+            same.error
+                && same.text.contains("loopt op dit moment")
+                && !same.text.contains("niets gewijzigd"),
+            "{}",
+            same.text
+        );
+        fake.post(Some(&talk.session), json!({"jsonrpc": "2.0", "id": question["id"], "result": {"action": action, "content": {}}}))
+            .await;
+        let answered = |text: &str| {
+            messages(text)
+                .into_iter()
+                .find(|m| m["id"] == 77 && m.get("method").is_none())
+        };
+        if action == "accept" {
+            // A yes to what somebody else approved already hears how it ends.
+            fake.go_on.add_permits(1);
+        }
+        while answered(&text).is_none() {
+            text.push_str(&String::from_utf8_lossy(
+                &call.chunk().await.unwrap().unwrap(),
+            ));
+        }
+        let said = answered(&text).unwrap()["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        if action == "cancel" {
+            let value: Value = serde_json::from_str(&said).unwrap();
+            assert_eq!(value["status"], "bezig", "{said}");
+            assert!(
+                value["let_op"]
+                    .as_str()
+                    .unwrap()
+                    .contains("voert het nu uit"),
+                "{said}"
+            );
+            assert!(value["wacht_tot"].is_null());
+            fake.go_on.add_permits(1);
+        } else {
+            assert!(said.contains("3908"), "{said}");
+        }
+        assert_eq!(fake.ended(id).await.status, Status::Done);
+        assert_eq!(fake.sent().len(), 1, "once");
+    }
+}
+
+/// Until when a yes counts is one moment, whoever asks for it: half an hour where the word of the client approves, and else as
+/// long as the proposal waits.
+#[tokio::test]
+async fn until_when_it_waits_is_the_same_everywhere() {
+    for chat in [true, false] {
+        let fake = Fake::new(Rights::ASK).await;
+        fake.state.set_headless();
+        fake.state.set_chat_approval(chat);
+        if !chat {
+            fake.state.set_client_approval(ClientApproval::All);
+        }
+        let fake = fake.serve(false).await;
+        let talk = fake.talk().await;
+        let said = talk
+            .asked("mutatie_toevoegen", booking(), "cancel", || {})
+            .await;
+        let id = said.id();
+        let status = talk
+            .call("akkoord_status", json!({"voorstel_id": id}))
+            .await
+            .json();
+        let list = talk.call("akkoord_status", json!({})).await.json();
+        let asked = fake.state.approvals.list()[0].asked_at;
+        let minutes = if chat { 30 } else { 7 * 24 * 60 };
+        let until = chrono::DateTime::parse_from_rfc3339(status["wacht_tot"].as_str().unwrap())
+            .unwrap()
+            .timestamp_millis() as u64;
+        assert_eq!(until / 1000, (asked + minutes * 60_000) / 1000, "{chat}");
+        assert_eq!(said.json()["wacht_tot"], status["wacht_tot"]);
+        assert_eq!(list["voorstellen"][0]["wacht_tot"], status["wacht_tot"]);
+        fake.state
+            .approvals
+            .withdraw(id, "test".into(), now_ms())
+            .unwrap();
+        let over = talk
+            .call("akkoord_status", json!({"voorstel_id": id}))
+            .await
+            .json();
+        assert!(over["wacht_tot"].is_null());
+    }
+}
+
+/// A question rests after it was put, twice as long each time, however often a client asks for it. The user reads how often it
+/// was, and when it is known that another conversation asks.
+#[tokio::test]
+async fn a_question_is_not_put_again_and_again() {
+    let fake = Fake::new(Rights::ASK).await.serve(true).await;
+    fake.state.approvals.set_rest(Duration::from_secs(60));
+    let talk = fake.talk().await;
+    let said = talk
+        .asked("mutatie_toevoegen", booking(), "cancel", || {})
+        .await;
+    let id = said.id();
+    assert!(!said.questions[0].contains("Gesteld:"));
+    let looks = || {
+        let asked = fake.asked.lock().unwrap();
+        asked
+            .iter()
+            .filter(|a| *a == "GET import/gridtable")
+            .count()
+    };
+    let before = looks();
+    for n in 0..20 {
+        // The same call again, and the tool that asks again.
+        let said = if n % 2 == 0 {
+            talk.asked(
+                "akkoord_opnieuw_vragen",
+                json!({"voorstel_id": id}),
+                "cancel",
+                || {},
+            )
+            .await
+        } else {
+            talk.asked("mutatie_toevoegen", booking(), "cancel", || {})
+                .await
+        };
+        assert!(said.questions.is_empty(), "{n}");
+        assert!(
+            said.error
+                && said.text.contains("net nog")
+                && (said.text.contains("60 seconden") || said.text.contains("59 seconden")),
+            "{}",
+            said.text
+        );
+    }
+    assert_eq!(
+        looks(),
+        before,
+        "nothing is read for a question that is not put"
+    );
+    assert_eq!(fake.state.approvals.list()[0].id, id, "it goes on waiting");
+    // Each time twice as long.
+    let rest = Duration::from_millis(300);
+    fake.state.approvals.set_rest(rest);
+    for (times, waited) in [(2, rest), (3, rest * 2)] {
+        let other = fake.talk().await;
+        let since = std::time::Instant::now();
+        fake.state.approvals.question_closed(id);
+        let said = loop {
+            let said = other
+                .asked(
+                    "akkoord_opnieuw_vragen",
+                    json!({"voorstel_id": id}),
+                    "cancel",
+                    || {},
+                )
+                .await;
+            if !said.questions.is_empty() {
+                break said;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        assert!(since.elapsed() >= waited, "{times}");
+        assert!(
+            said.questions[0].contains(&format!("Gesteld: voor de {times}e keer"))
+                && said.questions[0].contains("uit een ander gesprek"),
+            "{}",
+            said.questions[0]
+        );
+    }
+    // How often is still known after a restart; from which conversation is not, and then nothing is said of it.
+    let again = fake.killed_and_started_as_server().await;
+    let said = again
+        .talk()
+        .await
+        .asked(
+            "akkoord_opnieuw_vragen",
+            json!({"voorstel_id": id}),
+            "accept",
+            || {},
+        )
+        .await;
+    assert!(
+        said.questions[0].contains("voor de 4e keer")
+            && !said.questions[0].contains("ander gesprek"),
+        "{}",
+        said.questions[0]
+    );
+    assert!(!said.error, "{}", said.text);
+    assert_eq!(fake.sent().len(), 1);
 }
