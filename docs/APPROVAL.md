@@ -165,7 +165,8 @@ and after the yes the period is opened and exactly that is put in it.
   is put again; in another one the client hears its number and how long it waits. When it means a second, equal
   change it says so with `ook_naast_voorstel` and that number, and the proposal tells the user that there are two.
 - Two changes that were not the same can become it: a look makes a new version of the one, and that is what the other one does. So with each
-  new version it is looked up again whether another one waits, or was carried out since this one was asked, and the new version says so.
+  new version it is looked up again whether another one waits, was carried out since this one was asked, or went out without a clear answer, and the new version says so.
+  When it became something else than what went out, that warning goes.
 
 A conversation is known by its MCP session. A gateway that puts several conversations in one session makes them look like
 one; then the question is put again instead of the number being told, and still nothing goes up twice.
@@ -216,7 +217,7 @@ an hour, and `wacht_tot` says that moment.
 lines the user reads are made from what is compared after his yes, the company's name comes from the account list, and how it is
 asked from the tool and the settings. It waits until seven days from now at most, also when a clock ran ahead. That there was a warning, or a look that failed, is kept, and the words for it are made anew. A copy under another number is set
 aside, and so is one of a change that waits already. The checksum of an upload is that of the bytes in the folder. A file that stood in the
-call is held against the call, and its name and path follow from the call. The accounts of a statement are held against those e-Boekhouden gave a moment ago,
+call is held against the call, and its name and path follow from the call, also in the preview. The accounts of a statement are held against those e-Boekhouden gave a moment ago,
 by id, number and name: when they are not the same, nothing goes and the new version says which account it is.
 
 What cannot be checked, since nothing else says it:
