@@ -1043,12 +1043,7 @@ impl Waiting {
             // The version says so (`believed`).
             differed: false,
             blocked: saved.blocked,
-            tried_before: saved.tried_before.then(|| {
-                line(
-                    TRIED_BEFORE,
-                    "deze wijziging, of een deel ervan, ging al eerder naar e-Boekhouden zonder duidelijk antwoord, en kan dus al gebeurd zijn. Dan gebeurt het nu twee keer. Kijk eerst in e-Boekhouden",
-                )
-            }),
+            tried_before: saved.tried_before.then(|| line(TRIED_BEFORE, TRIED_ONCE)),
             seen: saved.seen,
             answered: saved.answered,
             // No yes outlives the program: one that had not sent anything has to be given again.
@@ -1138,6 +1133,9 @@ enum Taken {
 
 /// The label of the line that says that a change may have been carried out before.
 const TRIED_BEFORE: &str = "Let op, al eerder verstuurd";
+
+/// What it says when only the file of the proposal still knows it.
+const TRIED_ONCE: &str = "deze wijziging, of een deel ervan, ging al eerder naar e-Boekhouden zonder duidelijk antwoord, en kan dus al gebeurd zijn. Dan gebeurt het nu twee keer. Kijk eerst in e-Boekhouden";
 
 /// How a question was put to the user.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1249,9 +1247,18 @@ fn believed(detail: &mut Detail, waiting: &mut Waiting, now: u64) {
             };
             let path = source.path.as_deref().filter(said);
             let path = path.unwrap_or(Path::new(""));
+            // Its name is what the tool will give it: that of the call, or else the one it was uploaded under.
+            let arg = |keys: [&str; 2]| {
+                let raw = &waiting.kept.raw;
+                keys.iter().find_map(|key| raw.get(*key)?.as_str())
+            };
+            let name =
+                crate::tools::name_in_call(arg(["bijlage_naam", "naam"]), arg(["bijlage", "pad"]));
+            let name = name.or_else(|| source.upload.clone());
+            let name = name.as_deref().unwrap_or(&source.name);
             Some(Attachment {
                 sent: None,
-                ..Attachment::new(path, &source.name, &source.bytes)
+                ..Attachment::new(path, name, &source.bytes)
             })
         }
         _ => None,
@@ -2293,7 +2300,15 @@ impl Approvals {
             if another {
                 proposal.revision += 1;
                 let (known, asked_at) = (detail.known.clone(), proposal.asked_at);
+                let tool = proposal.tool.clone();
                 waiting.beside = Self::second_now(&inner, id, &known, asked_at);
+                // Of this version: it can have become what went out before, or something else than that. What went out in the
+                // week before it was asked counts as long as it waits. A warning that only its file knows of cannot be held
+                // against anything, so that one stays.
+                let warning = Self::warning(&inner, &tool, &known, asked_at);
+                let only_its_file = |line: &Line| line.value == TRIED_ONCE;
+                waiting.tried_before =
+                    warning.or(waiting.tried_before.take().filter(only_its_file));
             }
         }
         if let Some(detail) = inner.record_mut(id) {
@@ -2369,10 +2384,10 @@ impl Approvals {
         });
     }
 
-    /// What the change that runs does something with, as the tool found it right before it leaves.
-    pub fn concerns(&self, id: u64, concerns: Vec<Concern>) {
+    /// What the change does something with, as the tool found it in this turn.
+    pub fn concerns(&self, id: u64, turn: Turn, concerns: Vec<Concern>) {
         let mut inner = self.lock();
-        if inner.running.contains_key(&id)
+        if Self::of_turn(&inner, id, turn).is_some()
             && let Some(detail) = inner.record_mut(id)
         {
             detail.known.concerns = concerns;
@@ -4090,6 +4105,62 @@ mod tests {
             "{:?}",
             asked.lines[0]
         );
+    }
+
+    /// What a proposal is about is what the look found that still holds, and what went out counts from the week before it was
+    /// asked, for as long as it waits.
+    #[test]
+    fn a_new_version_warns_of_what_it_is_about_now() {
+        const DAY: u64 = 24 * 60 * 60 * 1000;
+        let approvals = Approvals::default();
+        let account = Uuid::new_v4();
+        let about = |one: &str| vec![Concern::of(account, "mailen", one, one)];
+        let of = |what: &str, one: &str| Technical {
+            known: known(account, json!({"wat": what}), what).concerning(about(one)),
+            ..technical()
+        };
+        let asked = now_ms() - 5 * DAY;
+        let sent = auto(
+            &approvals,
+            ask(account, "Een"),
+            of("een", "F1"),
+            asked - 6 * DAY,
+        );
+        approvals.finish_unknown(sent, &json!({}), "kijk eerst".into(), asked - 6 * DAY);
+        let (waits, _h) = up(&approvals, ask(account, "Ander"), of("ander", "F2"), asked);
+        let warned = || {
+            let lines = approvals.get(waits.id).unwrap().record.proposal.lines;
+            lines.iter().any(|l| l.label == TRIED_BEFORE)
+        };
+        assert!(!warned());
+        // A look at a version that is no more says nothing of this one.
+        approvals.concerns(waits.id, Turn::Look(7), about("F1"));
+        approvals.differs(
+            waits.id,
+            Turn::Look(1),
+            shown(&[("Bedrag", "1,00")]),
+            None,
+            now_ms(),
+        );
+        assert!(!warned());
+        approvals.concerns(waits.id, Turn::Look(2), about("F1"));
+        approvals.differs(
+            waits.id,
+            Turn::Look(2),
+            shown(&[("Bedrag", "2,00")]),
+            None,
+            now_ms(),
+        );
+        assert!(warned(), "eleven days ago, and six before it was asked");
+        approvals.concerns(waits.id, Turn::Look(3), about("F2"));
+        approvals.differs(
+            waits.id,
+            Turn::Look(3),
+            shown(&[("Bedrag", "3,00")]),
+            None,
+            now_ms(),
+        );
+        assert!(!warned());
     }
 
     /// Nothing in the words of a proposal hides or passes for another line, whoever wrote them.

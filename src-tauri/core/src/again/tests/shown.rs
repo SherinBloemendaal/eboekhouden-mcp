@@ -800,9 +800,13 @@ async fn a_question_is_not_put_again_and_again() {
     );
     let id = said.id();
     // Only the user's own answer approves it, though no question was put for this number.
-    fake.state.set_chat_approval(true);
     assert!(fake.state.approvals.by_question(id));
-    fake.state.set_chat_approval(false);
+    // Also after a restart where no question would be put: its file says so.
+    let quiet = |state: &AppState| state.set_chat_approval(true);
+    let other = fake
+        .started_as(super::disk::copied(&fake.dir), false, quiet)
+        .await;
+    assert!(other.state.approvals.by_question(id));
     let again = json!({"voorstel_id": id});
     // Each time twice as long.
     let rest = Duration::from_millis(300);
