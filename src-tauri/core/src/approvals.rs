@@ -32,6 +32,7 @@ use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
 use crate::clock::{self, DAY};
+use crate::facts::Facts;
 use crate::hidden;
 use crate::logstore;
 use crate::proposals::{self, Folder, NotOpen, Saved, State};
@@ -49,6 +50,9 @@ const REST_MS: u64 = 5_000;
 
 /// How long it rests at most, however often it was put.
 const LONGEST_REST: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// How long after the last change of a group another one still belongs to it.
+const GROUPED: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
 /// After this long nobody counts any more how often a question was put.
 const FORGOTTEN: std::time::Duration = std::time::Duration::from_secs(60 * 60);
@@ -149,6 +153,12 @@ pub struct Proposal {
     /// Why it cannot go through as it was shown before: what the last look found (again.rs).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped: Option<Stopped>,
+    /// What the AI client calls the work this belongs to. Nothing checks it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    /// The same for the changes a client asked together, of one company. It groups, and proves nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch: Option<String>,
     /// Until when it waits for the user. `None` for a change that asked nothing, and from before 0.10.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<u64>,
@@ -273,13 +283,16 @@ impl Proposal {
                 "de bankregel is intussen al geboekt of verwijderd".to_owned()
             }
             (Why::Changed, _) => {
-                let named: Vec<String> = stopped
-                    .differs
-                    .iter()
-                    .take(NAMED)
-                    .map(Differs::words)
-                    .collect();
-                let more = stopped.differs.len().saturating_sub(NAMED);
+                // The total of an invoice is a line of the proposal and a field of the invoice: in one sentence it is one thing.
+                let mut one: Vec<&Differs> = Vec::new();
+                for differs in &stopped.differs {
+                    let told = |d: &&Differs| d.words().eq_ignore_ascii_case(&differs.words());
+                    if differs.text.is_some() || !one.iter().any(told) {
+                        one.push(differs);
+                    }
+                }
+                let more = one.len().saturating_sub(NAMED);
+                let named: Vec<String> = one.into_iter().take(NAMED).map(Differs::words).collect();
                 format!(
                     "in e-Boekhouden is intussen veranderd: {}{}",
                     named.join("; "),
@@ -345,6 +358,9 @@ pub struct Shown {
     /// What decides what happens and is in neither the words nor the request: the invoice a mail takes along,
     /// the lines of a quote that go in requests of their own (`Run::also`).
     pub also: Vec<(String, Value)>,
+    /// The same as facts, for an app that draws them. `None` in a file from before they were there, and for most tools.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub facts: Option<Facts>,
 }
 
 /// A file a tool took along, with the bytes it read: the same bytes go out after the yes, wherever they came
@@ -666,6 +682,10 @@ pub struct Ask {
     pub file: Option<Attachment>,
     /// A statement the user checks line by line before it goes out.
     pub statement: Option<Statement>,
+    pub facts: Option<Facts>,
+    /// What the client calls its work, and the word it gives to what belongs together (`Approvals::batch`).
+    pub label: String,
+    pub batch: Option<String>,
 }
 
 /// A file from this computer that a change sends to e-Boekhouden. The tool read it when the proposal came up, and
@@ -798,6 +818,8 @@ pub struct Technical {
     pub log_id: Option<u64>,
     /// By what the change is known when it is asked again.
     pub known: Known,
+    /// The MCP session the call came in on.
+    pub conversation: Option<String>,
     pub again: Again,
 }
 
@@ -807,8 +829,6 @@ pub struct Again {
     pub raw: Value,
     pub also: Vec<(String, Value)>,
     pub source: Option<Source>,
-    /// The MCP session the call came in on. In memory only.
-    pub conversation: Option<String>,
     /// Whose sign-in it is asked for (`proposals::identity`).
     pub identity: String,
 }
@@ -955,6 +975,9 @@ pub struct Detail {
     pub finished_at: Option<u64>,
     #[serde(default)]
     pub known: Known,
+    /// What it was about as facts, as it was last shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub facts: Option<Facts>,
     /// From when on it counts how long its contents are kept, when the moment it was decided was written by a clock that was wrong.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub counts_from: Option<u64>,
@@ -1041,6 +1064,8 @@ impl Detail {
             statement: _,
             revision,
             stopped: _,
+            label: _,
+            batch: _,
             expires_at: _,
         } = proposal;
         Detail {
@@ -1059,6 +1084,8 @@ impl Detail {
                     statement: None,
                     revision: *revision,
                     stopped: None,
+                    label: String::new(),
+                    batch: None,
                     expires_at: None,
                 },
                 decided_at: *decided_at,
@@ -1090,6 +1117,7 @@ impl Detail {
             log_id: None,
             finished_at: self.finished_at,
             known: Known::default(),
+            facts: None,
             counts_from: self.counts_from,
         }
     }
@@ -1314,7 +1342,7 @@ impl Waiting {
     /// Whether what has to be written whole holds what looks like a secret: the arguments, to run them again, and what the
     /// user read. Then none of it is written, and the proposal ends with the program.
     fn holds_a_secret(&self) -> bool {
-        let read = |shown: &Shown| json!([shown.title, shown.lines]);
+        let read = |shown: &Shown| json!([shown.title, shown.lines, shown.facts]);
         hidden::has(&self.kept.raw)
             || hidden::has(&read(&self.kept.shown))
             || hidden::has(&read(&self.seen))
@@ -1464,8 +1492,17 @@ impl Waiting {
     }
 }
 
+/// What a client asked together lately. In memory only: after a restart a next one begins a group of its own.
+struct Batch {
+    /// The company, the client, its conversation, and its word for it.
+    of: (Uuid, String, Option<String>, String),
+    id: String,
+    last: u64,
+}
+
 struct Inner {
     next: u64,
+    batches: Vec<Batch>,
     /// The proposals that wait for the user.
     pending: BTreeMap<u64, Waiting>,
     /// The proposals the user said yes to, until their change ended. One may go back to `pending`.
@@ -1560,6 +1597,8 @@ fn unreadable(id: u64, now: u64) -> Detail {
                 statement: None,
                 revision: 1,
                 stopped: None,
+                label: String::new(),
+                batch: None,
                 expires_at: None,
             },
             decided_at: None,
@@ -1580,6 +1619,7 @@ fn unreadable(id: u64, now: u64) -> Detail {
         log_id: None,
         finished_at: None,
         known: Known::default(),
+        facts: None,
         counts_from: None,
     };
     stopped_while_running(&mut detail, now);
@@ -1659,6 +1699,7 @@ fn believed(detail: &mut Detail, waiting: &mut Waiting, now: u64) {
         proposal.stopped = Some(stopped);
     }
     waiting.differed = proposal.revision > 1;
+    detail.facts = kept_facts(shown.facts.as_ref());
     // What it books follows from its request, whatever its file says: one of an older version says nothing.
     let was = shown
         .also
@@ -1744,6 +1785,7 @@ impl Default for Approvals {
         Self {
             inner: Mutex::new(Inner {
                 next: 1,
+                batches: Vec::new(),
                 pending: BTreeMap::new(),
                 running: BTreeMap::new(),
                 yeses: 0,
@@ -1819,6 +1861,19 @@ fn kept(value: &Value) -> Value {
     shorten(&scrub(value)).0
 }
 
+/// The facts as the history keeps them: without secrets, as whole as the words are. What waits has them as they are (`Kept::shown`).
+fn kept_facts(facts: Option<&Facts>) -> Option<Facts> {
+    serde_json::from_value(scrub(&serde_json::to_value(facts?).ok()?)).ok()
+}
+
+/// A text without secrets.
+fn hidden_text(text: &str) -> String {
+    match hidden::hide(&json!(text), &|_| MASK.to_owned()) {
+        Value::String(text) => text,
+        _ => MASK.to_owned(),
+    }
+}
+
 fn kept_result(value: &Value) -> Value {
     shorten(&scrub_result(value)).0
 }
@@ -1863,6 +1918,7 @@ impl Approvals {
     ) -> Detail {
         let id = inner.next;
         inner.next += 1;
+        let batch = Self::batch(inner, &ask, technical.conversation.as_deref(), now);
         Detail {
             record: Record {
                 proposal: Proposal {
@@ -1879,6 +1935,8 @@ impl Approvals {
                     statement: ask.statement.as_ref().map(Statement::info),
                     revision: 1,
                     stopped: None,
+                    label: hidden_text(&readable::one_line(&ask.label)),
+                    batch,
                     expires_at: (!auto).then(|| now + WAITS.as_millis() as u64),
                 },
                 decided_at: auto.then_some(now),
@@ -1903,8 +1961,36 @@ impl Approvals {
             log_id: technical.log_id,
             finished_at: None,
             known: technical.known,
+            facts: kept_facts(ask.facts.as_ref()),
             counts_from: None,
         }
+    }
+
+    /// The id of the group a change belongs to: the same for the same word of one client in one conversation, for one company, as long
+    /// as the last one was not long ago. Behind a gateway that puts conversations in one session those can share it.
+    fn batch(inner: &mut Inner, ask: &Ask, conversation: Option<&str>, now: u64) -> Option<String> {
+        let word = ask.batch.as_deref()?;
+        let over = GROUPED.as_millis() as u64;
+        inner
+            .batches
+            .retain(|batch| now < batch.last.saturating_add(over));
+        let of = (
+            ask.account_id,
+            ask.client.clone(),
+            conversation.map(str::to_owned),
+            word.to_owned(),
+        );
+        if let Some(batch) = inner.batches.iter_mut().find(|batch| batch.of == of) {
+            batch.last = now;
+            return Some(batch.id.clone());
+        }
+        let id = Uuid::new_v4().simple().to_string();
+        inner.batches.push(Batch {
+            of,
+            id: id.clone(),
+            last: now,
+        });
+        Some(id)
     }
 
     /// Puts a proposal up for the user, on the disk first. The receiver hears what comes of it (`Told`). `Err` when the very
@@ -1945,10 +2031,12 @@ impl Approvals {
                     danger: ask.danger,
                     body: technical.body.clone(),
                     also: again.also,
+                    facts: ask.facts.clone(),
                 },
                 source: again.source,
             };
             let statement = ask.statement.take();
+            let conversation = technical.conversation.clone();
             let mut detail = Self::new_detail(&mut inner, ask, technical, now, false);
             detail.record.proposal.statement = statement.as_ref().map(Statement::info);
             // The bytes stay apart from the record: the history and the windows get the proposal without them.
@@ -1969,7 +2057,7 @@ impl Approvals {
                 kept,
                 file,
                 statement,
-                conversation: again.conversation,
+                conversation,
                 waits,
                 done,
                 tried: None,
@@ -3162,6 +3250,7 @@ impl Approvals {
                 record.bulk = false;
             }
             detail.body = kept(&waiting.kept.shown.body);
+            detail.facts = kept_facts(waiting.kept.shown.facts.as_ref());
             if had_yes && let (Some(log), Some(entry)) = (&self.log, detail.log_id) {
                 log.wait_mcp(entry);
             }
@@ -4186,6 +4275,9 @@ mod tests {
             danger: false,
             file: None,
             statement: None,
+            facts: None,
+            label: String::new(),
+            batch: None,
         }
     }
 
@@ -4318,6 +4410,7 @@ mod tests {
             body: json!({"mutatie": {"omschrijving": "Parkeergarage"}}),
             log_id: Some(4),
             known: Known::default(),
+            conversation: None,
             again: Again::default(),
         }
     }
@@ -4515,6 +4608,8 @@ mod tests {
                     statement: None,
                     revision: 1,
                     stopped: None,
+                    label: String::new(),
+                    batch: None,
                     expires_at: None,
                 },
                 decided_at: Some(2),
@@ -4535,6 +4630,7 @@ mod tests {
             log_id: Some(4),
             finished_at: Some(3),
             known: Known::default(),
+            facts: None,
             counts_from: None,
         })
         .unwrap();
@@ -4950,6 +5046,8 @@ mod tests {
                 },
                 differs("Bericht", Some("kort"), Some(&long)),
                 differs("de factuur, totaal", None, Some("2,00")),
+                // The line of the proposal for that same total: said once.
+                differs("Totaal van de factuur", None, Some("2,00")),
                 differs("de factuur, datum", Some("1"), Some("2")),
             ],
             seen: true,
@@ -4957,6 +5055,18 @@ mod tests {
         assert_eq!(
             proposal.why_it_waits().unwrap(),
             "\"Mail\" is niet uitgevoerd: in e-Boekhouden is intussen veranderd: De relatie heeft geen e-mailadres. / Akkoord: ja; Bericht (te lang voor hier; het staat in het voorstel); totaal van de factuur (stond er niet, is nu 2,00); en nog meer."
+        );
+        // Two that became the same are two.
+        proposal.stopped.as_mut().unwrap().differs = [1, 2]
+            .map(|at| {
+                let label = format!("de factuurregels, regel {at}, prijs");
+                differs(&label, Some("75,00"), Some("80,00"))
+            })
+            .into();
+        let said = proposal.why_it_waits().unwrap();
+        assert!(
+            said.contains("prijs van regel 1") && said.contains("prijs van regel 2"),
+            "{said}"
         );
     }
 
@@ -5503,6 +5613,37 @@ mod tests {
         assert_eq!(approvals.since(0).len(), CAPACITY);
     }
 
+    /// What belongs together is of one company, one client, one conversation and one word, and ends an hour after the last of it.
+    #[tokio::test]
+    async fn a_batch_ends_an_hour_after_its_last() {
+        let (approvals, _work) = running();
+        let (one, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let hour = GROUPED.as_millis() as u64;
+        let of = |account: Uuid, client: &str, conversation: &str, n: u32, now: u64| {
+            let asked = Ask {
+                batch: Some("december".into()),
+                client: client.into(),
+                ..ask(account, &format!("Nr {n}"))
+            };
+            let technical = Technical {
+                conversation: Some(conversation.into()),
+                ..technical()
+            };
+            up(&approvals, asked, technical, now).0.batch.unwrap()
+        };
+        let first = of(one, "Claude", "a", 1, 10);
+        assert_eq!(of(one, "Claude", "a", 2, hour), first);
+        assert_eq!(
+            of(one, "Claude", "a", 3, 2 * hour - 1),
+            first,
+            "an hour after the last"
+        );
+        assert_ne!(of(one, "Claude", "b", 4, 2 * hour), first);
+        assert_ne!(of(one, "Cursor", "a", 5, 2 * hour), first);
+        assert_ne!(of(other, "Claude", "a", 6, 2 * hour), first);
+        assert_ne!(of(one, "Claude", "a", 7, 3 * hour), first);
+    }
+
     /// A no to many that name each other writes each of them once, and not once for every other one.
     #[tokio::test]
     async fn a_no_to_many_is_told_once() {
@@ -5622,6 +5763,7 @@ mod tests {
                 body: json!({"cookie": "auth-token=jwt", "naam": "jan.devries@example.nl"}),
                 log_id: None,
                 known: Known::default(),
+                conversation: None,
                 again: Again::default(),
             },
             1,
@@ -5693,6 +5835,9 @@ mod tests {
             &approvals,
             Ask {
                 statement: Some(statement()),
+                facts: None,
+                label: String::new(),
+                batch: None,
                 ..ask(Uuid::nil(), "Afschrift inlezen: kaart.csv")
             },
             technical(),
@@ -5775,6 +5920,9 @@ mod tests {
             &approvals,
             Ask {
                 statement: Some(statement()),
+                facts: None,
+                label: String::new(),
+                batch: None,
                 ..ask(Uuid::nil(), "Afschrift inlezen: kaart.csv")
             },
             technical(),

@@ -1152,6 +1152,8 @@ mod tests {
         approvals::Proposal {
             revision: 1,
             stopped: None,
+            label: String::new(),
+            batch: None,
             expires_at: None,
             id,
             account_id: Uuid::nil(),

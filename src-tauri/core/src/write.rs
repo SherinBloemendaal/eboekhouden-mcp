@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::approvals::{Line, line};
+use crate::facts::{self, Cents, Facts};
 use crate::tools::{dashed, parse_date};
 
 type Date = (i32, u32, u32);
@@ -109,6 +110,8 @@ pub struct Books {
     pub btw: Vec<Btw>,
     /// Read only for a mutatie that has a kostenplaats on a line (tools.rs); empty otherwise.
     pub kostenplaatsen: Vec<Kostenplaats>,
+    /// The names of the relaties this change is about, by their id, as far as they were read (`EbMcp::relatie_namen`).
+    pub relaties: std::collections::BTreeMap<u64, String>,
 }
 
 impl Books {
@@ -176,6 +179,7 @@ impl Books {
             rekeningen,
             btw,
             kostenplaatsen: Vec::new(),
+            relaties: Default::default(),
         })
     }
 
@@ -264,6 +268,39 @@ impl Books {
             })
     }
 
+    /// "812 Houthandel De Eik": the number first, since two can have one name.
+    fn relatie_label(&self, id: u64) -> String {
+        match self.relaties.get(&id) {
+            Some(naam) => format!("{id} {naam}"),
+            None => id.to_string(),
+        }
+    }
+
+    /// The name of the relatie of this invoice, when that is one of those that were looked up.
+    pub fn relatie_van(&self, factuur: &Value) -> Option<String> {
+        self.relaties.get(&factuur["relatieId"].as_u64()?).cloned()
+    }
+
+    fn relation(&self, id: u64) -> facts::Relation {
+        facts::Relation {
+            id,
+            name: self.relaties.get(&id).cloned(),
+        }
+    }
+
+    fn ledger(&self, id: u64) -> facts::Ledger {
+        match self.by_id(id) {
+            Some(r) => facts::Ledger {
+                code: r.code.clone(),
+                name: r.naam.clone(),
+            },
+            None => facts::Ledger {
+                code: String::new(),
+                name: format!("rekening {id}"),
+            },
+        }
+    }
+
     fn label(&self, id: u64) -> String {
         match self.by_id(id) {
             Some(r) => format!("{} {}", r.code, r.naam),
@@ -317,7 +354,7 @@ fn date_object((y, m, d): Date) -> Value {
 }
 
 /// A date as the API gives it: "2026-11-06T00:00:00" or {"day":6,"month":11,"year":2026}.
-fn date_of(value: &Value) -> Option<Date> {
+pub(crate) fn date_of(value: &Value) -> Option<Date> {
     if let Some(text) = value.as_str() {
         return parse_date(text.get(..10)?).ok();
     }
@@ -849,7 +886,9 @@ impl Mutatie {
         Value::Object(body)
     }
 
-    /// `whole`: with the text of each line, also when it only repeats that of the mutatie. An edit can take just that away.
+    /// `whole`: for an edit, that says what each line was. Then with the text of each line, also when it only repeats that of the
+    /// mutatie, since an edit can take just that away, and with the btw and the total also when they are not known: they do not go
+    /// away by that.
     fn lines(&self, books: &Books, bankregel: Option<&Bankregel>, whole: bool) -> Vec<Line> {
         let mut lines = vec![
             line("Soort", self.soort.naam()),
@@ -859,7 +898,7 @@ impl Mutatie {
         // Only what goes along (`body`).
         if self.soort.takes_relatie() {
             if let Some(relatie) = self.relatie_id.filter(|id| *id > 0) {
-                lines.push(line("Relatie", format!("id {relatie}")));
+                lines.push(line("Relatie", books.relatie_label(relatie)));
             }
             if let Some(factuur) = self.factuur.as_deref().filter(|f| !f.is_empty()) {
                 lines.push(line("Factuur", factuur));
@@ -884,7 +923,7 @@ impl Mutatie {
                     format!(
                         "factuur {} van relatie {}: {}",
                         b.factuur,
-                        b.relatie_id,
+                        books.relatie_label(b.relatie_id),
                         euro(b.bedrag)
                     ),
                 ));
@@ -917,29 +956,48 @@ impl Mutatie {
                 ));
             }
         }
+        // From the facts, so the two never say another thing.
+        let said = |label: &str, amount: Option<Cents>| match amount {
+            Some(amount) => Some(line(label, euro(amount.0 as f64 / 100.0))),
+            None => whole.then(|| line(label, "rekent e-Boekhouden uit")),
+        };
+        let facts = booking_facts(&self.body(None, None), books, None);
+        if !self.soort.is_betaling() && self.regels.iter().any(|r| r.btw != "GEEN") {
+            let booking = facts.as_ref().and_then(|f| f.booking.as_ref());
+            lines.extend(said("Btw", booking.and_then(|b| b.vat)));
+        }
+        let total = facts.and_then(|f| f.total);
+        lines.extend(said("Totaal", total));
         if let Some(bankregel) = bankregel {
             lines.push(line("Bankregel", bankregel.shown()));
-            for warning in self.differs_from(bankregel, books) {
+            for warning in self.differs_from(bankregel, books, total) {
                 lines.push(line("Let op", warning));
             }
         }
         lines
     }
 
-    /// The total of this booking, as far as that can be told without e-Boekhouden's own btw sum: the payments, or the lines when
-    /// their amounts include btw or carry none.
-    fn bank_total(&self) -> Option<f64> {
-        if self.soort.is_betaling() {
-            return Some(round2(self.betalingen.iter().map(|b| b.bedrag).sum()));
-        }
-        let known = self.in_ex == InEx::Incl || self.regels.iter().all(|r| r.btw == "GEEN");
-        known.then(|| round2(self.regels.iter().map(|r| r.bedrag).sum()))
-    }
-
     /// Where this booking is not what the bank line says. e-Boekhouden's own form starts from the line (its
     /// account, its amount) and asks before it saves a payment that leaves a difference; here the user reads
-    /// the same in the proposal. Nothing is refused: a line may be split or booked in another way on purpose.
-    fn differs_from(&self, bankregel: &Bankregel, books: &Books) -> Vec<String> {
+    /// the same in the proposal. Nothing is refused: a line may be split or booked in another way on purpose. `total`: of its
+    /// facts, `None` when only e-Boekhouden can say it.
+    fn differs_from(
+        &self,
+        bankregel: &Bankregel,
+        books: &Books,
+        total: Option<Cents>,
+    ) -> Vec<String> {
+        // Amounts with their btw in them that come to just the amount of the line are no reason to warn, whatever their codes are.
+        let sum = round2(self.regels.iter().map(|r| r.bedrag).sum());
+        let with_btw = self.in_ex == InEx::Incl && sum.abs() == round2(bankregel.bedrag.abs());
+        let total = total
+            .map(|total| total.0 as f64 / 100.0)
+            .or(with_btw.then_some(sum));
+        let not_known = |line: String| {
+            format!(
+                "wat de btw hier wordt rekent e-Boekhouden uit, dus EB MCP kan het totaal niet naast de bankregel ({line}) leggen"
+            )
+        };
         let mut warnings = Vec::new();
         if let Some(account) = bankregel
             .grootboek_id
@@ -959,15 +1017,13 @@ impl Mutatie {
         let Some(incoming) = incoming else {
             // An invoice or a memoriaal uses the line up as well, and says nothing of the way the money went.
             let of_line = euro(bankregel.bedrag.abs());
-            match self.bank_total() {
+            match total {
                 Some(total) if total.abs() == round2(bankregel.bedrag.abs()) => {}
                 Some(total) => warnings.push(format!(
                     "het totaal van deze boeking ({}) is niet het bedrag van de bankregel ({of_line}), en de bankregel is daarna wel verwerkt",
                     euro(total)
                 )),
-                None => warnings.push(format!(
-                    "de bedragen zijn excl. btw, dus EB MCP kan het totaal niet naast de bankregel ({of_line}) leggen"
-                )),
+                None => warnings.push(not_known(of_line)),
             }
             return warnings;
         };
@@ -977,7 +1033,7 @@ impl Mutatie {
         } else {
             -bankregel.bedrag
         });
-        match self.bank_total() {
+        match total {
             Some(total) if total == expected => {}
             Some(total) if total == -expected && total != 0.0 => warnings.push(format!(
                 "de bankregel is een {}, deze boeking is {}",
@@ -990,10 +1046,7 @@ impl Mutatie {
                 euro(expected),
                 euro(expected - total)
             )),
-            None => warnings.push(format!(
-                "de bedragen zijn excl. btw, dus EB MCP kan het totaal niet naast de bankregel ({}) leggen",
-                euro(expected)
-            )),
+            None => warnings.push(not_known(euro(expected))),
         }
         warnings
     }
@@ -1315,24 +1368,177 @@ fn loose(number: &str) -> Vec<String> {
     let groups: Vec<&str> = plain
         .split(|c: char| !c.is_ascii_digit())
         .filter(|group| !group.is_empty())
-        // A year that is written against the number is a group of its own: 20260141.
-        .flat_map(|group| {
-            let year = group.len() > 4 && (group.starts_with("19") || group.starts_with("20"));
-            let (year, rest) = group.split_at(if year { 4 } else { 0 });
-            [year, rest]
-        })
-        .filter(|group| !group.is_empty())
         .collect();
     if groups.is_empty() {
         let letters: String = plain.chars().filter(|c| c.is_alphanumeric()).collect();
         return vec![format!("letters {letters}")];
     }
-    let short: Vec<&str> = groups.iter().map(|g| g.trim_start_matches('0')).collect();
+    // A year that is written against the number is a group of its own: 20260141. Zeros in front of either say nothing.
+    let mut short = Vec::new();
+    for group in &groups {
+        let mut rest = group.trim_start_matches('0');
+        while rest.len() > 4 && (rest.starts_with("19") || rest.starts_with("20")) {
+            short.push(&rest[..4]);
+            rest = rest[4..].trim_start_matches('0');
+        }
+        short.push(rest);
+    }
     let digits = groups.concat();
     vec![
         format!("cijfers {}", digits.trim_start_matches('0')),
         format!("groepen {}", short.join(" ")),
     ]
+}
+
+/// The relaties a mutatie is about: those of its payments, or its own when its kind takes one. `model`: the mutatie as it is, for
+/// an edit. Each once.
+pub fn relaties_van(
+    relatie_id: Option<u64>,
+    betalingen: Option<&[BetalingArg]>,
+    model: Option<&Value>,
+) -> Vec<u64> {
+    let mut ids: Vec<u64> = relatie_id.into_iter().collect();
+    ids.extend(betalingen.unwrap_or_default().iter().map(|b| b.relatie_id));
+    if let Some(was) = model.and_then(|model| Mutatie::from_model(model).ok()) {
+        ids.extend(was.relatie_id);
+        ids.extend(was.betalingen.iter().map(|b| b.relatie_id));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    ids.retain(|id| *id > 0 && seen.insert(*id));
+    ids
+}
+
+/// The btw of a line that is known here: its percentage, when the code is one of these, says in its name what e-Boekhouden has for it,
+/// and is one for this kind of mutatie. A shifted, a foreign or a differing btw is not.
+fn plain_btw(books: &Books, code: &str, soort: Soort) -> Option<i64> {
+    let percentage = match code {
+        "GEEN" => 0,
+        "HOOG_INK_21" | "HOOG_VERK_21" => 21,
+        "LAAG_INK_9" | "LAAG_VERK_9" => 9,
+        _ => return None,
+    };
+    let is = books.btw(code).ok()?.percentage == percentage as f64;
+    (is && soort.btw_code(code) == code).then_some(percentage)
+}
+
+/// The facts of a booking, from its request and nothing else, with the names of what it names looked up. `None` when an amount in it
+/// is no whole number of cents, or it is no booking.
+pub fn booking_facts(body: &Value, books: &Books, bankregel: Option<&Bankregel>) -> Option<Facts> {
+    let mutatie = &body["mutatie"];
+    let soort = mutatie["soort"].as_u64().and_then(Soort::from_nr)?;
+    let rows = body["mutatieRegels"].as_array()?;
+    let given = |value: &Value| {
+        let text = value.as_str()?.trim();
+        (!text.is_empty()).then(|| text.to_owned())
+    };
+    let (mut lines, mut payments) = (Vec::new(), Vec::new());
+    for row in rows {
+        let amount = Cents::of(&row["bedrag"])?;
+        if soort.is_betaling() {
+            payments.push(facts::Payment {
+                relation: books.relation(row["relatieId"].as_u64()?),
+                invoice: given(&row["factuur"]),
+                amount,
+            });
+        } else {
+            let code = row["btwCode"].as_str().unwrap_or("GEEN");
+            lines.push(facts::BookingLine {
+                ledger: books.ledger(row["tegenRekening"].as_u64()?),
+                amount,
+                vat: books
+                    .btw(code)
+                    .map_or(code.to_owned(), |btw| btw.naam.clone()),
+                text: given(&row["omschrijving"]),
+            });
+        }
+    }
+    let with_vat = !soort.is_betaling() && mutatie["inEx"].as_str() == Some("IN");
+    let sum = lines
+        .iter()
+        .map(|l| l.amount)
+        .chain(payments.iter().map(|p| p.amount))
+        .try_fold(0i64, |sum, one| sum.checked_add(one.0))?;
+    let codes = || {
+        rows.iter()
+            .map(|row| row["btwCode"].as_str().unwrap_or("GEEN"))
+    };
+    let none = codes().all(|code| code == "GEEN");
+    // `None` when one of the codes does more than add its percentage: a shifted btw, say.
+    let known: Option<Vec<(i64, i64)>> = lines
+        .iter()
+        .zip(codes())
+        .map(|(line, code)| Some((line.amount.0, plain_btw(books, code, soort)?)))
+        .collect();
+    let vat = if soort.is_betaling() {
+        None
+    } else if none {
+        Some(0)
+    } else if with_vat {
+        // 1,01 with 21% in it is 17 cents or 18, by what is rounded first, and that is written nowhere.
+        None
+    } else {
+        known.as_ref().and_then(|known| facts::vat_on(known))
+    };
+    let total = if soort.is_betaling() || none || (with_vat && known.is_some()) {
+        Some(sum)
+    } else {
+        vat.and_then(|vat| sum.checked_add(vat))
+    };
+    let mut paid: Vec<&facts::Relation> = Vec::new();
+    for payment in &payments {
+        if !paid.iter().any(|r| r.id == payment.relation.id) {
+            paid.push(&payment.relation);
+        }
+    }
+    let relation = match paid[..] {
+        [] => mutatie["relatieId"].as_u64().map(|id| books.relation(id)),
+        [one] => Some(one.clone()),
+        // Each payment says its own.
+        _ => None,
+    };
+    let text = given(&mutatie["omschrijving"]);
+    let bank = match bankregel {
+        Some(regel) => Some(facts::BankLine {
+            id: regel.id,
+            day: regel.datum.map(dashed),
+            amount: Cents::of(&json!(regel.bedrag))?,
+            text: regel.omschrijving.clone(),
+        }),
+        None => None,
+    };
+    let about = match (&relation, &paid[..]) {
+        (Some(relation), _) => relation.name.clone(),
+        (None, [first, rest @ ..]) => first
+            .name
+            .as_ref()
+            .map(|name| format!("{name} en {} andere", rest.len())),
+        (None, []) => bank
+            .as_ref()
+            .map(|bank| bank.text.clone())
+            .filter(|text| !text.is_empty())
+            .or_else(|| text.clone()),
+    };
+    Some(Facts {
+        about,
+        what: Some(soort.naam().to_owned()),
+        total: total.map(Cents),
+        booking: Some(facts::Booking {
+            day: dashed(date_of(&mutatie["datum"])?),
+            term_days: mutatie["termijn"]
+                .as_u64()
+                .and_then(|days| u32::try_from(days).ok()),
+            relation,
+            invoice: given(&mutatie["factuur"]),
+            account: books.ledger(mutatie["rekening"].as_u64()?),
+            text,
+            with_vat,
+            lines,
+            payments,
+            vat: vat.map(Cents),
+            bank,
+        }),
+        mail: None,
+    })
 }
 
 /// `Once::what` of a bank line.
@@ -2287,7 +2493,7 @@ pub fn factuur_nieuw(
         );
     }
     let mut lines = vec![
-        line("Relatie", format!("id {}", args.relatie_id)),
+        line("Relatie", books.relatie_label(args.relatie_id)),
         line("Factuurnummer", &nummer),
         line("Datum", dutch(datum)),
         line(
@@ -2422,6 +2628,9 @@ pub fn factuur_gewijzigd(
         .unwrap_or_default()
         .to_owned();
     let mut lines = vec![line("Factuur", &old_nummer)];
+    if let Some(relatie) = now.get("relatieId").and_then(Value::as_u64) {
+        lines.push(line("Relatie", books.relatie_label(relatie)));
+    }
     let mut changed = false;
     factuur.insert("type".into(), json!("N"));
     factuur.insert("emailSjabloonId".into(), Value::Null);
@@ -2547,6 +2756,10 @@ pub fn factuur_credit(
     let mut credit_items = Vec::new();
     let mut lines = vec![
         line("Crediteert", format!("factuur {old_nummer}")),
+        line(
+            "Relatie",
+            books.relatie_label(kept["relatieId"].as_u64().unwrap_or(0)),
+        ),
         line("Nummer creditfactuur", &nummer),
         line("Datum", dutch(datum)),
     ];
@@ -4366,13 +4579,16 @@ mod tests {
         // Amounts without btw that carry btw: e-Boekhouden does that sum, so EB MCP says it cannot compare.
         args.rekening = Some("1010".into());
         args.bedragen = Some(InEx::Excl);
-        args.regels = Some(vec![regel("4700", 1.65, Some("HOOG_INK_21"))]);
+        args.regels = Some(vec![regel("4700", 3.5, Some("HOOG_INK_21"))]);
         assert_eq!(
             warnings(&mutatie_nieuw(&args, &books(), Some(&line)).unwrap()),
             [
-                "de bedragen zijn excl. btw, dus EB MCP kan het totaal niet naast de bankregel (2,00) leggen"
+                "wat de btw hier wordt rekent e-Boekhouden uit, dus EB MCP kan het totaal niet naast de bankregel (2,00) leggen"
             ]
         );
+        // Where every way of rounding gives the same it can: 1,65 with 21% is 2,00.
+        args.regels = Some(vec![regel("4700", 1.65, Some("HOOG_INK_21"))]);
+        assert!(warnings(&mutatie_nieuw(&args, &books(), Some(&line)).unwrap()).is_empty());
         // Without btw the excl. amounts are the bank's amounts.
         args.regels = Some(vec![regel("4550", 2.0, None)]);
         assert!(warnings(&mutatie_nieuw(&args, &books(), Some(&line)).unwrap()).is_empty());
@@ -4549,6 +4765,12 @@ mod tests {
         for (a, b) in one.iter().flat_map(|a| one.map(|b| (*a, b))) {
             assert!(same(a, b), "{a} {b}");
         }
+        // A number that itself begins like a year, with and without its zeros, apart and in one.
+        let long = ["2026-0020123", "2026-20123", "20260020123", "F2026/020123"];
+        for (a, b) in long.iter().flat_map(|a| long.map(|b| (*a, b))) {
+            assert!(same(a, b), "{a} {b}");
+        }
+        assert!(!same("2026-0020123", "2026-0020124") && !same("2026-20123", "2025-20123"));
         // The year behind another group.
         assert!(same("RE2-2026-141", "RE2-20260141") && !same("RE2-2026-141", "RE2-20260142"));
         assert!(!same("20260141", "20260142") && !same("F-2026/141", "F-2026/142"));

@@ -63,7 +63,7 @@ pub(crate) enum Report {
     /// It is what was shown; nothing was sent, since this was only a look.
     Same,
     /// It is something else now. With the statement this run made, for a proposal that has one.
-    Differs(Shown, Option<Box<Statement>>),
+    Differs(Box<Shown>, Option<Box<Statement>>),
     /// The tool cannot build it any more.
     Blocked(Stopped),
     /// EB MCP could not look, or could not send right after it. Nothing was sent.
@@ -171,7 +171,7 @@ async fn one(state: &Arc<AppState>, peer: &Peer<RoleServer>, id: u64, turn: Turn
             (Some(Report::Same), _) => approvals.as_shown(id, turn, now_ms()),
             (Some(Report::Differs(shown, made)), _) => {
                 log::info!("proposal {id} is not what was shown any more; nothing was sent");
-                approvals.differs(id, turn, shown, made.as_deref(), now_ms());
+                approvals.differs(id, turn, *shown, made.as_deref(), now_ms());
             }
             (Some(Report::Blocked(stopped)), _) => {
                 log::info!("proposal {id} cannot be made any more; nothing was sent");
@@ -304,8 +304,19 @@ pub(crate) fn differs(was: &Shown, now: &Shown) -> Vec<Differs> {
     if found.is_empty() {
         leaves("Het verzoek", &was.body, &now.body, &mut found);
     }
+    // The facts, which are made of the same: only what an app draws of them. One from before there were any has none to differ from.
+    if found.is_empty()
+        && let (Some(was), Some(now)) = (&was.facts, &now.facts)
+    {
+        let value = |facts| serde_json::to_value(facts).unwrap_or_default();
+        leaves("De gegevens", &value(was), &value(now), &mut found);
+    }
     // The order of the lines is all that is left.
-    if found.is_empty() && was != now {
+    let but_the_facts = |shown: &Shown| Shown {
+        facts: None,
+        ..shown.clone()
+    };
+    if found.is_empty() && but_the_facts(was) != but_the_facts(now) {
         found.push(Differs {
             label: "Volgorde".into(),
             was: None,

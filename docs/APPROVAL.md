@@ -41,6 +41,21 @@ not take is refused. An edit says right below each thing what it was, and names 
 
 **A file** goes out with the bytes that were shown, whatever is on the disk or at the upload service by then.
 
+### Facts beside the words
+
+A booking, a mail with an invoice, and the tools for one invoice also hand in facts (`core/src/facts.rs`): whole cents as text, the relatie with its number and name, the lines, the letter. They are for an app of the
+owner that draws them, and are part of what was shown: after a yes they are held against what the tool makes then. The words stay the whole of it, but for the lines of an invoice that is mailed.
+
+- **Those of a booking are made from its request**, with the names of ledgers, btw codes and relaties looked up beside it. An amount with parts of a cent gives no facts, and only words.
+- **The btw is said when it is sure**: amounts without btw, codes that are known here with the percentage of their name, and leftovers of rounding that stay under half a cent together, so every way to round gives the same (`facts::vat_on`). For amounts with btw in them it is
+  not said: 1,01 with 21% in it is 17 cents or 18. Then there is no "Btw" in the words either, and no "Totaal" when that needs it. With a
+  code that does more than add its percentage (a shifted btw) no total is said at all. An edit says "rekent e-Boekhouden uit" there, since the btw did not go away. This total is the one that is laid beside a bank line.
+- **The name of a relatie is read** for each one a change names, ten at most, before the bank line. One that does not exist ends the call before anybody is asked, but for one the edited mutatie
+  already named. Where this user may not see the relaties the numbers stay. After the names the mutatie or the invoice of an edit is read once more: the edit writes all of it.
+- **The history has them without secrets**, as it has the request. What waits is compared with all of it.
+- **`label` and `batch`** are arguments of every tool that changes something: what a client calls its work, and its word for what belongs together. They are no part of the change. A batch is of one company, one client, one conversation and one
+  word, and ends an hour after the last of it. It groups and proves nothing.
+
 ### What the user reads hides nothing
 
 The words of a proposal come from invoices, bank lines, mails and arguments; anyone may have written them (`core/src/readable.rs`).

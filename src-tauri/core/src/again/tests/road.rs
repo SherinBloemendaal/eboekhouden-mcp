@@ -185,7 +185,8 @@ async fn an_edit_names_the_line_that_goes() {
         told.contains(&"Vervalt: Regel 1: 4550 Bankkosten: 500,00 (Geen btw)".into()),
         "{told:?}"
     );
-    assert!(!told.iter().any(|l| l.contains(" was: ")), "{told:?}");
+    let was: Vec<_> = told.iter().filter(|l| l.contains(" was: ")).collect();
+    assert_eq!(was, ["Totaal was: 1000,00"], "{told:?}");
     assert!(told.contains(&"Betalingstermijn: 14 dagen".into()));
     assert!(told.contains(&"Betalingskenmerk: K9".into()));
 

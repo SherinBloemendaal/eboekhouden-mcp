@@ -1,0 +1,300 @@
+//! What a proposal is about as facts beside its words: amounts in whole cents, the relatie, the lines of a booking, the letter of a
+//! mail. For an app of the owner that draws them; the words stay the whole of it.
+//!
+//! A tool hands them in before `approve` (`Run::facts`), made from its request and from what it read. They are part of what was
+//! shown (`approvals::Shown`), so after a yes they are held against what the tool makes then, as the words are.
+//!
+//! Nothing here is worked out that cannot be said for sure: then it is `None`.
+
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde_json::Value;
+
+/// Whole cents. Written as text, so no program reads them as a float.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cents(pub i64);
+
+impl Cents {
+    /// From a number as e-Boekhouden or a request writes it. `None` when it has parts of a cent.
+    pub fn of(value: &Value) -> Option<Self> {
+        crate::cents::of(value).map(Self)
+    }
+}
+
+impl Serialize for Cents {
+    fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        to.collect_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for Cents {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(from)?;
+        text.parse().map(Self).map_err(serde::de::Error::custom)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Facts {
+    /// Who or what it is about: "Houthandel De Eik".
+    pub about: Option<String>,
+    /// What would happen, shorter than the title: "Factuur ontvangen".
+    pub what: Option<String>,
+    pub total: Option<Cents>,
+    pub booking: Option<Booking>,
+    pub mail: Option<InvoiceMail>,
+}
+
+/// Two can have the same name, so the number belongs to it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Relation {
+    pub id: u64,
+    pub name: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ledger {
+    pub code: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Booking {
+    /// `YYYY-MM-DD`.
+    pub day: String,
+    pub term_days: Option<u32>,
+    pub relation: Option<Relation>,
+    pub invoice: Option<String>,
+    pub account: Ledger,
+    pub text: Option<String>,
+    /// The amounts of the lines have the btw in them.
+    pub with_vat: bool,
+    pub lines: Vec<BookingLine>,
+    /// What a payment of invoices has instead of lines.
+    pub payments: Vec<Payment>,
+    pub vat: Option<Cents>,
+    pub bank: Option<BankLine>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BookingLine {
+    pub ledger: Ledger,
+    pub amount: Cents,
+    /// The name of the btw code.
+    pub vat: String,
+    pub text: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Payment {
+    pub relation: Relation,
+    pub invoice: Option<String>,
+    pub amount: Cents,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BankLine {
+    pub id: u64,
+    pub day: Option<String>,
+    /// Below zero for money that went out.
+    pub amount: Cents,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InvoiceMail {
+    pub invoice: Invoice,
+    pub from: Address,
+    pub to: Address,
+    pub cc: Option<Address>,
+    pub bcc: Option<Address>,
+    pub subject: String,
+    pub text: String,
+    /// What stands beside the text: where its links go, and what a mail program may not show.
+    pub notes: Vec<crate::approvals::Line>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Address {
+    pub name: Option<String>,
+    pub address: String,
+}
+
+/// The invoice a mail takes along, as it is now: e-Boekhouden makes the pdf only while it sends.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Invoice {
+    pub number: String,
+    pub day: Option<String>,
+    pub term_days: Option<u32>,
+    /// The prices have the btw in them.
+    pub with_vat: bool,
+    pub lines: Vec<InvoiceLine>,
+    /// With btw, as e-Boekhouden gives it.
+    pub total: Option<Cents>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InvoiceLine {
+    pub text: String,
+    /// As e-Boekhouden has it: "1.5". Not multiplied, since a discount can be in between.
+    pub quantity: String,
+    pub price: Option<Cents>,
+    pub vat: String,
+}
+
+/// An invoice from what `EbMcp::whole_invoice` read.
+pub fn invoice(whole: &Value) -> Invoice {
+    let (factuur, regels) = (&whole["factuur"], &whole["regels"]);
+    let with_vat = factuur["inEx"].as_str() == Some("IN");
+    let text = |value: &Value| value.as_str().unwrap_or_default().trim().to_owned();
+    let lines: Vec<InvoiceLine> = regels
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .map(|regel| InvoiceLine {
+            text: text(&regel["omschrijving"]),
+            quantity: match &regel["aantal"] {
+                Value::Number(number) => number.to_string().trim_end_matches(".0").to_owned(),
+                other => text(other),
+            },
+            price: Cents::of(&regel[if with_vat { "prijsIncl" } else { "prijsExcl" }]),
+            vat: vat_name(&text(&regel["btw"])),
+        })
+        .collect();
+    Invoice {
+        number: text(&factuur["nummer"]),
+        day: crate::write::date_of(&factuur["datum"]).map(crate::tools::dashed),
+        term_days: factuur["termijn"]
+            .as_u64()
+            .and_then(|days| u32::try_from(days).ok()),
+        with_vat,
+        // e-Boekhouden's own form writes 0 there, so a 0 says nothing.
+        total: Cents::of(&factuur["totaal"]).filter(|total| total.0 != 0),
+        lines,
+    }
+}
+
+/// The btw codes by the name e-Boekhouden's screens give them; another one by its code.
+fn vat_name(code: &str) -> String {
+    match code {
+        "HOOG_VERK_21" | "HOOG_INK_21" => "Btw hoog 21%",
+        "LAAG_VERK_9" | "LAAG_INK_9" => "Btw laag 9%",
+        "GEEN" => "Geen btw",
+        other => other,
+    }
+    .to_owned()
+}
+
+/// The btw on lines whose amounts are without it, when whatever way e-Boekhouden rounds it gives the same: by line, by code, by
+/// ledger or over the whole. What rounding each line leaves over, upwards together and downwards together, stays under half a cent
+/// then. `lines`: the cents, the percentage. `None`: only e-Boekhouden can say it.
+pub fn vat_on(lines: &[(i64, i64)]) -> Option<i64> {
+    let (mut vat, mut up, mut down) = (0i64, 0i64, 0i64);
+    for (cents, percentage) in lines {
+        let hundredths = cents.checked_mul(*percentage)?;
+        let rounded = hundredths.checked_add(50 * hundredths.signum())? / 100;
+        let over = rounded * 100 - hundredths;
+        if over > 0 {
+            up += over
+        } else {
+            down -= over
+        }
+        vat = vat.checked_add(rounded)?;
+    }
+    (up < 49 && down < 49).then_some(vat)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn an_amount_is_text_of_whole_cents() {
+        for (cents, text) in [(128_429, "128429"), (-4_500, "-4500"), (0, "0")] {
+            assert_eq!(json!(Cents(cents)), json!(text));
+            assert_eq!(
+                serde_json::from_value::<Cents>(json!(text)).unwrap(),
+                Cents(cents)
+            );
+        }
+        assert!(serde_json::from_value::<Cents>(json!(128.4)).is_err());
+        assert!(serde_json::from_value::<Cents>(json!("1284,29")).is_err());
+        assert_eq!(Cents::of(&json!(12.345)), None);
+    }
+
+    #[test]
+    fn the_btw_is_said_only_when_every_way_of_rounding_gives_it() {
+        assert_eq!(vat_on(&[(101_140, 21), (5_000, 21)]), Some(22_289));
+        assert_eq!(vat_on(&[]), Some(0));
+        assert_eq!(vat_on(&[(5_000, 0)]), Some(0));
+        // 3,50 with 21% is exactly half a cent.
+        assert_eq!(vat_on(&[(350, 21)]), None);
+        // By line it is 6,57, and by ledger with the first two together 6,58.
+        assert_eq!(vat_on(&[(1_030, 21), (1_030, 21), (1_070, 21)]), None);
+        // A credit note, the same amounts the other way.
+        assert_eq!(vat_on(&[(-101_140, 21), (-5_000, 21)]), Some(-22_289));
+        assert_eq!(vat_on(&[(i64::MAX, 21)]), None);
+    }
+
+    /// Every way the lines can be taken together gives what was said.
+    #[test]
+    fn a_btw_that_was_said_holds_for_every_grouping() {
+        let near = |hundredths: i64| (hundredths + 50 * hundredths.signum()) / 100;
+        let mut seed = 7u64;
+        let mut next = |most: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) % most
+        };
+        let mut said = 0;
+        for _ in 0..20_000 {
+            let lines: Vec<(i64, i64)> = (0..1 + next(4))
+                .map(|_| (next(40_000) as i64 - 10_000, [0, 9, 21][next(3) as usize]))
+                .collect();
+            let Some(vat) = vat_on(&lines) else { continue };
+            said += 1;
+            for groups in 0..1u64 << lines.len() {
+                let sum = |which: u64| -> i64 {
+                    let of = lines
+                        .iter()
+                        .enumerate()
+                        .filter(|(at, _)| groups >> at & 1 == which);
+                    of.map(|(_, (cents, p))| cents * p).sum()
+                };
+                assert_eq!(near(sum(0)) + near(sum(1)), vat, "{lines:?} {groups:b}");
+            }
+        }
+        assert!(said > 5_000, "{said}");
+    }
+
+    #[test]
+    fn an_invoice_is_what_e_boekhouden_gave() {
+        let whole = json!({
+            "factuur": {"nummer": "F00003", "inEx": "EX", "datum": {"day": 11, "month": 11, "year": 2026}, "termijn": 14, "totaal": 1.09},
+            "regels": [
+                {"aantal": 1, "btw": "LAAG_VERK_9", "omschrijving": "Advies", "prijsExcl": 1, "prijsIncl": 1.09},
+                {"aantal": 1.5, "btw": "VERL_VERK", "omschrijving": "Uur", "prijsExcl": 0.4132, "prijsIncl": 0.5}
+            ]
+        });
+        let made = invoice(&whole);
+        assert_eq!(
+            (made.day.as_deref(), made.term_days),
+            (Some("2026-11-11"), Some(14))
+        );
+        assert_eq!(made.total, Some(Cents(109)));
+        let lines: Vec<_> = made
+            .lines
+            .iter()
+            .map(|l| (l.quantity.as_str(), l.price, l.vat.as_str()))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                ("1", Some(Cents(100)), "Btw laag 9%"),
+                ("1.5", None, "VERL_VERK")
+            ]
+        );
+        let mut empty = whole;
+        empty["factuur"]["totaal"] = json!(0);
+        assert_eq!(invoice(&empty).total, None);
+    }
+}

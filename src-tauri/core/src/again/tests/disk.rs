@@ -466,11 +466,15 @@ async fn arguments_with_a_secret_stay_off_the_disk() {
                 danger: false,
                 file: None,
                 statement: None,
+                facts: None,
+                label: String::new(),
+                batch: None,
             },
             crate::approvals::Technical {
                 args: raw.clone(),
                 body: Value::Null,
                 log_id: None,
+                conversation: None,
                 again: crate::approvals::Again {
                     raw,
                     ..Default::default()
