@@ -158,7 +158,7 @@ struct SettingsView: View {
             Button("Annuleren", role: .cancel) {}
             Button("Korter bewaren", role: .destructive) { keep(choice.key, choice.days) }
         } message: { choice in
-            Text("\(choice.text) Dat komt niet terug.")
+            Text("\(choice.text) Dit komt niet terug.")
         }
         // A sign-in that starts or moves on, here or in the menu bar panel, shows up without Vernieuwen.
         .onChange(of: app.accounts.map(\.signingIn)) { loadTraces() }

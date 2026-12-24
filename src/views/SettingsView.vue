@@ -222,8 +222,8 @@ const appearances: { value: Appearance; label: string }[] = [
   </div>
   <Transition name="modal">
     <Alert v-if="shorter" title="Korter bewaren?" tone="danger" @close="shorter = null">
-      <p v-if="'historyDays' in shorter">Van wijzigingen ouder dan {{ daysText(shorter.historyDays) }} gaan de namen, bedragen en teksten weg. Dat komt niet terug.</p>
-      <p v-else>Verzoeken ouder dan {{ daysText(shorter.requestDays) }} gaan weg. Dat komt niet terug.</p>
+      <p v-if="'historyDays' in shorter">Van wijzigingen ouder dan {{ daysText(shorter.historyDays) }} gaan de namen, bedragen en teksten weg. Dit komt niet terug.</p>
+      <p v-else>Verzoeken ouder dan {{ daysText(shorter.requestDays) }} gaan weg. Dit komt niet terug.</p>
       <template #buttons>
         <button type="button" class="btn" @click="shorter = null">Annuleren</button>
         <button type="button" class="btn danger-fill confirm-shorter" @click="confirmShorter">Korter bewaren</button>

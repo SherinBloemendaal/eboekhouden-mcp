@@ -626,8 +626,10 @@ private struct RecordDetail: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    // A floor under the width, as in `Note`: measured with no width at all a title grows tall enough to push
+                    // the whole window out of place.
                     Text(record.proposal.title).font(.headline).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
+                        .frame(minWidth: 240, maxWidth: .infinity, alignment: .leading)
                     Button("Details sluiten", systemImage: "xmark", action: close)
                         .labelStyle(.iconOnly)
                         .buttonStyle(.borderless)
@@ -706,7 +708,9 @@ private struct RecordDetail: View {
         if let at = record.settledAt {
             Note(text: "Nagekeken op \(ApprovalTexts.stamp(at, full: true)). Vanaf die dag telt hoelang EB MCP de inhoud bewaart.", tone: .off)
         } else {
-            Note(text: "Heb je in e-Boekhouden gezien wat er is gebeurd? Meld het hier. Tot dan bewaart EB MCP alles van deze wijziging.", tone: .info) {
+            // The button below the text: beside it the two are wider than the inspector at its narrowest.
+            VStack(alignment: .leading, spacing: 8) {
+                Note(text: "Heb je in e-Boekhouden gezien wat er is gebeurd? Meld het hier. Tot dan bewaart EB MCP alles van deze wijziging.", tone: .info)
                 Button("Ik heb het nagekeken") {
                     do {
                         try app.settle(record.id)
@@ -715,6 +719,7 @@ private struct RecordDetail: View {
                         settleError = message(of: error)
                     }
                 }
+                .controlSize(.small)
             }
         }
         if let settleError { Note(text: settleError, tone: .bad) }
