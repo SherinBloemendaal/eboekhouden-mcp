@@ -1042,6 +1042,11 @@ struct Progress {
     held: Option<String>,
     /// Its first request was let go.
     sent: bool,
+    /// The mark of the last stop when that was. Every request after it is held against this one: a stop ends the whole of it, also when it
+    /// was lifted before the next.
+    stop: Option<String>,
+    /// A request was carried out. When the change fails after that, part of it is there.
+    some_done: bool,
     /// A request went out and no clear answer came: nobody knows whether it was carried out.
     unclear: bool,
     /// The bank line this change would book is not among the unprocessed ones.
@@ -1113,14 +1118,22 @@ impl Run {
     }
 
     /// EB MCP could not find out what it has to know before it sends: then a look is no look.
-    fn could_not_look(&self, why: &str) {
+    fn could_not_look(&self, what: Unread, why: &str) {
         if let Some(write) = &self.write {
             write
                 .seen
                 .unread
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .get_or_insert_with(|| (Unread::NoAnswer, why.to_owned()));
+                .get_or_insert_with(|| (what, why.to_owned()));
+        }
+    }
+
+    /// EB MCP kept it back itself. That is why nothing went, whatever a reading before it says.
+    fn kept_back(&self, what: Unread, why: &str) {
+        if let Some(write) = &self.write {
+            *write.seen.unread.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some((what, why.to_owned()));
         }
     }
 
@@ -1360,6 +1373,10 @@ const NOT_APPROVED: &str =
     "EB MCP hield deze wijziging tegen: er is geen akkoord voor. Er is niets gewijzigd.";
 /// Why a change was held back at the last moment: that it leaves could not be written down.
 const NOT_NOTED: &str = "EB MCP kon niet op de schijf vastleggen dat deze wijziging vertrekt en heeft haar daarom niet verstuurd; kijk of de datamap vol of niet te beschrijven is.";
+/// Why nothing leaves while there is a stop, nor on a yes from before one (yes.rs).
+const STOPPED: &str = "EB MCP is gestopt: tot de eigenaar dat opheft gaat er niets naar e-Boekhouden, en een akkoord van daarvoor telt niet meer.";
+/// Why nothing left on a yes that is good for a few minutes only.
+const EXPIRED: &str = "het akkoord was een paar minuten geldig, en dat was om voordat deze wijziging aan de beurt was.";
 /// Under this name `mutatie_wijzigen` notes the mutation it begins from (`Run::also`).
 pub(crate) const THE_MUTATION: &str = "de mutatie";
 /// Under this name a tool notes the bank line it books (`Run::also`).
@@ -1792,6 +1809,39 @@ enum Halt {
     Refused(String),
     /// Wrong input, or e-Boekhouden refused or failed.
     Error(String),
+    /// EB MCP kept a request back right before it left: that one surely did nothing.
+    Held(String),
+}
+
+impl Halt {
+    fn text(self) -> String {
+        let (Self::Refused(text) | Self::Error(text) | Self::Held(text)) = self;
+        text
+    }
+
+    /// Whether e-Boekhouden certainly did not do it. A timeout or a lost connection can come after the change was done.
+    fn nothing_happened(&self) -> bool {
+        match self {
+            Self::Held(_) => true,
+            Self::Refused(error) | Self::Error(error) => certainly_not_done(error),
+        }
+    }
+}
+
+/// Whether an error of a change means e-Boekhouden certainly did not do it: it refused in words, the session
+/// was gone, or the request never went out.
+fn certainly_not_done(error: &str) -> bool {
+    [
+        "e-Boekhouden weigert dit",
+        "Niet (meer) ingelogd",
+        "Niet ingelogd",
+        "Geen toegang",
+        "Dit bestaat niet (meer) bij e-Boekhouden",
+        "e-Boekhouden vraagt om rustiger",
+        crate::ebapi::TOO_LATE,
+    ]
+    .iter()
+    .any(|start| error.starts_with(start))
 }
 
 impl From<String> for Halt {
@@ -2342,7 +2392,9 @@ impl EbMcp {
             return;
         }
         let message = match result {
-            Err(Halt::Refused(message) | Halt::Error(message)) if !sent => message,
+            Err(Halt::Refused(message) | Halt::Error(message) | Halt::Held(message)) if !sent => {
+                message
+            }
             // It was sent, or the tool found that nothing has to be sent any more.
             result if redo.send() => {
                 let answer = self.end_write(&run, tool, done, result);
@@ -2858,7 +2910,7 @@ impl EbMcp {
         };
         let id = match self.upload(run, name, data, false, 0).await {
             Ok(id) => id,
-            Err(Halt::Error(message) | Halt::Refused(message)) => {
+            Err(Halt::Error(message) | Halt::Refused(message) | Halt::Held(message)) => {
                 return json!({
                     "naam": name,
                     "gekoppeld_aan_mutatie": Value::Null,
@@ -2869,7 +2921,7 @@ impl EbMcp {
         };
         match self.link_file(run, id, nr).await {
             Ok(_) => json!({"bestand_id": id, "naam": name, "gekoppeld_aan_mutatie": nr}),
-            Err(Halt::Error(message) | Halt::Refused(message)) => json!({
+            Err(Halt::Error(message) | Halt::Refused(message) | Halt::Held(message)) => json!({
                 "bestand_id": id,
                 "naam": name,
                 "gekoppeld_aan_mutatie": Value::Null,
@@ -3288,9 +3340,19 @@ impl EbMcp {
                     log::info!("proposal {id}: its yes was over before it left, so nothing did");
                     return Err(Halt::Error(NOT_APPROVED.into()));
                 }
+                Err(NotLeft::Stopped) => {
+                    log::info!("proposal {id}: EB MCP was told to stop, so nothing left");
+                    run.kept_back(Unread::Stopped, STOPPED);
+                    return Err(Halt::Held(STOPPED.into()));
+                }
+                Err(NotLeft::Expired) => {
+                    log::info!("proposal {id}: its yes was over before its turn, so nothing left");
+                    run.kept_back(Unread::Expired, EXPIRED);
+                    return Err(Halt::Held(EXPIRED.into()));
+                }
                 Err(NotLeft::NotNoted(why)) => {
                     log::error!("proposal {id} was held back: {why}");
-                    run.could_not_look(NOT_NOTED);
+                    run.could_not_look(Unread::NoAnswer, NOT_NOTED);
                     return Err(Halt::Error(NOT_NOTED.into()));
                 }
             }
@@ -3323,6 +3385,7 @@ impl EbMcp {
             }
         }
         progress.unclear |= call.unclear;
+        progress.some_done |= call.ok();
     }
 
     /// Sends one request of a change, through the gate.
@@ -3332,25 +3395,50 @@ impl EbMcp {
         call: impl Future<Output = crate::ebapi::ApiCall>,
     ) -> Result<crate::ebapi::ApiCall, Halt> {
         let first = run.write.as_ref().is_some_and(|w| !w.progress().sent);
+        let stop = match &run.write {
+            Some(write) if !first => write.progress().stop.clone(),
+            _ => self.state.stop_mark(),
+        };
         let by = self.let_go(run)?;
+        if let (true, Some(write)) = (first, &run.write) {
+            write.progress().stop = stop.clone();
+        }
         let kind = run.write.as_ref().and_then(|w| w.progress().allowed);
         let held: Arc<Mutex<Option<String>>> = Arc::default();
+        let kept: Arc<Mutex<Option<(Unread, &'static str)>>> = Arc::default();
         let still: crate::ebapi::Still = {
-            let held = held.clone();
+            let (held, kept) = (held.clone(), kept.clone());
             let (state, account) = (self.state.clone(), run.account.id);
-            let had_yes = run.write.as_ref().is_some_and(|w| w.redo.is_some());
-            Arc::new(move || match kind {
-                // Once more when its turn has come. What goes on after its first request goes on to the end: half of it is worse.
-                Some(kind) if first => {
-                    #[cfg(test)]
-                    if let Some(meanwhile) = &*state.at_turn.lock().unwrap() {
-                        meanwhile();
-                    }
-                    let allowed = allowed_now(&state, account, kind, had_yes);
-                    *held.lock().unwrap_or_else(|e| e.into_inner()) = allowed.clone().err();
-                    allowed
+            let redo = run.write.as_ref().and_then(|w| w.redo.as_ref());
+            let had_yes = redo.is_some();
+            let proposal = redo.map(|redo| redo.job.proposal.id);
+            Arc::new(move || {
+                #[cfg(test)]
+                if let Some(meanwhile) = &*state.at_turn.lock().unwrap() {
+                    meanwhile();
                 }
-                _ => Ok(()),
+                // Every request, and not only the first: a stop is to keep the second mail of twenty from going as well.
+                let over = |id| state.approvals.is_over(id);
+                let why = if stop.is_none() || state.stop_mark() != stop {
+                    Some((Unread::Stopped, STOPPED))
+                } else if first && proposal.is_some_and(over) {
+                    Some((Unread::Expired, EXPIRED))
+                } else {
+                    None
+                };
+                *kept.lock().unwrap_or_else(|e| e.into_inner()) = why;
+                if let Some((_, why)) = why {
+                    return Err(why.to_owned());
+                }
+                match kind {
+                    // Once more when its turn has come. What goes on after its first request goes on to the end: half of it is worse.
+                    Some(kind) if first => {
+                        let allowed = allowed_now(&state, account, kind, had_yes);
+                        *held.lock().unwrap_or_else(|e| e.into_inner()) = allowed.clone().err();
+                        allowed
+                    }
+                    _ => Ok(()),
+                }
             })
         };
         let call = crate::ebapi::leaving_if(still, call);
@@ -3365,6 +3453,12 @@ impl EbMcp {
         #[cfg(test)]
         if let Some(meanwhile) = &*self.state.after_turn.lock().unwrap() {
             meanwhile();
+        }
+        if let Some((what, why)) = kept.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            if first {
+                run.kept_back(what, why);
+            }
+            return Err(Halt::Held(why.to_owned()));
         }
         Ok(call)
     }
@@ -3484,7 +3578,7 @@ impl EbMcp {
                 }
                 CallToolResult::success(vec![ContentBlock::text(value.to_string())])
             }
-            Err(Halt::Error(message) | Halt::Refused(message)) if unclear => {
+            Err(Halt::Error(message) | Halt::Refused(message) | Halt::Held(message)) if unclear => {
                 let note = unknown_note(tool, &message);
                 let value = json!({
                     "account": run.account.label,
@@ -3506,12 +3600,15 @@ impl EbMcp {
                 let (outcome, message) = match halt {
                     Halt::Refused(message) => (Outcome::Refused, message),
                     Halt::Error(message) => (Outcome::Error, message),
+                    Halt::Held(message) => (Outcome::Refused, message),
                 };
                 self.state
                     .log
                     .finish_mcp(run.id, outcome, None, Some(message.clone()));
                 if let Some(id) = proposal {
-                    self.state.approvals.finish(id, Err(message.clone()), now);
+                    let some = run.write.as_ref().is_some_and(|w| w.progress().some_done);
+                    let approvals = &self.state.approvals;
+                    approvals.finish_failed(id, message.clone(), some, now);
                 }
                 CallToolResult::error(vec![ContentBlock::text(message)])
             }
@@ -6234,7 +6331,7 @@ impl EbMcp {
             if let Some(nr) = args.mutatie_nr {
                 match this.link_file(&run, id, nr).await {
                     Ok(_) => done["gekoppeld_aan_mutatie"] = json!(nr),
-                    Err(Halt::Error(message) | Halt::Refused(message)) => {
+                    Err(Halt::Error(message) | Halt::Refused(message) | Halt::Held(message)) => {
                         return Err(Halt::Error(format!(
                             "Het bestand staat in het archief (id {id}), maar koppelen aan mutatie {nr} lukte niet: {message}"
                         )));
@@ -7440,7 +7537,7 @@ impl EbMcp {
                 .ok_or_else(|| Halt::Error("e-Boekhouden gaf de nieuwe offerte niet terug".into()))?;
             for (n, mut regel) in regels.into_iter().enumerate() {
                 regel["offerteId"] = json!(id);
-                if let Err(Halt::Error(message) | Halt::Refused(message)) = this.change(&run, "POST", "offerteregel", Some(&regel)).await {
+                if let Err(Halt::Error(message) | Halt::Refused(message) | Halt::Held(message)) = this.change(&run, "POST", "offerteregel", Some(&regel)).await {
                     return Err(Halt::Error(format!(
                         "De offerte is aangemaakt (id {id}), maar regel {} is niet opgeslagen: {message}. Vul de regels aan met offerte_wijzigen.",
                         n + 1
@@ -7485,7 +7582,7 @@ impl EbMcp {
                 // New lines go in before the old ones go out: a failure halfway leaves too many lines, never none.
                 for (n, mut regel) in regels.into_iter().enumerate() {
                     regel["offerteId"] = json!(args.id);
-                    if let Err(Halt::Error(message) | Halt::Refused(message)) = this.change(&run, "POST", "offerteregel", Some(&regel)).await {
+                    if let Err(Halt::Error(message) | Halt::Refused(message) | Halt::Held(message)) = this.change(&run, "POST", "offerteregel", Some(&regel)).await {
                         return Err(Halt::Error(format!(
                             "De offerte is gewijzigd, maar nieuwe regel {} is niet opgeslagen: {message}. De oude regels staan er nog; kijk met offerte wat er nu staat.",
                             n + 1
@@ -7494,7 +7591,7 @@ impl EbMcp {
                 }
                 for regel in old.as_array().cloned().unwrap_or_default() {
                     if let Some(id) = regel.get("id").and_then(Value::as_u64)
-                        && let Err(Halt::Error(message) | Halt::Refused(message)) =
+                        && let Err(Halt::Error(message) | Halt::Refused(message) | Halt::Held(message)) =
                             this.change_done(&run, "DELETE", &format!("offerteregel/{id}"), None).await
                     {
                         return Err(Halt::Error(format!(
@@ -7635,7 +7732,7 @@ impl EbMcp {
                 .await;
             // Reading opens a session in the editor; it is closed again without saving anything.
             self.editor_end(&run, &hash, opmaak.clone(), false).await.map_err(|e| match e {
-                Halt::Error(e) | Halt::Refused(e) => e,
+                Halt::Error(e) | Halt::Refused(e) | Halt::Held(e) => e,
             })?;
             Ok(json!({"sjabloon": sjabloon, "opmaak": opmaak, "codes": codes.json.unwrap_or(Value::Null)}))
         }
@@ -8477,6 +8574,7 @@ mod tests {
             op_vault: None,
             administration: None,
             rights: crate::accounts::Rights::OFF,
+            less: None,
         }
     }
 

@@ -486,7 +486,7 @@ impl EbMcp {
             .await;
         Ok(match &ran {
             Ok(ran) => outcome(statement, chosen.len(), &done, Ok(ran)),
-            Err(Halt::Error(why) | Halt::Refused(why)) => {
+            Err(Halt::Error(why) | Halt::Refused(why) | Halt::Held(why)) => {
                 outcome(statement, chosen.len(), &done, Err(why))
             }
         })

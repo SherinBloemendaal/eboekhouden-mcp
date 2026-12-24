@@ -80,6 +80,7 @@ Gideon is an app of the owner that runs as a user of its own. This socket shows 
 
 - The folder is `/usr/local/var/eb-mcp-owner`: of the user of the server, with the group of `_gideon`, mode 2750. `install-gideon` of hub-setup makes it, and then `socket on` asks for nothing more. When it is not there or not right, `socket on` prints the one command with which root makes it so. A server that runs opens the socket within two seconds.
 - **Root makes that one folder and never touches anything in it.** Whoever runs as the user of the server can put a link in it, and root would follow that. `socket on` makes `run` in it itself, for the socket and the secret.
+- **Stop** in Gideon keeps everything from leaving, whoever said yes to it and however. A yes on the phone of the owner ends it. As long as such a yes is off, and when EB MCP cannot read whether it was stopped, `eb-mcp-server resume` does.
 - Only that one user can open it, and it needs a group of its own. The secret beside the socket is another one than the token of `/mcp`; `socket renew` replaces it at once.
 - It keeps out other users of the computer, and not a program that runs as the user of the server, such as an agent that can run commands there. [docs/OWNER.md](docs/OWNER.md) says what is needed for that.
 - On a Mac and on Linux only. The app has no such socket.

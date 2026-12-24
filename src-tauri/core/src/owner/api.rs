@@ -1,8 +1,8 @@
 //! The calls for Gideon over the socket of the owner (`door`): HTTP with JSON, small, with their version in the path and in every
 //! answer. What they give is in `docs/BOOKS.md` of gideon-app.
 //!
-//! Every call carries the secret of the socket. That lets a program call, and is never a yes: `prepare` and `confirm` answer
-//! `confirm_off`, and nothing here can approve a change.
+//! Every call carries the secret of the socket. That lets a program call, and is never a yes. A `confirm` wants one that is signed on a
+//! phone of the owner (`crate::yes`), and as long as there is nothing to check that with each of them answers `confirm_off`.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -18,8 +18,8 @@ use axum::routing::{get, patch, post};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 
-use super::shapes;
-use crate::accounts::{Kind, Level};
+use super::{booking, right, shapes, yeses};
+use crate::accounts::{Kind, Level, NotLess};
 use crate::approvals::{AsShown, Looked, NotAnswered, Place, Status};
 use crate::ebapi::Unread;
 use crate::service::{returned_message, returned_remark};
@@ -59,17 +59,17 @@ pub struct Refused {
     status: StatusCode,
     code: &'static str,
     message: String,
-    reason: Option<&'static str>,
+    pub(super) reason: Option<&'static str>,
     /// As it is now, where that is known.
     proposal: Option<Value>,
     /// From when on it can be tried again.
     not_before: Option<u64>,
 }
 
-type Answered = Result<Value, Refused>;
+pub(super) type Answered = Result<Value, Refused>;
 
 impl Refused {
-    fn new(status: StatusCode, code: &'static str, message: impl Into<String>) -> Self {
+    pub(super) fn new(status: StatusCode, code: &'static str, message: impl Into<String>) -> Self {
         Self {
             status,
             code,
@@ -80,11 +80,11 @@ impl Refused {
         }
     }
 
-    fn bad(message: impl Into<String>) -> Self {
+    pub(super) fn bad(message: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_REQUEST, "bad_request", message)
     }
 
-    fn no_proposal() -> Self {
+    pub(super) fn no_proposal() -> Self {
         Self::new(
             StatusCode::NOT_FOUND,
             "no_proposal",
@@ -93,7 +93,7 @@ impl Refused {
     }
 
     /// Why an answer to a proposal did nothing, with the proposal as it is now.
-    fn of(why: NotAnswered, state: &AppState, id: u64) -> Self {
+    pub(super) fn of(why: NotAnswered, state: &AppState, id: u64) -> Self {
         let (code, message) = match why {
             NotAnswered::Unknown => return Self::no_proposal(),
             NotAnswered::Ended => ("ended", "Dit voorstel wacht niet meer."),
@@ -117,7 +117,7 @@ fn now(state: &AppState, id: u64) -> Option<Value> {
     state.approvals.whole(id).map(|one| shapes::proposal(&one))
 }
 
-fn answer(answered: Answered) -> Response {
+pub(super) fn answer(answered: Answered) -> Response {
     let (status, mut body) = match answered {
         Ok(body) => (StatusCode::OK, body),
         Err(refused) => (
@@ -197,7 +197,7 @@ async fn allowed(State(secret): State<Secret>, request: Request, next: Next) -> 
 }
 
 /// The query of a call that takes these names, each once. Another name is refused, so one that is written wrongly is not passed over.
-fn query<const N: usize>(
+pub(super) fn query<const N: usize>(
     given: Option<&str>,
     names: [&str; N],
 ) -> Result<[Option<String>; N], Refused> {
@@ -241,10 +241,10 @@ fn number(id: Result<Path<String>, PathRejection>) -> Result<u64, Refused> {
         .ok_or_else(Refused::no_proposal)
 }
 
-type Id = Result<Path<String>, PathRejection>;
+pub(super) type Id = Result<Path<String>, PathRejection>;
 
 /// The body of a call that takes one.
-fn body<T: serde::de::DeserializeOwned>(
+pub(super) fn body<T: serde::de::DeserializeOwned>(
     bytes: Result<Bytes, BytesRejection>,
 ) -> Result<T, Refused> {
     let bytes = bytes.map_err(|_| {
@@ -271,7 +271,7 @@ async fn status(State(state): State<Arc<AppState>>, RawQuery(given): RawQuery) -
             .filter(|(_, open)| *open)
             .map(|(way, _)| *way)
             .collect();
-        json!({"companies": all_companies(&state), "waiting": state.approvals.count(), "ways": ways})
+        json!({"companies": all_companies(&state), "waiting": state.approvals.count(), "ways": ways, "yes": yeses::status(&state)})
     }))
 }
 
@@ -282,11 +282,13 @@ fn all_companies(state: &AppState) -> Vec<Value> {
 }
 
 async fn companies(State(state): State<Arc<AppState>>, RawQuery(given): RawQuery) -> Response {
-    answer(query(given.as_deref(), []).map(|[]| json!({"companies": all_companies(&state)})))
+    answer(query(given.as_deref(), []).map(
+        |[]| json!({"companies": all_companies(&state), "last_tries": right::last_tries(&state)}),
+    ))
 }
 
 /// The company of a path.
-fn company_of(
+pub(super) fn company_of(
     state: &AppState,
     id: Result<Path<String>, PathRejection>,
 ) -> Result<uuid::Uuid, Refused> {
@@ -298,19 +300,19 @@ fn company_of(
         .ok_or_else(no_company)
 }
 
-fn no_company() -> Refused {
+pub(super) fn no_company() -> Refused {
     let message = "Dit bedrijf is er niet (meer).";
     Refused::new(StatusCode::NOT_FOUND, "no_company", message)
 }
 
-fn company_now(state: &AppState, id: uuid::Uuid) -> Answered {
+pub(super) fn company_now(state: &AppState, id: uuid::Uuid) -> Answered {
     let account = state.accounts.get(id).ok_or_else(no_company)?;
     Ok(json!({"company": shapes::company(state, &account)}))
 }
 
 #[derive(Clone, Copy, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Freedom {
+pub(super) enum Freedom {
     Off,
     Asks,
     #[serde(rename = "self")]
@@ -320,7 +322,7 @@ enum Freedom {
 /// Which rights become another. One that is null, or not named, stays as it is.
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct SetRights {
+pub(super) struct SetRights {
     #[serde(default)]
     change: Option<Freedom>,
     #[serde(default)]
@@ -329,6 +331,27 @@ struct SetRights {
     send: Option<Freedom>,
     #[serde(default)]
     heavy: Option<Freedom>,
+}
+
+impl Freedom {
+    pub(super) fn level(self) -> Level {
+        match self {
+            Freedom::Off => Level::Off,
+            Freedom::Asks => Level::Ask,
+            Freedom::Alone => Level::Auto,
+        }
+    }
+}
+
+impl SetRights {
+    pub(super) fn levels(&self) -> [(Kind, Option<Freedom>); 4] {
+        [
+            (Kind::Change, self.change),
+            (Kind::Delete, self.remove),
+            (Kind::Send, self.send),
+            (Kind::Heavy, self.heavy),
+        ]
+    }
 }
 
 /// Lowers rights, at once. When one of them would go up, by what they are at that very moment, none of it is done.
@@ -362,41 +385,27 @@ fn not_lowered() -> Refused {
 }
 
 fn lowered(state: &AppState, id: uuid::Uuid, set: &SetRights) -> Result<(), Refused> {
-    let levels = [
-        (Kind::Change, set.change),
-        (Kind::Delete, set.remove),
-        (Kind::Send, set.send),
-        (Kind::Heavy, set.heavy),
-    ];
-    let mut raises = false;
-    let done = state.change_accounts(|accounts| {
-        accounts.set_rights(id, |now| {
+    let levels = set.levels();
+    let less = state.change_accounts(|accounts| {
+        accounts.give_less(id, |now| {
             let mut rights = now;
             for (kind, to) in levels {
-                let Some(to) = to else { continue };
-                let to = match to {
-                    Freedom::Off => Level::Off,
-                    Freedom::Asks => Level::Ask,
-                    Freedom::Alone => Level::Auto,
-                };
-                raises |= to > now.level(kind);
-                *rights.of(kind) = to;
+                if let Some(to) = to {
+                    *rights.of(kind) = to.level();
+                }
             }
-            match raises {
-                true => Err(String::new()),
-                false => Ok(rights),
-            }
+            rights
         })
     });
-    match done {
+    match less {
         Ok(_) => Ok(()),
-        Err(_) if raises => Err(Refused::new(
+        Err(NotLess::More) => Err(Refused::new(
             StatusCode::FORBIDDEN,
             "only_lowered",
             "Vanuit Gideon kan een recht alleen omlaag. Er is niets gewijzigd.",
         )),
-        Err(_) if state.accounts.get(id).is_none() => Err(no_company()),
-        Err(why) => {
+        Err(NotLess::Failed(_)) if state.accounts.get(id).is_none() => Err(no_company()),
+        Err(NotLess::Failed(why)) => {
             log::error!("the rights of {id} were not lowered: {why}");
             Err(not_lowered())
         }
@@ -475,7 +484,10 @@ async fn sign_out(
 async fn proposals(State(state): State<Arc<AppState>>, RawQuery(given): RawQuery) -> Response {
     answer(query(given.as_deref(), []).map(|[]| {
         let all = state.approvals.open_whole();
-        json!({"proposals": all.iter().map(shapes::proposal).collect::<Vec<_>>()})
+        json!({
+            "proposals": all.iter().map(shapes::proposal).collect::<Vec<_>>(),
+            "last_tries": booking::last_tries(&state),
+        })
     }))
 }
 
@@ -507,7 +519,8 @@ async fn look(State(state): State<Arc<AppState>>, id: Id, RawQuery(given): RawQu
                     "busy",
                     "EB MCP is nog bezig met nakijken of wacht op zijn beurt bij e-Boekhouden. Probeer het zo opnieuw.",
                 ),
-                Unread::NoAnswer => (
+                // The last two are of a yes, and this is none.
+                Unread::NoAnswer | Unread::Stopped | Unread::Expired => (
                     "no_answer",
                     "e-Boekhouden gaf geen bruikbaar antwoord, dus of het nog klopt is niet te zien.",
                 ),
@@ -725,15 +738,6 @@ async fn history(State(state): State<Arc<AppState>>, RawQuery(given): RawQuery) 
     answer(history())
 }
 
-/// There is no yes over this socket.
-async fn confirm_off() -> Response {
-    answer(Err(Refused::new(
-        StatusCode::FORBIDDEN,
-        "confirm_off",
-        "Akkoord geven vanuit Gideon staat uit.",
-    )))
-}
-
 /// The calls, for this app and this secret.
 pub fn calls(state: Arc<AppState>, secret: Secret) -> Router {
     let v1 = Router::new()
@@ -746,10 +750,17 @@ pub fn calls(state: Arc<AppState>, secret: Secret) -> Router {
         .route("/proposals/{id}/paper", get(paper))
         .route("/companies", get(companies))
         .route("/companies/{id}", patch(lower))
+        .route("/companies/{id}/prepare", post(right::prepare))
+        .route("/companies/{id}/confirm", post(right::confirm))
         .route("/companies/{id}/sign-in", post(sign_in).delete(sign_out))
         .route("/history", get(history))
-        .route("/prepare", post(confirm_off))
-        .route("/confirm", post(confirm_off));
+        .route("/stop", post(yeses::stop))
+        .route("/test/prepare", post(yeses::prepare_test))
+        .route("/test/confirm", post(yeses::confirm_test))
+        .route("/resume/prepare", post(yeses::prepare_resume))
+        .route("/resume/confirm", post(yeses::confirm_resume))
+        .route("/proposals/prepare", post(booking::prepare))
+        .route("/proposals/confirm", post(booking::confirm));
     let unknown = async || {
         answer(Err(Refused::new(
             StatusCode::NOT_FOUND,

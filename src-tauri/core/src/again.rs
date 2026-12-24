@@ -204,7 +204,7 @@ async fn one(
                     continue;
                 }
                 looked = Looked::Not(what);
-                approvals.not_looked(id, turn, why);
+                approvals.not_looked(id, turn, what, why);
             }
             (Some(Report::Refused(why)), _) => approvals.refused(id, turn, why, now_ms()),
             // It stopped halfway after its request was let go.
@@ -215,6 +215,7 @@ async fn one(
                 approvals.not_looked(
                     id,
                     turn,
+                    Unread::NoAnswer,
                     "het nakijken brak af door een fout in EB MCP".into(),
                 );
             }

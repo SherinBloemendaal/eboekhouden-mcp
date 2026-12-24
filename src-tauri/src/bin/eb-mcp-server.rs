@@ -42,6 +42,7 @@ const USAGE: &str = "Gebruik:
   eb-mcp-server history settle <nummer>            zo'n wijziging is nagekeken in e-Boekhouden
   eb-mcp-server history clear                      de geschiedenis van akkoorden leegmaken; dit kan niet terug
   eb-mcp-server requests clear                     de verzoeken leegmaken; dit kan niet terug
+  eb-mcp-server resume                             weer verdergaan nadat EB MCP in Gideon is gestopt
   eb-mcp-server --version
 
 Een niveau is off (uit), ask (vragen) of auto. Elke opdracht met service socket, account, history of requests neemt ook
@@ -63,6 +64,9 @@ enum Command {
     Socket {
         env_file: Option<PathBuf>,
         action: SocketAction,
+    },
+    Resume {
+        env_file: Option<PathBuf>,
     },
     Account {
         env_file: Option<PathBuf>,
@@ -218,6 +222,9 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Command, String> {
         ["service", ..] => {
             return Err("Kies service on, service off, service status of service socket.".into());
         }
+        ["resume"] => Command::Resume {
+            env_file: options.env_file()?,
+        },
         ["account", ref rest @ ..] => {
             let action = match *rest {
                 ["list"] => Action::List,
@@ -333,6 +340,7 @@ async fn main() {
         Command::ServiceOff => report(service_off()),
         Command::ServiceStatus => report(service_status().await),
         Command::Socket { env_file, action } => report(socket(env_file, action).await),
+        Command::Resume { env_file } => report(resume(env_file)),
         Command::Account { env_file, action } => report(account(env_file, action)),
         Command::History { env_file, action } => report(history(env_file, action)),
     };
@@ -569,6 +577,15 @@ fn settings_of(
             .and_then(|runs| runs.env_file.clone()),
     };
     Settings::load(env_file.as_deref())
+}
+
+/// Also while the server runs: it looks at the disk each time.
+fn resume(env_file: Option<PathBuf>) -> Result<i32, String> {
+    let service = background::installed().ok().flatten();
+    let settings = settings_of(env_file, service.as_ref())?;
+    let data = server::data_folder(&|name: &str| settings.var(name))?;
+    println!("{}", admin::resume(&data)?);
+    Ok(0)
 }
 
 fn history(env_file: Option<PathBuf>, action: HistoryAction) -> Result<i32, String> {

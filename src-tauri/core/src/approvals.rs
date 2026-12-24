@@ -1026,6 +1026,9 @@ pub struct Detail {
     /// From when on it counts how long its contents are kept, when the moment it was decided was written by a clock that was wrong.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub counts_from: Option<u64>,
+    /// It failed after part of it was carried out: of twenty mails three went.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub some_done: bool,
 }
 
 impl Detail {
@@ -1179,6 +1182,7 @@ impl Detail {
             known: Known::default(),
             facts: None,
             counts_from: self.counts_from,
+            some_done: self.some_done,
         }
     }
 
@@ -1253,6 +1257,10 @@ pub enum NotAnswered {
 pub enum NotLeft {
     /// The yes that had it running is over.
     Over,
+    /// EB MCP was told to stop, or was since that yes was given (yes.rs).
+    Stopped,
+    /// That yes was good until a moment that is over.
+    Expired,
     /// It could not be written on the disk that it leaves.
     NotNoted(String),
 }
@@ -1292,6 +1300,15 @@ struct Yes {
     how: Option<String>,
     /// For several at once.
     bulk: bool,
+    /// For one that is good for a while, and was asked for before this.
+    good: Option<Good>,
+}
+
+/// Until when a yes is good, and what the mark of the last stop was when it was asked for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Good {
+    pub until: u64,
+    pub stop_mark: String,
 }
 
 impl Yes {
@@ -1300,6 +1317,7 @@ impl Yes {
             place: Place::Window,
             how: None,
             bulk,
+            good: None,
         }
     }
 }
@@ -1413,6 +1431,10 @@ struct Waiting {
     answered: bool,
     /// The yes that has it running.
     yes: u64,
+    /// The mark of the last stop when that yes was given (`Yeses::mark`). `None`: there was one, and then it counts for nothing.
+    stop_mark: Option<String>,
+    /// Until when that yes is good, for one that ends by itself.
+    until: Option<u64>,
     /// Its first request was let go under that yes, so nobody can stop it any more.
     left: bool,
     /// Its question was put to the user by an AI client: only an answer to that question, or a window, may
@@ -1469,6 +1491,7 @@ pub struct Whole {
 /// A look that could not be made.
 #[derive(Clone, Debug)]
 struct Tried {
+    what: Unread,
     /// There was a yes before it, that led to nothing by this.
     had_yes: bool,
     why: String,
@@ -1606,6 +1629,7 @@ impl Waiting {
                 line: line(DONE_ALREADY, DONE_ONCE),
             }),
             tried: saved.tried.then(|| Tried {
+                what: Unread::NoAnswer,
                 had_yes: true,
                 why: "dat was voordat EB MCP opnieuw startte".to_owned(),
             }),
@@ -1620,6 +1644,8 @@ impl Waiting {
             answered: saved.answered,
             // No yes outlives the program: one that had not sent anything has to be given again.
             yes: 0,
+            stop_mark: None,
+            until: None,
             left: false,
             by_question: saved.by_question,
             asked: saved.asked,
@@ -1660,7 +1686,7 @@ impl Waiting {
         let mut mind = |kind, line| lines.extend(Option::map(line, |line| (kind, line)));
         // Told on its own (`Proposal::stopped`).
         mind(None, stopped.map(|s| line("Let op, veranderd", s.words())));
-        let tried = self.tried.as_ref().map(|Tried { had_yes, why }| match had_yes {
+        let tried = self.tried.as_ref().map(|Tried { had_yes, why, .. }| match had_yes {
             true => line(
                 NOT_LOOKED,
                 format!("na het akkoord kon EB MCP dit niet eerst nakijken in e-Boekhouden, dus er is niets verstuurd: {why}"),
@@ -1829,6 +1855,7 @@ fn unreadable(id: u64, now: u64) -> Detail {
         known: Known::default(),
         facts: None,
         counts_from: None,
+        some_done: false,
     };
     stopped_while_running(&mut detail, now);
     detail
@@ -1989,9 +2016,13 @@ pub struct Approvals {
     runner: OnceLock<mpsc::UnboundedSender<Work>>,
     /// The request log, whose entry of the call ends with its proposal.
     log: Option<Arc<RequestLog>>,
+    /// Gives the mark of the last stop (`stop_by`).
+    stop: OnceLock<StopMark>,
     /// How long a question rests after the first time it was put.
     rest_ms: AtomicU64,
 }
+
+type StopMark = Box<dyn Fn() -> Option<String> + Send + Sync>;
 
 impl Default for Approvals {
     fn default() -> Self {
@@ -2016,6 +2047,7 @@ impl Default for Approvals {
             saving: Mutex::new(()),
             runner: OnceLock::new(),
             log: None,
+            stop: OnceLock::new(),
             rest_ms: AtomicU64::new(REST_MS),
         }
     }
@@ -2178,6 +2210,7 @@ impl Approvals {
             known: technical.known,
             facts: kept_facts(ask.facts.as_ref()),
             counts_from: None,
+            some_done: false,
         }
     }
 
@@ -2266,6 +2299,8 @@ impl Approvals {
                 tried_before,
                 answered: false,
                 yes: 0,
+                stop_mark: None,
+                until: None,
                 left: false,
                 file_hash: kept.source.as_ref().map(|s| hex(&s.bytes)),
                 by_question: false,
@@ -2830,6 +2865,15 @@ impl Approvals {
         put
     }
 
+    /// Asks this for the mark of the last stop. Set once, at the start; without it there is no stop here.
+    pub fn stop_by(&self, mark: impl Fn() -> Option<String> + Send + Sync + 'static) {
+        let _ = self.stop.set(Box::new(mark));
+    }
+
+    fn stop_mark(&self) -> Option<String> {
+        self.stop.get().map_or(Some(String::new()), |mark| mark())
+    }
+
     /// The first request of a change is about to leave: that is on the disk before it does, and from here on nobody can stop it.
     /// `turn`: the yes that has it running, `None` for a change that needed none. All of it under one lock, so a no is either
     /// before it, and then nothing leaves, or hears that it is on its way. `Err`: nothing may leave.
@@ -2843,12 +2887,29 @@ impl Approvals {
         if !holds {
             return Err(NotLeft::Over);
         }
+        let until = inner.running.get(&id).and_then(|waiting| waiting.until);
+        if until.is_some_and(|until| now_ms() >= until) {
+            return Err(NotLeft::Expired);
+        }
+        // No yes outlives a stop, also not when that is over by now.
+        let mark = self.stop_mark();
+        let given = inner.running.get(&id).map(|waiting| &waiting.stop_mark);
+        if mark.is_none() || given.is_some_and(|given| *given != mark) {
+            return Err(NotLeft::Stopped);
+        }
         self.keep(&mut inner, id, State::Sending)
             .map_err(NotLeft::NotNoted)?;
         if let Some(waiting) = inner.running.get_mut(&id) {
             waiting.left = true;
         }
         Ok(())
+    }
+
+    /// Whether the yes that has it running was good until a moment that is over by now.
+    pub fn is_over(&self, id: u64) -> bool {
+        let inner = self.lock();
+        let until = inner.running.get(&id).and_then(|waiting| waiting.until);
+        until.is_some_and(|until| now_ms() >= until)
     }
 
     /// The request did not leave after all.
@@ -3325,6 +3386,10 @@ impl Approvals {
         }
         if let Some(mut waiting) = inner.pending.remove(&id) {
             waiting.yes = this;
+            (waiting.stop_mark, waiting.until) = match yes.good {
+                Some(good) => (Some(good.stop_mark), Some(good.until)),
+                None => (self.stop_mark(), None),
+            };
             waiting.seen = waiting.kept.shown.clone();
             waiting.answered = true;
             inner.running.insert(id, waiting);
@@ -3382,6 +3447,7 @@ impl Approvals {
             place,
             how: Some(how),
             bulk: false,
+            good: None,
         };
         self.approve(&mut inner, id, revision, yes, now)
     }
@@ -3595,6 +3661,100 @@ impl Approvals {
         }
     }
 
+    /// What a yes to a proposal is held to that no person reads: the arguments it is run with again, the request, what the tool named
+    /// beside it, and the bytes of its file. With when it was asked, since a number can come back.
+    fn mark_of(inner: &Inner, detail: &Detail) -> Option<String> {
+        let proposal = &detail.record.proposal;
+        let waiting = inner.pending.get(&proposal.id)?;
+        let (kept, shown) = (&waiting.kept, &waiting.kept.shown);
+        // A statement goes out as it stands on the sheet.
+        let sheet = waiting.statement.as_ref().map(Statement::as_args);
+        let all = json!([
+            proposal.id,
+            proposal.account_id,
+            proposal.tool,
+            proposal.asked_at,
+            kept.raw,
+            shown.body,
+            shown.also,
+            waiting.file_hash,
+            sheet
+        ]);
+        Some(hex(all.to_string().as_bytes()))
+    }
+
+    /// These proposals whole, each with its mark, for a yes that is asked for: all of one moment. `Err` names the first that does not
+    /// wait as it was shown.
+    pub fn whole_marked(
+        &self,
+        shown: &[(u64, AsShown<'_>)],
+    ) -> Result<Vec<(Whole, String)>, (u64, NotAnswered)> {
+        let inner = self.lock();
+        let of = |(id, seen): &(u64, AsShown<'_>)| {
+            match Self::answerable(&inner, *id, *seen) {
+                Ok(true) => {}
+                Ok(false) => return Err((*id, NotAnswered::Running)),
+                Err(why) => return Err((*id, why)),
+            }
+            let detail = inner.records.iter().find(|d| d.record.proposal.id == *id);
+            detail
+                .and_then(|d| Some((Self::whole_of(&inner, d), Self::mark_of(&inner, d)?)))
+                .ok_or((*id, NotAnswered::Unknown))
+        };
+        shown.iter().map(of).collect()
+    }
+
+    /// A yes from Gideon to these proposals, each when it still is what was said yes to (`same`). All of them are held against that under
+    /// one lock and before the first gets its yes, since that changes what is said of others. The oldest first, as in `decide_all_shown`.
+    /// What comes of each is heard through what this gives for it. `None`: it does not wait any more, or is something else now, and
+    /// nothing happens.
+    pub fn approve_same(
+        &self,
+        ids: &[u64],
+        good: &Good,
+        same: &dyn Fn(&Whole, &str) -> bool,
+        now: u64,
+    ) -> Vec<(u64, Option<oneshot::Receiver<Told>>)> {
+        let mut inner = self.lock();
+        let mut ids = ids.to_vec();
+        ids.sort_unstable();
+        ids.dedup();
+        for id in &ids {
+            self.hear(&mut inner, *id);
+        }
+        let held = |id: &u64| {
+            let detail = inner.records.iter().find(|d| d.record.proposal.id == *id)?;
+            let mark = Self::mark_of(&inner, detail)?;
+            let revision = detail.record.proposal.revision;
+            same(&Self::whole_of(&inner, detail), &mark).then_some(revision)
+        };
+        let held: Vec<(u64, Option<u64>)> = ids.iter().map(|id| (*id, held(id))).collect();
+        let mut given = Vec::new();
+        for (id, revision) in held {
+            let yes = Yes {
+                place: Place::Gideon,
+                how: None,
+                bulk: ids.len() > 1,
+                good: Some(good.clone()),
+            };
+            let told = revision.and_then(|_| {
+                self.approve(&mut inner, id, revision, yes, now).ok()?;
+                let (sender, told) = oneshot::channel();
+                inner.listeners.entry(id).or_default().push(sender);
+                Some(told)
+            });
+            given.push((id, told));
+        }
+        given
+    }
+
+    /// Why a proposal that had a yes waits again although nothing in it is another: the look could not be made, or it did not leave.
+    pub fn why_not_sent(&self, id: u64) -> Option<Unread> {
+        let inner = self.lock();
+        let tried = inner.pending.get(&id)?.tried.as_ref()?;
+        tried.had_yes.then_some(tried.what)
+    }
+
     /// A no from Gideon to a proposal as it was shown there. Also after a yes, as long as nothing left: then nothing does.
     pub fn refuse_shown(&self, id: u64, seen: AsShown<'_>, now: u64) -> Result<(), NotAnswered> {
         let mut inner = self.lock();
@@ -3798,10 +3958,11 @@ impl Approvals {
     }
 
     /// EB MCP could not look, so nothing was sent.
-    pub fn not_looked(&self, id: u64, turn: Turn, why: String) {
+    pub fn not_looked(&self, id: u64, turn: Turn, what: Unread, why: String) {
         self.reopen(id, turn, |waiting, _| {
             let before = waiting.tried.as_ref().is_some_and(|tried| tried.had_yes);
             waiting.tried = Some(Tried {
+                what,
                 had_yes: before || matches!(turn, Turn::Yes(_)),
                 why,
             });
@@ -4058,6 +4219,14 @@ impl Approvals {
         self.tell_the_others(&mut inner);
         drop(inner);
         self.changed();
+    }
+
+    /// A change that failed. `some_done`: part of it was carried out before that.
+    pub fn finish_failed(&self, id: u64, message: String, some_done: bool, now: u64) {
+        if some_done && let Some(detail) = self.lock().record_mut(id) {
+            detail.some_done = true;
+        }
+        self.finish(id, Err(message), now);
     }
 
     /// Ends the record of a change whose own task broke off (a change without approval): unknown when its
@@ -5103,6 +5272,7 @@ mod tests {
             known: Known::default(),
             facts: None,
             counts_from: None,
+            some_done: false,
         })
         .unwrap();
         saved.as_object_mut().unwrap().remove("bulk");
@@ -5207,6 +5377,89 @@ mod tests {
         assert_eq!(approvals.sending(proposal.id, Some(second)), Ok(()));
     }
 
+    /// The mark a yes of the owner is held against is another one as soon as anything is another that he cannot read.
+    #[test]
+    fn the_mark_is_over_everything_nobody_can_read() {
+        let (approvals, _work) = running();
+        let (proposal, _told) = up(&approvals, ask(Uuid::nil(), "Tol"), technical(), 1);
+        let id = proposal.id;
+        let mark = |change: &dyn Fn(&mut Inner)| {
+            let mut inner = approvals.lock();
+            change(&mut inner);
+            let detail = inner.records.iter().find(|d| d.record.proposal.id == id);
+            Approvals::mark_of(&inner, detail.unwrap()).unwrap()
+        };
+        fn waits(inner: &mut Inner) -> &mut Waiting {
+            inner.pending.values_mut().next().unwrap()
+        }
+        let first = mark(&|_| ());
+        assert_eq!(first, mark(&|_| ()), "the same stays the same");
+        type Change<'a> = (&'a str, &'a dyn Fn(&mut Inner));
+        let changes: [Change; 6] = [
+            ("when it was asked", &|inner| {
+                inner.record_mut(1).unwrap().record.proposal.asked_at = 2;
+            }),
+            ("the arguments", &|inner| {
+                waits(inner).kept.raw = json!({"bankregel_id": 8});
+            }),
+            ("the request", &|inner| {
+                waits(inner).kept.shown.body = json!({"ledger": 2});
+            }),
+            ("what goes beside it", &|inner| {
+                waits(inner).kept.shown.also = vec![("factuur".into(), json!(1))];
+            }),
+            ("the file", &|inner| {
+                waits(inner).file_hash = Some("ab".into());
+            }),
+            ("a statement", &|inner| {
+                let csv = b"Datum;Omschrijving;Bedrag\n01-02-2026;A;-1,50";
+                waits(inner).statement = Some(Statement::new("k.csv", csv).unwrap());
+            }),
+        ];
+        let mut before = first;
+        for (what, change) in changes {
+            let now = mark(change);
+            assert_ne!(now, before, "{what}");
+            before = now;
+        }
+    }
+
+    /// A stop holds in the one place where a change begins to leave: for one that needs no yes, and for a yes that was asked for before a
+    /// stop that is over by now.
+    #[test]
+    fn nothing_begins_to_leave_through_a_stop() {
+        let mark = Arc::new(Mutex::new(Some("a".to_owned())));
+        let (approvals, mut work) = running();
+        let is = mark.clone();
+        approvals.stop_by(move || is.lock().unwrap().clone());
+        let id = auto(&approvals, ask(Uuid::nil(), "Tol"), technical(), 1);
+        *mark.lock().unwrap() = None;
+        assert_eq!(approvals.sending(id, None), Err(NotLeft::Stopped));
+        *mark.lock().unwrap() = Some("b".into());
+        assert_eq!(approvals.sending(id, None), Ok(()));
+
+        let of = |title: &str| {
+            let mut technical = technical();
+            technical.body = json!({"mutatie": {"omschrijving": title}});
+            technical
+        };
+        for (asked_for, leaves) in [("a", Err(NotLeft::Stopped)), ("b", Ok(()))] {
+            let (proposal, _told) = up(&approvals, ask(Uuid::nil(), asked_for), of(asked_for), 1);
+            let good = Good {
+                until: now_ms() + 60_000,
+                stop_mark: asked_for.into(),
+            };
+            let given = approvals.approve_same(&[proposal.id], &good, &|_, _| true, 2);
+            assert!(given[0].1.is_some());
+            let yes = turn(&mut work);
+            assert_eq!(
+                approvals.sending(proposal.id, Some(yes)),
+                leaves,
+                "{asked_for}"
+            );
+        }
+    }
+
     /// The user says yes while the proposal is only looked at: what the look found then counts for nothing, whether it
     /// was the same or not, and the yes keeps the proposal and what it was for.
     #[test]
@@ -5222,7 +5475,7 @@ mod tests {
                     crate::again::cannot(Why::Changed, "weg".into(), None),
                 )
             },
-            |a, id, t| a.not_looked(id, t, "bezig".into()),
+            |a, id, t| a.not_looked(id, t, Unread::Busy, "bezig".into()),
             |a, id, t| a.refused(id, t, "uit".into(), 5),
         ];
         for end in ends {
@@ -5327,7 +5580,7 @@ mod tests {
         let (proposal, _heard) = up(&approvals, ask(Uuid::new_v4(), "Mutatie"), technical(), 1);
         assert!(approvals.decide(proposal.id, true, 2));
         let yes = turn(&mut work);
-        approvals.not_looked(proposal.id, yes, "Niet ingelogd.".into());
+        approvals.not_looked(proposal.id, yes, Unread::SignedOut, "Niet ingelogd.".into());
         let now = &approvals.list()[0];
         assert_eq!(now.revision, 1);
         assert_eq!(now.lines[0].label, "Nog niet verstuurd");

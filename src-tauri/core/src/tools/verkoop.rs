@@ -579,10 +579,11 @@ impl EbMcp {
             incasso_zelfde(&lijst, &info, &facturen)?;
             let made = match this.change_query(&run, "GET", "incassobestand/create", &query, None).await {
                 Ok(made) => made,
-                Err(Halt::Error(e) | Halt::Refused(e)) if certainly_not_done(&e) => {
+                Err(halt) if halt.nothing_happened() => {
+                    let e = halt.text();
                     return Err(Halt::Error(format!("e-Boekhouden heeft het incassobestand niet gemaakt: {e}")));
                 }
-                Err(Halt::Error(e) | Halt::Refused(e)) => {
+                Err(Halt::Error(e) | Halt::Refused(e) | Halt::Held(e)) => {
                     return Err(Halt::Error(format!(
                         "Of het incassobestand is gemaakt, is niet zeker ({e}). Kijk in e-Boekhouden onder Facturen > Incassobestand > Oude incassobestanden voordat je het opnieuw probeert."
                     )));
@@ -743,9 +744,9 @@ impl EbMcp {
                     // e-Boekhouden answered and said it did not send: certain.
                     Ok(sent) => mail_failed(&sent).map(|why| (why, true)),
                     // A timeout or lost connection can come after the mail went out.
-                    Err(Halt::Error(e) | Halt::Refused(e)) => {
-                        let certain = certainly_not_done(&e);
-                        Some((e, certain))
+                    Err(halt) => {
+                        let certain = halt.nothing_happened();
+                        Some((halt.text(), certain))
                     }
                 };
                 if let Some((why, certain)) = stopped {
@@ -840,7 +841,7 @@ impl EbMcp {
             run.also("waar het bestand aan gekoppeld is", &links);
             this.approve(&run, TOOL, &built, danger).await?;
             for (n, id) in ids.iter().enumerate() {
-                if let Err(Halt::Error(e) | Halt::Refused(e)) = this.change_done(&run, "DELETE", &format!("folderkoppel/{id}"), None).await {
+                if let Err(Halt::Error(e) | Halt::Refused(e) | Halt::Held(e)) = this.change_done(&run, "DELETE", &format!("folderkoppel/{id}"), None).await {
                     return Err(Halt::Error(if n == 0 {
                         e
                     } else {

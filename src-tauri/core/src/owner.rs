@@ -5,5 +5,9 @@
 //! `/mcp`, and an AI client cannot reach it. docs/OWNER.md says what it guards and what not.
 
 pub mod api;
+pub mod booking;
 pub mod door;
+pub mod right;
 pub(crate) mod shapes;
+pub mod tries;
+mod yeses;

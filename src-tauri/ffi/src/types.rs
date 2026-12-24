@@ -229,6 +229,7 @@ impl From<accounts::Account> for Account {
             op_vault,
             administration,
             rights,
+            less: _,
         } = account;
         Self {
             id: id.to_string(),
@@ -861,6 +862,8 @@ impl From<approvals::Detail> for ApprovalDetail {
             // For an app of the owner on a server.
             facts: _,
             counts_from: _,
+            // For what a yes on a server is said to have come to.
+            some_done: _,
         } = detail;
         Self {
             record: record.into(),

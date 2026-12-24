@@ -219,7 +219,7 @@ is fixed in the code: a setting that moves it would be a yes.
 
 **`booking`**, for each of one or more proposals (10 at most: one takes about five calls, there are 60 a minute, and a statement lives five minutes).
 
-1. `prepare` takes the proposals, each with its version and `shown`. `about` has for each all that Gideon shows of it: company, kind, version, all words, warnings, facts, the name and SHA-256 of its file. Each has a `mark` of its own: over the request and what the tool named
+1. `prepare` takes the proposals, each with its version and `shown`. `about` has for each its company, kind and version, what it is about with its total, the warnings, all words, the name and SHA-256 of its file, and the lines of an invoice that is mailed, since only those stand in no word. Each has a `mark` of its own: over the arguments it is run with again, the request and what the tool named
    (`Shown`), which no person can read. It reads nothing at e-Boekhouden. What does not fit in a statement gets none: nothing is cut.
 2. `confirm`: once the check is good the ticket is gone. Then the statement is made anew under the lock of the queue. A proposal that is not the same any more is left out as `not_done`, `changed`, and **the others go**. (An earlier plan had all or nothing.)
 3. Each that goes gets its yes for its version, under that same lock, and from there on it is the road of every yes: the tool runs again, and only the same goes out. What turns out to be different at e-Boekhouden waits again by itself, and is `changed` as well.
@@ -228,11 +228,13 @@ is fixed in the code: a setting that moves it would be a yes.
 5. The outcome has `parts`, one for each. One that may have gone is `not_known`, as `onbekend` is here, and is never tried again by itself. One that could not be looked at is
    `not_done`, `not_looked`, and goes on waiting. Ten can take minutes, so the answer can get lost: Gideon waits 300 seconds, and then asks after the ticket. A yes that is for no one thing in the path stands in a list, `last_tries`, for 7 days. Each booking is written down as it goes; in the list `outcome` and
    `parts` are both null until the last one ended, and then both are there.
+6. **A series of which a part went is `not_known`, whatever ended it** (`Detail::some_done`): of twenty mails three went, and then an invoice was another. `not_done` says that surely nothing happened, and the owner would give all of it his yes again. The history says which went.
+7. When the file with the tries is damaged it is set aside, and when it cannot be opened no yes is carried out. As long as a yes in it can be asked after, `last_tries` is null: a yes that is not in the list did nothing, and that cannot be said then.
 
 **`right`**, a pull request of its own: one company, and for each kind that goes up `from` and `to`, for all of them or for none. It counts only when each level is still `from`. `send` and `heavy` never above `asks`, as everywhere. **`mark` is over how often agents were given less in that
-company**, also when a level was only said once more: when the owner takes a right back, a yes to give more that is still on its way is worth nothing. So each lowering is counted, in the file with the rights, under the lock of step C, whatever way it came: the window, `account rights` or Gideon.
+company**, also when a level was only said once more: when the owner takes a right back, a yes to give more that is still on its way is worth nothing. So each lowering puts another word there (`Account::less`), in the file with the rights, under the lock of step C, whatever way it came: the window, `account rights` or Gideon.
 
-**The stop.** `POST /stop` throws every ticket away, and from then on nothing leaves by any way: no yes in a question or in the chat, and no change without a yes. It is on the disk before it is answered, and is asked once more right before the first request. Only `resume` undoes it, or
+**The stop.** `POST /stop` throws every ticket away, and from then on nothing leaves by any way: no yes in a question or in the chat, and no change without a yes. It is on the disk before it is answered, and is asked once more right before each request, not only the first: of twenty mails the second one does not go either, also when the stop was lifted before its turn. Only `resume` undoes it, or
 `eb-mcp-server resume` when it cannot be read.
 
 **Off** means: no setting and no file of this server turns it on. `prepare` works, `confirm` says `confirm_off` before it looks at anything, and a test holds that. What turns it on is step E.

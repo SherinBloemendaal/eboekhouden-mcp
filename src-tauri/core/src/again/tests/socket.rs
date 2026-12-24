@@ -7,8 +7,8 @@ use super::*;
 use crate::owner::{api, door};
 
 /// EB MCP with its socket open, for our own user since the tests have no other one.
-struct Open {
-    fake: Fake,
+pub(super) struct Open {
+    pub(super) fake: Fake,
     at: std::path::PathBuf,
     door: door::Door,
     stop: tokio::sync::watch::Sender<bool>,
@@ -21,14 +21,14 @@ impl Drop for Open {
     }
 }
 
-struct Answer {
-    status: u16,
+pub(super) struct Answer {
+    pub(super) status: u16,
     head: String,
     body: Vec<u8>,
 }
 
 impl Answer {
-    fn json(&self) -> Value {
+    pub(super) fn json(&self) -> Value {
         let body: Value = serde_json::from_slice(&self.body).unwrap();
         // Every answer says these three.
         assert_eq!(body["ok"], self.status == 200, "{body}");
@@ -37,19 +37,19 @@ impl Answer {
         body
     }
 
-    fn refused(&self) -> (u16, String) {
+    pub(super) fn refused(&self) -> (u16, String) {
         let body = self.json();
         assert!(!body["message"].as_str().unwrap().is_empty());
         (self.status, body["code"].as_str().unwrap().to_owned())
     }
 }
 
-fn is(status: u16, code: &str) -> (u16, String) {
+pub(super) fn is(status: u16, code: &str) -> (u16, String) {
     (status, code.to_owned())
 }
 
 impl Open {
-    async fn new(fake: Fake) -> Self {
+    pub(super) async fn new(fake: Fake) -> Self {
         let (at, door) = door::tests::a_door();
         door::on(&fake.dir, &door).unwrap();
         let (stop, stops) = tokio::sync::watch::channel(false);
@@ -88,25 +88,25 @@ impl Open {
         }
     }
 
-    async fn call(&self, method: &str, path: &str) -> Answer {
+    pub(super) async fn call(&self, method: &str, path: &str) -> Answer {
         let secret = self.secret();
         self.raw(format!("{method} /api/v1{path} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {secret}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")).await
     }
 
-    async fn get(&self, path: &str) -> Value {
+    pub(super) async fn get(&self, path: &str) -> Value {
         let answer = self.call("GET", path).await;
         let body = answer.json();
         assert_eq!(answer.status, 200, "{path}: {body}");
         body
     }
 
-    async fn proposal(&self, id: u64) -> Value {
+    pub(super) async fn proposal(&self, id: u64) -> Value {
         self.get(&format!("/proposals/{id}")).await["proposal"].clone()
     }
 }
 
 /// An example of the contract, that Gideon is held to as well (`contract/books` there).
-fn example(name: &str) -> Value {
+pub(super) fn example(name: &str) -> Value {
     let file = format!(
         "{}/src/owner/contract/{name}.json",
         env!("CARGO_MANIFEST_DIR")
@@ -115,7 +115,7 @@ fn example(name: &str) -> Value {
 }
 
 /// Ours has the very names of theirs, each of the same sort. What is null on one side says nothing of its sort.
-fn same_shape(ours: &Value, theirs: &Value, at: &str) {
+pub(super) fn same_shape(ours: &Value, theirs: &Value, at: &str) {
     match (ours, theirs) {
         (Value::Null, _) | (_, Value::Null) => {}
         (Value::Object(a), Value::Object(b)) => {
@@ -197,10 +197,6 @@ async fn the_state_says_how_a_yes_can_be_given() {
     open.fake.state.set_client_approval(ClientApproval::Changes);
     open.fake.state.set_chat_approval(true);
     assert_eq!(open.get("/status").await["ways"], json!(["client", "chat"]));
-    for path in ["/prepare", "/confirm"] {
-        let said = open.call("POST", path).await;
-        assert_eq!(said.refused(), is(403, "confirm_off"));
-    }
 }
 
 /// Each sort of proposal in the shape of the contract, with what it is about.
@@ -470,12 +466,12 @@ async fn what_waits_is_given_without_asking_e_boekhouden() {
 
 impl Open {
     /// A call with a body.
-    async fn give(&self, path: &str, body: &str) -> Answer {
+    pub(super) async fn give(&self, path: &str, body: &str) -> Answer {
         let (secret, length) = (self.secret(), body.len());
         self.raw(format!("POST /api/v1{path} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {secret}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}")).await
     }
 
-    fn no(one: &Value) -> String {
+    pub(super) fn no(one: &Value) -> String {
         let (id, version, shown) = (&one["id"], &one["version"], &one["shown"]);
         let text = |value: &Value| value.as_str().unwrap().to_owned();
         format!(
@@ -980,17 +976,17 @@ async fn a_look_that_was_left_is_not_made() {
 
 impl Open {
     /// A call with a body, by any method.
-    async fn send(&self, method: &str, path: &str, body: &Value) -> Answer {
+    pub(super) async fn send(&self, method: &str, path: &str, body: &Value) -> Answer {
         let (secret, body) = (self.secret(), body.to_string());
         let length = body.len();
         self.raw(format!("{method} /api/v1{path} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {secret}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}")).await
     }
 
-    async fn company(&self) -> Value {
+    pub(super) async fn company(&self) -> Value {
         self.get("/companies").await["companies"][0].clone()
     }
 
-    fn path(&self) -> String {
+    pub(super) fn path(&self) -> String {
         format!("/companies/{}", self.fake.account.id)
     }
 }

@@ -20,7 +20,7 @@ pub fn moment(ms: u64) -> String {
         .unwrap_or_default()
 }
 
-fn right(kind: Kind) -> &'static str {
+pub fn right(kind: Kind) -> &'static str {
     match kind {
         Kind::Change => "change",
         Kind::Delete => "remove",

@@ -18,6 +18,22 @@ use crate::approvals::{self, Approvals, Status};
 use crate::creds::{self, ServerCredentials};
 use crate::secrets::SecretStore;
 
+/// Ends a stop, also one that cannot be read: that one only the administrator undoes. What was agreed to before it stays worth nothing.
+pub fn resume(data: &std::path::Path) -> Result<String, String> {
+    use crate::yes::{Stopped, lift, stopped};
+    let there = stopped(data);
+    if there == Stopped::No {
+        return Ok("EB MCP is niet gestopt.".into());
+    }
+    match lift(data, there) {
+        Ok(true) => {
+            Ok("EB MCP gaat weer verder. Een akkoord van voor het stoppen telt niet meer.".into())
+        }
+        Ok(false) => Err("Er werd net iets aan het stoppen gewijzigd. Probeer het opnieuw.".into()),
+        Err(why) => Err(format!("Het stoppen is niet op te heffen: {why}")),
+    }
+}
+
 /// The history of approvals in `data`, with the folder for this program alone. A server that runs has it, and has to stop first.
 fn history(data: &std::path::Path) -> Result<Approvals, String> {
     if !approvals::history_file(data).exists() {
@@ -308,7 +324,9 @@ pub fn set_rights(
             rights_line(account.rights)
         ));
     }
-    let updated = accounts.set_rights(account.id, |now| with_levels(now, changes))?;
+    // Refuses what is never without approval.
+    with_levels(account.rights, changes)?;
+    let updated = accounts.name_levels(account.id, changes)?;
     Ok(format!(
         "Rechten van {}: {}.",
         updated.label,

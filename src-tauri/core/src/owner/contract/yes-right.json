@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "action": "right",
+  "server": "books",
+  "form": 1,
+  "ticket": "a2d7f80c4e1b49359c6f0d8e7b5a1324",
+  "expires": "2026-12-24T14:05:00Z",
+  "about": {
+    "company": {"id": "7b0e2c54-1d3f-4a86-9c57-2e8f40d1a6b3", "name": "Noordduin Verhuur", "administration": "Noordduin Verhuur B.V."},
+    "rights": [
+      {"kind": "change", "from": "asks", "to": "self"},
+      {"kind": "send", "from": "off", "to": "asks"}
+    ]
+  },
+  "mark": "5c0f8e2d7a914b36b8e1d4f0c2a7963e18d5b0f7c4e2a69380b1d7f5e3c94a26"
+}

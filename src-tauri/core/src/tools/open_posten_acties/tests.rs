@@ -1472,6 +1472,40 @@ mod end_to_end {
             "{text}"
         );
 
+        // He stops EB MCP right after the file was made. It does not go to the bank, and it is said that it did not.
+        let folder = std::env::temp_dir().join(format!("ebmcp-stop-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&folder).unwrap();
+        state.open_yeses(&folder, None);
+        seen.lock().unwrap().clear();
+        let mut sturen = betalen(&dir);
+        sturen["naar_bank"] = json!(true);
+        let (_, text) = client.call("betaalbestand_maken", sturen).await;
+        let id = waiting_id(&text);
+        let stops = Arc::downgrade(&state);
+        *state.after_turn.lock().unwrap() = Some(Box::new(move || {
+            if let Some(state) = stops.upgrade() {
+                state.yeses().unwrap().stop().unwrap();
+            }
+        }));
+        assert!(state.approvals.decide(id, true, 1));
+        assert_eq!(settled(&state, id).await, Status::Done);
+        *state.after_turn.lock().unwrap() = None;
+        assert!(
+            reads().iter().all(|r| !r.contains("mingz")),
+            "{:?}",
+            reads()
+        );
+        let record = state.approvals.get(id).unwrap().record;
+        let note = record.note.unwrap();
+        assert!(note.contains("niet naar de bank gestuurd"), "{note}");
+        let (_, text) = client
+            .call("akkoord_status", json!({"voorstel_id": id}))
+            .await;
+        assert!(text.contains(r#""uitkomst":"niet_verstuurd""#), "{text}");
+        let there = crate::yes::stopped(&folder);
+        assert!(crate::yes::lift(&folder, there).unwrap());
+        std::fs::remove_dir_all(&folder).unwrap();
+
         // The file e-Boekhouden made is looked at before anybody gets it. When it pays something else than what was
         // shown, or cannot be read, it goes to nobody and the user hears what is in it. The same without the bank.
         let files = || std::fs::read_dir(&dir).unwrap().count();
