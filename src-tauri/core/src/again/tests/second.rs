@@ -843,6 +843,57 @@ async fn the_other_one_hears_at_once_that_it_may_have_happened() {
     assert_eq!(fake.sent().len(), 3);
 }
 
+/// A new version that cannot be written does not outlive the program: the file still has the one without the warning.
+#[tokio::test]
+async fn a_warning_that_cannot_be_kept_ends_with_the_program() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let talk = fake.talk().await;
+    let first = talk.call("factuur_mailen", mail()).await.id();
+    let mut call = mail();
+    call["ook_naast_voorstel"] = json!(first);
+    let second = talk.call("factuur_mailen", call).await.id();
+    fake.answer("POST factuur/mail", json!({"__wait": true}));
+    let approvals = &fake.state.approvals;
+    assert!(approvals.decide(second, true, now_ms()));
+    fake.until_sent().await;
+    assert!(!approvals.unkept(first));
+    approvals.disk_full_for_test(true);
+    approvals.finish_unknown(second, &Value::Null, "kijk eerst".into(), now_ms());
+    assert!(warned(&fake, first).is_some());
+    assert!(approvals.unkept(first));
+}
+
+/// The same when EB MCP was killed while the one was on its way: the other waits as a new version after the start, once, and a yes
+/// that was given before that sends nothing.
+#[tokio::test]
+async fn the_other_one_is_a_new_version_after_a_crash_as_well() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let talk = fake.talk().await;
+    let first = talk.call("factuur_mailen", mail()).await.id();
+    let mut call = mail();
+    call["ook_naast_voorstel"] = json!(first);
+    let second = talk.call("factuur_mailen", call).await.id();
+    let other = talk.call("mutatie_toevoegen", booking()).await.id();
+    fake.answer("POST factuur/mail", json!({"__wait": true}));
+    assert!(fake.state.approvals.decide(second, true, now_ms()));
+    fake.until_sent().await;
+    let again = fake.killed_and_started().await;
+    let once_more = again.killed_and_started().await;
+    for state in [&again, &once_more] {
+        let approvals = &state.state.approvals;
+        let revision = |id: u64| approvals.get(id).unwrap().record.proposal.revision;
+        assert_eq!(
+            approvals.get(second).unwrap().record.status,
+            Status::Unknown
+        );
+        assert_eq!((revision(first), revision(other)), (2, 1));
+        assert!(warned(state, first).is_some());
+        assert!(!approvals.decide(first, true, now_ms()));
+        assert!(approvals.approve_shown(first, 1, now_ms()).is_err());
+    }
+    assert_eq!(fake.sent().len(), 1);
+}
+
 /// What a change is about is taken from every look, and not only from the one that sends: its new version is held against what went
 /// out by that.
 #[tokio::test]

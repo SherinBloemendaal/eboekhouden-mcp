@@ -3303,10 +3303,16 @@ impl Approvals {
             waiting.beside = Self::second(&same);
         }
         let tool = &detail.record.proposal.tool;
-        if let Some(warning) = Self::warning(inner, tool, &detail.known, now) {
-            waiting.tried_before = Some(warning);
-        }
+        let warning = Self::warning(inner, tool, &detail.known, now);
         let proposal = &mut detail.record.proposal;
+        if warning.is_some() {
+            // What it waits next to broke off with the program, and nobody read that yet: another version (`warn_the_others`).
+            if waiting.tried_before.is_none() {
+                proposal.revision += 1;
+                waiting.differed = true;
+            }
+            waiting.tried_before = warning;
+        }
         proposal.lines = waiting.lines(proposal.stopped.as_ref());
         inner.put_back(detail);
         inner.pending.insert(id, waiting);
