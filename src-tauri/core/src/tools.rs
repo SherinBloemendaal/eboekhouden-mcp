@@ -4763,7 +4763,7 @@ impl EbMcp {
                 // Said before the first of it goes: on a server nobody reads it in a window.
                 "ruimt_voor_het_eerst_op": self.state.forgetting_starts_at().and_then(local_time),
                 "let_op": self.state.unsure_how_long().then_some(
-                    "Wat de gebruiker koos, was niet te lezen. EB MCP bewaart daarom zo lang mogelijk, tot hij opnieuw kiest bij Instellingen, Bewaren. Zeg hem dat."
+                    "Wat de gebruiker koos, was niet te lezen. EB MCP bewaart daarom zo lang mogelijk, tot hij een kortere tijd kiest bij Instellingen, Bewaren. Zeg hem dat."
                 ),
             },
             "alleen_lezen": !can_write,
