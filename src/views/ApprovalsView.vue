@@ -15,8 +15,8 @@ import ReturnBox from '../components/ReturnBox.vue'
 import StatementSheet from '../components/StatementSheet.vue'
 import { store } from '../lib/accounts'
 import {
-  ago, approvalDetail, approvalState, connectApprovals, decideAll, decideApproval, decisionLabel, exportApprovals, filterHistory,
-  followSelection, nameList, proposalKind, refreshApprovals, refreshHistory, returnApproval, splitTitle, stamp, recordStatus, STATUSES, watchHistory,
+  ago, approvalDetail, approvalState, clearApprovals, connectApprovals, decideAll, decideApproval, decisionLabel, exportApprovals, filterHistory,
+  followSelection, isOver, nameList, proposalKind, refreshApprovals, refreshHistory, returnApproval, settleApproval, splitTitle, stamp, recordStatus, STATUSES, watchHistory,
   type ApprovalDetail, type ApprovalRecord, type ApprovalStatus, type DecideAllResult, type Proposal,
 } from '../lib/approvals'
 import { useExport } from '../lib/exporting'
@@ -276,6 +276,31 @@ watch(
   },
 )
 
+const clearing = ref(false)
+const clearError = ref<string | null>(null)
+const over = computed(() => approvalState.history.filter(isOver).length)
+async function confirmClear() {
+  clearing.value = false
+  clearError.value = null
+  closeDetail()
+  try {
+    await clearApprovals()
+  } catch (error) {
+    clearError.value = String(error)
+  }
+}
+
+const settleError = ref<string | null>(null)
+watch(selectedId, () => (settleError.value = null))
+async function settle(id: number) {
+  settleError.value = null
+  try {
+    await settleApproval(id)
+  } catch (error) {
+    settleError.value = String(error)
+  }
+}
+
 function clearFilters() {
   status.value = ''
   search.value = ''
@@ -363,14 +388,14 @@ function outcome(record: ApprovalRecord): { tone: 'ok' | 'warn' | 'bad' | 'info'
     case 'running': return { tone: 'info', text: 'EB MCP voert deze wijziging nu uit in e-Boekhouden.' }
     // A change that left a part undone (a booking without its attachment) says what, so it does not pass for whole.
     case 'done': return record.note ? { tone: 'warn', text: record.note } : { tone: 'ok', text: 'Uitgevoerd in e-Boekhouden.' }
-    case 'failed': return { tone: 'bad', text: `Mislukt: ${record.error ?? 'e-Boekhouden gaf geen reden.'}` }
+    case 'failed': return { tone: 'bad', text: record.forgotten ? 'Mislukt.' : `Mislukt: ${record.error ?? 'e-Boekhouden gaf geen reden.'}` }
     // Neither done nor failed: the note says where to look first.
     case 'unknown': return { tone: 'warn', text: record.note ?? 'Of dit in e-Boekhouden is uitgevoerd, is niet zeker. Kijk daar eerst voordat je het opnieuw laat proberen.' }
     // The reason says whether anything went out: a change that was cut off while it ran may be half done.
     case 'refused': return { tone: 'off', text: record.error ?? 'Geweigerd. Er is niets gewijzigd in e-Boekhouden.' }
     // The reason names the client and what it gave as its reason.
     case 'withdrawn': return { tone: 'off', text: record.error ?? 'Ingetrokken door de AI-client. Er is niets gewijzigd in e-Boekhouden.' }
-    case 'returned': return { tone: 'back', text: `Teruggestuurd naar ${record.client}. Er is niets gewijzigd in e-Boekhouden.` }
+    case 'returned': return { tone: 'back', text: `Teruggestuurd naar ${record.client || 'de AI-client'}. Er is niets gewijzigd in e-Boekhouden.` }
     case 'lapsed':
       return record.decision === 'lapsed' || record.decision === null
         ? { tone: 'off', text: record.error ?? 'Vervallen zonder antwoord. Er is niets gewijzigd in e-Boekhouden.' }
@@ -382,6 +407,7 @@ function outcome(record: ApprovalRecord): { tone: 'ok' | 'warn' | 'bad' | 'info'
 <template>
   <Teleport to="#toolbar-actions" defer>
     <button type="button" class="btn small export" :disabled="exported.exporting" :aria-busy="exported.exporting" @click="exported.run()"><span class="btn-label">Exporteer</span></button>
+    <button v-if="view === 'history'" type="button" class="btn small danger-text clear-history" :disabled="!over" @click="clearing = true"><Icon name="trash" :size="14" />Leegmaken</button>
   </Teleport>
 
   <div class="page">
@@ -522,6 +548,7 @@ function outcome(record: ApprovalRecord): { tone: 'ok' | 'warn' | 'bad' | 'info'
       </section>
 
       <section v-else id="pane-history" key="history" class="pane" role="tabpanel" aria-labelledby="tab-history">
+        <p v-if="clearError" class="note bad clear-error selectable" role="alert">{{ clearError }}</p>
         <Transition name="fade" mode="out-in">
           <EmptyState v-if="approvalState.historyError && !approvalState.history.length" key="error" icon="alert" title="De geschiedenis kon niet worden geladen">
             {{ approvalState.historyError }}
@@ -541,7 +568,7 @@ function outcome(record: ApprovalRecord): { tone: 'ok' | 'warn' | 'bad' | 'info'
                   <span class="r-time">{{ stamp(r.askedAt) }}</span>
                   <span class="r-main">
                     <span class="r-title">{{ r.title }}</span>
-                    <span class="r-sub"><span class="nr">Voorstel {{ r.id }}</span> · {{ r.account }} · {{ r.client }}</span>
+                    <span class="r-sub"><span class="nr">Voorstel {{ r.id }}</span> · {{ r.account }}<template v-if="r.client"> · {{ r.client }}</template></span>
                   </span>
                   <span class="r-status">
                     <span v-if="r.decision === 'auto'" class="chip auto">Zonder akkoord</span>
@@ -575,11 +602,20 @@ function outcome(record: ApprovalRecord): { tone: 'ok' | 'warn' | 'bad' | 'info'
                         <p class="selectable">{{ outcome(selected).text }}</p>
                         <button v-if="selected.status === 'waiting'" type="button" class="btn small" @click="showInQueue(selected.id)">Naar de wachtrij</button>
                       </div>
+                      <section v-if="selected.status === 'unknown' && !selected.forgotten">
+                        <p v-if="selected.settledAt" class="hint">Nagekeken op {{ stamp(selected.settledAt, true) }}. Vanaf die dag telt hoelang EB MCP de inhoud bewaart.</p>
+                        <div v-else class="settle">
+                          <p class="hint">Heb je in e-Boekhouden gezien wat er is gebeurd? Meld het hier. Tot dan bewaart EB MCP alles van deze wijziging.</p>
+                          <button type="button" class="btn small settle-button" @click="settle(selected.id)">Ik heb het nagekeken</button>
+                        </div>
+                        <p v-if="settleError" class="note bad" role="alert">{{ settleError }}</p>
+                      </section>
                       <section v-if="selected.remark">
                         <h3 class="section-label">Je opmerking</h3>
                         <p class="remark selectable">{{ selected.remark }}</p>
                       </section>
-                      <section>
+                      <p v-if="selected.forgotten" class="note off forgotten">De inhoud is opgeruimd. Alleen dat dit is gebeurd, staat er nog. Kijk voor de rest in e-Boekhouden.</p>
+                      <section v-else>
                         <h3 class="section-label">Wat</h3>
                         <dl class="lines selectable">
                           <template v-for="(line, i) in selected.lines" :key="i">
@@ -592,7 +628,7 @@ function outcome(record: ApprovalRecord): { tone: 'ok' | 'warn' | 'bad' | 'info'
                         <h3 class="section-label">Wie en wanneer</h3>
                         <dl class="kv">
                           <dt>Voorstel</dt><dd class="nr">{{ selected.id }}</dd>
-                          <dt>Gevraagd door</dt><dd>{{ selected.client }}</dd>
+                          <template v-if="selected.client"><dt>Gevraagd door</dt><dd>{{ selected.client }}</dd></template>
                           <dt>Account</dt><dd>{{ selected.account }}</dd>
                           <dt>Gevraagd</dt><dd>{{ stamp(selected.askedAt, true) }}</dd>
                           <dt>Beantwoord</dt><dd>{{ selected.decidedAt === null ? 'Nog niet' : stamp(selected.decidedAt, true) }}</dd>
@@ -653,6 +689,16 @@ function outcome(record: ApprovalRecord): { tone: 'ok' | 'warn' | 'bad' | 'info'
     </Alert>
   </Transition>
   <Transition name="modal">
+    <Alert v-if="clearing" title="Geschiedenis leegmaken?" tone="danger" @close="clearing = false">
+      <p>{{ over === 1 ? '1 wijziging gaat' : `${over} wijzigingen gaan` }} weg en {{ over === 1 ? 'komt' : 'komen' }} niet terug. Wat wacht, loopt of onbekend is, blijft staan. In e-Boekhouden verandert niets.</p>
+      <p>Exports en back-ups ruimt EB MCP niet op. Verwijder die zelf.</p>
+      <template #buttons>
+        <button type="button" class="btn" @click="clearing = false">Annuleren</button>
+        <button type="button" class="btn danger-fill" @click="confirmClear">Leegmaken</button>
+      </template>
+    </Alert>
+  </Transition>
+  <Transition name="modal">
     <StatementSheet
       v-if="checked" :key="checked.id" :proposal="checked" :busy="busy.get(checked.id) ?? null"
       @close="checking = null" @decide="(approve, revision) => checked && decideFromSheet(checked, approve, revision)" @give-back="giveBack(checked, $event)"
@@ -687,6 +733,11 @@ function outcome(record: ApprovalRecord): { tone: 'ok' | 'warn' | 'bad' | 'info'
 .statement-note p { flex: 1; min-width: 0; margin: 0; }
 .statement-note .note-icon { color: var(--info); }
 .statement-note .btn { flex: none; }
+.clear-error { flex: none; margin: 0 16px 10px; }
+.settle { display: flex; align-items: center; gap: 12px; }
+.settle .hint { flex: 1; }
+.settle .btn { flex: none; }
+.sections .hint { margin: 0; font-size: 12px; line-height: 16px; color: var(--muted); }
 .remark { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 17px; }
 .q-return { flex-basis: 100%; }
 .give-back { gap: 6px; }

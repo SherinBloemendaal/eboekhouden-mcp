@@ -36,18 +36,26 @@ public enum ApprovalTexts {
         }
     }
 
+    /// Whether Leegmaken takes it away: not what waits, runs, or has an unknown outcome.
+    public static func isOver(_ status: ApprovalStatus) -> Bool {
+        switch status {
+        case .waiting, .running, .unknown: false
+        default: true
+        }
+    }
+
     /// The outcome in words, for the detail of a record.
     public static func outcome(_ record: ApprovalRecord) -> (tone: StatusTone, text: String) {
         switch record.status {
         case .waiting: return (.running, "Wacht op je akkoord.")
         case .running: return (.running, "EB MCP voert deze wijziging nu uit in e-Boekhouden.")
         case .done: return record.note.map { (.warn, $0) } ?? (.ok, "Uitgevoerd in e-Boekhouden.")
-        case .failed: return (.bad, "Mislukt: \(record.error ?? "e-Boekhouden gaf geen reden.")")
+        case .failed: return (.bad, record.forgotten ? "Mislukt." : "Mislukt: \(record.error ?? "e-Boekhouden gaf geen reden.")")
         case .unknown:
             return (.warn, record.note ?? "Of dit in e-Boekhouden is uitgevoerd, is niet zeker. Kijk daar eerst voordat je het opnieuw laat proberen.")
         case .refused: return (.off, record.error ?? "Geweigerd. Er is niets gewijzigd in e-Boekhouden.")
         case .withdrawn: return (.off, record.error ?? "Ingetrokken door de AI-client. Er is niets gewijzigd in e-Boekhouden.")
-        case .returned: return (.back, "Teruggestuurd naar \(record.proposal.client). Er is niets gewijzigd in e-Boekhouden.")
+        case .returned: return (.back, "Teruggestuurd naar \(record.proposal.client.isEmpty ? "de AI-client" : record.proposal.client). Er is niets gewijzigd in e-Boekhouden.")
         case .lapsed:
             if record.decision == .lapsed || record.decision == nil {
                 return (.off, record.error ?? "Vervallen zonder antwoord. Er is niets gewijzigd in e-Boekhouden.")

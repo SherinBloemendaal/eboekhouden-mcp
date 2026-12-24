@@ -150,6 +150,10 @@ export interface Settings {
   /** A tool whose change needs approval keeps its MCP call open until the user answered, at most `waitMinutes`. */
   waitForApproval: boolean
   waitMinutes: number
+  /** How many days a change in the history keeps its contents: 30, 90, 180 or 365. */
+  historyDays: number
+  /** How many days a call stays in the request log: 7, 14, 30 or 90. */
+  requestDays: number
 }
 
 /** One shared, reactive view of the accounts and their sign-ins. */
@@ -291,7 +295,7 @@ export function traceText(trace: Trace): string {
 export const sendCode = (id: string, code: string) => invoke('signin_code', { id, code })
 export const signOut = (id: string) => invoke('sign_out', { id }).finally(refresh)
 export const signOutAll = () => invoke('sign_out_all').finally(refresh)
-export const getSettings = () => (inApp() ? invoke<Settings>('settings_get') : Promise.resolve<Settings>({ idleMinutes: 30, keepSignedIn: false, appearance: 'system', showInDock: true, notifyApprovals: true, waitForApproval: false, waitMinutes: 5 }))
+export const getSettings = () => (inApp() ? invoke<Settings>('settings_get') : Promise.resolve<Settings>({ idleMinutes: 30, keepSignedIn: false, appearance: 'system', showInDock: true, notifyApprovals: true, waitForApproval: false, waitMinutes: 5, historyDays: 90, requestDays: 14 }))
 export const saveSettings = (value: Settings) => invoke('settings_set', { value })
 
 /** Closes this window's view of a sign-in. Its newest step stays known, here and in other windows. */

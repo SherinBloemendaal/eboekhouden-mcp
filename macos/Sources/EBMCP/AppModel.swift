@@ -153,6 +153,18 @@ final class AppModel {
         }
     }
 
+    /// Takes what is over out of the history of approvals; what waits, runs or is unknown stays.
+    func clearHistory() async throws {
+        defer { history = core.approvalsHistory(limit: nil) }
+        _ = try await core.approvalsClear()
+    }
+
+    /// The user looked in e-Boekhouden what became of a change with an unknown outcome.
+    func settle(_ id: UInt64) throws {
+        try core.approvalSettle(id: id)
+        history = core.approvalsHistory(limit: nil)
+    }
+
     /// Empties the request log; the dashboard keeps counting.
     func clearLog() async throws {
         try await core.logClear()

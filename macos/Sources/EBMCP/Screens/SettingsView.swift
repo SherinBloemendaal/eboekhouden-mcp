@@ -6,7 +6,7 @@ import SwiftUI
 /// Instellingen (Cmd+,): appearance, when sessions end, how a change that needs approval reaches the AI client,
 /// and the diagnosis of the last sign-ins. Changes save at once, as in macOS settings.
 struct SettingsView: View {
-    enum Card { case general, view, approval }
+    enum Card { case general, view, approval, keep }
 
     let app: AppModel
     @State private var errors: [Card: String] = [:]
@@ -15,6 +15,16 @@ struct SettingsView: View {
     @State private var open: String?
     @State private var firstLoad = true
     @State private var notifications: Notifier.Permission = .unknown
+    /// A shorter time to keep things, until it is confirmed: what is older goes within a minute.
+    @State private var shorter: Shorter?
+    /// What goes for the first time, and when.
+    @State private var forgetting: String?
+
+    private struct Shorter {
+        let key: WritableKeyPath<EbMcpKit.Settings, UInt32>
+        let days: UInt32
+        let text: String
+    }
 
     private var settings: EbMcpKit.Settings { app.settings }
 
@@ -104,6 +114,8 @@ struct SettingsView: View {
                 error(.approval)
             }
 
+            keepSection
+
             Section {
                 if traces.isEmpty {
                     Text("Nog geen aanmeldingen sinds EB MCP startte.").foregroundStyle(.secondary)
@@ -139,7 +151,14 @@ struct SettingsView: View {
         }
         .onAppear {
             autostart = LoginItem.isEnabled
+            forgetting = app.core.forgettingNotice()
             loadTraces()
+        }
+        .alert("Korter bewaren?", isPresented: Binding(get: { shorter != nil }, set: { if !$0 { shorter = nil } }), presenting: shorter) { choice in
+            Button("Annuleren", role: .cancel) {}
+            Button("Korter bewaren", role: .destructive) { keep(choice.key, choice.days) }
+        } message: { choice in
+            Text("\(choice.text) Dat komt niet terug.")
         }
         // A sign-in that starts or moves on, here or in the menu bar panel, shows up without Vernieuwen.
         .onChange(of: app.accounts.map(\.signingIn)) { loadTraces() }
@@ -149,6 +168,28 @@ struct SettingsView: View {
                 try? await Task.sleep(for: .seconds(2))
                 if traces.contains(where: { $0.outcome == nil }) { loadTraces() }
             }
+        }
+    }
+
+    /// How long EB MCP keeps what it holds of the books.
+    private var keepSection: some View {
+        Section("Bewaren") {
+            Picker(selection: keeping(\.historyDays, what: "Van wijzigingen ouder dan %@ gaan de namen, bedragen en teksten weg.")) {
+                ForEach([30, 90, 180, 365] as [UInt32], id: \.self) { Text(Self.days($0)).tag($0) }
+            } label: {
+                Text("Geschiedenis van Akkoord")
+                Text("Daarna gaan de namen, bedragen en teksten weg. Nummer, datum, bedrijf, soort en uitkomst blijven.")
+            }
+            Picker(selection: keeping(\.requestDays, what: "Verzoeken ouder dan %@ gaan weg.")) {
+                ForEach([7, 14, 30, 90] as [UInt32], id: \.self) { Text(Self.days($0)).tag($0) }
+            } label: {
+                Text("Verzoeken")
+                Text("Daarna gaan ze helemaal weg. Het dashboard telt door.")
+            }
+            Text("Wat nog wacht of loopt, blijft heel. Een onbekende uitkomst ook, tot je bij Akkoord meldt dat je hebt gekeken. Exports en back-ups ruimt EB MCP niet op: verwijder die zelf.")
+                .font(.callout).foregroundStyle(.secondary)
+            if let forgetting { Note(text: forgetting, tone: .warn) }
+            error(.keep)
         }
     }
 
@@ -173,6 +214,28 @@ struct SettingsView: View {
                 }
             }
         )
+    }
+
+    private static func days(_ days: UInt32) -> String { days == 365 ? "1 jaar" : "\(days) dagen" }
+
+    /// How long something is kept: longer saves at once, shorter is asked first.
+    private func keeping(_ key: WritableKeyPath<EbMcpKit.Settings, UInt32>, what: String) -> Binding<UInt32> {
+        Binding(
+            get: { app.settings[keyPath: key] },
+            set: { days in
+                if days < app.settings[keyPath: key] {
+                    shorter = Shorter(key: key, days: days, text: what.replacingOccurrences(of: "%@", with: Self.days(days)))
+                } else {
+                    keep(key, days)
+                }
+            }
+        )
+    }
+
+    private func keep(_ key: WritableKeyPath<EbMcpKit.Settings, UInt32>, _ days: UInt32) {
+        binding(key, card: .keep).wrappedValue = days
+        // It names the days that were chosen.
+        forgetting = app.core.forgettingNotice()
     }
 
     private func setAutostart(_ enabled: Bool) {

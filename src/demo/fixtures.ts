@@ -80,7 +80,7 @@ export const accounts: AccountView[] = [
 ]
 
 export const settings: Settings = {
-  idleMinutes: 60, keepSignedIn: false, appearance: 'system', showInDock: true, notifyApprovals: true, waitForApproval: false, waitMinutes: 5,
+  idleMinutes: 60, keepSignedIn: false, appearance: 'system', showInDock: true, notifyApprovals: true, waitForApproval: false, waitMinutes: 5, historyDays: 90, requestDays: 14,
 }
 
 /** 187: the number of tools the README gives for the real server. */

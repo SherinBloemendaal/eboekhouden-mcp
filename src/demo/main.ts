@@ -19,6 +19,8 @@ const reads: Record<string, (args: Args) => unknown> = {
   settings_get: (): Settings => settings,
   server_info: (): ServerInfo => serverInfo,
   startup_notice: (): string | null => null,
+  forgetting_notice: (): string | null => null,
+  approvals_clear: (): number => 0,
   running_calls: (): number => 0,
   autostart_get: (): boolean => true,
   signin_traces: (): [] => [],
@@ -46,7 +48,7 @@ const reads: Record<string, (args: Args) => unknown> = {
 
 /** Commands that would change something or leave the page: they resolve and do nothing. */
 const quiet = new Set([
-  'account_remove', 'approval_decide', 'approval_return', 'autostart_set', 'check_for_updates_natively', 'connect_link', 'connect_unlink',
+  'account_remove', 'approval_decide', 'approval_return', 'approval_settle', 'autostart_set', 'check_for_updates_natively', 'connect_link', 'connect_unlink',
   'log_clear', 'log_export_reveal', 'open_eboekhouden', 'open_log_dir', 'open_main', 'open_op_install', 'prepare_update_restart', 'quit',
   'settings_set', 'sign_out', 'sign_out_all', 'signin_cancel', 'signin_code', 'signin_start', 'tray_update_waiting', 'update_relaunch',
 ])
