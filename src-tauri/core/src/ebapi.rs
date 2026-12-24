@@ -52,6 +52,18 @@ pub struct ApiCall {
     /// fault. A change that ends so is neither done nor failed.
     #[serde(skip)]
     pub unclear: bool,
+    /// EB MCP held it back: it did not get its turn under the limit in time.
+    #[serde(skip)]
+    pub no_turn: bool,
+}
+
+/// Why e-Boekhouden could not be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unread {
+    SignedOut,
+    /// Too many calls at once, here or there, or EB MCP is being updated.
+    Busy,
+    NoAnswer,
 }
 
 impl ApiCall {
@@ -157,6 +169,7 @@ impl EbClient {
             error: None,
             went: false,
             unclear: false,
+            no_turn: false,
         };
         let url = match self.url(path, &[]) {
             Ok(url) => url,
@@ -168,6 +181,7 @@ impl EbClient {
         let _permit = match self.limiter.acquire(QUEUE_WAIT).await {
             Ok(permit) => permit,
             Err(busy) => {
+                call.no_turn = true;
                 call.error = Some(busy.message());
                 return (call, None);
             }
@@ -258,6 +272,7 @@ impl EbClient {
             error: None,
             went: false,
             unclear: false,
+            no_turn: false,
         };
         let Ok(url) = self.editor.join(path) else {
             call.error = Some("Ongeldig pad".into());
@@ -349,6 +364,7 @@ impl EbClient {
             error: None,
             went: false,
             unclear: false,
+            no_turn: false,
         };
         let url = match self.url(path, query) {
             Ok(url) => url,
@@ -360,6 +376,7 @@ impl EbClient {
         let _permit = match self.limiter.acquire(QUEUE_WAIT).await {
             Ok(permit) => permit,
             Err(busy) => {
+                call.no_turn = true;
                 call.error = Some(busy.message());
                 return (call, None);
             }
@@ -433,6 +450,7 @@ impl EbClient {
             error: None,
             went: false,
             unclear: false,
+            no_turn: false,
         };
         if let Err(why) = may_leave() {
             call.error = Some(why);
@@ -489,6 +507,7 @@ impl EbClient {
             error: None,
             went: false,
             unclear: false,
+            no_turn: false,
         };
         let url = match self.url(path, query) {
             Ok(url) => url,
@@ -512,6 +531,7 @@ impl EbClient {
         let _permit = match permit {
             Ok(permit) => permit,
             Err(busy) => {
+                call.no_turn = true;
                 call.error = Some(busy.message());
                 return call;
             }
@@ -819,6 +839,7 @@ impl EbClient {
                 error: Some("Ongeldig pad".into()),
                 went: false,
                 unclear: false,
+                no_turn: false,
             };
             return (call, None);
         };
@@ -859,6 +880,7 @@ impl EbClient {
             error: None,
             went: false,
             unclear: false,
+            no_turn: false,
         };
         let origin = url.origin().ascii_serialization();
         let mut request = match form {
@@ -942,6 +964,7 @@ impl EbClient {
             error: None,
             went: false,
             unclear: false,
+            no_turn: false,
         };
         let url = self.base.join("auth").expect("auth URL");
         let started = Instant::now();
@@ -1483,8 +1506,8 @@ tokio::task_local! {
 /// read everything.
 #[derive(Default)]
 pub struct Seen {
-    /// The first call that said nothing about what e-Boekhouden has (`ApiCall::unread`), in its own words.
-    pub unread: std::sync::Mutex<Option<String>>,
+    /// The first call that said nothing about what e-Boekhouden has (`ApiCall::unread`): why, and in its own words.
+    pub unread: std::sync::Mutex<Option<(Unread, String)>>,
     /// When the last call ended.
     pub last: std::sync::Mutex<Option<TokioInstant>>,
 }
@@ -1499,14 +1522,23 @@ pub async fn watching<T>(seen: Arc<Seen>, run: impl Future<Output = T>) -> T {
 }
 
 /// Notes a call for the run that made it, if anyone watches it.
-pub fn saw(call: &ApiCall) {
+pub fn saw(call: &ApiCall, had_session: bool) {
     let _ = SEEN.try_with(|seen| {
         *seen.last.lock().unwrap_or_else(|e| e.into_inner()) = Some(TokioInstant::now());
         if call.unread() {
             seen.unread
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .get_or_insert_with(|| call.error.clone().unwrap_or_default());
+                .get_or_insert_with(|| {
+                    let what = match call.status {
+                        300..=399 | 401 => Unread::SignedOut,
+                        0 if !had_session => Unread::SignedOut,
+                        429 => Unread::Busy,
+                        _ if call.no_turn => Unread::Busy,
+                        _ => Unread::NoAnswer,
+                    };
+                    (what, call.error.clone().unwrap_or_default())
+                });
         }
     });
 }
@@ -2065,6 +2097,7 @@ mod tests {
             error: None,
             went: false,
             unclear: false,
+            no_turn: false,
         };
         assert!(valid_session(&call(
             200,
@@ -2411,5 +2444,40 @@ mod tests {
                     .into()
             )
         );
+    }
+
+    /// Why e-Boekhouden could not be read comes from the call itself, and not from its words.
+    #[tokio::test]
+    async fn a_call_without_an_answer_says_why() {
+        let call = |status: u16, no_turn: bool| ApiCall {
+            method: "GET",
+            path: "mutatie".into(),
+            query: Vec::new(),
+            status,
+            duration_ms: 0,
+            bytes: 0,
+            rows: None,
+            json: None,
+            error: Some("fout".into()),
+            went: status != 0,
+            unclear: false,
+            no_turn,
+        };
+        for (status, no_turn, had_session, why) in [
+            (0, false, false, Some(Unread::SignedOut)),
+            (302, false, true, Some(Unread::SignedOut)),
+            (401, false, true, Some(Unread::SignedOut)),
+            (0, true, true, Some(Unread::Busy)),
+            (429, false, true, Some(Unread::Busy)),
+            (0, false, true, Some(Unread::NoAnswer)),
+            (500, false, true, Some(Unread::NoAnswer)),
+            (404, false, true, None),
+        ] {
+            let seen = Arc::<Seen>::default();
+            let call = call(status, no_turn);
+            watching(seen.clone(), async { saw(&call, had_session) }).await;
+            let found = seen.unread.lock().unwrap().as_ref().map(|(why, _)| *why);
+            assert_eq!(found, why, "{status} {no_turn} {had_session}");
+        }
     }
 }

@@ -672,7 +672,7 @@ impl RequestLog {
         account: Option<(Uuid, String)>,
         had_session: bool,
     ) -> u64 {
-        crate::ebapi::saw(call);
+        crate::ebapi::saw(call, had_session);
         self.record(call, parent, client, account, had_session, false)
     }
 
@@ -1153,6 +1153,7 @@ mod tests {
         ApiCall {
             went: true,
             unclear: false,
+            no_turn: false,
             method: "GET",
             path: path.into(),
             query: vec![],

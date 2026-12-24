@@ -815,6 +815,7 @@ impl From<approvals::Record> for ApprovalRecord {
             version,
             bulk,
             approved_in_chat,
+            place: _,
             settled_at,
             forgotten,
         } = record;

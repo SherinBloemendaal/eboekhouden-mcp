@@ -384,6 +384,7 @@ pub async fn sign_in(
             query: Vec::new(),
             went: true,
             unclear: false,
+            no_turn: false,
             status: if step == Step::Cancelled { 499 } else { 0 },
             duration_ms: started.elapsed().as_millis() as u64,
             bytes: 0,

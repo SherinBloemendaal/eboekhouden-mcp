@@ -34,8 +34,8 @@ use serde_json::Value;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use crate::approvals::{Booked, Differs, Job, Shown, Stopped, Turn, Why, Work};
-use crate::ebapi::TOO_LATE;
+use crate::approvals::{Booked, Differs, Job, Looked, Shown, Stopped, Turn, Why, Work};
+use crate::ebapi::{TOO_LATE, Unread};
 use crate::readable;
 use crate::state::{AppEvent, AppState, now_ms};
 use crate::statement::Statement;
@@ -67,7 +67,7 @@ pub(crate) enum Report {
     /// The tool cannot build it any more.
     Blocked(Stopped),
     /// EB MCP could not look, or could not send right after it. Nothing was sent.
-    NotLooked(String),
+    NotLooked(Unread, String),
     /// The account does not allow it any more. Nothing was sent.
     Refused(String),
 }
@@ -126,12 +126,19 @@ async fn lane(
         // Each with the turn it was given: a yes runs only while it is that yes that has the proposal running, and a
         // look says something only about the revision it looked at.
         match next {
-            Work::Yes(id, yes) => one(&state, &peer, id, Turn::Yes(yes)).await,
-            Work::Look(id, done) => {
-                if let Some((_, revision)) = state.approvals.open_of(id) {
-                    one(&state, &peer, id, Turn::Look(revision)).await;
-                }
-                let _: Result<(), ()> = done.send(());
+            Work::Yes(id, yes) => {
+                one(&state, &peer, id, Turn::Yes(yes), true).await;
+            }
+            Work::Look(look) => {
+                let looked = match state.approvals.open_of(look.id) {
+                    Some((_, revision)) => {
+                        one(&state, &peer, look.id, Turn::Look(revision), look.sign_in).await
+                    }
+                    None => Looked::Done,
+                };
+                // It is over before whoever asked for it hears that, so he can ask for the next one.
+                drop(look.going);
+                let _ = look.done.send(looked);
             }
         }
         let _ = state.events.send(AppEvent::ApprovalsChanged);
@@ -139,13 +146,19 @@ async fn lane(
     }
 }
 
-/// Runs the tool of one proposal again and brings what came of it to the queue.
-async fn one(state: &Arc<AppState>, peer: &Peer<RoleServer>, id: u64, turn: Turn) {
+/// Runs the tool of one proposal again and brings what came of it to the queue. `sign_in`: whether it may sign in again for that.
+async fn one(
+    state: &Arc<AppState>,
+    peer: &Peer<RoleServer>,
+    id: u64,
+    turn: Turn,
+    sign_in: bool,
+) -> Looked {
     let send = matches!(turn, Turn::Yes(_));
     // A second look only when the change could not leave right after the first.
     for last in [false, true] {
         let Some(job) = state.approvals.job(id, turn) else {
-            return;
+            return Looked::Done;
         };
         let log_id = job.log_id;
         if send && let Some(entry) = log_id {
@@ -161,11 +174,18 @@ async fn one(state: &Arc<AppState>, peer: &Peer<RoleServer>, id: u64, turn: Turn
         // In a task of its own: a tool that panics takes neither the queue nor the runner with it.
         let run = tokio::spawn({
             let (redo, peer) = (redo.clone(), peer.clone());
-            async move { tools.run_again(redo, peer).await }
+            async move {
+                let run = tools.run_again(redo, peer);
+                match sign_in {
+                    true => run.await,
+                    false => crate::state::without_signing_in(run).await,
+                }
+            }
         });
         let ran = run.await;
         let sent = redo.sent.load(Ordering::SeqCst);
         let approvals = &state.approvals;
+        let mut looked = Looked::Done;
         match (redo.take(), ran) {
             (Some(Report::Ended { error, text }), _) => approvals.ended(id, error, text),
             (Some(Report::Same), _) => approvals.as_shown(id, turn, now_ms()),
@@ -177,10 +197,11 @@ async fn one(state: &Arc<AppState>, peer: &Peer<RoleServer>, id: u64, turn: Turn
                 log::info!("proposal {id} cannot be made any more; nothing was sent");
                 approvals.blocked(id, turn, stopped);
             }
-            (Some(Report::NotLooked(why)), _) => {
+            (Some(Report::NotLooked(what, why)), _) => {
                 if why == TOO_LATE && !last {
                     continue;
                 }
+                looked = Looked::Not(what);
                 approvals.not_looked(id, turn, why);
             }
             (Some(Report::Refused(why)), _) => approvals.refused(id, turn, why, now_ms()),
@@ -188,6 +209,7 @@ async fn one(state: &Arc<AppState>, peer: &Peer<RoleServer>, id: u64, turn: Turn
             (None, _) if sent => EbMcp::new(state.clone()).cut_off(id, log_id),
             (None, ran) => {
                 log::error!("proposal {id}: the look at it did not end: {ran:?}");
+                looked = Looked::Not(Unread::NoAnswer);
                 approvals.not_looked(
                     id,
                     turn,
@@ -195,8 +217,9 @@ async fn one(state: &Arc<AppState>, peer: &Peer<RoleServer>, id: u64, turn: Turn
                 );
             }
         }
-        return;
+        return looked;
     }
+    Looked::Done
 }
 
 /// A look at a waiting proposal as it is now, before its question is put again. `false` when it does not wait.

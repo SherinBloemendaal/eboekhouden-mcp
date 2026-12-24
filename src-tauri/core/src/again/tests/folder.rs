@@ -750,7 +750,10 @@ async fn what_did_not_leave_after_all_waits_again() {
         .id();
     assert!(fake.state.approvals.decide(id, true, now_ms()));
     // As the gate does it, before anything is known of the answer.
-    fake.state.approvals.sending(id).unwrap();
+    fake.state
+        .approvals
+        .sending(id, Some(crate::approvals::Turn::Yes(1)))
+        .unwrap();
     assert!(fake.on_disk(&format!("proposal-{id}.sent")).exists());
     assert_eq!(fake.killed_and_started().await.status(id), Status::Unknown);
     fake.state.approvals.not_sent(id);

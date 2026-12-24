@@ -150,6 +150,22 @@ yes needs `auto` each time, so one that began before the user chose "vragen" doe
 
 The layout of an invoice (`sjabloon_wijzigen` with `opmaak`) always asks: the bank account an invoice is paid to stands in it, and a mail of an invoice does not show it.
 
+### An answer from Gideon
+
+Gideon, the app of the owner, shows what waits somewhere else, up to 15 seconds old. So an answer from there names the version **and** a word over all there was of the proposal (`Approvals::shown`): the lines, the facts, the
+file, the moment it was asked. One that names something else does nothing (`NotAnswered::Changed`). A number alone is not enough: it can come back after a history that was lost.
+The word changes with every line of it, also with one that says that a look could not be made. That line is gone after a restart, so the word is another one then.
+
+- **A no counts after a yes as well, as long as nothing left.** The gate asks whether the yes still holds, marks the change as leaving and writes that on the disk, all under the one lock of the queue (`Approvals::sending`). A no takes that same lock. So it
+  is either before it, and then nothing goes, or it hears that the change is on its way. There is no third way. A request that did not leave after all takes the mark off, and then a no counts again.
+- From the mark on, and for a change that needed no yes, a no does nothing and says so (`NotAnswered::Running`). The mark comes before the turn under the rate limit, so for a while it can say that while nothing left yet: ten seconds, and as long as a new sign-in takes before that. Too late is the safe side.
+- **Sending back** (`give_back_shown`) is only for one that waits.
+- A client that has the question open hears either at once, and a yes to that question then finds nothing.
+- **Where he answered** stands in the record (`Record::place`: the window, the question, the chat, Gideon). It is set by what hands the answer in. A refusal nobody gave (a right that went) has none.
+
+A look he asks for from there (`look_only`) uses the sign-in that is there and never makes a new one: looking is no reason to sign in somewhere. It is one at a time for each proposal, also when nobody waits for it any more, and says why it could not look: nobody signed
+in, too busy, no answer.
+
 ### Looking changes nothing
 
 The look runs all a tool does before `approve`, so none of that may change anything at e-Boekhouden. Every request that
