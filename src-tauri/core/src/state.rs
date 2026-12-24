@@ -14,6 +14,7 @@ use uuid::Uuid;
 use crate::accounts::AccountStore;
 use crate::ebapi::{ApiCall, EbClient};
 use crate::reqlog::RequestLog;
+use crate::settings::Keep;
 
 /// Holds the cookies of each session, by key, and forgets them at sign-out. The app keeps them in memory
 /// (signin.rs, SessionJar); tests use a fake. Signing out only forgets: e-Boekhouden's API has no sign-out.
@@ -97,6 +98,10 @@ pub struct AppState {
     /// How long a tool call waits for the user's approval, in seconds; 0 when it answers at once with status
     /// wacht (Instellingen, Wacht op akkoord in de aanroep). Set by lib.rs from the settings.
     approval_wait_secs: AtomicU64,
+    /// How long contents are kept (Instellingen, Bewaren; on a server its settings).
+    keep: std::sync::Mutex<Keep>,
+    /// Whether the time can be believed by which they go.
+    clock: crate::clock::Clock,
     /// Akkoord in de chat (`eb-mcp-server`): there is no window to approve in, so the AI client approves a
     /// waiting change with `akkoord_geven`, and only after the user said yes in the chat. Off in the app.
     chat_approval: AtomicBool,
@@ -178,6 +183,8 @@ impl AppState {
             signins: Arc::default(),
             sign_in: OnceLock::new(),
             approval_wait_secs: AtomicU64::new(0),
+            keep: Default::default(),
+            clock: Default::default(),
             chat_approval: AtomicBool::new(false),
             headless: AtomicBool::new(false),
             client_approval: std::sync::atomic::AtomicU8::new(ClientApproval::Off as u8),
@@ -205,6 +212,9 @@ impl AppState {
     /// more ends, and the request log hears which of its calls still wait. The one way a program starts, with windows or
     /// without. After the settings that say how a change is asked: they count for what waits.
     pub fn take_up(&self, data: &std::path::Path) {
+        self.clock.open(data);
+        // From here on it can be said when old contents begin to go.
+        self.clock.see(now_ms());
         self.approvals.check_accounts(
             &self.accounts,
             &|danger| self.headless() && self.client_approval().covers(danger),
@@ -218,9 +228,36 @@ impl AppState {
 
     /// What has to be done every minute as long as the program runs, for what waits and for its files.
     pub fn every_minute(&self) {
-        if self.approvals.tidy(now_ms()) > 0 {
+        self.minute_at(now_ms());
+    }
+
+    pub(crate) fn minute_at(&self, now: u64) {
+        let mut changed = self.approvals.tidy(now) > 0;
+        // Contents go for good, so only by a time that can be believed.
+        if let Some(now) = self.clock.see(now) {
+            let keep = self.keep();
+            changed |= self.approvals.forget_contents(now, keep.history_days) > 0;
+            if self.log.forget(now, keep.request_days) > 0 {
+                let _ = self.events.send(AppEvent::LogChanged);
+            }
+        }
+        if changed {
             let _ = self.events.send(AppEvent::ApprovalsChanged);
         }
+    }
+
+    /// How long the contents of the history and the request log are kept.
+    pub fn keep(&self) -> Keep {
+        *self.keep.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn set_keep(&self, keep: Keep) {
+        *self.keep.lock().unwrap_or_else(|e| e.into_inner()) = keep;
+    }
+
+    /// From when on old contents go for the first time, when that did not begin yet.
+    pub fn forgetting_starts_at(&self) -> Option<u64> {
+        self.clock.starts_at()
     }
 
     /// Says EB MCP runs without a window; set once at the start, before the server takes calls.

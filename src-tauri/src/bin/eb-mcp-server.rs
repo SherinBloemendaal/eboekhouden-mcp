@@ -5,6 +5,8 @@
 //! - `service on|off|status`: the server in the background, as a launch agent or a systemd user unit
 //!   (background.rs).
 //! - `account ...`: the account list, the rights per account and the passwords (admin.rs).
+//! - `history ...`: what the app has buttons for, on a server that is off: a change with an unknown outcome that was looked
+//!   at, and Leegmaken (admin.rs).
 //! - `--version`.
 //!
 //! Anything else is refused with status 64, so a command this version does not have never starts a server by
@@ -31,10 +33,13 @@ const USAGE: &str = "Gebruik:
   eb-mcp-server account rights <naam> [--change <niveau>] [--delete <niveau>] [--send <niveau>] [--heavy <niveau>]
   eb-mcp-server account remove <naam>
   eb-mcp-server account import                     inloggegevens uit de instellingen overnemen in de opslag
+  eb-mcp-server history open                       wijzigingen waarvan de uitkomst nog moet worden nagekeken
+  eb-mcp-server history settle <nummer>            zo'n wijziging is nagekeken in e-Boekhouden
+  eb-mcp-server history clear                      de geschiedenis van akkoorden leegmaken; dit kan niet terug
   eb-mcp-server --version
 
-Een niveau is off (uit), ask (vragen) of auto. Elke account-opdracht neemt ook --env-file; zonder leest hij
-het instellingenbestand van de dienst. Een wachtwoord wordt gevraagd, of gelezen van de standaardinvoer.";
+Een niveau is off (uit), ask (vragen) of auto. Elke opdracht met account of history neemt ook --env-file;
+zonder leest hij het instellingenbestand van de dienst. Voor history moet de server uit staan. Een wachtwoord wordt gevraagd, of gelezen van de standaardinvoer.";
 
 /// What the program was asked to do, from its arguments.
 #[derive(Debug, PartialEq, Eq)]
@@ -53,6 +58,17 @@ enum Command {
         env_file: Option<PathBuf>,
         action: Action,
     },
+    History {
+        env_file: Option<PathBuf>,
+        action: HistoryAction,
+    },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum HistoryAction {
+    Open,
+    Settle(u64),
+    Clear,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -193,6 +209,21 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Command, String> {
                 action,
             }
         }
+        ["history", ref rest @ ..] => {
+            let action = match *rest {
+                ["open"] => HistoryAction::Open,
+                ["settle", id] => HistoryAction::Settle(
+                    id.parse()
+                        .map_err(|_| format!("{id:?} is geen nummer van een voorstel."))?,
+                ),
+                ["clear"] => HistoryAction::Clear,
+                _ => return Err("Kies history open, settle <nummer> of clear.".into()),
+            };
+            Command::History {
+                env_file: options.env_file()?,
+                action,
+            }
+        }
         [first, ..] => return Err(format!("eb-mcp-server kent {first:?} niet.")),
     };
     options.done()?;
@@ -254,6 +285,7 @@ async fn main() {
         Command::ServiceOff => report(service_off()),
         Command::ServiceStatus => report(service_status().await),
         Command::Account { env_file, action } => report(account(env_file, action)),
+        Command::History { env_file, action } => report(history(env_file, action)),
     };
     std::process::exit(status);
 }
@@ -476,16 +508,38 @@ fn read_password(label: &str) -> Result<String, String> {
     Ok(line.trim_end_matches(['\n', '\r']).to_owned())
 }
 
-fn account(env_file: Option<PathBuf>, action: Action) -> Result<i32, String> {
-    let service = background::installed().ok().flatten();
+/// The settings a command works with: those of the file named, or of the one the service runs with.
+fn settings_of(
+    env_file: Option<PathBuf>,
+    service: Option<&background::Service>,
+) -> Result<Settings, String> {
     let env_file = match env_file {
         Some(file) => Some(full_path(&file)?),
         None => service
-            .as_ref()
             .and_then(|service| service.runs.as_ref())
             .and_then(|runs| runs.env_file.clone()),
     };
-    let settings = Settings::load(env_file.as_deref())?;
+    Settings::load(env_file.as_deref())
+}
+
+fn history(env_file: Option<PathBuf>, action: HistoryAction) -> Result<i32, String> {
+    let service = background::installed().ok().flatten();
+    let settings = settings_of(env_file, service.as_ref())?;
+    let data = server::data_folder(&|name: &str| settings.var(name))?;
+    println!(
+        "{}",
+        match action {
+            HistoryAction::Open => admin::history_open(&data)?,
+            HistoryAction::Settle(id) => admin::history_settle(&data, id)?,
+            HistoryAction::Clear => admin::history_clear(&data)?,
+        }
+    );
+    Ok(0)
+}
+
+fn account(env_file: Option<PathBuf>, action: Action) -> Result<i32, String> {
+    let service = background::installed().ok().flatten();
+    let settings = settings_of(env_file, service.as_ref())?;
     let var = |name: &str| settings.var(name);
     let data = server::data_folder(&var)?;
     let accounts = server::open_accounts(&data)?;
@@ -623,6 +677,33 @@ mod tests {
         assert!(of(&["service"]).is_err());
         assert!(of(&["service", "restart"]).is_err());
         assert!(of(&["service", "off", "--env-file", "env"]).is_err());
+    }
+
+    #[test]
+    fn reads_the_history_commands() {
+        let history = |action, env_file: Option<&str>| {
+            Ok(Command::History {
+                env_file: env_file.map(PathBuf::from),
+                action,
+            })
+        };
+        assert_eq!(of(&["history", "open"]), history(HistoryAction::Open, None));
+        assert_eq!(
+            of(&["history", "settle", "12", "--env-file", "env"]),
+            history(HistoryAction::Settle(12), Some("env"))
+        );
+        assert_eq!(
+            of(&["history", "clear"]),
+            history(HistoryAction::Clear, None)
+        );
+        for wrong in [
+            &["history"][..],
+            &["history", "settle"],
+            &["history", "settle", "alles"],
+            &["history", "clear", "12"],
+        ] {
+            assert!(of(wrong).is_err(), "{wrong:?}");
+        }
     }
 
     #[test]

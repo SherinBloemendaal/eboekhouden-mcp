@@ -440,6 +440,8 @@ fn record(clock: &Clock, spec: RecordSpec) -> ApprovalDetail {
             version: VERSION.into(),
             bulk: spec.bulk,
             approved_in_chat: None,
+            settled_at: None,
+            forgotten: false,
         },
         args_json: entry.map_or_else(|| json_text(&json!({})), |e| e.args_json.clone()),
         body_json: json_text(&spec.body.unwrap_or(Value::Null)),
@@ -614,6 +616,8 @@ impl Demo {
                 notify_approvals: true,
                 wait_for_approval: false,
                 wait_minutes: 5,
+                history_days: 90,
+                request_days: 14,
             },
             // 187: the number of tools the README gives for the real server.
             server_info: ServerInfo {

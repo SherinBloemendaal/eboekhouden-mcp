@@ -14,8 +14,72 @@ use std::collections::HashMap;
 use uuid::Uuid;
 
 use crate::accounts::{Account, AccountInput, AccountStore, Kind, Level, Rights, Store};
+use crate::approvals::{self, Approvals, Status};
 use crate::creds::{self, ServerCredentials};
 use crate::secrets::SecretStore;
+
+/// The history of approvals in `data`, with the folder for this program alone. A server that runs has it, and has to stop first.
+fn history(data: &std::path::Path) -> Result<Approvals, String> {
+    use crate::proposals::NotOpen;
+    if !approvals::history_file(data).exists() {
+        return Err(format!(
+            "In {} staat geen geschiedenis van akkoorden.",
+            data.display()
+        ));
+    }
+    let history = Approvals::default();
+    history.open_in(data).map_err(|why| match why {
+        NotOpen::InUse => {
+            "De server draait en gebruikt deze map. Zet hem eerst uit (eb-mcp-server service off), en daarna weer aan.".to_owned()
+        }
+        NotOpen::Failed(why) => why,
+    })?;
+    Ok(history)
+}
+
+/// The changes nobody knows the outcome of, and that nobody said to have looked at: those keep their contents.
+pub fn history_open(data: &std::path::Path) -> Result<String, String> {
+    let lines: Vec<String> = history(data)?
+        .history(None)
+        .into_iter()
+        .filter(|record| record.status == Status::Unknown && record.settled_at.is_none())
+        .map(|record| {
+            let proposal = record.proposal;
+            format!(
+                "{}  {}  {}  {}",
+                proposal.id,
+                approvals::moment(proposal.asked_at),
+                proposal.account,
+                proposal.title
+            )
+        })
+        .collect();
+    if lines.is_empty() {
+        return Ok("Er is niets onbekend dat nog moet worden nagekeken.".into());
+    }
+    Ok(format!(
+        "Van deze wijzigingen is niet bekend of ze zijn uitgevoerd. Kijk in e-Boekhouden, en meld ze daarna af met: eb-mcp-server history settle <nummer>\n{}",
+        lines.join("\n")
+    ))
+}
+
+/// The user looked what became of one of those.
+pub fn history_settle(data: &std::path::Path, id: u64) -> Result<String, String> {
+    let history = history(data)?;
+    history.settle(id, crate::state::now_ms())?;
+    history.save()?;
+    Ok(format!(
+        "Voorstel {id} is nagekeken. Vanaf nu telt de bewaartijd van zijn inhoud."
+    ))
+}
+
+/// Leegmaken from the command line.
+pub fn history_clear(data: &std::path::Path) -> Result<String, String> {
+    let gone = history(data)?.clear()?;
+    Ok(format!(
+        "{gone} wijzigingen zijn uit de geschiedenis gehaald. Wat wacht of onbekend is, blijft staan. Exports en back-ups ruimt EB MCP niet op."
+    ))
+}
 
 /// The level a word at the command line means: the words of `accounts.json`, and the Dutch ones.
 pub fn level(word: &str) -> Result<Level, String> {
@@ -578,5 +642,60 @@ mod tests {
             error.0
         );
         assert_eq!(without_credentials(&accounts, &server), ["Zonder"]);
+    }
+
+    /// The history commands work on the folder of a server that is off, and refuse one that runs.
+    #[test]
+    fn clears_and_settles_the_history_of_a_server_that_is_off() {
+        let dir = std::env::temp_dir().join(format!("eb-mcp-admin-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(
+            history_clear(&dir)
+                .unwrap_err()
+                .contains("geen geschiedenis")
+        );
+        assert_eq!(
+            std::fs::read_dir(&dir).unwrap().count(),
+            0,
+            "nothing is made"
+        );
+        let record = |id: u64, status: &str| {
+            serde_json::json!({
+                "id": id, "accountId": Uuid::nil(), "account": "Test B.V.", "client": "Claude", "tool": "mutatie_toevoegen",
+                "title": format!("Mutatie toevoegen: {id}"), "lines": [], "danger": false, "askedAt": 1_798_070_400_000u64,
+                "decidedAt": 1_798_070_400_000u64, "decision": "approved", "status": status, "error": null, "version": "0.9.1",
+                "args": null, "body": null, "result": null, "logId": null, "finishedAt": 1_798_070_400_000u64
+            })
+        };
+        let history = serde_json::json!({
+            "format": 1, "appVersion": "0.9.1", "savedAt": 1, "next": 4,
+            "records": [record(1, "done"), record(2, "unknown"), record(3, "refused")]
+        });
+        crate::logstore::write_gz(&approvals::history_file(&dir), &history).unwrap();
+        let open = history_open(&dir).unwrap();
+        assert!(
+            open.contains("2  ") && open.contains("Mutatie toevoegen: 2") && !open.contains(": 1"),
+            "{open}"
+        );
+        assert!(history_settle(&dir, 1).is_err());
+        assert!(history_settle(&dir, 2).unwrap().contains("nagekeken"));
+        assert!(history_open(&dir).unwrap().contains("niets onbekend"));
+        // One that runs has the folder.
+        let runs = Approvals::default();
+        runs.open_in(&dir).unwrap();
+        for refused in [
+            history_open(&dir),
+            history_settle(&dir, 2),
+            history_clear(&dir),
+        ] {
+            assert!(refused.unwrap_err().contains("service off"));
+        }
+        drop(runs);
+        assert!(history_clear(&dir).unwrap().starts_with("2 wijzigingen"));
+        let left = Approvals::default();
+        left.open_in(&dir).unwrap();
+        let left: Vec<u64> = left.history(None).iter().map(|r| r.proposal.id).collect();
+        assert_eq!(left, [2]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

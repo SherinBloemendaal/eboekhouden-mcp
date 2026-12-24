@@ -590,6 +590,36 @@ impl EbMcp {
         }
     }
 
+    /// Leegmaken: the history of approvals, on the disk as well. What waits, runs or has an unknown outcome stays. How many went.
+    pub async fn approvals_clear(&self) -> Result<u32, EbError> {
+        match &self.backend {
+            Backend::Live(live) => {
+                let service = live.service.clone();
+                let gone = live
+                    .run(async move { service.approvals_clear().await })
+                    .await??;
+                Ok(u32::try_from(gone).unwrap_or(u32::MAX))
+            }
+            Backend::Demo(_) => Ok(0),
+        }
+    }
+
+    /// The user looked in e-Boekhouden what became of a change with an unknown outcome.
+    pub fn approval_settle(&self, id: u64) -> Result<(), EbError> {
+        match &self.backend {
+            Backend::Live(live) => Ok(live.service.approval_settle(id)?),
+            Backend::Demo(_) => Ok(()),
+        }
+    }
+
+    /// From when on old contents go for the first time; nothing once that began.
+    pub fn forgetting_starts_at(&self) -> Option<u64> {
+        match &self.backend {
+            Backend::Live(live) => live.service.forgetting_starts_at(),
+            Backend::Demo(_) => None,
+        }
+    }
+
     /// The request log, newest first and without bodies.
     pub fn log_list(&self) -> Vec<LogEntry> {
         match &self.backend {

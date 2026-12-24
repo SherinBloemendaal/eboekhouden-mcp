@@ -82,11 +82,68 @@ pub(crate) fn read_versioned<T: DeserializeOwned>(
         .map_err(|e| format!("damaged JSON: {e}"))
 }
 
-/// Sets an unreadable file aside as `<name>.damaged` instead of overwriting it: it may still be worth a look.
+/// How long a file that could not be read is kept to look at.
+const ASIDE_KEPT: u64 = 7 * crate::clock::DAY;
+
+fn aside_of(file: &Path) -> PathBuf {
+    file.with_extension("gz.damaged")
+}
+
+/// Sets an unreadable file aside as `<name>.damaged` instead of overwriting it: it may still be worth a look, for a week
+/// (`forget_aside`).
 pub(crate) fn set_aside(file: &Path) -> PathBuf {
-    let aside = file.with_extension("gz.damaged");
-    let _ = fs::rename(file, &aside);
+    let aside = aside_of(file);
+    if fs::rename(file, &aside).is_ok() {
+        // From now on it counts how long it is set aside.
+        let _ = File::options()
+            .append(true)
+            .open(&aside)
+            .and_then(|f| f.set_modified(std::time::SystemTime::now()));
+    }
     aside
+}
+
+/// Removes what was set aside of `file` longer than a week ago, `now` being a time that can be believed (clock.rs): nobody can
+/// read what is in it, and it is the same as what was in the file.
+pub(crate) fn forget_aside(file: &Path, now: u64) {
+    let aside = aside_of(file);
+    let Ok(at) = fs::metadata(&aside).and_then(|m| m.modified()) else {
+        return;
+    };
+    let at = at
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |at| at.as_millis() as u64);
+    if now.saturating_sub(at) >= ASIDE_KEPT {
+        remove_aside(file);
+    }
+}
+
+/// Removes what was set aside of `file`, however old.
+pub(crate) fn remove_aside(file: &Path) {
+    match fs::remove_file(aside_of(file)) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => log::warn!("a file that was set aside stays: {e}"),
+    }
+}
+
+/// Removes what was half written of `file` when the program was killed (`write_private`): it holds as much as the file itself,
+/// and nothing looks at it any more. Only at the start, when nothing writes yet.
+pub(crate) fn sweep_half(file: &Path) {
+    let (Some(dir), Some(name)) = (file.parent(), file.file_name().and_then(|n| n.to_str())) else {
+        return;
+    };
+    let begin = format!(".{name}.");
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let found = entry.file_name();
+        let half = found
+            .to_str()
+            .and_then(|found| found.strip_prefix(&begin)?.strip_suffix(".tmp"))
+            .is_some_and(|unique| uuid::Uuid::try_parse(unique).is_ok());
+        if half && let Err(e) = fs::remove_file(entry.path()) {
+            log::warn!("a half written file stays: {e}");
+        }
+    }
 }
 
 /// Saves the log, compressed, atomically and readable by the user only.

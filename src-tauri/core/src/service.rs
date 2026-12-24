@@ -158,6 +158,7 @@ impl Service {
         open_approvals(&app_state.approvals, &dir)?;
         app_state.take_up(&dir);
         app_state.set_approval_wait(approval_wait(&settings.get()));
+        app_state.set_keep(settings.get().keep());
         // Calls logged by 0.4.0 carry no wait yet: their proposals' records know when it began and ended.
         for detail in app_state.approvals.since(0) {
             let record = &detail.record;
@@ -537,8 +538,10 @@ impl Service {
     /// appearance, the Dock icon).
     pub fn settings_set(&self, value: Settings) -> Result<Settings, String> {
         let before = self.settings.get();
-        let wait = approval_wait(&value);
+        let (wait, keep) = (approval_wait(&value), value.keep());
         self.settings.set(value)?;
+        // From the next minute on.
+        self.state.set_keep(keep);
         // Tool calls that start from now on wait this long; a call that waits already keeps its own limit.
         self.state.set_approval_wait(wait);
         Ok(before)
@@ -723,6 +726,32 @@ impl Service {
             .await
             .map_err(|e| format!("De export kon niet worden gemaakt: {e}"))?;
         written.map_err(|e| format!("De export kon niet worden bewaard: {e}"))
+    }
+
+    /// From when on old contents go for the first time, for the windows to say it before that. `None` once it began.
+    pub fn forgetting_starts_at(&self) -> Option<u64> {
+        self.state.forgetting_starts_at()
+    }
+
+    /// Leegmaken: the history of approvals, on the disk as well. What waits, runs or is `onbekend` stays. How many went.
+    pub async fn approvals_clear(&self) -> Result<usize, String> {
+        let state = self.state.clone();
+        let cleared = self
+            .runtime
+            .spawn_blocking(move || state.approvals.clear())
+            .await
+            .map_err(|e| format!("Leegmaken lukte niet: {e}"))?;
+        let _ = self.state.events.send(AppEvent::ApprovalsChanged);
+        cleared.map_err(|e| {
+            format!("De geschiedenis is hier leeg, maar kon niet worden bewaard: {e}. EB MCP probeert het opnieuw; kijk daarna of zij leeg blijft.")
+        })
+    }
+
+    /// The user looked in e-Boekhouden what became of a change that ended `onbekend`.
+    pub fn approval_settle(&self, id: u64) -> Result<(), String> {
+        self.state.approvals.settle(id, state::now_ms())?;
+        let _ = self.state.events.send(AppEvent::ApprovalsChanged);
+        Ok(())
     }
 
     /// The request log, newest first and without bodies.

@@ -9,6 +9,7 @@ pub mod again;
 pub mod approvals;
 pub mod background;
 pub mod cents;
+pub mod clock;
 pub mod connect;
 pub mod creds;
 pub mod ebapi;

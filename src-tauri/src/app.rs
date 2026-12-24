@@ -365,6 +365,24 @@ async fn approvals_export(service: Shared<'_, Service>) -> Result<String, String
     Ok(path.to_string_lossy().into_owned())
 }
 
+/// Leegmaken: the history of approvals, on the disk as well. How many went.
+#[tauri::command]
+async fn approvals_clear(service: Shared<'_, Service>) -> Result<usize, String> {
+    service.approvals_clear().await
+}
+
+/// The user looked in e-Boekhouden what became of a change with an unknown outcome.
+#[tauri::command]
+fn approval_settle(service: Shared<'_, Service>, id: u64) -> Result<(), String> {
+    service.approval_settle(id)
+}
+
+/// From when on old contents go for the first time; nothing once that began.
+#[tauri::command]
+fn forgetting_starts_at(service: Shared<'_, Service>) -> Option<u64> {
+    service.forgetting_starts_at()
+}
+
 #[tauri::command]
 fn signin_start(service: Shared<'_, Service>, id: Uuid) {
     service.sign_in(id);
@@ -1187,6 +1205,9 @@ pub fn run() {
             approval_file,
             approval_file_open,
             approvals_export,
+            approvals_clear,
+            approval_settle,
+            forgetting_starts_at,
             open_log_dir,
             open_op_install,
             log_list,
