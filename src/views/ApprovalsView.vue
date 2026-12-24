@@ -639,7 +639,8 @@ function outcome(record: ApprovalRecord): { tone: 'ok' | 'warn' | 'bad' | 'info'
                     </div>
                     <div v-else key="tech" class="sections tech" role="tabpanel">
                       <Transition name="fade" mode="out-in">
-                        <p v-if="detailError" key="error" class="note bad selectable" role="alert">{{ detailError }}</p>
+                        <p v-if="selected.forgotten" key="forgotten" class="note off forgotten">De inhoud is opgeruimd. Alleen dat dit is gebeurd, staat er nog. Kijk voor de rest in e-Boekhouden.</p>
+                        <p v-else-if="detailError" key="error" class="note bad selectable" role="alert">{{ detailError }}</p>
                         <p v-else-if="!detail" key="loading" class="loading" aria-busy="true">Technische gegevens laden…</p>
                         <div v-else key="data" class="sections">
                           <div class="tech-head">
@@ -806,7 +807,7 @@ function outcome(record: ApprovalRecord): { tone: 'ok' | 'warn' | 'bad' | 'info'
 .q-line dd { margin: 0; overflow-wrap: anywhere; white-space: pre-line; }
 .q-foot { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 12px 24px; border-top: 0.5px solid var(--line-soft); }
 .q-pos { font-size: 12px; color: var(--muted); }
-.q-actions { margin-left: auto; display: flex; gap: 8px; }
+.q-actions { margin-left: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .q-actions .btn { min-width: 100px; }
 
 @container queue (max-width: 759px) {
