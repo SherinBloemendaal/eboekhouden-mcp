@@ -199,6 +199,9 @@ export const settleApproval = (id: number): Promise<void> => invoke<void>('appro
 /** What to say before old contents go for the first time; null once that began. */
 export const forgettingNotice = (): Promise<string | null> => (inApp() ? invoke<string | null>('forgetting_notice') : Promise.resolve(null))
 
+/** A line that EB MCP itself puts above a proposal, since something is off: "Let op, veranderd", "Let op, al eerder verstuurd". */
+export const isWarning = (label: string): boolean => label.startsWith('Let op, ')
+
 /** Whether Leegmaken would take this one away. */
 export const isOver = (record: Pick<ApprovalRecord, 'status'>): boolean => !['waiting', 'running', 'unknown'].includes(record.status)
 

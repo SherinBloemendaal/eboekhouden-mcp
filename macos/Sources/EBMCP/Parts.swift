@@ -106,11 +106,24 @@ struct HelpTip: View {
     }
 }
 
+extension StatusColor {
+    /// Light or dark by the window it is in.
+    var color: Color {
+        let (light, dark) = (light, dark)
+        return Color(nsColor: NSColor(name: nil) { appearance in
+            let hex = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+            let channel = { (shift: UInt32) in CGFloat((hex >> shift) & 0xFF) / 255 }
+            return NSColor(srgbRed: channel(16), green: channel(8), blue: channel(0), alpha: 1)
+        })
+    }
+}
+
 /// A small coloured word beside a name: grey, the accent colour, or orange when it warns.
 struct Chip: View {
     enum Tone { case plain, info, warn, ok, bad }
     let text: String
     var tone: Tone = .plain
+    @Environment(\.backgroundProminence) private var prominence
 
     /// The chip of a status: running and sent back on the accent colour, set aside plain.
     init(_ text: String, status: StatusTone) {
@@ -139,12 +152,14 @@ struct Chip: View {
     }
 
     private var foreground: AnyShapeStyle {
-        switch tone {
-        case .plain: AnyShapeStyle(.secondary)
-        case .info: AnyShapeStyle(.tint)
-        case .warn: AnyShapeStyle(.orange)
-        case .ok: AnyShapeStyle(.green)
-        case .bad: AnyShapeStyle(.red)
+        // On the accent colour of a row that is chosen the system makes this white.
+        guard prominence != .increased else { return AnyShapeStyle(.primary) }
+        return switch tone {
+        case .plain: AnyShapeStyle(StatusColor.plain.color)
+        case .info: AnyShapeStyle(StatusColor.info.color)
+        case .warn: AnyShapeStyle(StatusColor.warn.color)
+        case .ok: AnyShapeStyle(StatusColor.ok.color)
+        case .bad: AnyShapeStyle(StatusColor.bad.color)
         }
     }
 

@@ -413,7 +413,11 @@ struct ProposalLines: View {
         Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 16, verticalSpacing: 6) {
             ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                 GridRow {
-                    Text(line.label).foregroundStyle(.secondary).gridColumnAlignment(.trailing)
+                    let warns = ApprovalTexts.isWarning(line.label)
+                    Text(line.label)
+                        .fontWeight(warns ? .semibold : nil)
+                        .foregroundStyle(warns ? AnyShapeStyle(StatusColor.warn.color) : AnyShapeStyle(.secondary))
+                        .gridColumnAlignment(.trailing)
                     Text(line.value).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 }
             }
