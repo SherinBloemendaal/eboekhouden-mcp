@@ -17,7 +17,7 @@ use crate::yes::{Came, Ended, stamp};
 /// How long a try is kept.
 const KEPT: u64 = 8 * 24 * 60 * 60;
 
-/// How many of one action are kept, so that whoever asks for one statement after the other does not fill the disk.
+/// From how many of one action on those that did nothing go before their time, so that they do not fill the disk.
 const MOST: usize = 50;
 
 const FILE: &str = "yeses.json";
@@ -140,15 +140,15 @@ pub fn how_it_stands(approvals: &Approvals, id: u64) -> Ended {
     }
 }
 
-/// Leaves room for one more of this action. What surely did nothing goes first, the oldest of it, and one that goes on never.
+/// Leaves room for one more of this action, by what surely did nothing: the oldest of it first. All others stay their time, however
+/// many there are: of one that is not in the list Gideon says that it did nothing.
 fn make_room(all: &mut Vec<Try>, action: &str) {
+    let did_nothing = |one: &Try| {
+        let how = one.ended.as_ref().map(|how| how.outcome);
+        one.action == action && how == Some(Whole::NotDone)
+    };
     while all.iter().filter(|one| one.action == action).count() >= MOST {
-        let ended = |one: &Try, nothing: bool| {
-            let how = one.ended.as_ref().map(|how| how.outcome == Whole::NotDone);
-            one.action == action && how.is_some_and(|did_nothing| did_nothing || !nothing)
-        };
-        let first = |nothing| all.iter().position(|one| ended(one, nothing));
-        let Some(at) = first(true).or_else(|| first(false)) else {
+        let Some(at) = all.iter().position(did_nothing) else {
             return;
         };
         all.remove(at);
@@ -281,52 +281,72 @@ mod tests {
         }
     }
 
-    /// What surely did nothing goes first, and then the oldest. One that goes on is never lost.
+    /// What surely did nothing makes room, the oldest first. All others stay, also above that number.
     #[test]
-    fn no_more_than_so_many_are_kept() {
+    fn only_what_did_nothing_goes_before_its_time() {
         let tries = Tries::default();
-        let begin = |at, ended| {
-            tries.begin(one(at, None)).unwrap();
+        let now = 1_800_000_000;
+        let begin = |n: u64, ended: Option<Ended>| {
+            tries.begin(one(now + n, None)).unwrap();
             if let Some(ended) = ended {
-                tries.end(&at.to_string(), How::one(ended));
+                tries.end(&(now + n).to_string(), How::one(ended));
             }
         };
-        let now = 1_800_000_000;
-        begin(now, None);
-        for n in 1..50 {
+        begin(0, None);
+        begin(1, Some(Ended::NOT_KNOWN));
+        for n in 2..50 {
             let nothing = n == 7 || n == 9;
-            begin(
-                now + n,
-                Some(if nothing {
-                    Ended::not_done("changed")
-                } else {
-                    Ended::DONE
-                }),
-            );
+            let changed = Ended::not_done("changed");
+            begin(n, Some(if nothing { changed } else { Ended::DONE }));
         }
-        let mut other = one(now, None);
+        let mut other = one(now, Some(Ended::not_done("changed")));
         other.action = "right".into();
         tries.begin(other).unwrap();
-        let gone = |n: u64| {
-            let ticket = json!((now + n).to_string());
-            !tries
-                .last("booking")
-                .unwrap()
-                .iter()
-                .any(|one| one["ticket"] == ticket)
+        let there = || -> Vec<u64> {
+            let all = tries.last("booking").unwrap();
+            let at = |one: &Value| one["ticket"].as_str().unwrap().parse::<u64>().unwrap() - now;
+            all.iter().map(at).collect()
         };
-        assert!(!gone(7));
-        for (next, first_gone) in [(50, 7), (51, 9), (52, 1), (53, 2)] {
-            assert!(!gone(first_gone), "{first_gone}");
-            begin(now + next, Some(Ended::DONE));
-            assert!(gone(first_gone), "{first_gone}");
-            assert_eq!(tries.last("booking").unwrap().len(), 50);
+        let without =
+            |gone: &[u64], to| -> Vec<u64> { (0..to).filter(|n| !gone.contains(n)).collect() };
+        for (next, gone) in [(50, &[7][..]), (51, &[7, 9]), (52, &[7, 9]), (53, &[7, 9])] {
+            begin(next, Some(Ended::DONE));
+            assert_eq!(there(), without(gone, next + 1));
         }
-        assert!(!gone(0), "nobody knows yet what comes of that one");
         assert_eq!(
             tries.last("right").unwrap().len(),
             1,
             "each action has its own"
         );
+        // After its days each goes.
+        begin(1 + KEPT, None);
+        assert!(!there().contains(&1));
+        assert!(there().contains(&2));
+    }
+
+    /// The disk does not take it: then no yes is carried out, and the list is what it was.
+    #[test]
+    fn what_is_not_written_took_nothing_away() {
+        let dir = std::env::temp_dir().join(format!("ebmcp-tries-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(FILE);
+        let tries = Tries {
+            file: Some(file.clone()),
+            ..Tries::default()
+        };
+        let now = 1_800_000_000;
+        for n in 0..50 {
+            tries.begin(one(now + n, None)).unwrap();
+            tries.end(&(now + n).to_string(), How::one(Ended::not_done("changed")));
+        }
+        let before = tries.last("booking");
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert!(tries.begin(one(now + 50, None)).is_err());
+        assert_eq!(tries.last("booking"), before);
+        std::fs::remove_dir(&file).unwrap();
+        tries.begin(one(now + 50, None)).unwrap();
+        assert_eq!(tries.last("booking").unwrap().len(), 50);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

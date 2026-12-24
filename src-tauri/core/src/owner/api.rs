@@ -515,8 +515,8 @@ async fn look(State(state): State<Arc<AppState>>, id: Id, RawQuery(given): RawQu
                     "busy",
                     "EB MCP is nog bezig met nakijken of wacht op zijn beurt bij e-Boekhouden. Probeer het zo opnieuw.",
                 ),
-                // The last two are of a yes, and this is none.
-                Unread::NoAnswer | Unread::Stopped | Unread::Expired => (
+                // The others are of a yes, and this is none.
+                Unread::NoAnswer | Unread::Stopped | Unread::Expired | Unread::InvoiceFirst => (
                     "no_answer",
                     "e-Boekhouden gaf geen bruikbaar antwoord, dus of het nog klopt is niet te zien.",
                 ),
@@ -535,7 +535,9 @@ async fn look(State(state): State<Arc<AppState>>, id: Id, RawQuery(given): RawQu
             };
             return Err(Refused::of(why, &state, id));
         };
-        let until = tokio::time::Instant::now() + LOOK;
+        // From here on, whatever comes of this look: nothing of an earlier one stands beside it.
+        state.pasts.forget(id);
+        let until = tokio::time::Instant::now() + state.look_wait();
         match tokio::time::timeout_at(until, looked).await {
             Ok(Ok(Looked::Done)) => {}
             Ok(Ok(Looked::Not(why))) => return Err(not_looked(why)),

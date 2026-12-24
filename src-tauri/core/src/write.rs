@@ -449,6 +449,16 @@ impl Soort {
         )
     }
 
+    /// Whether a mutation of this kind pays an invoice of that one. An invoice can stand in a memoriaal as well.
+    pub(crate) fn pays(self, invoice: Self) -> bool {
+        match invoice {
+            Self::FactuurOntvangen => self == Self::FactuurbetalingVerstuurd,
+            Self::FactuurVerstuurd => self == Self::FactuurbetalingOntvangen,
+            Self::Memoriaal => self.is_betaling(),
+            _ => false,
+        }
+    }
+
     /// Booked on a bank or cash account: the payments and geld ontvangen or uitgegeven.
     fn is_geld(self) -> bool {
         self.is_betaling() || matches!(self, Self::GeldOntvangen | Self::GeldUitgegeven)

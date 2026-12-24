@@ -230,6 +230,9 @@ and after the yes the period is opened and exactly that is put in it.
 - The very same call never makes a second proposal in silence, and never runs beside one that still runs. In the same conversation the question of the one that waits
   is put again; in another one the client hears its number and how long it waits. When it means a second, equal
   change it says so with `ook_naast_voorstel` and that number, and the proposal tells the user that there are two.
+- **A payment names the invoice it is for, as long as that is a proposal itself** ("Let op, nog niet geboekt", with its number): the same company, relatie and invoice number, and the kind that this payment is for. That invoice was booked, and the yes to the payment
+  that named it still counts. It ended otherwise, and that is a new version. An invoice that was asked after the payment is named from the next look on, and the payment does not go before it either way. With one yes to both the payment goes after the invoice, and when it has its turn while the
+  invoice is no booking, nothing is sent and it waits again: e-Boekhouden would not find that invoice. A payment that did not name that invoice waits again as a new version, that says so. After that the owner decides: a yes to the version that names no invoice any more sends it. Where the account needs no approval nothing is held back.
 - Two changes that were not the same can become it: a look makes a new version of the one, and that is what the other one does. So with each
   new version it is looked up again whether another one waits, was carried out since this one was asked, or went out without a clear answer, and the new version says so.
   When it became something else than what went out, that warning goes.

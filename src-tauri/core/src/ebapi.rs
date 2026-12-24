@@ -68,6 +68,8 @@ pub enum Unread {
     Stopped,
     /// The yes was good for a few minutes, and those were over before it left.
     Expired,
+    /// It pays an invoice that did not become a booking (`Approvals::waits_for_its_invoice`).
+    InvoiceFirst,
 }
 
 impl ApiCall {

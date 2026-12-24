@@ -30,7 +30,7 @@
     },
     {
       "kind": "invoice_waits",
-      "text": "Factuur HE-26-4417 is nog niet geboekt: die wacht in voorstel 4417.",
+      "text": "factuur HE-26-4417 moet eerst geboekt zijn: dat is voorstel 4417",
       "proposals": [
         "4417"
       ],
@@ -71,8 +71,8 @@
       "value": "Factuur HE-26-4390 is waarschijnlijk al betaald met mutatie 902 van 15-12-2026."
     },
     {
-      "label": "Let op",
-      "value": "Factuur HE-26-4417 is nog niet geboekt: die wacht in voorstel 4417."
+      "label": "Let op, nog niet geboekt",
+      "value": "factuur HE-26-4417 moet eerst geboekt zijn: dat is voorstel 4417"
     }
   ],
   "booking": {

@@ -1418,6 +1418,8 @@ struct Waiting {
     done: Option<Already>,
     /// It pays invoices that wait to be booked themselves.
     unbooked: Option<Already>,
+    /// The invoices it pays that were no booking when it got its yes, whether it named them or not. They end before it has its turn.
+    pays: BTreeSet<u64>,
     /// EB MCP could not look, and why.
     tried: Option<Tried>,
     /// A look found it different once: a yes that does not say for which revision it is no longer counts.
@@ -1552,6 +1554,11 @@ struct Questions {
     at: u64,
 }
 
+/// Of which kind a mutation is, from the request that books it.
+fn soort_of(body: &Value) -> Option<Soort> {
+    Soort::from_nr(body["mutatie"]["soort"].as_u64()?)
+}
+
 /// Lines as the user reads them: nothing in them hides, and a label is one line that ends at its own colon: an invoice number
 /// with one in it does not read as a value.
 fn presented(lines: Vec<Line>) -> Vec<Line> {
@@ -1668,6 +1675,7 @@ impl Waiting {
                     "een factuur hiervan moet eerst geboekt zijn, en was een voorstel",
                 ),
             }),
+            pays: BTreeSet::new(),
             tried: saved.tried.then(|| Tried {
                 what: Unread::NoAnswer,
                 had_yes: true,
@@ -1733,7 +1741,8 @@ impl Waiting {
         let mut mind = |kind, line| told(kind, line, Vec::new());
         // Told on its own (`Proposal::stopped`).
         mind(None, stopped.map(|s| line("Let op, veranderd", s.words())));
-        let tried = self.tried.as_ref().map(|Tried { had_yes, why, .. }| match had_yes {
+        let tried = self.tried.as_ref().map(|Tried { had_yes, why, what }| match had_yes {
+            true if *what == Unread::InvoiceFirst => line(NOT_LOOKED, why),
             true => line(
                 NOT_LOOKED,
                 format!("na het akkoord kon EB MCP dit niet eerst nakijken in e-Boekhouden, dus er is niets verstuurd: {why}"),
@@ -2328,7 +2337,6 @@ impl Approvals {
             let waits = Self::waits_too(&inner, None, &technical.known, None);
             let done = Self::already(&inner, None, &technical.known, now, &[]);
             let tried_before = Self::warning(&inner, &ask.tool, &technical.known, now);
-            let unbooked = Self::unbooked(&inner, None, ask.account_id, ask.facts.as_ref(), None);
             let kept = Kept {
                 raw: again.raw,
                 shown: Shown {
@@ -2341,6 +2349,7 @@ impl Approvals {
                 },
                 source: again.source,
             };
+            let unbooked = Self::unbooked(&inner, None, ask.account_id, &kept.shown, None);
             let statement = ask.statement.take();
             let conversation = technical.conversation.clone();
             let mut detail = Self::new_detail(&mut inner, ask, technical, now, false);
@@ -2371,6 +2380,7 @@ impl Approvals {
                 waits,
                 done,
                 unbooked,
+                pays: BTreeSet::new(),
                 tried: None,
                 differed: false,
                 blocked: false,
@@ -2469,16 +2479,17 @@ impl Approvals {
         })
     }
 
-    /// The invoices a payment is for that are no booking yet, since they wait as a proposal of the same company. `named` as in
-    /// `waits_too`: who gives the one its yes and then the other did both knowing it, so nothing changes in between.
+    /// The invoices a payment is for that are no booking yet, since they are a proposal of the same company that waits or runs.
+    /// `named` as in `waits_too`: who gives the one its yes and then the other did both knowing it, so nothing changes in between.
     fn unbooked(
         inner: &Inner,
         id: Option<u64>,
         account: Uuid,
-        facts: Option<&Facts>,
+        shown: &Shown,
         named: Option<&[(u64, bool)]>,
     ) -> Option<Already> {
-        let payments = &facts?.booking.as_ref()?.payments;
+        let payments = &shown.facts.as_ref()?.booking.as_ref()?.payments;
+        let paid_by = soort_of(&shown.body)?;
         let same =
             |one: &str, other: &str| one.trim().to_lowercase() == other.trim().to_lowercase();
         let (mut by, mut told) = (Vec::new(), Vec::new());
@@ -2486,7 +2497,7 @@ impl Approvals {
             let proposal = &detail.record.proposal;
             let number = proposal.id;
             let there = match (detail.record.status, named) {
-                (Status::Waiting, None) => true,
+                (Status::Waiting | Status::Running, None) => true,
                 (Status::Waiting | Status::Running | Status::Done, Some(named)) => {
                     named.iter().any(|(other, _)| *other == number)
                 }
@@ -2501,10 +2512,15 @@ impl Approvals {
                 .pending
                 .get(&number)
                 .or_else(|| inner.running.get(&number));
-            let facts = waiting.map_or(detail.facts.as_ref(), |w| w.kept.shown.facts.as_ref());
-            let Some(booking) = facts.and_then(|facts| facts.booking.as_ref()) else {
+            let (facts, body) = waiting.map_or((&detail.facts, &detail.body), |waiting| {
+                (&waiting.kept.shown.facts, &waiting.kept.shown.body)
+            });
+            let Some(booking) = facts.as_ref().and_then(|facts| facts.booking.as_ref()) else {
                 continue;
             };
+            if !soort_of(body).is_some_and(|soort| paid_by.pays(soort)) {
+                continue;
+            }
             let (Some(relation), Some(invoice)) = (&booking.relation, &booking.invoice) else {
                 continue;
             };
@@ -2524,6 +2540,88 @@ impl Approvals {
             by,
             line: line(UNBOOKED, told.join("\n")),
         })
+    }
+
+    /// Puts a payment back when its yes has its turn and an invoice it is for did not become a booking: e-Boekhouden would not find it.
+    /// The yeses of one company go one after the other, so what got its yes before this one has ended by now. `false`: it can go.
+    ///
+    /// When the proposal did not name that invoice it waits as another version, that says so.
+    pub fn waits_for_its_invoice(&self, id: u64, turn: Turn) -> bool {
+        let inner = self.lock();
+        let of = |id: u64| inner.records.iter().find(|d| d.record.proposal.id == id);
+        let waiting = Self::of_turn(&inner, id, turn).filter(|_| matches!(turn, Turn::Yes(_)));
+        let Some((waiting, detail)) = waiting.zip(of(id)) else {
+            return false;
+        };
+        let ids = |some: &Option<Already>| -> BTreeSet<u64> {
+            let by = some.iter().flat_map(|one| &one.by);
+            by.map(|(other, _)| *other).collect()
+        };
+        let said = ids(&waiting.unbooked);
+        let mut all = &said | &waiting.pays;
+        // And one that came after the yes.
+        all.extend(ids(&Self::unbooked_of(&inner, detail, waiting)));
+        // It stays to be read until the next look, so it says how it was.
+        let how = |other: &u64| {
+            Some(match of(*other).map(|d| d.record.status) {
+                Some(Status::Done) => return None,
+                Some(Status::Waiting) => "wachtte nog op akkoord",
+                Some(Status::Running) => "was nog bezig",
+                Some(Status::Failed) => "was mislukt",
+                Some(Status::Unknown) => "was misschien geboekt en misschien niet",
+                Some(_) => "ging niet door",
+                None => "was niet meer terug te vinden",
+            })
+        };
+        let not_booked: Vec<(u64, &str)> = all
+            .iter()
+            .filter_map(|other| Some((*other, how(other)?)))
+            .collect();
+        if not_booked.is_empty() {
+            return false;
+        }
+        let another = not_booked.iter().any(|(other, _)| !said.contains(other));
+        let told: Vec<String> = not_booked
+            .iter()
+            .map(|(other, how)| format!("voorstel {other} {how}"))
+            .collect();
+        let why = format!(
+            "eerst moest de factuur geboekt zijn die hiermee betaald wordt, en dat was zij niet, dus er is niets verstuurd: {}",
+            told.join(", ")
+        );
+        drop(inner);
+        self.reopen(id, turn, |waiting, _| {
+            waiting.tried = Some(Tried {
+                what: Unread::InvoiceFirst,
+                had_yes: true,
+                why,
+            });
+            another
+        });
+        true
+    }
+
+    /// The invoices this one is for that are no booking at this moment, whatever it said of them.
+    fn unbooked_of(inner: &Inner, detail: &Detail, waiting: &Waiting) -> Option<Already> {
+        let proposal = &detail.record.proposal;
+        let shown = &waiting.kept.shown;
+        Self::unbooked(inner, Some(proposal.id), proposal.account_id, shown, None)
+    }
+
+    /// In which order several get their yes: the oldest first, for a later one names the ones before it that look alike. What pays an
+    /// invoice that is among them goes after all the others, or it would leave before that one is booked. Also when it does not name that
+    /// one yet, since nobody looked after it came.
+    fn in_turn(inner: &Inner, ids: &mut [(u64, Option<u64>)]) {
+        let all: BTreeSet<u64> = ids.iter().map(|(id, _)| *id).collect();
+        let pays_one = |id: &u64| {
+            let detail = inner.records.iter().find(|d| d.record.proposal.id == *id);
+            let Some((waiting, detail)) = inner.pending.get(id).zip(detail) else {
+                return false;
+            };
+            let of_it = Self::unbooked_of(inner, detail, waiting);
+            of_it.is_some_and(|of_it| of_it.by.iter().any(|(other, _)| all.contains(other)))
+        };
+        ids.sort_by_cached_key(|(id, _)| (pays_one(id), *id));
     }
 
     /// The name of something that is done once, when it is still known.
@@ -2739,10 +2837,9 @@ impl Approvals {
         let by = |one: Option<&Already>| one.map(|one| one.by.clone());
         let before = (by(said.0), by(said.1), by(waiting.waits.as_ref()));
         let unbooked_before = by(waiting.unbooked.as_ref());
-        let facts = waiting.kept.shown.facts.clone();
-        let unbooked = |named: Option<&[(u64, bool)]>| {
-            Self::unbooked(inner, Some(id), account, facts.as_ref(), named)
-        };
+        let shown = &waiting.kept.shown;
+        let unbooked =
+            |named: Option<&[(u64, bool)]>| Self::unbooked(inner, Some(id), account, shown, named);
         let knowing = waiting.knowing();
         let (mut done, mut tried) =
             Self::told_by_now(inner, id, &known, &tool, asked_at, said, &knowing);
@@ -3498,14 +3595,14 @@ impl Approvals {
         let Some(waiting) = inner.pending.get(&id) else {
             return Err(NotApproved::Gone);
         };
-        let is_now = inner
-            .records
-            .iter()
-            .find(|d| d.record.proposal.id == id)
-            .map_or(1, |d| d.record.proposal.revision);
+        let detail = inner.records.iter().find(|d| d.record.proposal.id == id);
+        let is_now = detail.map_or(1, |d| d.record.proposal.revision);
         if revision.map_or(waiting.differed, |seen| seen != is_now) {
             return Err(NotApproved::Changed(is_now));
         }
+        let pays = detail.and_then(|detail| Self::unbooked_of(inner, detail, waiting));
+        let pays = pays.iter().flat_map(|one| &one.by);
+        let pays: BTreeSet<u64> = pays.map(|(other, _)| *other).collect();
         let Some(runner) = self.runner.get() else {
             log::error!("proposal {id}: nothing runs the changes here, so it goes on waiting");
             return Err(NotApproved::Gone);
@@ -3518,6 +3615,7 @@ impl Approvals {
         }
         if let Some(mut waiting) = inner.pending.remove(&id) {
             waiting.yes = this;
+            waiting.pays = pays;
             (waiting.stop_mark, waiting.until) = match yes.good {
                 Some(good) => (Some(good.stop_mark), Some(good.until)),
                 None => (self.stop_mark(), None),
@@ -3719,7 +3817,6 @@ impl Approvals {
             };
             said.filter_map(warning).collect()
         });
-        let soort = waiting.and_then(|w| w.kept.shown.body["mutatie"]["soort"].as_u64());
         let hash = waiting.and_then(|w| w.file_hash.clone());
         Whole {
             record: detail.record.clone(),
@@ -3743,7 +3840,7 @@ impl Approvals {
             before: proposal.stopped.as_ref().is_some_and(|s| s.before)
                 || waiting.is_some_and(|w| w.blocked),
             by_question: waiting.is_some_and(|w| w.by_question),
-            soort: soort.and_then(Soort::from_nr),
+            soort: waiting.and_then(|w| soort_of(&w.kept.shown.body)),
             changes: detail.args["nr"]
                 .as_u64()
                 .filter(|_| proposal.tool == "mutatie_wijzigen"),
@@ -3857,7 +3954,7 @@ impl Approvals {
     }
 
     /// A yes from Gideon to these proposals, each when it still is what was said yes to (`same`). All of them are held against that under
-    /// one lock and before the first gets its yes, since that changes what is said of others. The oldest first, as in `decide_all_shown`.
+    /// one lock and before the first gets its yes, since that changes what is said of others. In the order of `in_turn`.
     /// What comes of each is heard through what this gives for it. `None`: it does not wait any more, or is something else now, and
     /// nothing happens.
     pub fn approve_same(
@@ -3880,7 +3977,8 @@ impl Approvals {
             let revision = detail.record.proposal.revision;
             same(&Self::whole_of(&inner, detail), &mark).then_some(revision)
         };
-        let held: Vec<(u64, Option<u64>)> = ids.iter().map(|id| (*id, held(id))).collect();
+        let mut held: Vec<(u64, Option<u64>)> = ids.iter().map(|id| (*id, held(id))).collect();
+        Self::in_turn(&inner, &mut held);
         let mut given = Vec::new();
         for (id, revision) in held {
             let yes = Yes {
@@ -3965,12 +4063,12 @@ impl Approvals {
             );
             let (known, asked_at) = (detail.known.clone(), proposal.asked_at);
             let tool = proposal.tool.clone();
-            let facts = waiting.kept.shown.facts.as_ref();
-            let unbooked = Self::unbooked(&inner, Some(id), account, facts, None);
+            let unbooked = Self::unbooked(&inner, Some(id), account, &waiting.kept.shown, None);
             let by = |one: &Option<Already>| one.as_ref().map(|one| one.by.clone());
             // Whoever looks sees how it is by now: the invoice was booked, or came to wait.
             another |= !had_yes && by(&unbooked) != by(&waiting.unbooked);
             if another {
+                waiting.differed = true;
                 waiting.unbooked = unbooked;
                 if let Some(detail) = inner.record_mut(id) {
                     detail.record.proposal.revision += 1;
@@ -4177,9 +4275,8 @@ impl Approvals {
     ) -> DecideAll {
         let mut done = DecideAll::default();
         let mut inner = self.lock();
-        // The oldest first: a later one names the ones before it that look alike, so the yes to it was given knowing them.
         let mut shown = shown.to_vec();
-        shown.sort_by_key(|(id, _)| *id);
+        Self::in_turn(&inner, &mut shown);
         for (id, revision) in shown {
             if done.decided.contains(&id) || done.gone.contains(&id) {
                 continue;
@@ -4833,8 +4930,7 @@ impl Approvals {
             let waits = Self::waits_too(inner, Some(id), &known, Some(&named));
             let unbooked = inner.pending.get(&id).and_then(|waiting| {
                 let named = &waiting.unbooked.as_ref()?.by;
-                let facts = waiting.kept.shown.facts.as_ref();
-                Self::unbooked(inner, Some(id), account, facts, Some(named))
+                Self::unbooked(inner, Some(id), account, &waiting.kept.shown, Some(named))
             });
             let knowing = inner
                 .pending
