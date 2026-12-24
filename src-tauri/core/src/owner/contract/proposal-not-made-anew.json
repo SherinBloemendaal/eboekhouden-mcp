@@ -17,10 +17,13 @@
   "expires_at": "2026-12-30T11:50:00Z",
   "batch": null,
   "for_good": false,
+  "ways": [],
   "warnings": [
     {
       "kind": "not_looked",
-      "text": "De laatste keer kon dit niet opnieuw worden opgebouwd."
+      "text": "De laatste keer kon dit niet opnieuw worden opgebouwd.",
+      "proposals": [],
+      "mutation": null
     }
   ],
   "words": [
@@ -94,6 +97,7 @@
     "vat": null,
     "bank": null
   },
+  "before": null,
   "mail": null,
   "paper": {
     "name": "KH-9981.heic",

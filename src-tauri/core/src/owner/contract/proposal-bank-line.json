@@ -17,10 +17,18 @@
   "expires_at": "2026-12-30T11:20:00Z",
   "batch": null,
   "for_good": false,
+  "ways": [
+    "client",
+    "chat"
+  ],
   "warnings": [
     {
       "kind": "second",
-      "text": "Precies deze wijziging wacht al in voorstel 4398."
+      "text": "Precies deze wijziging wacht al in voorstel 4398.",
+      "proposals": [
+        "4398"
+      ],
+      "mutation": null
     }
   ],
   "words": [
@@ -88,6 +96,7 @@
       "text": "GARAGE VAN LOON DUINZICHT"
     }
   },
+  "before": null,
   "mail": null,
   "paper": null,
   "stopped": null

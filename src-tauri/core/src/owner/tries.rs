@@ -17,6 +17,9 @@ use crate::yes::{Came, Ended, stamp};
 /// How long a try is kept.
 const KEPT: u64 = 8 * 24 * 60 * 60;
 
+/// How many of one action are kept, so that whoever asks for one statement after the other does not fill the disk.
+const MOST: usize = 50;
+
 const FILE: &str = "yeses.json";
 
 /// The name of one that could not be read, with the second it was set aside.
@@ -137,6 +140,21 @@ pub fn how_it_stands(approvals: &Approvals, id: u64) -> Ended {
     }
 }
 
+/// Leaves room for one more of this action. What surely did nothing goes first, the oldest of it, and one that goes on never.
+fn make_room(all: &mut Vec<Try>, action: &str) {
+    while all.iter().filter(|one| one.action == action).count() >= MOST {
+        let ended = |one: &Try, nothing: bool| {
+            let how = one.ended.as_ref().map(|how| how.outcome == Whole::NotDone);
+            one.action == action && how.is_some_and(|did_nothing| did_nothing || !nothing)
+        };
+        let first = |nothing| all.iter().position(|one| ended(one, nothing));
+        let Some(at) = first(true).or_else(|| first(false)) else {
+            return;
+        };
+        all.remove(at);
+    }
+}
+
 /// Whether tries of the last days stand in a file that was set aside.
 fn some_lost(file: &Path) -> bool {
     let since = (now_ms() / 1000).saturating_sub(KEPT);
@@ -219,10 +237,10 @@ impl Tries {
         let mut all = self.lock();
         let now = one.at;
         all.retain(|one| one.at + KEPT > now);
+        let before = all.clone();
+        make_room(&mut all, &one.action);
         all.push(one);
-        self.write(&all).inspect_err(|_| {
-            all.pop();
-        })
+        self.write(&all).inspect_err(|_| *all = before)
     }
 
     /// Writes down how it ended. When the disk does not take that, it is told from the history at the next start.
@@ -245,5 +263,70 @@ impl Tries {
         let all = self.lock();
         let of = all.iter().filter(|one| one.action == action);
         Some(of.map(Try::body).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn one(at: u64, ended: Option<Ended>) -> Try {
+        Try {
+            ticket: at.to_string(),
+            action: "booking".into(),
+            device: "iPhone".into(),
+            at,
+            ids: vec![1],
+            ended: ended.map(How::one),
+        }
+    }
+
+    /// What surely did nothing goes first, and then the oldest. One that goes on is never lost.
+    #[test]
+    fn no_more_than_so_many_are_kept() {
+        let tries = Tries::default();
+        let begin = |at, ended| {
+            tries.begin(one(at, None)).unwrap();
+            if let Some(ended) = ended {
+                tries.end(&at.to_string(), How::one(ended));
+            }
+        };
+        let now = 1_800_000_000;
+        begin(now, None);
+        for n in 1..50 {
+            let nothing = n == 7 || n == 9;
+            begin(
+                now + n,
+                Some(if nothing {
+                    Ended::not_done("changed")
+                } else {
+                    Ended::DONE
+                }),
+            );
+        }
+        let mut other = one(now, None);
+        other.action = "right".into();
+        tries.begin(other).unwrap();
+        let gone = |n: u64| {
+            let ticket = json!((now + n).to_string());
+            !tries
+                .last("booking")
+                .unwrap()
+                .iter()
+                .any(|one| one["ticket"] == ticket)
+        };
+        assert!(!gone(7));
+        for (next, first_gone) in [(50, 7), (51, 9), (52, 1), (53, 2)] {
+            assert!(!gone(first_gone), "{first_gone}");
+            begin(now + next, Some(Ended::DONE));
+            assert!(gone(first_gone), "{first_gone}");
+            assert_eq!(tries.last("booking").unwrap().len(), 50);
+        }
+        assert!(!gone(0), "nobody knows yet what comes of that one");
+        assert_eq!(
+            tries.last("right").unwrap().len(),
+            1,
+            "each action has its own"
+        );
     }
 }

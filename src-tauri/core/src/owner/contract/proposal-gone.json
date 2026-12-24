@@ -17,6 +17,7 @@
   "expires_at": "2026-12-29T14:24:00Z",
   "batch": null,
   "for_good": false,
+  "ways": [],
   "warnings": [],
   "words": [
     {
@@ -79,6 +80,7 @@
       "text": "PARKEREN CENTRUM"
     }
   },
+  "before": null,
   "mail": null,
   "paper": null,
   "stopped": {

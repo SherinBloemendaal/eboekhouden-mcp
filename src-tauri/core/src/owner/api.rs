@@ -18,12 +18,13 @@ use axum::routing::{get, patch, post};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 
-use super::{booking, right, shapes, yeses};
+use super::shapes::Ways;
+use super::{booking, past, right, shapes, yeses};
 use crate::accounts::{Kind, Level, NotLess};
 use crate::approvals::{AsShown, Looked, NotAnswered, Place, Status};
 use crate::ebapi::Unread;
 use crate::service::{returned_message, returned_remark};
-use crate::state::{AppEvent, AppState, ClientApproval, NotStarted, SignedIn, now_ms};
+use crate::state::{AppEvent, AppState, NotStarted, SignedIn, now_ms};
 
 /// The version of the calls.
 pub const API: u32 = 1;
@@ -114,7 +115,9 @@ impl Refused {
 }
 
 fn now(state: &AppState, id: u64) -> Option<Value> {
-    state.approvals.whole(id).map(|one| shapes::proposal(&one))
+    let ways = Ways::of(state);
+    let one = state.approvals.whole(id)?;
+    Some(shapes::proposal(state, &ways, &one))
 }
 
 pub(super) fn answer(answered: Answered) -> Response {
@@ -262,16 +265,7 @@ pub(super) fn body<T: serde::de::DeserializeOwned>(
 
 async fn status(State(state): State<Arc<AppState>>, RawQuery(given): RawQuery) -> Response {
     answer(query(given.as_deref(), []).map(|[]| {
-        let ways = [
-            ("client", state.client_approval() != ClientApproval::Off),
-            ("chat", state.chat_approval()),
-            ("gideon", state.yeses().is_some_and(|yeses| yeses.on())),
-        ];
-        let ways: Vec<&str> = ways
-            .iter()
-            .filter(|(_, open)| *open)
-            .map(|(way, _)| *way)
-            .collect();
+        let ways = Ways::of(&state).all();
         json!({"companies": all_companies(&state), "waiting": state.approvals.count(), "ways": ways, "yes": yeses::status(&state)})
     }))
 }
@@ -485,8 +479,9 @@ async fn sign_out(
 async fn proposals(State(state): State<Arc<AppState>>, RawQuery(given): RawQuery) -> Response {
     answer(query(given.as_deref(), []).map(|[]| {
         let all = state.approvals.open_whole();
+        let ways = Ways::of(&state);
         json!({
-            "proposals": all.iter().map(shapes::proposal).collect::<Vec<_>>(),
+            "proposals": all.iter().map(|one| shapes::proposal(&state, &ways, one)).collect::<Vec<_>>(),
             "last_tries": booking::last_tries(&state),
         })
     }))
@@ -540,13 +535,16 @@ async fn look(State(state): State<Arc<AppState>>, id: Id, RawQuery(given): RawQu
             };
             return Err(Refused::of(why, &state, id));
         };
-        match tokio::time::timeout(LOOK, looked).await {
+        let until = tokio::time::Instant::now() + LOOK;
+        match tokio::time::timeout_at(until, looked).await {
             Ok(Ok(Looked::Done)) => {}
             Ok(Ok(Looked::Not(why))) => return Err(not_looked(why)),
             // The runner is gone: the server is stopping.
             Ok(Err(_)) => return Err(not_looked(Unread::NoAnswer)),
             Err(_) => return Err(not_looked(Unread::Busy)),
         }
+        // In what is left of the same time. When that is over the proposal is there without it.
+        let _ = tokio::time::timeout_at(until, past::read(&state, id)).await;
         let one = now(&state, id).ok_or_else(Refused::no_proposal)?;
         Ok(json!({"proposal": one}))
     };

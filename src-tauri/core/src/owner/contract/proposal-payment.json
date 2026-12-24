@@ -17,10 +17,24 @@
   "expires_at": "2026-12-30T12:40:00Z",
   "batch": null,
   "for_good": false,
+  "ways": [
+    "client",
+    "chat"
+  ],
   "warnings": [
     {
       "kind": "already_done",
-      "text": "Factuur HE-26-4390 is waarschijnlijk al betaald met mutatie 902 van 15-12-2026."
+      "text": "Factuur HE-26-4390 is waarschijnlijk al betaald met mutatie 902 van 15-12-2026.",
+      "proposals": [],
+      "mutation": 902
+    },
+    {
+      "kind": "invoice_waits",
+      "text": "Factuur HE-26-4417 is nog niet geboekt: die wacht in voorstel 4417.",
+      "proposals": [
+        "4417"
+      ],
+      "mutation": null
     }
   ],
   "words": [
@@ -55,6 +69,10 @@
     {
       "label": "Let op",
       "value": "Factuur HE-26-4390 is waarschijnlijk al betaald met mutatie 902 van 15-12-2026."
+    },
+    {
+      "label": "Let op",
+      "value": "Factuur HE-26-4417 is nog niet geboekt: die wacht in voorstel 4417."
     }
   ],
   "booking": {
@@ -95,6 +113,7 @@
       "text": "HOUTHANDEL DE EIK 4417 4390"
     }
   },
+  "before": null,
   "mail": null,
   "paper": null,
   "stopped": null

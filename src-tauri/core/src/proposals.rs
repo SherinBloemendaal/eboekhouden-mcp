@@ -75,6 +75,9 @@ pub struct Again {
     /// Which others did the same, and whether each was done or still ran when this was written.
     #[serde(default)]
     pub done: Vec<(u64, bool)>,
+    /// Which others have to be booked before it, since they are the invoices it pays.
+    #[serde(default)]
+    pub unbooked: Vec<(u64, bool)>,
     /// The user was told that a look could not be made.
     pub tried: bool,
     pub blocked: bool,

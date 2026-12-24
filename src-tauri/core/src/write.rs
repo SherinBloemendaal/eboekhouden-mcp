@@ -288,7 +288,7 @@ impl Books {
         }
     }
 
-    fn ledger(&self, id: u64) -> facts::Ledger {
+    pub(crate) fn ledger(&self, id: u64) -> facts::Ledger {
         match self.by_id(id) {
             Some(r) => facts::Ledger {
                 code: r.code.clone(),
@@ -413,7 +413,7 @@ impl Soort {
         }
     }
 
-    fn from_nr(nr: u64) -> Option<Self> {
+    pub(crate) fn from_nr(nr: u64) -> Option<Self> {
         Some(match nr {
             1 => Self::FactuurOntvangen,
             2 => Self::FactuurVerstuurd,
