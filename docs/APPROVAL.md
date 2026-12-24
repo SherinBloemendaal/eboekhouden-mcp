@@ -160,6 +160,8 @@ and after the yes the period is opened and exactly that is put in it.
 - The very same call never makes a second proposal in silence, and never runs beside one that still runs. In the same conversation the question of the one that waits
   is put again; in another one the client hears its number and how long it waits. When it means a second, equal
   change it says so with `ook_naast_voorstel` and that number, and the proposal tells the user that there are two.
+- Two changes that were not the same can become it: a look makes a new version of the one, and that is what the other one does. So with each
+  new version it is looked up again whether another one waits, or was carried out since this one was asked, and the new version says so.
 
 A conversation is known by its MCP session. A gateway that puts several conversations in one session makes them look like
 one; then the question is put again instead of the number being told, and still nothing goes up twice.
@@ -171,10 +173,10 @@ files 0600:
 
 | File | What | How long |
 |---|---|---|
-| `<id>.json` | The proposal, with the arguments whole, to run its tool again | Until it ended and the history on the disk has that |
-| `<id>.file` | The bytes of the file it takes along | Until it ended |
-| `<id>.sent` | From just before the first request: that it may have left, and by what the same change is known. No arguments | Until it ended with a clear outcome and the history has that. Without one: a week after it ended |
-| `<id>.<part>.damaged` | One that could not be read, or a copy | A week, also while the program runs |
+| `proposal-<id>.json` | The proposal, with the arguments whole, to run its tool again | Until it ended and the history on the disk has that |
+| `proposal-<id>.file` | The bytes of the file it takes along | Until it ended |
+| `proposal-<id>.sent` | From just before the first request: that it may have left, and by what the same change is known. No arguments | Until it ended with a clear outcome and the history has that. Without one: a week after it ended |
+| `proposal-<id>.<part>.damaged` | One that could not be read, or a copy | A week, also while the program runs |
 
 A file is written whole, synced and renamed, and what is in it is checked with a SHA-256 when it is read. A proposal that cannot be
 written does not go up, and a change whose leaving cannot be written, in both files, does not leave.
@@ -192,12 +194,13 @@ written does not go up, and a change whose leaving cannot be written, in both fi
 | | What happens |
 |---|---|
 | The disk is full, or the folder cannot be written | No proposal goes up, and no change leaves: both say why. What waits already stays as it was on the disk |
-| It is full when a look finds another version, or when a question is put | That cannot be written, so the proposal ends with the program. Or "versie 2" would be given out twice, for two things, or the word of the client (`akkoord_geven`) could approve what the user was asked himself |
+| It is full when a look finds another version, or when a question is put | That cannot be written, so the proposal ends with the program, and says so. Or "versie 2" would be given out twice, for two things, or the word of the client (`akkoord_geven`) could approve what the user was asked himself |
 | The disk gets full after a request left | Its files go on saying that it was sent, so after a restart it is `onbekend`, and never "nothing was changed" |
 | Killed while a file was written | The new one is half there under another name; the whole one is in its place and counts. The half one is removed at the start, as are the bytes of a proposal that did not come to be |
-| A file is damaged, or in a format this version does not know | It is not run and set aside. A change that was sent is known by its other file. Otherwise nobody can say how far it was, so it is `onbekend`; when the history does not have it either, its number says that EB MCP cannot read it any more |
+| A file is damaged, or in a format this version does not know | It is not run and set aside. A change that was sent is known by its other file. Otherwise nobody can say how far it was, so it is `onbekend`; when the history does not have it either, its number says that EB MCP cannot read it any more. **Then the same change is not known again**: when both files of a change that was sent are damaged and the history was not written yet, the same call goes out once more on an account that needs no approval. That takes two damaged files in the seconds before the history is written |
+| A file says that it ended and that it waits, or has a version no proposal can have | The same as a damaged one |
 | A proposal another version of the program made, in the format this one knows | It waits. After a yes its tool runs again and is compared, so when this version makes something else of it, or cannot make it, nothing is sent and it says so |
-| `proposals` is a link, or was there already | A link is refused, and the program does not start. In a folder that was there, only files with a name this program gives are read, closed to others or removed |
+| `proposals` is a link, or was there already | A link is refused, and the program does not start. In a folder that was there, only files with a name this program gives (`proposal-12.json`) are read, closed to others or removed: `2024.json` is somebody else's. A number more than a million past the last one of the history is not of this program either, and is left where it is |
 
 At the start the account list and the settings count as they are then: a right that is off or an account that is gone refuses what waited
 of it, other sign-in details let it lapse, and where a change is put to the user in a question, only his answer to that approves it.
@@ -208,23 +211,47 @@ an hour, and `wacht_tot` says that moment.
 **A file is believed no further than it can be checked.** Its SHA-256 says that it is whole, and not who wrote it. So the title and the
 lines the user reads are made from what is compared after his yes, the company's name comes from the account list, and how it is
 asked from the tool and the settings. It waits until seven days from now at most, also when a clock ran ahead. That there was a warning, or a look that failed, is kept, and the words for it are made anew. A copy under another number is set
-aside, and so is one of a change that waits already. What cannot be checked: who asked it and when, and whether a
-warning was there about a part of it (the one about the same change is made anew from the history). Who can write in this folder can also
-write in the history and the account list.
+aside, and so is one of a change that waits already. The checksum of an upload is that of the bytes in the folder. A file that stood in the
+call is held against the call, and its name and path follow from the call. The accounts of a statement are held against those e-Boekhouden gave a moment ago,
+by id, number and name: when they are not the same, nothing goes and the new version says which account it is.
+
+What cannot be checked, since nothing else says it:
+
+- who asked it and when, and whether a warning was there about a part of it (the one about the same change is made
+  anew from the history);
+- **what an earlier yes was for.** "Was 500, is nu 100" compares with what stands in the file as seen. The "is nu" is what is compared after
+  the yes; the "was" is the word of the file;
+- the bytes of a file that came from a path or from the upload service. The user sees those bytes in the preview, and of an upload the start of their checksum;
+- what stands of a change that was sent (`.sent`): there is nothing left to compare it with.
+
+Who can write in this folder can also write in the history and the account list.
 
 **What is in the files.** The arguments whole, since a masked one cannot be run again. So nothing of these files goes into a
 log, the history or an answer to an AI client; those have their masked and shortened copy, as before. The session at e-Boekhouden, the
 password of an account and the token of the server are never part of a proposal. A secret in what a client or e-Boekhouden wrote is
-known by its name (`core/src/hidden.rs`): under a key like `password`, `token`, `sleutel`, `apiKey`, `beveiligingscode`, `pincode` or
-`jwt`, and in a text behind `token=`, `wachtwoord:`, `Bearer` and the like, in `https://name:password@`, or a JSON web token.
+known by its name (`core/src/hidden.rs`).
+
+**That is a net with holes, and not a promise.** The folder is only for its user to read; the net keeps the common ones out of it. A false
+hit costs an ordinary proposal its week, so it rather misses an odd one:
+
+| | Seen as a secret |
+|---|---|
+| The name of a field, whole words | `password`, `wachtwoord`, `apiKey`, `client_secret`, `beveiligingscode`, `pincode`, `jwt`, and also `token`, `secret`, `sleutel`, `cookie`, `pin` |
+| In a text, behind a name that says it by itself | `wachtwoord: Welkom01`, also with the value alone on the next line; `je wachtwoord is Welkom01`; `Authorization: Bearer ...`; `X-Api-Key: ...` |
+| In a text, behind a word that can mean something else (`token`, `sleutel`, `cookie`, `pin`, `geheim`) | After `=`, as in a url. After `:` only when the value is written as a code: letters and digits, 16 or more |
+| By how it is written | `https://name:password@host`, `Bearer` with a code, a JSON web token |
+
+Not seen, and so on the disk as any other word: `ww: Welkom01`, `inlogcode 4711`, `pin: 4711`, "de code is appelboom", the words after the first
+of a password with spaces in it, a secret in a file that goes along, and one that is called something this table does not have.
 
 - In the files stands `[verborgen]` in its place, the same for every value and never a hash: a code of four digits is found from its
   hash at once.
-- When the arguments or the words the user reads hold one, the proposal is not written and ends with the program.
+- When the arguments or the words the user reads hold one, the proposal is not written and ends with the program. The user reads that in the
+  proposal, and the client in the answer: `wacht_tot` says "zolang EB MCP draait, uiterlijk ...", and `niet_bewaard` what that means.
 - A look has to see that such a value became another one. For that it is kept as a hash with a random key that is only in the memory of
   the program. After a restart the key is gone, so nobody can tell: it counts as changed, the first yes sends nothing and says why,
   and the next one counts.
-- A secret without such a name beside it ("de code is appelboom") is not known as one, and stands in the files as any other word.
+- A text is gone through once, however long it is and whatever stands in it.
 
 **One program at a time** has the folder, by a lock. A server that finds it in use waits 15 seconds for the one before it, and
 then does not start. The lock is one of the system: a container on a Mac does not see the one of a program beside it.
@@ -243,7 +270,7 @@ before an EB MCP starts on a copy that is put back, withdraw all that waits in i
 files does it, and at the start each of them has lapsed:
 
 ```sh
-rm -f ~/.eb-mcp/data/proposals/*.json ~/.eb-mcp/data/proposals/*.file
+rm -f ~/.eb-mcp/data/proposals/proposal-*.json ~/.eb-mcp/data/proposals/proposal-*.file
 ```
 
 Leave the `.sent` files: they say what may have been carried out. Then look in e-Boekhouden what was changed since the copy was made: an
@@ -258,7 +285,7 @@ their number to another change (then they get a new one, and say so). **Before g
 or runs (`akkoord_status`) and settle it in e-Boekhouden: as long as 0.9 runs, it does not know them, and the same call goes out again,
 without a question on an account that needs no approval.
 
-The tests for this are in `core/src/again/tests/disk.rs`, `folder.rs` and `starts.rs`; the last one starts the server and the app as they
+The tests for this are in `core/src/again/tests/disk.rs`, `folder.rs`, `second.rs` and `starts.rs`; the last one starts the server and the app as they
 are. Three are run by hand:
 
 ```sh
@@ -275,9 +302,16 @@ EB_DIR=<that folder> cargo test -p eb-mcp-core --lib the_way_back_reads -- --ign
 `EB_MCP_CLIENT_APPROVAL`. EB MCP looks at it first and then asks itself, with everything in it as it is now and with its
 version. The tool takes no yes: only the answer to the question counts. It is held by the right the change itself needs.
 
-A question rests after it was put: 5 seconds the first time, then twice as long each time, up to 10 minutes. That holds for this tool and for the
-same call sent again, and nothing is read at e-Boekhouden for a question that is not put. The user reads how often it was
-asked. Another conversation may ask; when it is known that it is another one than made the proposal, the question says so. After a
-restart that is not known.
+A question rests after it was put, or closed without an answer: 5 seconds the first time, then twice as long each time, up to a minute. That
+holds for this tool and for the same call sent again, and nothing is read at e-Boekhouden for a question that is not put.
+
+- It counts by the change and not by its number: withdrawn and asked anew it is the same question. The new proposal waits, and
+  the answer says from when its question may be put.
+- It counts for one conversation. What another one asked makes nobody wait.
+- A yes ends it: when nothing went out after it since something is different now, that is asked at once.
+- After an hour, or a restart, nobody counts any more.
+
+The user reads how often the change was put to him. Another conversation may ask; when it is known that it is another one than
+made the proposal, the question says so. After a restart that is not known.
 
 It leads to the same changes as the tools that ask for them, so **in hando it gets the level the changing tools have**.
