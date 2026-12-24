@@ -3421,7 +3421,7 @@ fn abonnementen_in(
     vandaag: Date,
     abonnementen: &Value,
 ) -> Result<Vec<Line>, String> {
-    use crate::listed::{cells, column, date, day};
+    use crate::listed::{column, date, day, subscription};
     let unknown = || {
         "e-Boekhouden gaf de lijst met abonnementen in een onbekende vorm terug, dus EB MCP kan niet laten zien voor wie en voor welk bedrag er facturen komen. Er is niets gemaakt; doe dit in e-Boekhouden zelf.".to_owned()
     };
@@ -3451,7 +3451,7 @@ fn abonnementen_in(
         return Ok(sure
             .iter()
             .enumerate()
-            .map(|(at, row)| line(&format!("Abonnement {}", at + 1), cells(row, &["id"])))
+            .map(|(at, row)| line(&format!("Abonnement {}", at + 1), subscription(row)))
             .collect());
     }
     let stopped: Vec<&Value> = sure
@@ -3472,7 +3472,13 @@ fn abonnementen_in(
         ("Zeker in deze periode", &sure),
     ] {
         if !rows.is_empty() {
-            let rows: Vec<String> = rows.iter().map(|row| cells(row, &[])).collect();
+            let rows: Vec<String> = rows
+                .iter()
+                .map(|row| {
+                    let id = row.get("id").map(|id| format!(", id {id}"));
+                    format!("{}{}", subscription(row), id.unwrap_or_default())
+                })
+                .collect();
             why.push_str(&format!("\n{what}:\n{}", rows.join("\n")));
         }
     }
@@ -5292,7 +5298,10 @@ mod tests {
                 dates
                     .iter()
                     .enumerate()
-                    .map(|(n, date)| json!({"id": n, "naam": format!("Hosting {n}"), "relatie": format!("De Eik {n}"), "prolongatiedatum": format!("{date}T00:00:00"), "bedrag": 12.5 + n as f64}))
+                    .map(|(n, date)| json!({"id": n, "nummer": format!("Hosting {n}"), "relatie": format!("De Eik {n}"), "relatieId": 900 + n,
+                        "bedragExcl": 12.5 + n as f64, "bedragIncl": 15.13 + n as f64, "totaal": 15.13 + n as f64, "startDatum": "2025-01-01T00:00:00",
+                        "expiratieDatum": format!("{date}T00:00:00"), "eindDatum": null, "per": "Jaar", "perMonth": 1.04, "emailen": 0,
+                        "geenFactuur": 0, "incasso": 0, "printen": 0}))
                     .collect(),
             )
         };
@@ -5346,7 +5355,7 @@ mod tests {
         }
         // One that is stopped and stands in the list: the others would be named wrong, so the refusal names it.
         for (column, value) in [
-            ("einddatum", json!("2026-10-31T00:00:00")),
+            ("eindDatum", json!("2026-10-31T00:00:00")),
             ("actief", json!(false)),
             ("isGestopt", json!(true)),
         ] {
@@ -5362,11 +5371,17 @@ mod tests {
                 "{why}"
             );
         }
-        for column in ["relatie", "bedrag", "prolongatiedatum"] {
+        for columns in [
+            vec!["relatie"],
+            vec!["bedragExcl", "bedragIncl", "totaal"],
+            vec!["expiratieDatum"],
+        ] {
             let mut list = list(&dates);
-            list[0].as_object_mut().unwrap().remove(column);
+            for column in &columns {
+                list[0].as_object_mut().unwrap().remove(*column);
+            }
             let why = refused(3, Venster::Verlopen, list);
-            assert!(why.contains("onbekende vorm"), "{column}: {why}");
+            assert!(why.contains("onbekende vorm"), "{columns:?}: {why}");
         }
         assert_eq!(
             built.body,

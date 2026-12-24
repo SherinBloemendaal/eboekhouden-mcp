@@ -33,6 +33,96 @@ pub fn cells(row: &Value, skip: &[&str]) -> String {
         .join(", ")
 }
 
+/// A subscription as the list has it (`abonnement/gridtable`), in the user's words. A column that is not known here stands
+/// behind them as it is.
+pub fn subscription(row: &Value) -> String {
+    /// `nummer` is the name, and the list cuts it off here.
+    const NAME: usize = 50;
+    let text = |key: &str| {
+        let text = row.get(key)?.as_str()?.trim();
+        (!text.is_empty()).then(|| text.to_owned())
+    };
+    let money = |key: &str| row.get(key).filter(|value| value.is_number()).map(amount);
+    let day = |key: &str| row.get(key).and_then(date).map(dutch);
+    let is = |key: &str, what: bool| {
+        row.get(key).is_some_and(|value| {
+            value.as_bool() == Some(what) || value.as_f64() == Some(f64::from(u8::from(what)))
+        })
+    };
+    // Each with its columns: those are not said again below. One whose value is not understood is.
+    let mut said: Vec<&str> = vec!["id", "relatieId", "perMonth"];
+    let mut words: Vec<String> = Vec::new();
+    let mut say = |key: &'static str, what: Option<String>| {
+        if let Some(what) = what {
+            said.push(key);
+            words.push(what);
+        }
+    };
+    say(
+        "nummer",
+        text("nummer").map(|name| {
+            let cut = name.chars().count() >= NAME;
+            let cut = if cut {
+                " (de lijst geeft hoogstens 50 tekens)"
+            } else {
+                ""
+            };
+            format!("{name}{cut}")
+        }),
+    );
+    say(
+        "relatie",
+        text("relatie").map(|who| format!("relatie {who}")),
+    );
+    say(
+        "bedragExcl",
+        money("bedragExcl").map(|much| format!("{much} excl. btw")),
+    );
+    say(
+        "bedragIncl",
+        money("bedragIncl").map(|much| format!("{much} incl. btw")),
+    );
+    say(
+        "per",
+        text("per").map(|per| format!("per {}", per.to_lowercase())),
+    );
+    say(
+        "startDatum",
+        day("startDatum").map(|on| format!("start {on}")),
+    );
+    say(
+        "expiratieDatum",
+        day("expiratieDatum").map(|on| format!("prolongatiedatum {on}")),
+    );
+    say(
+        "eindDatum",
+        day("eindDatum").map(|on| format!("einddatum {on}")),
+    );
+    for (key, yes) in [
+        ("geenFactuur", "LET OP: staat op geen factuur"),
+        ("emailen", "e-mailen aan"),
+        ("printen", "printen aan"),
+        ("incasso", "incasso aan"),
+    ] {
+        say(key, is(key, true).then(|| yes.to_owned()));
+    }
+    // Only when it says something else than the two amounts.
+    if ["bedragExcl", "bedragIncl"]
+        .iter()
+        .any(|key| money(key).is_some() && money(key) == money("totaal"))
+    {
+        said.push("totaal");
+    }
+    // Off is the way most of them are.
+    let switches = ["geenFactuur", "emailen", "printen", "incasso"];
+    said.extend(switches.iter().filter(|key| is(key, false)));
+    let rest = cells(row, &said);
+    if !rest.is_empty() {
+        words.push(rest);
+    }
+    words.join(", ")
+}
+
 /// An amount to the cent; one that is no whole number of cents as e-Boekhouden gives it, and never rounded in silence.
 fn amount(value: &Value) -> String {
     crate::cents::of(value).map_or_else(|| value.to_string(), euro)
@@ -118,6 +208,52 @@ mod tests {
             assert!(words.contains(part), "{part} in {words}");
         }
         assert!(!words.contains("leeg") && !words.contains("niets") && !words.contains('7'));
+    }
+
+    #[test]
+    fn says_a_subscription_in_words() {
+        let row = json!({"id": 71, "nummer": "Hosting", "relatie": "De Eik", "relatieId": 903, "bedragExcl": 85.9, "bedragIncl": 103.94,
+            "totaal": 103.94, "startDatum": "2025-05-28T00:00:00", "expiratieDatum": "2027-05-28T00:00:00", "eindDatum": null,
+            "per": "Jaar", "perMonth": 7.16, "emailen": 0, "geenFactuur": 0, "incasso": 0, "printen": 0});
+        assert_eq!(
+            subscription(&row),
+            "Hosting, relatie De Eik, 85,90 excl. btw, 103,94 incl. btw, per jaar, start 28-05-2025, prolongatiedatum 28-05-2027"
+        );
+        let with = |key: &str, value: Value| {
+            let mut row = row.clone();
+            row[key] = value;
+            subscription(&row)
+        };
+        for (key, value, words) in [
+            (
+                "eindDatum",
+                json!("2027-01-31T00:00:00"),
+                ", einddatum 31-01-2027",
+            ),
+            ("geenFactuur", json!(1), ", LET OP: staat op geen factuur"),
+            (
+                "geenFactuur",
+                json!(true),
+                ", LET OP: staat op geen factuur",
+            ),
+            ("emailen", json!(1), ", e-mailen aan"),
+            ("printen", json!(1), ", printen aan"),
+            ("incasso", json!(1), ", incasso aan"),
+            // What is not understood, or not known here, as it is.
+            ("geenFactuur", json!(2), ", geenFactuur 2"),
+            ("eindDatum", json!("ooit"), ", eindDatum ooit"),
+            ("totaal", json!(99.5), ", totaal 99,50"),
+            ("korting", json!("10%"), ", korting 10%"),
+        ] {
+            let said = with(key, value);
+            assert!(said.ends_with(words), "{key}: {said}");
+        }
+        // The list gives no more of the name than this.
+        let name = "n".repeat(50);
+        assert!(with("nummer", json!(name)).starts_with(&format!(
+            "{name} (de lijst geeft hoogstens 50 tekens), relatie"
+        )));
+        assert!(!with("nummer", json!("n".repeat(49))).contains("hoogstens"));
     }
 
     #[test]
