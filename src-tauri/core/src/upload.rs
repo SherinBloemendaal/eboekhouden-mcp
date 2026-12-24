@@ -14,7 +14,7 @@ use base64::Engine;
 const MAX: u64 = 5120 * 1024;
 
 /// A fetched upload: the name it was uploaded under, the bytes in base64 (what the existing file checks take),
-/// and the upload service's sha256 of the bytes for the approval.
+/// and the sha256 of those bytes for the approval.
 #[derive(Debug)]
 pub(crate) struct Fetched {
     pub naam: String,
@@ -23,6 +23,15 @@ pub(crate) struct Fetched {
 }
 
 impl Fetched {
+    /// The checksum is always that of these bytes, whoever says to know it.
+    pub fn of(naam: String, bytes: &[u8]) -> Self {
+        Self {
+            naam,
+            base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+            sha256: crate::proposals::sha256(bytes),
+        }
+    }
+
     /// The approval line for the file: the upload id and the start of its hash, so the yes covers this file.
     pub fn line(&self, id: &str) -> String {
         format!(
@@ -99,7 +108,6 @@ pub(crate) async fn fetch(id: &str) -> Result<Fetched, String> {
             .to_owned()
     };
     let naam = percent_decode(&header("x-upload-naam"));
-    let sha256 = header("x-upload-sha256");
     if answer.content_length().is_some_and(|n| n > MAX) {
         return Err(
             "Het bestand is groter dan 5 MB; dat neemt het digitaal archief niet aan".into(),
@@ -117,11 +125,7 @@ pub(crate) async fn fetch(id: &str) -> Result<Fetched, String> {
     if naam.is_empty() {
         return Err("De uploaddienst gaf geen bestandsnaam mee".into());
     }
-    Ok(Fetched {
-        naam,
-        base64: base64::engine::general_purpose::STANDARD.encode(&bytes),
-        sha256,
-    })
+    Ok(Fetched::of(naam, &bytes))
 }
 
 /// `encodeURIComponent` undone, for the name header. Invalid sequences stay as they are.
@@ -225,7 +229,8 @@ mod tests {
                 .unwrap(),
             b"%PDF-1.7 bon"
         );
-        assert_eq!(f.line("up_goed"), "up_goed (sha256 e1d8b2f95c03)");
+        // Of the bytes that came, and not what the service says of them.
+        assert_eq!(f.line("up_goed"), "up_goed (sha256 1c76e1a26952)");
         assert!(fetch("up_weg").await.unwrap_err().contains("verlopen"));
     }
 }

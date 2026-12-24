@@ -735,8 +735,8 @@ async fn until_when_it_waits_is_the_same_everywhere() {
     }
 }
 
-/// A question rests after it was put, twice as long each time, however often a client asks for it. The user reads how often it
-/// was, and when it is known that another conversation asks.
+/// A question rests after it was put, twice as long each time, however often a client asks for it in the same
+/// conversation, and also when it takes the proposal back and asks anew. The user reads how often it was.
 #[tokio::test]
 async fn a_question_is_not_put_again_and_again() {
     let fake = Fake::new(Rights::ASK).await.serve(true).await;
@@ -784,21 +784,38 @@ async fn a_question_is_not_put_again_and_again() {
         "nothing is read for a question that is not put"
     );
     assert_eq!(fake.state.approvals.list()[0].id, id, "it goes on waiting");
+    // Taken back and asked anew it is the same question: it waits as a proposal, and nothing is put to the user.
+    let gone = talk
+        .call("akkoord_intrekken", json!({"voorstel_id": id}))
+        .await;
+    assert!(!gone.error, "{}", gone.text);
+    let said = talk
+        .asked("mutatie_toevoegen", booking(), "accept", || {})
+        .await;
+    assert!(said.questions.is_empty());
+    assert!(
+        said.json()["let_op"].as_str().unwrap().contains("net nog"),
+        "{}",
+        said.text
+    );
+    let id = said.id();
+    // Only the user's own answer approves it, though no question was put for this number.
+    fake.state.set_chat_approval(true);
+    assert!(fake.state.approvals.by_question(id));
+    fake.state.set_chat_approval(false);
+    let again = json!({"voorstel_id": id});
     // Each time twice as long.
     let rest = Duration::from_millis(300);
     fake.state.approvals.set_rest(rest);
+    let conversation = talk.session.clone();
     for (times, waited) in [(2, rest), (3, rest * 2)] {
-        let other = fake.talk().await;
         let since = std::time::Instant::now();
-        fake.state.approvals.question_closed(id);
+        fake.state
+            .approvals
+            .question_closed(id, Some(&conversation));
         let said = loop {
-            let said = other
-                .asked(
-                    "akkoord_opnieuw_vragen",
-                    json!({"voorstel_id": id}),
-                    "cancel",
-                    || {},
-                )
+            let said = talk
+                .asked("akkoord_opnieuw_vragen", again.clone(), "cancel", || {})
                 .await;
             if !said.questions.is_empty() {
                 break said;
@@ -808,37 +825,29 @@ async fn a_question_is_not_put_again_and_again() {
         assert!(since.elapsed() >= waited, "{times}");
         assert!(
             said.questions[0].contains(&format!("Gesteld: voor de {times}e keer"))
-                && said.questions[0].contains("uit een ander gesprek"),
+                && !said.questions[0].contains("ander gesprek"),
             "{}",
             said.questions[0]
         );
     }
     // It rests from when it was closed, however long it was open.
-    fake.state.approvals.set_rest(Duration::from_millis(50));
-    let open = || std::thread::sleep(Duration::from_millis(600));
-    let other = fake.talk().await;
+    fake.state.approvals.set_rest(Duration::from_millis(100));
     tokio::time::sleep(Duration::from_millis(500)).await;
-    let ask = |before: fn()| {
-        other.asked(
-            "akkoord_opnieuw_vragen",
-            json!({"voorstel_id": id}),
-            "cancel",
-            before,
-        )
-    };
-    assert_eq!(ask(open).await.questions.len(), 1);
-    assert!(ask(|| {}).await.questions.is_empty());
+    let open = || std::thread::sleep(Duration::from_millis(1000));
+    let said = talk
+        .asked("akkoord_opnieuw_vragen", again.clone(), "cancel", open)
+        .await;
+    assert_eq!(said.questions.len(), 1, "{}", said.text);
+    let said = talk
+        .asked("akkoord_opnieuw_vragen", again.clone(), "cancel", || {})
+        .await;
+    assert!(said.questions.is_empty());
     // How often is still known after a restart; from which conversation is not, and then nothing is said of it.
-    let again = fake.killed_and_started_as_server().await;
-    let said = again
+    let started = fake.killed_and_started_as_server().await;
+    let said = started
         .talk()
         .await
-        .asked(
-            "akkoord_opnieuw_vragen",
-            json!({"voorstel_id": id}),
-            "accept",
-            || {},
-        )
+        .asked("akkoord_opnieuw_vragen", again, "accept", || {})
         .await;
     assert!(
         said.questions[0].contains("voor de 5e keer")
@@ -848,4 +857,81 @@ async fn a_question_is_not_put_again_and_again() {
     );
     assert!(!said.error, "{}", said.text);
     assert_eq!(fake.sent().len(), 1);
+}
+
+/// What another conversation asks makes nobody wait: the user reads that it is another one. And a yes ends the rest, so what a
+/// look finds after it is asked at once.
+#[tokio::test]
+async fn a_question_does_not_wait_for_another_conversation_nor_after_a_yes() {
+    let fake = Fake::new(Rights::ASK).await.serve(true).await;
+    let talk = fake.talk().await;
+    let id = talk
+        .asked("factuur_mailen", mail(), "cancel", || {})
+        .await
+        .id();
+    let again = json!({"voorstel_id": id});
+    for _ in 0..10 {
+        let said = talk
+            .asked("akkoord_opnieuw_vragen", again.clone(), "cancel", || {})
+            .await;
+        assert_eq!(said.questions.len(), 1);
+    }
+    fake.state.approvals.set_rest(Duration::from_secs(60));
+    let said = talk
+        .asked("akkoord_opnieuw_vragen", again.clone(), "accept", || {})
+        .await;
+    assert!(said.questions.is_empty());
+    // Nor does the same change under a number of its own.
+    let own = fake.talk().await;
+    let mut second = mail();
+    second["ook_naast_voorstel"] = json!(id);
+    let said = own.asked("factuur_mailen", second, "cancel", || {}).await;
+    assert_eq!(said.questions.len(), 1, "{}", said.text);
+    let other = fake.talk().await;
+    fake.answer(
+        "GET factuuritem/griditems",
+        json!([{"id": 1, "omschrijving": "Advies", "aantal": 1, "prijs": 90.0}]),
+    );
+    let said = other
+        .asked("akkoord_opnieuw_vragen", again.clone(), "accept", || {
+            // Changed once more while the question is open, so the yes leads to another version.
+            fake.answer(
+                "GET factuuritem/griditems",
+                json!([{"id": 1, "omschrijving": "Advies", "aantal": 1, "prijs": 80.0}]),
+            )
+        })
+        .await;
+    assert_eq!(said.questions.len(), 1, "{}", said.text);
+    assert!(said.questions[0].contains("uit een ander gesprek"));
+    assert!(fake.sent().is_empty());
+    for talk in [&talk, &other] {
+        let said = talk
+            .asked("akkoord_opnieuw_vragen", again.clone(), "cancel", || {})
+            .await;
+        assert_eq!(said.questions.len(), 1, "the yes ended it: {}", said.text);
+    }
+}
+
+/// However often it was put, it never rests longer than a minute.
+#[tokio::test]
+async fn a_question_rests_a_minute_at_most() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let id = fake.talk().await.call("factuur_mailen", mail()).await.id();
+    let approvals = &fake.state.approvals;
+    for times in 1..=40 {
+        approvals.set_rest(Duration::ZERO);
+        assert_eq!(approvals.put_question(id, Some("a")).unwrap().times, times);
+        approvals.set_rest(Duration::from_secs(5));
+        let rest = approvals.put_question(id, Some("a")).unwrap_err();
+        let whole = Duration::from_secs(
+            [5, 10, 20, 40]
+                .get(times as usize - 1)
+                .copied()
+                .unwrap_or(60),
+        );
+        assert!(
+            rest <= whole && rest > whole - Duration::from_secs(2),
+            "{times}: {rest:?}"
+        );
+    }
 }

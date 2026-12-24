@@ -168,7 +168,7 @@ async fn both_programs_take_up_what_was_kept() {
             assert!(said.contains("alleen zijn antwoord daarop telt"), "{said}");
         }
         // Put there while it runs, so it is not the start that removes it.
-        let old = Folder::path(&dir).join("900.json.damaged");
+        let old = Folder::path(&dir).join("proposal-900.json.damaged");
         std::fs::write(&old, b"x").unwrap();
         std::fs::File::options()
             .append(true)

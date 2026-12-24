@@ -935,6 +935,20 @@ impl Statement {
         lines
     }
 
+    /// Takes over what this statement has from e-Boekhouden and from the call, as `made` has it from a moment ago. What the user
+    /// left on the sheet stays. What the account it is read in on was called and is called, when that is another: an account
+    /// is known by its id, since that is where the lines go.
+    pub fn renew(&mut self, made: &Statement) -> Option<(String, String)> {
+        let was = self.ledgers.get(self.ledger).cloned();
+        let same = |l: &Ledger| was.as_ref().is_some_and(|was| was.id == l.id);
+        self.ledger = made.ledgers.iter().position(same).unwrap_or(made.ledger);
+        self.ledgers = made.ledgers.clone();
+        self.file_name = made.file_name.clone();
+        let now = self.ledgers.get(self.ledger).cloned();
+        let label = |ledger: Option<Ledger>| ledger.map_or_else(String::new, |l| l.label());
+        (was != now).then(|| (label(was), label(now)))
+    }
+
     /// One change from the sheet.
     pub fn apply(&mut self, edit: Edit) -> Result<(), String> {
         const MAX_RULES: usize = 50;

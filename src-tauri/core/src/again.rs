@@ -38,6 +38,7 @@ use crate::approvals::{Booked, Differs, Job, Shown, Stopped, Turn, Why, Work};
 use crate::ebapi::TOO_LATE;
 use crate::readable;
 use crate::state::{AppEvent, AppState, now_ms};
+use crate::statement::Statement;
 use crate::tools::EbMcp;
 
 /// How long after its look a change may leave at the latest.
@@ -61,8 +62,8 @@ pub(crate) enum Report {
     Ended { error: bool, text: String },
     /// It is what was shown; nothing was sent, since this was only a look.
     Same,
-    /// It is something else now.
-    Differs(Shown),
+    /// It is something else now. With the statement this run made, for a proposal that has one.
+    Differs(Shown, Option<Box<Statement>>),
     /// The tool cannot build it any more.
     Blocked(Stopped),
     /// EB MCP could not look, or could not send right after it. Nothing was sent.
@@ -168,9 +169,9 @@ async fn one(state: &Arc<AppState>, peer: &Peer<RoleServer>, id: u64, turn: Turn
         match (redo.take(), ran) {
             (Some(Report::Ended { error, text }), _) => approvals.ended(id, error, text),
             (Some(Report::Same), _) => approvals.as_shown(id, turn, now_ms()),
-            (Some(Report::Differs(shown)), _) => {
+            (Some(Report::Differs(shown, made)), _) => {
                 log::info!("proposal {id} is not what was shown any more; nothing was sent");
-                approvals.differs(id, turn, shown, now_ms());
+                approvals.differs(id, turn, shown, made.as_deref(), now_ms());
             }
             (Some(Report::Blocked(stopped)), _) => {
                 log::info!("proposal {id} cannot be made any more; nothing was sent");

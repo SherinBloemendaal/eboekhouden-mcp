@@ -174,7 +174,11 @@ async fn a_copy_of_a_proposal_does_not_wait() {
     for inside in [false, true] {
         let dir = copied(&fake.dir);
         let folder = Folder::path(&dir);
-        std::fs::copy(folder.join(format!("{id}.json")), folder.join("40.json")).unwrap();
+        std::fs::copy(
+            folder.join(format!("proposal-{id}.json")),
+            folder.join("proposal-40.json"),
+        )
+        .unwrap();
         if inside {
             rewritten(&dir, 40, 1, |saved| {
                 saved["detail"]["id"] = json!(40);
@@ -186,7 +190,7 @@ async fn a_copy_of_a_proposal_does_not_wait() {
         let waits: Vec<u64> = again.state.approvals.list().iter().map(|p| p.id).collect();
         assert_eq!(waits, [id]);
         assert!(!again.state.approvals.decide(40, true, now_ms()));
-        assert!(again.on_disk("40.json.damaged").exists());
+        assert!(again.on_disk("proposal-40.json.damaged").exists());
         let status = again.status(40);
         assert_eq!(
             status,
@@ -290,11 +294,11 @@ async fn no_words_of_a_file_are_put_before_the_change() {
     for told in [
         "niet meer maken zoals het er staat",
         "Nog niet verstuurd",
-        "Let op, een tweede",
         "Let op, al eerder verstuurd",
     ] {
         assert!(said.contains(told), "{told}: {said}");
     }
+    assert!(!said.contains("een tweede"), "there is none: {said}");
     assert!(
         !again.state.approvals.decide(id, true, now_ms()),
         "no version named"
@@ -318,7 +322,9 @@ async fn a_warning_outlives_what_it_was_about() {
         let dir = copied(&again.dir);
         if only == "the file" {
             for part in ["json", "sent"] {
-                let _ = std::fs::remove_file(Folder::path(&dir).join(format!("{sent}.{part}")));
+                let _ = std::fs::remove_file(
+                    Folder::path(&dir).join(format!("proposal-{sent}.{part}")),
+                );
             }
         } else {
             rewritten(&dir, id, 1, |saved| {
@@ -359,14 +365,14 @@ async fn what_was_sent_is_still_known_after_an_older_version_ran() {
     let id = fake.state.approvals.last_id();
     assert_eq!(fake.status(id), Status::Unknown);
     fake.state.approvals.save().unwrap();
-    assert!(!fake.on_disk(&format!("{id}.json")).exists());
+    assert!(!fake.on_disk(&format!("proposal-{id}.json")).exists());
     let dir = copied(&fake.dir);
     older_ran(&dir, |_| {});
     let again = fake.started_from(dir).await;
     assert_eq!(again.status(id), Status::Unknown);
     asks_and_warns(&again).await;
     // After a week it counts for nothing any more, and the file goes.
-    let sent = fake.on_disk(&format!("{id}.sent"));
+    let sent = fake.on_disk(&format!("proposal-{id}.sent"));
     fake.state.approvals.tidy(now_ms() + 6 * DAY);
     assert!(sent.exists());
     fake.state.approvals.tidy(now_ms() + 8 * DAY);
@@ -438,7 +444,7 @@ async fn a_number_that_was_given_out_twice_approves_nothing_else() {
     let moved = again.state.approvals.get(sent + 1).unwrap().record;
     assert_eq!(moved.status, Status::Unknown);
     assert_eq!(moved.proposal.tool, "factuur_mailen");
-    assert!(!again.on_disk(&format!("{waits}.json")).exists());
+    assert!(!again.on_disk(&format!("proposal-{waits}.json")).exists());
 }
 
 /// The clock ran ahead when it was asked. It waits no longer than from now on, and a second start knows it as the same one.
@@ -493,7 +499,7 @@ async fn a_damaged_file_of_a_sent_change_does_not_make_it_forgotten() {
         for gone in [false, true] {
             let dir = copied(&fake.dir);
             for part in damaged {
-                let path = Folder::path(&dir).join(format!("{id}.{part}"));
+                let path = Folder::path(&dir).join(format!("proposal-{id}.{part}"));
                 if gone {
                     std::fs::remove_file(&path).unwrap();
                 } else {
@@ -524,12 +530,12 @@ async fn what_was_sent_does_not_wait_again_with_an_old_file() {
         .call("mutatie_toevoegen", booking())
         .await
         .id();
-    let old = std::fs::read(fake.on_disk(&format!("{id}.json"))).unwrap();
+    let old = std::fs::read(fake.on_disk(&format!("proposal-{id}.json"))).unwrap();
     fake.answer("POST mutatie", json!({"__wait": true}));
     assert!(fake.state.approvals.decide(id, true, now_ms()));
     fake.until_sent().await;
     let dir = copied(&fake.dir);
-    std::fs::write(Folder::path(&dir).join(format!("{id}.json")), old).unwrap();
+    std::fs::write(Folder::path(&dir).join(format!("proposal-{id}.json")), old).unwrap();
     let again = fake.started_from(dir).await;
     assert_eq!(again.status(id), Status::Unknown);
     assert_eq!(again.state.approvals.count(), 0);
@@ -552,7 +558,7 @@ async fn a_copy_that_is_put_back_waits_until_its_files_are_removed() {
     assert_eq!(fake.ended(id).await.status, Status::Done);
     let again = fake.started_from(copied(&backup)).await;
     assert_eq!(again.status(id), Status::Waiting, "nothing in it says so");
-    std::fs::remove_file(Folder::path(&backup).join(format!("{id}.json"))).unwrap();
+    std::fs::remove_file(Folder::path(&backup).join(format!("proposal-{id}.json"))).unwrap();
     let again = fake.started_from(backup).await;
     assert_eq!(again.status(id), Status::Lapsed);
     assert!(!again.state.approvals.decide(id, true, now_ms()));
@@ -579,12 +585,12 @@ async fn only_its_own_files_are_touched() {
         "brief.tmp".to_owned(),
         "scan.file".to_owned(),
         "7a.file".to_owned(),
-        "007.file".to_owned(),
+        "proposal-007.file".to_owned(),
         "+7.file".to_owned(),
         "oud.damaged".to_owned(),
         "7.tekst.damaged".to_owned(),
         "notities.json".to_owned(),
-        ".7.json.x.tmp".to_owned(),
+        ".proposal-7.json.x.tmp".to_owned(),
         format!(".brief.{unique}.tmp"),
     ];
     let long_ago = std::time::SystemTime::now() - Duration::from_secs(400 * 24 * 60 * 60);
@@ -595,14 +601,14 @@ async fn only_its_own_files_are_touched() {
         file.set_modified(long_ago).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
     }
-    std::fs::create_dir(folder.join("9.file")).unwrap();
+    std::fs::create_dir(folder.join("proposal-9.file")).unwrap();
     let elsewhere = dir.join("elders.txt");
     std::fs::write(&elsewhere, b"van een ander").unwrap();
     std::fs::set_permissions(&elsewhere, std::fs::Permissions::from_mode(0o644)).unwrap();
-    std::os::unix::fs::symlink(&elsewhere, folder.join("8.json")).unwrap();
-    let own = folder.join(format!("{id}.json"));
+    std::os::unix::fs::symlink(&elsewhere, folder.join("proposal-8.json")).unwrap();
+    let own = folder.join(format!("proposal-{id}.json"));
     std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o644)).unwrap();
-    let half = folder.join(format!(".{id}.json.{unique}.tmp"));
+    let half = folder.join(format!(".proposal-{id}.json.{unique}.tmp"));
     std::fs::write(&half, b"half").unwrap();
     let again = fake.started_from(dir.clone()).await;
     again.state.approvals.tidy(now_ms());
@@ -614,7 +620,7 @@ async fn only_its_own_files_are_touched() {
         assert_eq!(std::fs::read(&path).unwrap(), b"van een ander", "{name}");
         assert_eq!(mode(&path), 0o644, "{name}");
     }
-    assert!(folder.join("9.file").is_dir());
+    assert!(folder.join("proposal-9.file").is_dir());
     assert_eq!(mode(&elsewhere), 0o644);
     assert!(again.state.approvals.get(8).is_none());
 
@@ -623,14 +629,14 @@ async fn only_its_own_files_are_touched() {
         let data = std::env::temp_dir().join(format!("ebmcp-again-{}", Uuid::new_v4()));
         let target = data.join("van-een-ander");
         std::fs::create_dir_all(&target).unwrap();
-        std::fs::write(target.join("7.file"), b"van een ander").unwrap();
+        std::fs::write(target.join("proposal-7.file"), b"van een ander").unwrap();
         std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
         let own = Folder::path(&data);
         if link.is_empty() {
             std::os::unix::fs::symlink(&target, &own).unwrap();
         } else {
             std::fs::create_dir(&own).unwrap();
-            std::os::unix::fs::symlink(target.join("7.file"), own.join(link)).unwrap();
+            std::os::unix::fs::symlink(target.join("proposal-7.file"), own.join(link)).unwrap();
         }
         let approvals = crate::approvals::Approvals::default();
         let Err(crate::proposals::NotOpen::Failed(why)) = approvals.open_in(&data) else {
@@ -638,7 +644,7 @@ async fn only_its_own_files_are_touched() {
         };
         assert!(why.contains("koppeling"), "{why}");
         assert_eq!(
-            std::fs::read(target.join("7.file")).unwrap(),
+            std::fs::read(target.join("proposal-7.file")).unwrap(),
             b"van een ander"
         );
         assert_eq!(mode(&target), 0o755);
@@ -693,7 +699,7 @@ async fn the_files_come_and_go_in_order() {
             .split_off(0)
     };
     let id = talk.call("archief_uploaden", upload.clone()).await.id();
-    let file = |part: &str| fake.on_disk(&format!("{id}.{part}"));
+    let file = |part: &str| fake.on_disk(&format!("proposal-{id}.{part}"));
     assert_eq!(
         done(),
         [format!("write {id}.file"), format!("write {id}.json")]
@@ -721,10 +727,10 @@ async fn the_files_come_and_go_in_order() {
     assert!(!file("json").exists() && !file("sent").exists());
     // The same after a no.
     let refused = talk.call("archief_uploaden", upload).await.id();
-    assert!(fake.on_disk(&format!("{refused}.file")).exists());
+    assert!(fake.on_disk(&format!("proposal-{refused}.file")).exists());
     assert!(fake.state.approvals.decide(refused, false, now_ms()));
-    assert!(!fake.on_disk(&format!("{refused}.file")).exists());
-    assert!(fake.on_disk(&format!("{refused}.json")).exists());
+    assert!(!fake.on_disk(&format!("proposal-{refused}.file")).exists());
+    assert!(fake.on_disk(&format!("proposal-{refused}.json")).exists());
 }
 
 /// A request that never left is no request: it waits again, also after a restart, and nothing says that it was sent.
@@ -740,10 +746,10 @@ async fn what_did_not_leave_after_all_waits_again() {
     assert!(fake.state.approvals.decide(id, true, now_ms()));
     // As the gate does it, before anything is known of the answer.
     fake.state.approvals.sending(id).unwrap();
-    assert!(fake.on_disk(&format!("{id}.sent")).exists());
+    assert!(fake.on_disk(&format!("proposal-{id}.sent")).exists());
     assert_eq!(fake.killed_and_started().await.status(id), Status::Unknown);
     fake.state.approvals.not_sent(id);
-    assert!(!fake.on_disk(&format!("{id}.sent")).exists());
+    assert!(!fake.on_disk(&format!("proposal-{id}.sent")).exists());
     assert_eq!(fake.killed_and_started().await.status(id), Status::Waiting);
 }
 
@@ -752,7 +758,7 @@ async fn what_did_not_leave_after_all_waits_again() {
 async fn a_damaged_file_goes_after_a_week_without_a_restart() {
     let fake = Fake::new(Rights::ASK).await.serve(false).await;
     let aged = |days: u64| {
-        let path = fake.on_disk(&format!("{days}.json.damaged"));
+        let path = fake.on_disk(&format!("proposal-{days}.json.damaged"));
         std::fs::write(&path, b"x").unwrap();
         std::fs::File::options()
             .append(true)
@@ -847,7 +853,9 @@ async fn a_secret_in_the_request_is_not_kept() {
         .call("relatie_wijzigen", json!({"id": 3, "plaats": "Groningen"}))
         .await
         .id();
-    let kept = |part: &str| std::fs::read_to_string(fake.on_disk(&format!("{id}.{part}"))).unwrap();
+    let kept = |part: &str| {
+        std::fs::read_to_string(fake.on_disk(&format!("proposal-{id}.{part}"))).unwrap()
+    };
     let waits = kept("json");
     assert!(
         waits.contains("\"beveiligingscode\":\"[verborgen]\"")
@@ -873,7 +881,7 @@ async fn a_proposal_with_a_secret_in_its_words_ends_with_the_program() {
     let mut call = mail();
     call["bericht"] = json!("<p>Betaal op https://pay.example/?token=hunter2</p>");
     let id = fake.talk().await.call("factuur_mailen", call).await.id();
-    assert!(!fake.on_disk(&format!("{id}.json")).exists());
+    assert!(!fake.on_disk(&format!("proposal-{id}.json")).exists());
     fake.state.approvals.save().unwrap();
     assert_eq!(fake.killed_and_started().await.status(id), Status::Lapsed);
     // It can be approved as long as the program runs, and that it is sent is on the disk, without the secret.
@@ -885,7 +893,7 @@ async fn a_proposal_with_a_secret_in_its_words_ends_with_the_program() {
         "the mail itself is whole"
     );
     for part in ["json", "sent"] {
-        let text = std::fs::read_to_string(fake.on_disk(&format!("{id}.{part}"))).unwrap();
+        let text = std::fs::read_to_string(fake.on_disk(&format!("proposal-{id}.{part}"))).unwrap();
         assert!(!text.contains("hunter2"), "{text}");
     }
     assert_eq!(fake.killed_and_started().await.status(id), Status::Unknown);

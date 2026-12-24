@@ -91,7 +91,7 @@ pub struct Again {
 pub struct SavedSource {
     pub name: String,
     pub path: Option<PathBuf>,
-    pub upload: Option<(String, String)>,
+    pub upload: Option<String>,
     pub sha256: String,
 }
 
@@ -164,6 +164,10 @@ pub struct Found {
     pub bytes: Option<Arc<[u8]>>,
 }
 
+/// The highest number a proposal can have: far more than there will ever be, and far from where counting on goes wrong, here and
+/// in a window, that has no whole numbers above 2^53.
+pub const HIGHEST: u64 = 1 << 48;
+
 /// What the folder has under one number.
 pub struct Kept {
     pub id: u64,
@@ -196,6 +200,9 @@ const LOCK: &str = "lock";
 /// The end of the name of a file that was set aside.
 const ASIDE: &str = "damaged";
 
+/// How the name of each file of a proposal begins. A number alone can be anybody's: `2024.json`.
+const OWN: &str = "proposal-";
+
 /// The files of a proposal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
@@ -220,7 +227,7 @@ impl Part {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Name {
     Of(u64, Part),
-    /// Half written: `.12.json.<uuid>.tmp` (`logstore::write_private`).
+    /// Half written: `.proposal-12.json.<uuid>.tmp` (`logstore::write_private`).
     Half,
     Aside,
 }
@@ -228,10 +235,10 @@ enum Name {
 impl Name {
     fn of(name: &str) -> Option<Self> {
         let of = |name: &str| -> Option<(u64, Part)> {
-            let (id, part) = name.split_once('.')?;
+            let (id, part) = name.strip_prefix(OWN)?.split_once('.')?;
             let number: u64 = id.parse().ok()?;
             // Not "+7" or "007": those are nobody's here.
-            (number.to_string() == id).then_some(())?;
+            (number.to_string() == id && (1..=HIGHEST).contains(&number)).then_some(())?;
             let part = Part::ALL.into_iter().find(|p| p.name() == part)?;
             Some((number, part))
         };
@@ -261,6 +268,18 @@ fn whole<T: Serialize>(content: &T) -> Result<Vec<u8>, String> {
     text.push(b'\n');
     text.extend(content);
     Ok(text)
+}
+
+/// Whether it is the proposal its name says, with a version to count on from.
+fn sound(detail: &Detail, id: u64) -> Result<(), String> {
+    let proposal = &detail.record.proposal;
+    if proposal.id != id {
+        return Err("another proposal than its name says".into());
+    }
+    if !(1..=HIGHEST).contains(&proposal.revision) {
+        return Err("no version it can have".into());
+    }
+    Ok(())
 }
 
 /// The folder, open and locked.
@@ -346,7 +365,7 @@ impl Folder {
     }
 
     fn place(&self, id: u64, part: Part) -> PathBuf {
-        self.dir.join(format!("{id}.{}", part.name()))
+        self.dir.join(format!("{OWN}{id}.{}", part.name()))
     }
 
     /// Writes one proposal over what is there. `bytes`: its file, only when it is new. On the disk when this returns.
@@ -499,7 +518,7 @@ impl Folder {
     /// Keeps a file that is not used to look at. Each part under a name of its own, so the one does not take the place of the
     /// other.
     pub fn set_aside(&self, id: u64, part: Part) {
-        let aside = self.dir.join(format!("{id}.{}.{ASIDE}", part.name()));
+        let aside = self.dir.join(format!("{OWN}{id}.{}.{ASIDE}", part.name()));
         // From now on it counts how long it is set aside.
         if fs::rename(self.place(id, part), &aside).is_ok() {
             let _ = File::options()
@@ -511,9 +530,7 @@ impl Folder {
 
     fn read_sent(&self, id: u64) -> Result<Detail, String> {
         let detail: Detail = self.content(id, Part::Sent)?;
-        if detail.record.proposal.id != id {
-            return Err("another proposal than its name says".into());
-        }
+        sound(&detail, id)?;
         Ok(detail)
     }
 
@@ -543,8 +560,9 @@ impl Folder {
 
     fn read(&self, id: u64) -> Result<Found, String> {
         let saved: Saved = self.content(id, Part::Json)?;
-        if saved.detail.record.proposal.id != id {
-            return Err("another proposal than its name says".into());
+        sound(&saved.detail, id)?;
+        if saved.state == State::Ended && saved.detail.record.status.open() {
+            return Err("it ended, and it says that it did not".into());
         }
         let source = saved.waiting.as_ref().and_then(|w| w.source.as_ref());
         let bytes = match source {
