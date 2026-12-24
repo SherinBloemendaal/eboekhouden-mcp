@@ -7,6 +7,7 @@
 pub mod api;
 pub mod booking;
 pub mod door;
+pub mod ground;
 pub mod right;
 pub(crate) mod shapes;
 pub mod tries;

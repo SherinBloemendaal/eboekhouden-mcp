@@ -23,11 +23,14 @@ use eb_mcp_core::{admin, background, envfile};
 
 const USAGE: &str = "Gebruik:
   eb-mcp-server [serve] [--env-file <bestand>]     de server starten
+  eb-mcp-server serve --owner-approval --env-file <bestand>
+                                                   zo start root hem: alleen een akkoord van de eigenaar in Gideon telt
   eb-mcp-server service on [--env-file <bestand>]  de server op de achtergrond zetten, of opnieuw starten
   eb-mcp-server service off                        de dienst stoppen en weghalen
   eb-mcp-server service status                     of de dienst draait, en welke versie antwoordt
   eb-mcp-server service socket on --user <naam>    de wachtende wijzigingen laten zien aan een app van een andere
-                                                   gebruiker van deze computer (Gideon); akkoord geven kan daar niet
+                                                   gebruiker van deze computer (Gideon); akkoord geven kan daar
+                                                   alleen bij een server met --owner-approval
   eb-mcp-server service socket renew               die app een nieuw geheim geven
   eb-mcp-server service socket off
   eb-mcp-server service socket status
@@ -53,6 +56,7 @@ Een niveau is off (uit), ask (vragen) of auto. Elke opdracht met service socket,
 enum Command {
     Serve {
         env_file: Option<PathBuf>,
+        owner_approval: bool,
     },
     Version,
     Help,
@@ -117,6 +121,9 @@ enum Action {
     Import,
 }
 
+/// The one option without a value.
+const OWNER_APPROVAL: &str = "owner-approval";
+
 /// The options of a command line (`--name value` or `--name=value`), taken out one by one; what is left at
 /// the end was not meant for the command.
 struct Options(Vec<(String, String)>);
@@ -175,7 +182,11 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Command, String> {
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         match arg.strip_prefix("--") {
+            Some(OWNER_APPROVAL) => options.push((OWNER_APPROVAL.to_owned(), String::new())),
             Some(option) if !option.is_empty() => match option.split_once('=') {
+                Some((OWNER_APPROVAL, _)) => {
+                    return Err(format!("--{OWNER_APPROVAL} heeft geen waarde."));
+                }
                 Some((name, value)) => options.push((name.to_owned(), value.to_owned())),
                 None => {
                     let value = args
@@ -192,6 +203,7 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Command, String> {
     let command = match words[..] {
         [] | ["serve"] => Command::Serve {
             env_file: options.env_file()?,
+            owner_approval: options.take(OWNER_APPROVAL)?.is_some(),
         },
         ["service", "on"] => Command::ServiceOn {
             env_file: options.env_file()?,
@@ -335,7 +347,10 @@ async fn main() {
             println!("{USAGE}");
             0
         }
-        Command::Serve { env_file } => serve(env_file).await,
+        Command::Serve {
+            env_file,
+            owner_approval,
+        } => serve(env_file, owner_approval).await,
         Command::ServiceOn { env_file } => report(service_on(env_file).await),
         Command::ServiceOff => report(service_off()),
         Command::ServiceStatus => report(service_status().await),
@@ -355,18 +370,22 @@ fn report(outcome: Result<i32, String>) -> i32 {
     })
 }
 
-async fn serve(env_file: Option<PathBuf>) -> i32 {
+async fn serve(env_file: Option<PathBuf>, owner_approval: bool) -> i32 {
     let _ = log::set_logger(&server::StderrLog);
     log::set_max_level(log::LevelFilter::Info);
     let found = Settings::load(env_file.as_deref())
         .and_then(|settings| server::Config::from(|name| settings.var(name)));
-    let (config, accounts) = match found {
+    let (mut config, accounts) = match found {
         Ok(found) => found,
         Err(e) => {
             log::error!("{e}");
             return 2;
         }
     };
+    if owner_approval && let Err(e) = server::approved_by_owner(&mut config, env_file.as_deref()) {
+        log::error!("{e} De server start niet: akkoord van de eigenaar zou hier niets beschermen.");
+        return 2;
+    }
     if let Err(e) = server::run(config, accounts).await {
         log::error!("{e}");
         return 1;
@@ -427,7 +446,7 @@ async fn service_on(env_file: Option<PathBuf>) -> Result<i32, String> {
         );
     }
     let credentials = eb_mcp_core::creds::ServerCredentials {
-        passwords: server::password_store(&config.data),
+        passwords: server::password_store(&config.data, config.passwords),
         environment: config.credentials,
     };
     let missing = admin::without_credentials(&accounts, &credentials);
@@ -579,11 +598,24 @@ fn settings_of(
     Settings::load(env_file.as_deref())
 }
 
+/// The data folder a command works in. What root writes there the server of another user could not read, so root gives the command as that
+/// user.
+fn data_of(var: &impl Fn(&str) -> Option<String>) -> Result<PathBuf, String> {
+    let data = server::data_folder(var)?;
+    if envfile::of_another(&data) {
+        return Err(format!(
+            "De datamap {} is van een andere gebruiker. Geef deze opdracht als die gebruiker: sudo -u <gebruiker> eb-mcp-server ...",
+            data.display()
+        ));
+    }
+    Ok(data)
+}
+
 /// Also while the server runs: it looks at the disk each time.
 fn resume(env_file: Option<PathBuf>) -> Result<i32, String> {
     let service = background::installed().ok().flatten();
     let settings = settings_of(env_file, service.as_ref())?;
-    let data = server::data_folder(&|name: &str| settings.var(name))?;
+    let data = data_of(&|name: &str| settings.var(name))?;
     println!("{}", admin::resume(&data)?);
     Ok(0)
 }
@@ -591,7 +623,7 @@ fn resume(env_file: Option<PathBuf>) -> Result<i32, String> {
 fn history(env_file: Option<PathBuf>, action: HistoryAction) -> Result<i32, String> {
     let service = background::installed().ok().flatten();
     let settings = settings_of(env_file, service.as_ref())?;
-    let data = server::data_folder(&|name: &str| settings.var(name))?;
+    let data = data_of(&|name: &str| settings.var(name))?;
     println!(
         "{}",
         match action {
@@ -610,7 +642,7 @@ async fn socket(env_file: Option<PathBuf>, action: SocketAction) -> Result<i32, 
     use eb_mcp_core::owner::door::{self, Door};
     let service = background::installed().ok().flatten();
     let settings = settings_of(env_file, service.as_ref())?;
-    let data = server::data_folder(&|name: &str| settings.var(name))?;
+    let data = data_of(&|name: &str| settings.var(name))?;
     let is_off = "De socket staat uit: eb-mcp-server service socket on --user <naam> zet hem aan.";
     match action {
         SocketAction::On { user } => {
@@ -625,7 +657,7 @@ async fn socket(env_file: Option<PathBuf>, action: SocketAction) -> Result<i32, 
                 new.secret_file().display()
             );
             println!(
-                "Een app van {user} kan daarmee zien wat er wacht, het weigeren en het terugsturen. Akkoord geven kan er niet mee."
+                "Een app van {user} kan daarmee zien wat er wacht, het weigeren en het terugsturen. Akkoord geven kan er alleen als root de server start met --owner-approval."
             );
         }
         SocketAction::Off => {
@@ -667,11 +699,12 @@ fn account(env_file: Option<PathBuf>, action: Action) -> Result<i32, String> {
     let service = background::installed().ok().flatten();
     let settings = settings_of(env_file, service.as_ref())?;
     let var = |name: &str| settings.var(name);
-    let data = server::data_folder(&var)?;
+    let data = data_of(&var)?;
     let accounts = server::open_accounts(&data)?;
-    let passwords = server::password_store(&data);
+    let kept = server::Passwords::from(&var)?;
+    let passwords = server::password_store(&data, kept);
     let environment = server::credentials_given(&accounts, &var);
-    let kept_in = server::password_store_name();
+    let kept_in = kept.name();
     // Whether a server that runs has to read the list again.
     let mut list_changed = true;
     let said = match action {
@@ -751,19 +784,34 @@ mod tests {
 
     #[test]
     fn serves_without_arguments_and_refuses_what_it_does_not_know() {
-        assert_eq!(of(&[]), Ok(Command::Serve { env_file: None }));
+        let serve = |env_file: Option<&str>, owner_approval| {
+            Ok(Command::Serve {
+                env_file: env_file.map(PathBuf::from),
+                owner_approval,
+            })
+        };
+        assert_eq!(of(&[]), serve(None, false));
+        // It has no value, and stands for nothing but serving.
+        for args in [
+            ["serve", "--owner-approval", "--env-file", "/etc/eb"],
+            ["serve", "--env-file", "/etc/eb", "--owner-approval"],
+        ] {
+            assert_eq!(of(&args), serve(Some("/etc/eb"), true));
+        }
+        for none in [
+            &["service", "on", "--owner-approval"][..],
+            &["account", "list", "--owner-approval"],
+            &["serve", "--owner-approval", "--owner-approval"],
+            &["serve", "--owner-approval=ja"],
+            &["serve", "--owner-approval", "ja"],
+        ] {
+            assert!(of(none).is_err(), "{none:?}");
+        }
         assert_eq!(
             of(&["serve", "--env-file", "/etc/eb"]),
-            Ok(Command::Serve {
-                env_file: Some("/etc/eb".into())
-            })
+            serve(Some("/etc/eb"), false)
         );
-        assert_eq!(
-            of(&["--env-file=/etc/eb"]),
-            Ok(Command::Serve {
-                env_file: Some("/etc/eb".into())
-            })
-        );
+        assert_eq!(of(&["--env-file=/etc/eb"]), serve(Some("/etc/eb"), false));
         assert_eq!(of(&["--version"]), Ok(Command::Version));
         assert_eq!(of(&["-V"]), Ok(Command::Version));
         assert_eq!(of(&["help"]), Ok(Command::Help));

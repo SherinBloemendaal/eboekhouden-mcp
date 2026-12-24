@@ -383,6 +383,19 @@ impl AppState {
         self.headless() && can_ask && self.client_approval().covers(danger)
     }
 
+    /// Whether the owner approves in Gideon, and nobody anywhere else (`serve --owner-approval`).
+    pub fn asks_owner(&self) -> bool {
+        self.yeses().is_some_and(|yeses| yeses.alone())
+    }
+
+    /// Where the user approves what waits.
+    pub fn where_he_approves(&self) -> &'static str {
+        match self.asks_owner() {
+            true => "Gideon",
+            false => "EB MCP",
+        }
+    }
+
     /// Why nobody can approve a change of this kind here, when that is so: on a server there is no window.
     /// The AI client can put the change to the user itself when Akkoord via de client covers it and the
     /// client can show a question (`can_ask`). Else the chat approves adding and changing only (`danger`:
@@ -390,7 +403,7 @@ impl AppState {
     /// the AI client passes on, which a server cannot check; that is too little for a change that cannot be
     /// taken back.
     pub fn cannot_approve(&self, danger: bool, can_ask: bool) -> Option<&'static str> {
-        if !self.headless() || self.asks_client(danger, can_ask) {
+        if !self.headless() || self.asks_owner() || self.asks_client(danger, can_ask) {
             return None;
         }
         // Covered, but this client shows no questions: say that, when the chat cannot approve it either.

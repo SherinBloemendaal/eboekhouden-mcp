@@ -142,7 +142,7 @@ impl EbMcp {
                 .change(&run, "POST", &format!("offerte/verstuur/{}/{pdf}", args.id), Some(&built.body))
                 .await?;
             if let Some(why) = mail_failed(&sent) {
-                return Err(Halt::Error(format!("e-Boekhouden kon de offerte niet versturen: {why}")));
+                return Err(run.said_no(&sent, format!("e-Boekhouden kon de offerte niet versturen: {why}")));
             }
             Ok(json!({"verstuurd_aan": mail.aan, "offerte": nummer}))
         })
@@ -742,7 +742,7 @@ impl EbMcp {
                 }
                 let stopped = match this.change(&run, "POST", "factuur/mail", Some(mail)).await {
                     // e-Boekhouden answered and said it did not send: certain.
-                    Ok(sent) => mail_failed(&sent).map(|why| (why, true)),
+                    Ok(sent) => mail_failed(&sent).map(|why| (run.said_no(&sent, why).text(), !some_was_done(&sent))),
                     // A timeout or lost connection can come after the mail went out.
                     Err(halt) => {
                         let certain = halt.nothing_happened();

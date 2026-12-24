@@ -1047,6 +1047,8 @@ struct Progress {
     stop: Option<String>,
     /// A request was carried out. When the change fails after that, part of it is there.
     some_done: bool,
+    /// The last one was, as far as its status says.
+    last_done: bool,
     /// A request went out and no clear answer came: nobody knows whether it was carried out.
     unclear: bool,
     /// The bank line this change would book is not among the unprocessed ones.
@@ -1127,6 +1129,20 @@ impl Run {
                 .unwrap_or_else(|e| e.into_inner())
                 .get_or_insert_with(|| (what, why.to_owned()));
         }
+    }
+
+    /// e-Boekhouden took the last request and answered in words that it did not do it. When the same `answer` says that something of it was
+    /// done, to one of several addresses, that stays.
+    fn said_no(&self, answer: &Value, why: String) -> Halt {
+        if some_was_done(answer) {
+            return Halt::Error(format!(
+                "{why}. Een deel kan wel zijn gedaan: kijk in e-Boekhouden voordat iemand het opnieuw probeert"
+            ));
+        }
+        if let Some(write) = &self.write {
+            write.progress().last_done = false;
+        }
+        Halt::Error(why)
     }
 
     /// EB MCP kept it back itself. That is why nothing went, whatever a reading before it says.
@@ -1385,13 +1401,13 @@ const BANK_LINE: &str = "de bankregel";
 const CUT_OFF: &str = "De aanroep is afgebroken voordat hij klaar was. Kijk in e-Boekhouden wat er al is doorgevoerd.";
 
 /// The answer to a call that asks the very same as `first`, which has not ended.
-fn repeated(first: &approvals::Record, again: bool, now: u64) -> String {
+fn repeated(first: &approvals::Record, again: bool, place: &str, now: u64) -> String {
     let id = first.proposal.id;
     let (how, nothing) = if first.status == approvals::Status::Running {
-        ("loopt op dit moment, als voorstel", "")
+        ("loopt op dit moment, als voorstel".to_owned(), "")
     } else {
         (
-            "wacht al op het akkoord van de gebruiker in EB MCP, als voorstel",
+            format!("wacht al op het akkoord van de gebruiker in {place}, als voorstel"),
             " en er is niets gewijzigd",
         )
     };
@@ -1828,6 +1844,17 @@ impl Halt {
     }
 }
 
+/// Whether an answer that says that something went wrong also says that something of it was done.
+fn some_was_done(answer: &Value) -> bool {
+    let counts = ["sendCount", "succesCount", "fileId"];
+    answer.as_object().is_some_and(|answer| {
+        answer.iter().any(|(name, said)| {
+            let counts = counts.iter().any(|one| one.eq_ignore_ascii_case(name));
+            counts && !said.is_null() && said.as_u64() != Some(0)
+        })
+    })
+}
+
 /// Whether an error of a change means e-Boekhouden certainly did not do it: it refused in words, the session
 /// was gone, or the request never went out.
 fn certainly_not_done(error: &str) -> bool {
@@ -1873,39 +1900,60 @@ const ASKS_BY_NOW: &str = "De gebruiker heeft intussen ingesteld dat dit akkoord
 
 /// Where the user changes an account's rights: the app's Accounts, or on the gateway (no window) the
 /// rights in EB MCP's accounts.json on the server.
-fn where_rights(headless: bool) -> &'static str {
-    if headless {
-        "in de rechten van het account in EB MCP op de gateway (accounts.json op de server)"
-    } else {
-        "in EB MCP onder Accounts, bij het bewerken van het account"
+fn where_rights(place: RightsAt) -> &'static str {
+    match place {
+        RightsAt::Window => "in EB MCP onder Accounts, bij het bewerken van het account",
+        RightsAt::Server => {
+            "in de rechten van het account in EB MCP op de gateway (accounts.json op de server)"
+        }
+        RightsAt::Gideon => "in Gideon, bij de rechten van het bedrijf",
+    }
+}
+
+/// Where the user has his say over an account.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RightsAt {
+    Window,
+    Server,
+    /// Only the owner, in his own app (`serve --owner-approval`).
+    Gideon,
+}
+
+impl RightsAt {
+    fn of(state: &AppState) -> Self {
+        match (state.headless(), state.asks_owner()) {
+            (_, true) => Self::Gideon,
+            (true, _) => Self::Server,
+            (false, _) => Self::Window,
+        }
     }
 }
 
 /// The refusal for an account that is read-only in EB MCP.
-fn read_only(label: &str, headless: bool) -> String {
+fn read_only(label: &str, place: RightsAt) -> String {
     format!(
         "{label} is alleen-lezen in EB MCP: er is niets gewijzigd. De gebruiker kan schrijven aanzetten {}.",
-        where_rights(headless)
+        where_rights(place)
     )
 }
 
 /// The refusal for a kind of change the account does not allow, while it allows another.
-fn not_allowed(label: &str, kind: Kind, headless: bool) -> String {
+fn not_allowed(label: &str, kind: Kind, place: RightsAt) -> String {
     format!(
         "{label} staat {} niet toe in EB MCP: er is niets gewijzigd. De gebruiker kan dit aanzetten {}.",
         kind.name(),
-        where_rights(headless)
+        where_rights(place)
     )
 }
 
 /// Why a change of this kind is refused, or `None` when the account allows it (with or without approval).
-fn refusal(label: &str, rights: Rights, kind: Kind, headless: bool) -> Option<String> {
+fn refusal(label: &str, rights: Rights, kind: Kind, place: RightsAt) -> Option<String> {
     if rights.level(kind) != Level::Off {
         None
     } else if rights.read_only() {
-        Some(read_only(label, headless))
+        Some(read_only(label, place))
     } else {
-        Some(not_allowed(label, kind, headless))
+        Some(not_allowed(label, kind, place))
     }
 }
 
@@ -1941,20 +1989,28 @@ pub fn limit_files_to(folder: Option<std::path::PathBuf>) {
 }
 
 /// The file at `path` as a tool may read it. `limit`: `None` in the app (any path), else the server's folder
-/// or none. The path is followed through its links before it is compared, and that path is the one read. A
-/// path outside the folder and a path that does not exist get the same answer, so a client learns nothing
+/// or none. The path is followed through its links before it is compared, and what is opened is held to the folder
+/// once more (within.rs). A path outside the folder and a path that does not exist get the same answer, so a client learns nothing
 /// about the rest of the disk.
 fn readable(
     path: &std::path::Path,
     limit: Option<&Option<std::path::PathBuf>>,
-) -> Result<std::path::PathBuf, String> {
+) -> Result<(std::path::PathBuf, std::fs::File), String> {
     match limit {
-        None => Ok(path.to_path_buf()),
+        None => {
+            // Looked at first: opening a pipe waits for whoever writes in it.
+            let is = std::fs::metadata(path)
+                .map_err(|_| format!("Geen bestand gevonden op {}", path.display()))?;
+            if !is.is_file() {
+                return Err(format!("{} is geen bestand", path.display()));
+            }
+            std::fs::File::open(path)
+                .map(|file| (path.to_path_buf(), file))
+                .map_err(|_| format!("{} is niet te lezen", path.display()))
+        }
         Some(None) => Err("Deze EB MCP draait op een server en leest daar geen bestand van een pad. Geef het bestand mee in base64 of met een upload_id".into()),
-        Some(Some(folder)) => std::fs::canonicalize(path)
-            .ok()
-            .filter(|real| real.starts_with(folder))
-            .ok_or(format!(
+        Some(Some(folder)) => crate::within::read(folder, path)
+            .map_err(|_| format!(
                 "Deze EB MCP draait op een server en leest alleen bestanden in {}; daar staat {} niet. Geef het bestand anders mee in base64 of met een upload_id",
                 folder.display(),
                 path.display()
@@ -1986,6 +2042,13 @@ pub(crate) fn file_in_call(
     too_big: &str,
 ) -> Result<(String, Vec<u8>, Option<std::path::PathBuf>), String> {
     file_in_call_within(pad, inhoud, naam, max, too_big, FILES.get())
+}
+
+/// All there is, and one byte over `max` when there is more: a file can grow while it is read.
+fn no_more_than(from: impl std::io::Read, max: u64) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::Read::take(from, max + 1), &mut bytes)?;
+    Ok(bytes)
 }
 
 fn file_in_call_within(
@@ -2029,10 +2092,11 @@ fn file_in_call_within(
                 return Err("Geef het volledige pad van het bestand op deze computer".into());
             }
             let given = path;
-            let path = &readable(given, limit)?;
+            let (path, mut file) = readable(given, limit)?;
             // Everything that can refuse the file comes before it is read.
-            let meta = std::fs::metadata(path)
-                .map_err(|_| format!("Geen bestand gevonden op {}", path.display()))?;
+            let meta = file
+                .metadata()
+                .map_err(|_| format!("{} is niet te lezen", path.display()))?;
             if !meta.is_file() {
                 return Err(format!("{} is geen bestand", path.display()));
             }
@@ -2046,9 +2110,9 @@ fn file_in_call_within(
                 .map(str::to_owned)
                 .or_else(|| given.file_name().map(|n| n.to_string_lossy().into_owned()))
                 .ok_or("Het bestand heeft geen naam")?;
-            let bytes =
-                std::fs::read(path).map_err(|_| format!("{} is niet te lezen", path.display()))?;
-            (name, bytes, Some(path.to_path_buf()))
+            let bytes = no_more_than(&mut file, max)
+                .map_err(|_| format!("{} is niet te lezen", path.display()))?;
+            (name, bytes, Some(path))
         }
     };
     if bytes.is_empty() {
@@ -2130,8 +2194,13 @@ impl EbMcp {
         let rights = run.account.rights;
         let kinds = [Kind::of(tool, false), Kind::of(tool, true)];
         if kinds.iter().all(|&k| rights.level(k) == Level::Off) {
-            let message = refusal(&run.account.label, rights, kinds[0], self.state.headless())
-                .unwrap_or_default();
+            let message = refusal(
+                &run.account.label,
+                rights,
+                kinds[0],
+                RightsAt::of(&self.state),
+            )
+            .unwrap_or_default();
             return Err(self.refuse(run, message));
         }
         Ok(run)
@@ -2306,6 +2375,7 @@ impl EbMcp {
             Some(detail) => repeated(
                 &detail.record,
                 self.asks_client(run.can_ask, first),
+                self.state.where_he_approves(),
                 now_ms(),
             ),
             None => format!("Dezelfde wijziging staat al als voorstel {first}."),
@@ -2483,8 +2553,12 @@ impl EbMcp {
         let Some(account) = self.state.accounts.get(proposal.account_id) else {
             return refused(approvals::REFUSED_ACCOUNT_GONE.into());
         };
-        if let Some(message) = refusal(&account.label, account.rights, kind, self.state.headless())
-        {
+        if let Some(message) = refusal(
+            &account.label,
+            account.rights,
+            kind,
+            RightsAt::of(&self.state),
+        ) {
             return refused(message);
         }
         if !self.asks_client(can_ask, id) {
@@ -2704,6 +2778,11 @@ impl EbMcp {
         if stopped || in_chat {
             value["regels"] = json!(proposal.lines);
         }
+        // Where he looks by himself, and is asked by nobody: a window, or an app of his own.
+        let (place, by_himself) = (
+            self.state.where_he_approves(),
+            !self.state.headless() || self.state.asks_owner(),
+        );
         let changed = "Zeg de gebruiker wat er in voor_de_gebruiker staat. Er is niets gewijzigd: EB MCP keek het na het akkoord eerst na, en dit is niet meer wat de gebruiker zag. \
              De regels zeggen wat er nu anders is; dit is een nieuwe versie van het voorstel, en die heeft een eigen akkoord nodig.";
         let again = format!(
@@ -2727,11 +2806,11 @@ impl EbMcp {
                 proposal.revision,
                 CHAT_APPROVAL_MAX.as_secs() / 60
             )
-        } else if stopped && self.state.headless() {
+        } else if stopped && !by_himself {
             format!("{changed} {again}")
         } else if stopped {
             format!(
-                "{changed} Zij wacht op de gebruiker in EB MCP. Vraag de uitkomst later op met akkoord_status (voorstel_id {id})."
+                "{changed} Zij wacht op de gebruiker in {place}. Vraag de uitkomst later op met akkoord_status (voorstel_id {id})."
             )
         } else if let Some(waited) = waited {
             format!(
@@ -2741,7 +2820,7 @@ impl EbMcp {
                  akkoord_status (voorstel_id {id}), en vertel de gebruiker dat er in EB MCP een wijziging op akkoord wacht.",
                 minutes(waited)
             )
-        } else if self.state.headless() {
+        } else if !by_himself {
             format!(
                 "Er is nog geen antwoord van de gebruiker, dus er is niets gewijzigd. De wijziging blijft wachten, tot het moment in wacht_tot. \
                  Doe deze aanroep niet opnieuw en probeer het niet op een andere manier. Vraag de uitkomst later op met akkoord_status (voorstel_id {id}). \
@@ -2749,10 +2828,10 @@ impl EbMcp {
             )
         } else {
             format!(
-                "Deze wijziging wacht op het akkoord van de gebruiker in EB MCP; er is nog niets gewijzigd. \
+                "Deze wijziging wacht op het akkoord van de gebruiker in {place}; er is nog niets gewijzigd. \
                  Je hoeft niet te wachten: ga gerust verder met ander werk. Zodra de gebruiker goedkeurt, voert EB MCP \
                  de wijziging zelf uit. Vraag de uitkomst later op met akkoord_status (voorstel_id {id}), en vertel \
-                 de gebruiker dat er in EB MCP een wijziging op akkoord wacht."
+                 de gebruiker dat er in {place} een wijziging op akkoord wacht."
             )
         });
         CallToolResult::success(vec![ContentBlock::text(value.to_string())])
@@ -3096,7 +3175,8 @@ impl EbMcp {
                 ));
             }
         };
-        if let Some(message) = refusal(&run.account.label, rights, kind, self.state.headless()) {
+        if let Some(message) = refusal(&run.account.label, rights, kind, RightsAt::of(&self.state))
+        {
             return Err(Halt::Refused(message));
         }
         let source = write
@@ -3385,7 +3465,8 @@ impl EbMcp {
             }
         }
         progress.unclear |= call.unclear;
-        progress.some_done |= call.ok();
+        let before = std::mem::replace(&mut progress.last_done, call.ok());
+        progress.some_done |= before;
     }
 
     /// Sends one request of a change, through the gate.
@@ -3515,7 +3596,8 @@ impl EbMcp {
         body: Option<&Value>,
     ) -> Result<Value, Halt> {
         match self.change_query(run, method, path, query, body).await? {
-            Value::Bool(false) => Err(Halt::Error(
+            Value::Bool(false) => Err(run.said_no(
+                &Value::Null,
                 "e-Boekhouden meldt dat dit niet gelukt is".into(),
             )),
             done => Ok(done),
@@ -3531,7 +3613,8 @@ impl EbMcp {
         body: Option<&Value>,
     ) -> Result<Value, Halt> {
         match self.change(run, method, path, body).await? {
-            Value::Bool(false) => Err(Halt::Error(
+            Value::Bool(false) => Err(run.said_no(
+                &Value::Null,
                 "e-Boekhouden meldt dat dit niet gelukt is".into(),
             )),
             done => Ok(done),
@@ -3606,7 +3689,10 @@ impl EbMcp {
                     .log
                     .finish_mcp(run.id, outcome, None, Some(message.clone()));
                 if let Some(id) = proposal {
-                    let some = run.write.as_ref().is_some_and(|w| w.progress().some_done);
+                    let some = run.write.as_ref().is_some_and(|w| {
+                        let progress = w.progress();
+                        progress.some_done || progress.last_done
+                    });
                     let approvals = &self.state.approvals;
                     approvals.finish_failed(id, message.clone(), some, now);
                 }
@@ -3797,7 +3883,7 @@ impl EbMcp {
                     run.account.administration.as_deref(),
                     &run.account.label,
                 );
-                std::fs::create_dir_all(&dir)
+                make_dir_within(&dir, FILES.get())
                     .map_err(|e| format!("De map {} is niet aan te maken: {e}", dir.display()))?;
                 dir
             }
@@ -4448,6 +4534,17 @@ fn not_sent_to_bank(data: &Value) -> Option<String> {
     )
 }
 
+/// Makes a folder for a download, on a server only in the folder it was given (`limit`).
+fn make_dir_within(
+    dir: &std::path::Path,
+    limit: Option<&Option<std::path::PathBuf>>,
+) -> std::io::Result<()> {
+    match limit {
+        Some(Some(folder)) => crate::within::make_folder(folder, dir),
+        _ => std::fs::create_dir_all(dir),
+    }
+}
+
 /// Saves `bytes` as `dir/name`, or `dir/name (2).pdf` and on while that name is taken. The file is created new:
 /// an existing file is never overwritten and a symlink with that name is never followed.
 fn write_new(
@@ -4455,22 +4552,36 @@ fn write_new(
     name: &str,
     bytes: &[u8],
 ) -> std::io::Result<std::path::PathBuf> {
+    write_new_within(dir, name, bytes, FILES.get())
+}
+
+/// `limit`: on a server the folder it has to be in, at the moment the file is made (within.rs).
+fn write_new_within(
+    dir: &std::path::Path,
+    name: &str,
+    bytes: &[u8],
+    limit: Option<&Option<std::path::PathBuf>>,
+) -> std::io::Result<std::path::PathBuf> {
     use std::io::Write;
     let (stem, ext) = match name.rsplit_once('.') {
         Some((stem, ext)) => (stem, format!(".{ext}")),
         None => (name, String::new()),
     };
     for n in 1..10_000u32 {
-        let path = if n == 1 {
-            dir.join(name)
+        let name = if n == 1 {
+            name.to_owned()
         } else {
-            dir.join(format!("{stem} ({n}){ext}"))
+            format!("{stem} ({n}){ext}")
         };
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
+        let path = dir.join(&name);
+        let made = match limit {
+            Some(Some(folder)) => crate::within::make(folder, dir, &name),
+            _ => std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path),
+        };
+        match made {
             Ok(mut file) => {
                 file.write_all(bytes)?;
                 return Ok(path);
@@ -5171,7 +5282,9 @@ impl EbMcp {
                 Some(wait) => format!("ja, hooguit {}", minutes(wait)),
                 None => "nee, een wijziging met akkoord geeft meteen status wacht en een voorstel_id".to_owned(),
             },
-            "akkoord": if self.state.client_approval() != crate::state::ClientApproval::Off {
+            "akkoord": if self.state.asks_owner() {
+                "in Gideon, de app van de gebruiker: hij geeft daar zelf akkoord, en nergens anders. Een wijziging die akkoord vraagt geeft status wacht en een voorstel_id"
+            } else if self.state.client_approval() != crate::state::ClientApproval::Off {
                 "via een vraag die je AI-client de gebruiker toont zodra een tool een wijziging wil uitvoeren die akkoord vraagt: de aanroep blijft open tot hij antwoordt. akkoord_opnieuw_vragen legt een voorstel dat nog wacht opnieuw voor. Een client die zo'n vraag niet kan tonen, wordt geweigerd"
             } else if self.state.chat_approval() {
                 "in de chat, alleen voor boeken en wijzigen: laat de gebruiker het voorstel zien en roep akkoord_geven pas aan na zijn uitdrukkelijke ja. Verwijderen, versturen en ingrijpend die akkoord vragen, weigert deze server"
@@ -5187,6 +5300,8 @@ impl EbMcp {
                 "Nog niemand ingelogd. Log een account in met de tool inloggen, of vraag de gebruiker in te loggen via EB MCP in de menubalk."
             } else if can_write {
                 "Per account staat bij rechten wat er mag, per soort wijziging: boeken_en_wijzigen (toevoegen en wijzigen), verwijderen, versturen (mail, Peppol, het incassobestand, een betaalbestand, een bericht of opdracht aan de accountant) en ingrijpend (crediteren, in bulk factureren of boeken, afboeken, open posten verrekenen, de beginbalans, bedrijfsgegevens, een btw-aangifte verwerken). Elk staat op uit (de tool weigert), met akkoord (de gebruiker keurt elke wijziging goed in EB MCP) of zonder akkoord; versturen en ingrijpend gaan nooit zonder akkoord. Een wijziging die op akkoord wacht geeft status wacht en een voorstel_id terug, en akkoord_status geeft later de uitkomst; heeft de gebruiker wachten in de aanroep aangezet, dan blijft de aanroep eerst open tot hij beslist (hooguit een paar minuten). wacht_op_akkoord zegt hoe het nu staat."
+            } else if self.state.asks_owner() {
+                "Alleen lezen: schrijven staat voor elk account uit. De gebruiker kan het per bedrijf aanzetten in Gideon."
             } else if self.state.headless() {
                 "Alleen lezen: schrijven staat voor elk account uit. De gebruiker kan het per account aanzetten in de rechten van het account in EB MCP op de gateway (accounts.json op de server)."
             } else {
@@ -7204,7 +7319,7 @@ impl EbMcp {
             let failed = sent.get("errorCount").and_then(Value::as_u64).unwrap_or(0) > 0;
             let said = sent.get("errorMessage").and_then(Value::as_str).filter(|m| !m.is_empty());
             if failed || said.is_some() {
-                return Err(Halt::Error(format!("e-Boekhouden kon de mail niet versturen: {}", said.unwrap_or("geen uitleg gegeven"))));
+                return Err(run.said_no(&sent, format!("e-Boekhouden kon de mail niet versturen: {}", said.unwrap_or("geen uitleg gegeven"))));
             }
             Ok(json!({"verstuurd_aan": aan, "factuur": nummer}))
         })
@@ -7903,8 +8018,8 @@ impl EbMcp {
                     Halt::Error(if meta_changed { format!("Naam of status is gewijzigd, maar de opmaak niet: {e}") } else { e })
                 })?;
                 this.editor_end(&run, &hash, document, true).await.map_err(|e| match e {
-                    Halt::Error(e) if meta_changed => {
-                        Halt::Error(format!("Naam of status is gewijzigd, maar de opmaak niet: {e}"))
+                    halt if meta_changed => {
+                        Halt::Error(format!("Naam of status is gewijzigd, maar de opmaak niet: {}", halt.text()))
                     }
                     other => other,
                 })?;
@@ -8239,9 +8354,10 @@ fn server_info() -> Implementation {
 
 /// The instructions of `eb-mcp-server`: there is no EB MCP window, no Touch ID and no file on the user's
 /// computer. `chat`: Akkoord in de chat is on.
-fn server_instructions(chat: bool, client: crate::state::ClientApproval) -> String {
+fn server_instructions(chat: bool, client: crate::state::ClientApproval, owner: bool) -> String {
     use crate::state::ClientApproval;
     let approval = match (client, chat) {
+        _ if owner => SERVER_APPROVAL_OF_OWNER.to_owned(),
         (ClientApproval::All, _) => SERVER_APPROVAL_IN_CLIENT.to_owned(),
         (ClientApproval::Changes, true) => {
             format!(
@@ -8267,6 +8383,13 @@ const SERVER_APPROVAL_IN_CLIENT: &str = "AKKOORD GEEFT DE GEBRUIKER IN EEN VRAAG
      Zegt de gebruiker ja, dan voert EB MCP de wijziging uit en geeft de tool de uitkomst. Zegt hij nee, dan is er niets gewijzigd: probeer het dan niet opnieuw of op een andere manier, maar vraag de gebruiker wat hij wil. Antwoordt niemand of sluit hij de vraag, dan komt er status wacht met een voorstel_id: de wijziging blijft een week wachten, akkoord_status geeft later de uitkomst en akkoord_opnieuw_vragen legt de vraag opnieuw voor. \
      Na het ja kijkt EB MCP eerst na of alles in e-Boekhouden nog is zoals de gebruiker het zag. Is het anders, dan gaat er niets uit en komt er status wacht met een nieuwe versie van het voorstel: vertel de gebruiker wat er anders is (voor_de_gebruiker in het antwoord zegt het in één zin), en leg het met akkoord_opnieuw_vragen (voorstel_id) opnieuw voor of trek het in met akkoord_intrekken. \
      Jij kunt dat akkoord niet geven en er is geen tool voor. Kan je client zo'n vraag niet tonen, dan weigert de tool. \
+     Zegt een tool dat de uitkomst onbekend is (een mail of bestand dat mogelijk al weg is), probeer het dan niet opnieuw maar laat de gebruiker eerst kijken.";
+
+/// The server with `--owner-approval`: the owner approves in his own app, and no word of a client or a chat counts.
+const SERVER_APPROVAL_OF_OWNER: &str = "AKKOORD GEEFT DE GEBRUIKER ZELF IN GIDEON, ZIJN EIGEN APP, EN NERGENS ANDERS. \
+     Een tool die iets wijzigt en akkoord vraagt, voert niets uit: hij antwoordt met status wacht en een voorstel_id, en het voorstel staat dan in Gideon. Zeg de gebruiker dat het daar wacht, en ga verder met ander werk. Zegt hij daar ja, dan voert EB MCP de wijziging zelf uit; akkoord_status geeft later de uitkomst. \
+     Een ja in dit gesprek telt niet, en er is geen tool om akkoord te geven. Is de wijziging niet meer nodig, trek haar dan in met akkoord_intrekken. \
+     EB MCP kijkt na het ja eerst na of alles in e-Boekhouden nog is zoals de gebruiker het zag; is het anders, dan gaat er niets uit en wacht er een nieuwe versie in Gideon. Doe een wijzigende aanroep niet opnieuw zolang zijn voorstel wacht. \
      Zegt een tool dat de uitkomst onbekend is (een mail of bestand dat mogelijk al weg is), probeer het dan niet opnieuw maar laat de gebruiker eerst kijken.";
 
 /// Added when Akkoord via de client covers adding and changing only.
@@ -8354,6 +8477,7 @@ impl ServerHandler for EbMcp {
             return config.with_instructions(server_instructions(
                 self.state.chat_approval(),
                 self.state.client_approval(),
+                self.state.asks_owner(),
             ));
         }
         config
@@ -8475,9 +8599,9 @@ mod tests {
     #[test]
     fn a_refusal_on_the_gateway_names_no_accounts_window() {
         let kind = Kind::of("relatie_toevoegen", false);
-        let app = refusal("Studio", Rights::OFF, kind, false).unwrap();
+        let app = refusal("Studio", Rights::OFF, kind, RightsAt::Window).unwrap();
         assert!(app.contains("onder Accounts"));
-        let gateway = refusal("Studio", Rights::OFF, kind, true).unwrap();
+        let gateway = refusal("Studio", Rights::OFF, kind, RightsAt::Server).unwrap();
         assert!(!gateway.contains("onder Accounts"));
         assert!(gateway.contains("op de gateway"));
     }
@@ -8977,6 +9101,19 @@ mod tests {
                 .contains("Geen bestand")
         );
         assert!(read_upload(path, Some("map/bon.pdf")).is_err());
+        assert_eq!(no_more_than(std::io::repeat(1), 9).unwrap().len(), 10);
+        #[cfg(unix)]
+        {
+            // A pipe nobody writes in: it is seen that it is no file, and not waited for.
+            let pipe = dir.join("pijp.pdf").to_str().unwrap().to_owned();
+            let name = std::ffi::CString::new(pipe.clone()).unwrap();
+            // SAFETY: the path ends with a zero.
+            assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+            let (tell, hears) = std::sync::mpsc::channel();
+            std::thread::spawn(move || tell.send(read_upload(&pipe, None).unwrap_err()));
+            let heard = hears.recv_timeout(std::time::Duration::from_secs(5));
+            assert!(heard.unwrap().contains("geen bestand"));
+        }
         let empty = dir.join("leeg.pdf");
         std::fs::write(&empty, b"").unwrap();
         assert!(
@@ -9024,6 +9161,29 @@ mod tests {
             unknown.contains("niet zeker") && unknown.ends_with("Kijk in Mijn ING Zakelijk."),
             "{unknown}"
         );
+    }
+
+    /// On a server a file is made in the folder it was given, and not where a link on the way leads to.
+    #[cfg(unix)]
+    #[test]
+    fn a_download_does_not_leave_the_folder_of_the_server() {
+        let at = std::env::temp_dir().canonicalize().unwrap();
+        let at = at.join(format!("ebmcp-made-{}", uuid::Uuid::new_v4()));
+        let (shared, data) = (at.join("shared"), at.join("data"));
+        std::fs::create_dir_all(&shared).unwrap();
+        std::fs::create_dir_all(data.join("sub")).unwrap();
+        std::os::unix::fs::symlink(&data, shared.join("out")).unwrap();
+        let limit = Some(shared.clone());
+        let made = |dir: &std::path::Path| write_new_within(dir, "a.pdf", b"x", Some(&limit));
+        assert_eq!(made(&shared).unwrap(), shared.join("a.pdf"));
+        assert_eq!(made(&shared).unwrap(), shared.join("a (2).pdf"));
+        assert!(made(&shared.join("out/sub")).is_err());
+        make_dir_within(&shared.join("EB MCP/Noord"), Some(&limit)).unwrap();
+        assert!(shared.join("EB MCP/Noord").is_dir());
+        assert!(make_dir_within(&shared.join("out/new"), Some(&limit)).is_err());
+        assert!(!data.join("new").exists());
+        assert_eq!(std::fs::read_dir(data.join("sub")).unwrap().count(), 0);
+        std::fs::remove_dir_all(&at).unwrap();
     }
 
     #[test]

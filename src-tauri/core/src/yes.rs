@@ -516,6 +516,11 @@ impl Yeses {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Whether only such a yes counts, also while the program that checks it is not there.
+    pub fn alone(&self) -> bool {
+        self.checker.is_some()
+    }
+
     /// Whether there is something to check a yes with.
     pub fn on(&self) -> bool {
         self.checker

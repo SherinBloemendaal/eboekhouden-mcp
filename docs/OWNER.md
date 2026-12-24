@@ -241,15 +241,18 @@ company**, also when a level was only said once more: when the owner takes a rig
 
 ## Step E: its own user, and the switch
 
+- **`serve --owner-approval`** is the switch: an option in the LaunchDaemon of root, and in no setting and no file of the server, as `contract/yes` has it. A change that needs a yes goes up and waits, whatever the client can show, and only a signature approves it.
+- **The ground** (`owner/ground.rs`) is looked at when it starts, and on another one the server does not start: one that went on without it would seem to guard what it does not. The program, the settings file and `gideon-yes` can only be changed by root, with every folder and every link on the way, by mode and by access list. The data folder
+  is of the server alone, in a place of root. It is not root itself, the other two ways to a yes are off, and the passwords are in the data folder. The list of keys is looked at by `gideon-yes` at each check. The settings can be read by
+  root and the group of the server only, since the token stands in them, and no password of an account does. The folder for files is in a place of root as well.
 - `EB_MCP_PASSWORDS=bestand`: the passwords in `secrets.json` in the data folder, also on a Mac.
-- `serve --owner-approval`, an option in the LaunchDaemon of root and in no file of the server, as `contract/yes` has it: a change that needs a yes goes up and waits, whatever the client can show, and only a signature approves it. The server does not start with this together with one of the other two ways, nor when its program, its settings file, the
-  list of keys or a folder above them can be written by another than root, or its data folder by another than itself.
-- `account rights` refuses to raise a level then: that is a yes too. Root, who installs it, can, as the user of the server: a list that root writes for itself the server could not read.
-- **Files.** `EB_MCP_FILES` is now a folder of the daily user, closed to everybody else. As `_ebmcp` the server needs one that both can use, and it may not lie in or above the data folder. Made by root in the installation; without it a file comes through the upload service, as it can now.
-- `GET /status` says which ways to a yes are open, so Gideon can say it when there is another one than its own.
-- The text for hub-setup: the user, the LaunchDaemon, the settings, the folder for files, setting the companies anew, removing the old items. As a pull request there, for the lead.
+- **Files** (`within.rs`). `EB_MCP_FILES` was a folder of the daily user, whose user the server was as well. Now it is one that both use, so an agent writes in it beside the server, and could turn a folder on the way into a link to the data folder between the look at a path and the use of it: that would send `secrets.json` to
+  e-Boekhouden as an attachment. So what counts is where the file is that was opened, as the system says of the open file. The shared folder is not in the data folder or above it.
+- `GET /status` names `gideon` among the ways to a yes.
+- **Not built:** that `account rights` refuses to raise a level. It writes in the data folder, so only root and the server itself can give it by now, and root is who has to be able to.
+- The text for hub-setup and the script of the visit: the user, the LaunchDaemon, the settings, the folder for files, setting the companies anew, removing the old items.
 
-This step is built and stays off. The owner decides.
+It is built and stays off. The owner decides.
 
 ## Tests
 
@@ -263,6 +266,7 @@ No test calls e-Boekhouden: `EbClient` is made with an address of the test itsel
 - **C:** down, up, both in one call, two at once, and one of another process between reading and writing; a full disk; what waits of a kind that goes off; one attempt is one.
 - **D:** the vectors of `contract/yes`, copied with their commit: `checks` against a made-up checker, `statements` and `same`. A checker that is not there, takes too long, says two lines or ends with another code. A ticket twice, twice at once, too late, of another proposal; one
   that `expires` while it waits for its turn; a proposal that changed after `prepare` while the others go; ten of which the fifth fails and the sixth gets no answer; a stop at every moment, also for the chat and for a change without a yes; a right taken back while the yes to raise it is on its way.
+- **E:** each part of the ground made wrong on its own; a folder that becomes a link and back all the time while files are read and made; every setting given and still off; and the whole road, from a call that waits to a signature that sends it.
 - Each guard has a test that falls when the guard is taken out.
 
 ## What can go wrong

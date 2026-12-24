@@ -92,7 +92,7 @@ fn failed(what: &str, why: std::io::Error) -> String {
 
 /// Whether a folder has an access control list, which can let others in whatever its mode says. No link is followed.
 #[cfg(target_os = "macos")]
-fn has_list(folder: &Path) -> std::io::Result<bool> {
+pub(super) fn has_list(folder: &Path) -> std::io::Result<bool> {
     use std::os::unix::ffi::OsStrExt;
     /// `ACL_TYPE_EXTENDED` of `sys/acl.h`, the only kind a Mac has.
     const EXTENDED: libc::c_int = 0x100;
@@ -118,7 +118,7 @@ fn has_list(folder: &Path) -> std::io::Result<bool> {
 
 /// Whether a folder has an access control list, for itself or for what is made in it. No link is followed.
 #[cfg(target_os = "linux")]
-fn has_list(folder: &Path) -> std::io::Result<bool> {
+pub(super) fn has_list(folder: &Path) -> std::io::Result<bool> {
     use std::os::unix::ffi::OsStrExt;
     let path = std::ffi::CString::new(folder.as_os_str().as_bytes())?;
     for name in [c"system.posix_acl_access", c"system.posix_acl_default"] {
@@ -139,7 +139,7 @@ fn has_list(folder: &Path) -> std::io::Result<bool> {
 
 /// Not known here, so it is taken to have one.
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn has_list(_: &Path) -> std::io::Result<bool> {
+pub(super) fn has_list(_: &Path) -> std::io::Result<bool> {
     Ok(true)
 }
 
@@ -1128,14 +1128,11 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(&at).unwrap();
     }
 
-    /// A list can let others in whatever the mode says. This disk may have none, and then there is nothing to try.
+    /// Puts an access list on a folder that lets one more user in. `false` on a disk that has none.
     #[cfg(target_os = "linux")]
-    #[test]
-    fn a_folder_with_a_list_is_not_used() {
+    pub(crate) fn put_a_list(folder: &Path) -> bool {
         use std::os::unix::ffi::OsStrExt;
-        let (at, door) = a_door();
-        assert!(!has_list(&door.folder).unwrap());
-        let path = std::ffi::CString::new(door.folder.as_os_str().as_bytes()).unwrap();
+        let path = std::ffi::CString::new(folder.as_os_str().as_bytes()).unwrap();
         // Version 2, then of each entry its kind, its rights and its id: the owner, user 12345, the group, the mask and the others.
         let mut list = vec![2, 0, 0, 0];
         for (kind, rights, id) in [
@@ -1159,7 +1156,16 @@ pub(crate) mod tests {
                 0,
             )
         };
-        if put == 0 {
+        put == 0
+    }
+
+    /// A list can let others in whatever the mode says. This disk may have none, and then there is nothing to try.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_folder_with_a_list_is_not_used() {
+        let (at, door) = a_door();
+        assert!(!has_list(&door.folder).unwrap());
+        if put_a_list(&door.folder) {
             // The same for one above it: whoever it lets in could put a folder of his own in the place of ours.
             let mut below = door.clone();
             below.folder = door.folder.join("owner");
