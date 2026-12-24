@@ -461,7 +461,7 @@ impl EbMcp {
             let sent = this.change(&run, "POST", "OpenPost/aanmaning", Some(&built.body)).await?;
             // Only an answer that says so means nothing went out; anything else may have sent mail, and is
             // reported as unknown so nobody sends the same reminder twice.
-            verzonden(&sent).map_err(Halt::Error)
+            verzonden(&sent).map_err(|why| run.said_no(&sent, why))
         })
         .await
     }
@@ -740,7 +740,7 @@ impl EbMcp {
             let (file_id, aantal) = match betaalbestand_gemaakt(&answer) {
                 Ok(made) => made,
                 Err(e) if e == "onbekend" => return Ok(onbekend("e-Boekhouden gaf geen bestand terug")),
-                Err(e) => return Err(Halt::Error(e)),
+                Err(e) => return Err(run.said_no(&answer, e)),
             };
             // From here the file exists at e-Boekhouden: whatever happens with the download, the change is done.
             let mut done = json!({"uitkomst": "gemaakt", "aantal": aantal});

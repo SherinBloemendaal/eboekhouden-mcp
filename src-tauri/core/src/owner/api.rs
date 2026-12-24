@@ -265,6 +265,7 @@ async fn status(State(state): State<Arc<AppState>>, RawQuery(given): RawQuery) -
         let ways = [
             ("client", state.client_approval() != ClientApproval::Off),
             ("chat", state.chat_approval()),
+            ("gideon", state.yeses().is_some_and(|yeses| yeses.on())),
         ];
         let ways: Vec<&str> = ways
             .iter()

@@ -76,7 +76,7 @@ eb-mcp-server service socket renew
 eb-mcp-server service socket off
 ```
 
-Gideon is an app of the owner that runs as a user of its own. This socket shows it what waits, with the file that goes along, and the history. Over it the owner can look in e-Boekhouden whether something is still so, refuse it, send it back with a remark, and say that he looked what became of a change with an unknown outcome. It is off until you turn it on, and it can approve nothing: `prepare` and `confirm` answer `confirm_off`.
+Gideon is an app of the owner that runs as a user of its own. This socket shows it what waits, with the file that goes along, and the history. Over it the owner can look in e-Boekhouden whether something is still so, refuse it, send it back with a remark, and say that he looked what became of a change with an unknown outcome. It is off until you turn it on, and it can approve nothing, unless root starts the server with `--owner-approval` (below): without that `confirm` answers `confirm_off`.
 
 - The folder is `/usr/local/var/eb-mcp-owner`: of the user of the server, with the group of `_gideon`, mode 2750. `install-gideon` of hub-setup makes it, and then `socket on` asks for nothing more. When it is not there or not right, `socket on` prints the one command with which root makes it so. A server that runs opens the socket within two seconds.
 - **Root makes that one folder and never touches anything in it.** Whoever runs as the user of the server can put a link in it, and root would follow that. `socket on` makes `run` in it itself, for the socket and the secret.
@@ -84,6 +84,22 @@ Gideon is an app of the owner that runs as a user of its own. This socket shows 
 - Only that one user can open it, and it needs a group of its own. The secret beside the socket is another one than the token of `/mcp`; `socket renew` replaces it at once.
 - It keeps out other users of the computer, and not a program that runs as the user of the server, such as an agent that can run commands there. [docs/OWNER.md](docs/OWNER.md) says what is needed for that.
 - On a Mac and on Linux only. The app has no such socket.
+
+### With a user of its own, and only the yes of the owner
+
+An agent that runs commands as the user of the server can raise a right, read the password and answer the question in its place. A yes on the phone of the owner is worth something only when that is over. So root starts the server as a user that never logs in, with one more option:
+
+```sh
+/usr/local/libexec/eb-mcp/eb-mcp-server serve --owner-approval --env-file /usr/local/etc/eb-mcp/server.env
+```
+
+- With it a change that needs approval waits in Gideon, and **only the yes of the owner there counts**. A question in the client and a yes in the chat approve nothing. What an account allows without approval still goes by itself.
+- It is in no setting: a program of the server could write that. Root writes it in the LaunchDaemon.
+- **The server does not start with it on ground that others can change.** The program, the settings file and the program that checks a yes (`/usr/local/libexec/gideon-yes/gideon-yes`) have to be of root, with every folder above them. The data folder is of the server alone (mode 700). `EB_MCP_PASSWORDS=bestand` keeps the passwords there, since such a user has no Keychain. `EB_MCP_CLIENT_APPROVAL` and `EB_MCP_CHAT_APPROVAL` are off.
+- **The settings file** is of root, with the group of the server and mode 640: the token stands in it, so nobody else may read it. No password of an account stands in it.
+- `EB_MCP_FILES`, when it is set, is a folder that the server and the daily user share, in a place of root, beside the data folder and not in it or above it.
+- Commands such as `account` and `resume` are given as that user: `sudo -u _ebmcp /usr/local/libexec/eb-mcp/eb-mcp-server account list --env-file ...`.
+- **Set the companies up anew there, with new passwords at e-Boekhouden**, and take the old ones out of the Keychain of the daily user. An old password, or a list an agent could write in, brings everything along again. [docs/OWNER.md](docs/OWNER.md) has the whole of it.
 
 ### Accounts and passwords
 
@@ -100,7 +116,7 @@ eb-mcp-server account import
 - A level is `off`, `ask` or `auto`. A new account is read-only unless levels are given. Sending and far-reaching changes never go on `auto`.
 - A password is asked twice without showing it, or read as one line from the standard input (`printf '%s\n' "$PASSWORD" | eb-mcp-server account password "Test B.V."`). It is kept in the server's own store: on macOS the login Keychain (service `eb-mcp-server`), so no password sits in a file; on Linux `secrets.json` in the data folder, for its user only, since a server there has no such store. The release for macOS is signed with one Developer ID and identifier, so the Keychain hands the item to every version of the program without asking. Give the commands in the session of the user the service runs as, where that Keychain is unlocked.
 - `EB_MCP_ACCOUNT_<id>_USERNAME` and `_PASSWORD` in the settings still work and go before the store. `account import` moves the ones the settings hold into the account list and the store, and names the variables to take out of the settings afterwards.
-- A server that runs read the list when it started and writes its own copy back after a sign-in. So after a change of the list the commands start the service again; a server you run another way has to be restarted by hand. A new password alone needs no restart: it is read at each sign-in.
+- A server that runs reads the list again within a minute, so a change counts without starting it again. That holds from version 0.11 on: an older one writes its own copy back, so update everything that uses the same data folder. A new password is read at each sign-in.
 
 ### How long contents are kept
 

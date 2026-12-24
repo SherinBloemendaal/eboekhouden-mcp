@@ -16,6 +16,8 @@
 //!   password in the server's own store (`password_store`), where `eb-mcp-server account password` puts it:
 //!   the Keychain on macOS, so no password sits in a file there, and `secrets.json` in the data folder
 //!   elsewhere, for its user only.
+//! - `EB_MCP_PASSWORDS`: `sleutelhanger` or `bestand`, where `account password` keeps a password (`password_store`). For a user that never
+//!   logs in on a Mac: he has no Keychain, so there it is `bestand`. Elsewhere it is always the file.
 //! - `EB_MCP_LISTEN` (default `127.0.0.1:47821`) and `EB_MCP_HOSTS` (default `eb-mcp,localhost,127.0.0.1`): the
 //!   address to bind and the Host names a request may use, comma-separated, without a port. The default takes
 //!   requests of this computer only; a container has to bind every address to be reached at all, so the image
@@ -40,6 +42,9 @@
 //! - `EB_MCP_FILES` (optional, an existing folder): the only folder a tool reads a file from by path (`pad`) or
 //!   saves a file in (`map`). Without it both are refused, and a file comes in the call or through the upload
 //!   service (upload.rs). A path is followed through its links first, so a link out of the folder is refused.
+//!
+//! One thing is in no setting: whether only the yes of the owner in his own app counts. That is `serve --owner-approval`, which root writes
+//! in what starts the server, and it holds only on ground that nobody else can change (owner/ground.rs).
 //!
 //! Next to the MCP address the server answers `GET /health` without a token, with its name and version and
 //! nothing else: how `eb-mcp-server service status` and a person with curl see which version runs.
@@ -71,7 +76,78 @@ pub struct Config {
     pub chat_approval: bool,
     pub client_approval: crate::state::ClientApproval,
     pub files: Option<PathBuf>,
+    /// The same as it was named, before its links were followed.
+    pub files_named: Option<PathBuf>,
     pub credentials: HashMap<Uuid, (String, String)>,
+    pub passwords: Passwords,
+    /// Only a yes of the owner in his own app counts (`serve --owner-approval`). No setting says so: an agent could write that.
+    pub owner_approval: bool,
+}
+
+impl Config {
+    /// What checks a yes of the owner: only when that is what counts (docs/OWNER.md, step E).
+    fn checker(&self) -> Option<crate::yes::Checker> {
+        self.owner_approval.then(crate::yes::Checker::of_root)
+    }
+
+    /// What this server goes by, to see who can change it.
+    #[cfg(unix)]
+    fn ground<'a>(
+        &'a self,
+        program: &'a Path,
+        settings: Option<&'a Path>,
+        checker: &'a Path,
+    ) -> crate::owner::ground::Ground<'a> {
+        crate::owner::ground::Ground {
+            program,
+            settings,
+            checker,
+            data: &self.data,
+            files: self.files_named.as_deref(),
+            chat: self.chat_approval,
+            client: self.client_approval,
+            passwords_in_data: self.passwords == Passwords::File,
+            passwords_in_settings: !self.credentials.is_empty(),
+        }
+    }
+}
+
+/// Where the server keeps the passwords it was given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Passwords {
+    /// The Keychain of the user it runs as, on macOS.
+    Keychain,
+    /// `secrets.json` in the data folder, a file only its user can read.
+    File,
+}
+
+impl Passwords {
+    /// As `EB_MCP_PASSWORDS` has it, or else as each system does.
+    pub fn from(var: &impl Fn(&str) -> Option<String>) -> Result<Self, String> {
+        let mac = cfg!(target_os = "macos");
+        match given(var, "EB_MCP_PASSWORDS")
+            .map(|v| v.to_ascii_lowercase())
+            .as_deref()
+        {
+            None if mac => Ok(Self::Keychain),
+            None | Some("bestand") => Ok(Self::File),
+            Some("sleutelhanger") if mac => Ok(Self::Keychain),
+            Some("sleutelhanger") => {
+                Err("EB_MCP_PASSWORDS: een sleutelhanger is er alleen op een Mac".into())
+            }
+            Some(other) => Err(format!(
+                "EB_MCP_PASSWORDS is niet bestand of sleutelhanger: {other:?}"
+            )),
+        }
+    }
+
+    /// In words, where a password is kept.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Keychain => "de sleutelhanger",
+            Self::File => "secrets.json in de datamap",
+        }
+    }
 }
 
 /// The shortest token the server accepts: the app makes 64 hex characters.
@@ -139,19 +215,21 @@ impl Config {
         };
         let chat_approval = flag(var("EB_MCP_CHAT_APPROVAL"), false, "EB_MCP_CHAT_APPROVAL")?;
         let client_approval = client_approval(var("EB_MCP_CLIENT_APPROVAL"))?;
-        let files = match var("EB_MCP_FILES")
-            .map(|f| f.trim().to_owned())
-            .filter(|f| !f.is_empty())
-        {
+        let files_named = given(&var, "EB_MCP_FILES").map(PathBuf::from);
+        let files = match &files_named {
             // Followed through its links once, here: a path is compared with the folder as it really is.
             Some(folder) => Some(
-                std::fs::canonicalize(&folder)
+                std::fs::canonicalize(folder)
                     .ok()
                     .filter(|f| f.is_dir())
-                    .ok_or(format!("EB_MCP_FILES is geen bestaande map: {folder}"))?,
+                    .ok_or(format!(
+                        "EB_MCP_FILES is geen bestaande map: {}",
+                        folder.display()
+                    ))?,
             ),
             None => None,
         };
+        let passwords = Passwords::from(&var)?;
         let accounts = open_accounts(&data)?;
         let credentials = credentials_given(&accounts, &var);
         Ok((
@@ -166,7 +244,10 @@ impl Config {
                 chat_approval,
                 client_approval,
                 files,
+                files_named,
                 credentials,
+                passwords,
+                owner_approval: false,
             },
             accounts,
         ))
@@ -223,25 +304,12 @@ pub const KEYCHAIN_SERVICE: &str = "eb-mcp-server";
 /// Where the server keeps the passwords `eb-mcp-server account password` gave it. On macOS the Keychain of
 /// the user it runs as: the release is signed with one identity and identifier, so the Keychain takes every
 /// version for the program that made the item and hands it over without asking. Elsewhere there is no such
-/// store on a server, so they are in `secrets.json` in `data`, a file only its user can read.
-pub fn password_store(data: &Path) -> Box<dyn crate::secrets::SecretStore> {
-    #[cfg(target_os = "macos")]
-    {
-        let _ = data;
-        Box::new(crate::secrets::NamedStore(KEYCHAIN_SERVICE))
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        Box::new(crate::secrets::FileStore(data.join("secrets.json")))
-    }
-}
-
-/// In words, where `password_store` keeps a password.
-pub fn password_store_name() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "de sleutelhanger"
-    } else {
-        "secrets.json in de datamap"
+/// store on a server, and a user that never logs in has none on a Mac either: then they are in `secrets.json` in `data`, a file only its
+/// user can read.
+pub fn password_store(data: &Path, kept: Passwords) -> Box<dyn crate::secrets::SecretStore> {
+    match kept {
+        Passwords::Keychain => Box::new(crate::secrets::NamedStore(KEYCHAIN_SERVICE)),
+        Passwords::File => Box::new(crate::secrets::FileStore(data.join("secrets.json"))),
     }
 }
 
@@ -386,6 +454,22 @@ fn make_private(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Lets only the yes of the owner count from now on, when nobody but root and the server itself can change what it goes by.
+#[cfg(unix)]
+pub fn approved_by_owner(config: &mut Config, env_file: Option<&Path>) -> Result<(), String> {
+    let program = std::env::current_exe()
+        .map_err(|e| format!("Het pad van dit programma is niet te vinden: {e}"))?;
+    let checker = crate::yes::Checker::of_root().program;
+    crate::owner::ground::check(&config.ground(&program, env_file, &checker))?;
+    config.owner_approval = true;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+pub fn approved_by_owner(_: &mut Config, _: Option<&Path>) -> Result<(), String> {
+    Err("Akkoord van de eigenaar kan alleen op een Mac en op Linux.".into())
+}
+
 fn list(value: &str) -> Vec<String> {
     value
         .split(',')
@@ -466,11 +550,11 @@ impl SigninView for Logged {
 }
 
 /// Sets up the core from `config` and serves until the process is stopped.
-pub async fn run(config: Config, accounts: AccountStore) -> Result<(), String> {
+pub async fn run(mut config: Config, accounts: AccountStore) -> Result<(), String> {
     let account_count = accounts.list().len();
     let credentials = creds::ServerCredentials {
-        environment: config.credentials,
-        passwords: password_store(&config.data),
+        environment: std::mem::take(&mut config.credentials),
+        passwords: password_store(&config.data, config.passwords),
     };
     let missing: Vec<String> = accounts
         .list()
@@ -493,8 +577,14 @@ pub async fn run(config: Config, accounts: AccountStore) -> Result<(), String> {
     state.set_chat_approval(config.chat_approval);
     state.set_client_approval(config.client_approval);
     state.set_keep(config.keep);
-    // Off: there is nothing to check a yes of the owner with, so none is taken (docs/OWNER.md, step E).
-    state.open_yeses(&config.data, None);
+    // Without one there is nothing to check a yes of the owner with, so none is taken.
+    state.open_yeses(&config.data, config.checker());
+    #[cfg(unix)]
+    if config.owner_approval && !matches!(crate::owner::door::door(&config.data), Ok(Some(_))) {
+        log::warn!(
+            "alleen een akkoord van de eigenaar telt, maar de socket voor Gideon staat uit: wat er wacht ziet hij nergens (service socket on)"
+        );
+    }
     if state.stop_mark().is_none() {
         log::warn!(
             "EB MCP is gestopt, of kan niet lezen of dat zo is: er gaat niets naar e-Boekhouden tot dat is opgeheven"
@@ -561,7 +651,7 @@ pub async fn run(config: Config, accounts: AccountStore) -> Result<(), String> {
     });
 
     log::info!(
-        "EB MCP {} serves {} on {} (hosts {}), {} account(s), Blijf ingelogd {}, akkoord in de chat {}, akkoord via de client {}, bestanden {}",
+        "EB MCP {} serves {} on {} (hosts {}), {} account(s), Blijf ingelogd {}, akkoord in de chat {}, akkoord via de client {}, akkoord van de eigenaar {}, bestanden {}",
         env!("CARGO_PKG_VERSION"),
         mcp::PATH,
         config.listen,
@@ -574,6 +664,7 @@ pub async fn run(config: Config, accounts: AccountStore) -> Result<(), String> {
             crate::state::ClientApproval::Changes => "wijzigen",
             crate::state::ClientApproval::All => "alles",
         },
+        if config.owner_approval { "aan" } else { "uit" },
         config
             .files
             .as_ref()
@@ -732,6 +823,51 @@ mod tests {
         }]);
         std::fs::write(dir.join("accounts.json"), accounts.to_string()).unwrap();
         (dir, id)
+    }
+
+    /// The option gives the server what checks a yes, and what it goes by is held to who can change it.
+    #[cfg(unix)]
+    #[test]
+    fn what_the_owner_approves_by_follows_from_the_settings() {
+        use crate::state::ClientApproval;
+        let (dir, id) = dir_with_account();
+        let files = dir.join("shared");
+        std::fs::create_dir_all(&files).unwrap();
+        let of = |chat: bool, client: &str, password: bool| {
+            let user = creds::env_name(id, "USERNAME");
+            let pass = creds::env_name(id, "PASSWORD");
+            Config::from(|name| match name {
+                "EB_MCP_TOKEN" => Some("x".repeat(40)),
+                "EB_MCP_DATA" => Some(dir.display().to_string()),
+                "EB_MCP_FILES" => Some(files.display().to_string()),
+                "EB_MCP_PASSWORDS" => Some("bestand".into()),
+                "EB_MCP_CHAT_APPROVAL" => Some(if chat { "ja" } else { "nee" }.into()),
+                "EB_MCP_CLIENT_APPROVAL" => Some(client.into()),
+                name if password && name == user => Some("dion@example.nl".into()),
+                name if password && name == pass => Some("made up".into()),
+                _ => None,
+            })
+            .unwrap()
+            .0
+        };
+        let (program, env) = (Path::new("/p"), Path::new("/e"));
+        let mut config = of(false, "uit", false);
+        {
+            let ground = config.ground(program, Some(env), program);
+            assert_eq!((ground.settings, ground.data), (Some(env), dir.as_path()));
+            assert_eq!(ground.files, Some(files.as_path()), "as it was named");
+            assert!(ground.passwords_in_data && !ground.passwords_in_settings && !ground.chat);
+            assert_eq!(ground.client, ClientApproval::Off);
+        }
+        let open = of(true, "alles", true);
+        let ground = open.ground(program, None, program);
+        assert!(ground.chat && ground.passwords_in_settings);
+        assert_eq!(ground.client, ClientApproval::All);
+        assert!(config.checker().is_none());
+        config.owner_approval = true;
+        let root = crate::yes::Checker::of_root().program;
+        assert_eq!(config.checker().unwrap().program, root);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

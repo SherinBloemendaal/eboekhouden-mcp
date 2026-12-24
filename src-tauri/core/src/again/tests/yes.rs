@@ -113,17 +113,78 @@ async fn without_a_checker_there_is_no_yes() {
     assert!(open.tries().await.is_empty() && open.fake.sent().is_empty());
 }
 
-/// The server itself is started without a checker, and no setting gives it one.
+/// Only what root writes in what starts the server turns it on. No setting does: an agent could write that.
 #[test]
-fn nothing_in_this_version_turns_it_on() {
-    let source = std::fs::read_to_string(format!("{}/src/server.rs", env!("CARGO_MANIFEST_DIR")));
-    let source = source.unwrap();
-    assert!(source.contains("open_yeses(&config.data, None)"));
-    for file in ["server.rs", "service.rs", "settings.rs", "admin.rs"] {
-        let path = format!("{}/src/{file}", env!("CARGO_MANIFEST_DIR"));
-        let source = std::fs::read_to_string(path).unwrap();
-        assert!(!source.contains("of_root"), "{file}");
+fn no_setting_turns_it_on() {
+    let dir = std::env::temp_dir().join(format!("ebmcp-setting-{}", Uuid::new_v4()));
+    let config = |more: Option<&str>| {
+        crate::server::Config::from(|name| match name {
+            "EB_MCP_TOKEN" => Some("x".repeat(40)),
+            "EB_MCP_DATA" => Some(dir.display().to_string()),
+            // Those that have a form of their own are left out: anything else is a setting nobody knows.
+            "EB_MCP_LISTEN" | "EB_MCP_HOSTS" | "EB_MCP_FILES" | "EB_MCP_PASSWORDS" => None,
+            "EB_MCP_IDLE_MINUTES" | "EB_MCP_HISTORY_DAYS" | "EB_MCP_REQUEST_DAYS" => None,
+            "EB_MCP_CLIENT_APPROVAL" => more.map(|_| "alles".to_owned()),
+            _ => more.map(str::to_owned),
+        })
+        .unwrap()
+        .0
+    };
+    assert!(!config(None).owner_approval);
+    assert!(!config(Some("ja")).owner_approval);
+    // And where it is asked for, it holds only on the ground it needs: this test has none of that.
+    let mut asked = config(None);
+    assert!(crate::server::approved_by_owner(&mut asked, None).is_err());
+    assert!(!asked.owner_approval);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The server as root starts it: what needs a yes waits for the owner, whatever a client can show, and only he can give it.
+#[tokio::test]
+async fn only_the_owner_approves_on_his_server() {
+    let fake = Fake::new(Rights::ASK).await;
+    fake.state.set_headless();
+    let checker = checker(&fake, NO);
+    fake.state.open_yeses(&fake.dir, Some(checker));
+    let fake = fake.serve(false).await;
+    let talk = fake.talk().await;
+    let said = talk.call("factuur_mailen", mail()).await;
+    assert!(!said.error, "{}", said.text);
+    let answer: Value = serde_json::from_str(&said.text).unwrap();
+    assert_eq!(answer["status"], "wacht");
+    let words = answer["let_op"].as_str().unwrap();
+    assert!(
+        words.contains("in Gideon") && !words.contains("akkoord_opnieuw_vragen"),
+        "{words}"
+    );
+    let again = talk.call("factuur_mailen", mail()).await;
+    assert!(
+        again.error && again.text.contains("in Gideon"),
+        "{}",
+        again.text
+    );
+    let how: Value = serde_json::from_str(&talk.call("status", json!({})).await.text).unwrap();
+    assert!(how["akkoord"].as_str().unwrap().contains("in Gideon"));
+    let id = said.id();
+    let tools = crate::tools::EbMcp::new(fake.state.clone()).tool_names();
+    assert!(tools.contains(&"akkoord_status".to_owned()));
+    for none in ["akkoord_geven", "akkoord_opnieuw_vragen"] {
+        assert!(!tools.contains(&none.to_owned()), "{none}");
     }
+    assert!(fake.sent().is_empty());
+    let open = Open::new(fake).await;
+    assert_eq!(open.get("/status").await["ways"], json!(["gideon"]));
+    // The program that checks is away for a while. Nobody can say yes then, and what waits goes on waiting for him alone.
+    let program = open.fake.dir.join("gideon-yes");
+    std::fs::rename(&program, open.fake.dir.join("away")).unwrap();
+    assert_eq!(open.get("/status").await["ways"], json!([]));
+    let state = &open.fake.state;
+    assert!(state.asks_owner() && state.cannot_approve(true, false).is_none());
+    std::fs::rename(open.fake.dir.join("away"), &program).unwrap();
+    let statement = open.ask(&[id]).await;
+    let said = open.confirm("/proposals", &statement).await;
+    assert_eq!(outcome(&said), (json!("done"), Value::Null));
+    assert_eq!(open.fake.sent().len(), 1);
 }
 
 #[tokio::test]
@@ -635,6 +696,58 @@ async fn a_series_of_which_a_part_went_is_not_nothing() {
     let again = open.fake.killed_and_started().await;
     let ended = crate::owner::tries::how_it_stands(&again.state.approvals, id);
     assert_eq!(ended, crate::yes::Ended::NOT_KNOWN);
+}
+
+/// e-Boekhouden answered in words that it did not send. That is known, and nothing went. Unless it says that it did to somebody.
+#[tokio::test]
+async fn a_clear_no_of_e_boekhouden_is_not_unknown() {
+    for (sent, outcome, why) in [
+        (0, "not_done", json!("failed")),
+        (1, "not_known", Value::Null),
+    ] {
+        let fake = Fake::new(Rights::ASK).await.serve(false).await;
+        let (_, second) = two(&fake).await;
+        fake.answer(
+            "POST factuur/mail",
+            json!({"sendCount": sent, "errorCount": 1, "errorMessage": "Dit adres bestaat niet"}),
+        );
+        let open = on(fake).await;
+        let statement = open.ask(&[second]).await;
+        let said = open.confirm("/proposals", &statement).await.json();
+        let part = json!({"id": second.to_string(), "outcome": outcome, "why": why});
+        assert_eq!(said["parts"][0], part);
+        assert_eq!(open.fake.sent().len(), 1);
+    }
+}
+
+/// The same in a series: the words do not say of a mail that may have gone that it did not.
+#[tokio::test]
+async fn a_mail_that_went_to_some_is_not_said_not_to_have_gone() {
+    for (count, words) in [(0, "is niet verstuurd"), (1, "mogelijk verstuurd")] {
+        let fake = Fake::new(Rights::ASK).await.serve(false).await;
+        two_invoices(&fake);
+        fake.answer(
+            "POST factuur/mail",
+            json!({"SendCount": count, "errorCount": 1, "errorMessage": "Dit adres bestaat niet"}),
+        );
+        let id = fake.talk().await.call("facturen_mailen", bulk()).await.id();
+        let open = on(fake).await;
+        let statement = open.ask(&[id]).await;
+        let said = open.confirm("/proposals", &statement).await.json();
+        let outcome = if count == 0 { "not_done" } else { "not_known" };
+        assert_eq!(said["parts"][0]["outcome"], outcome);
+        let error = open
+            .fake
+            .state
+            .approvals
+            .get(id)
+            .unwrap()
+            .record
+            .error
+            .unwrap();
+        assert!(error.contains(words), "{error}");
+        assert_eq!(open.fake.sent().len(), 1, "and it goes no further");
+    }
 }
 
 /// Told to stop, or its time over, at the very moment its turn comes. Nothing leaves, and it says which of the two it was.
