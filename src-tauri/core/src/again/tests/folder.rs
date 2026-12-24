@@ -7,7 +7,7 @@ const DAY: u64 = 24 * 60 * 60 * 1000;
 
 /// The history as EB MCP 0.9 leaves it when it ran in between: what waited or ran lapsed, and all it does not know of a
 /// record is gone. (The real one was run by hand, docs/APPROVAL.md.)
-fn older_ran(dir: &std::path::Path, change: impl Fn(&mut Value)) {
+pub(super) fn older_ran(dir: &std::path::Path, change: impl Fn(&mut Value)) {
     let file = history_file(dir);
     let mut text = String::new();
     std::io::Read::read_to_string(
@@ -282,10 +282,12 @@ async fn no_words_of_a_file_are_put_before_the_change() {
         {
             differs["text"] = json!("Dit is maar een proef");
         }
-        for told in ["tried", "beside", "triedBefore"] {
+        for told in ["tried", "beside"] {
             assert_eq!(saved["waiting"][told], false);
             saved["waiting"][told] = json!(true);
         }
+        assert_eq!(saved["waiting"]["triedBefore"], json!([]));
+        saved["waiting"]["triedBefore"] = json!([[99, true]]);
     });
     let again = fake.started_from(dir).await;
     let now = again.state.approvals.list().remove(0);
@@ -328,7 +330,7 @@ async fn a_warning_outlives_what_it_was_about() {
             }
         } else {
             rewritten(&dir, id, 1, |saved| {
-                saved["waiting"]["triedBefore"] = json!(false)
+                saved["waiting"]["triedBefore"] = json!([])
             });
         }
         let third = fake.started_from(dir).await;
@@ -345,7 +347,10 @@ async fn what_was_sent_is_still_known_after_an_older_version_ran() {
     for saved in [true, false] {
         let fake = Fake::new(Rights::AUTO).await.serve(false).await;
         // So there is a history at all.
-        fake.talk().await.call("mutatie_toevoegen", booking()).await;
+        fake.talk()
+            .await
+            .call("mutatie_toevoegen", another_booking(&fake))
+            .await;
         fake.sent.lock().unwrap().clear();
         fake.state.approvals.save().unwrap();
         let id = cut_off(&fake).await;

@@ -1224,6 +1224,155 @@ pub fn mutatie_nieuw(
     })
 }
 
+/// One thing in the books that is there once: what it is, which one, and how the user knows it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Once {
+    pub what: &'static str,
+    pub which: String,
+    pub name: String,
+    /// The bank line that proves it is this one: two of them are two things, whatever else is equal.
+    pub bankregel: Option<u64>,
+}
+
+/// `Once::what` of a bank line.
+pub const BANK_LINE: &str = "bankregel boeken";
+
+/// The cents of a line with its btw, by the percentage its code is named after: 121,00 incl. and 100,00 excl. are one amount. Only to
+/// know a booking by, and never to show as what e-Boekhouden makes of it: a cent more or less is known as another one.
+fn with_btw(cents: i64, code: &str, in_ex: InEx) -> i64 {
+    let percentage: i64 = code
+        .rsplit('_')
+        .next()
+        .and_then(|end| end.parse().ok())
+        .filter(|p| (0..=100).contains(p))
+        .unwrap_or(0);
+    match in_ex {
+        InEx::Incl => cents,
+        InEx::Excl => {
+            let hundredths = cents * (100 + percentage);
+            (hundredths + 50 * hundredths.signum()) / 100
+        }
+    }
+}
+
+/// What a booking puts in the books, so another one of the same is known whatever its words are: the invoice by its number, the bank
+/// line, and the relatie (or the account, when no relatie goes along) with the amount and the day. From the request, so from what is
+/// sent and nothing else. The one that says most comes first.
+pub fn once_only(body: &Value) -> Vec<Once> {
+    let mutatie = &body["mutatie"];
+    let bankregel = body["importId"].as_u64();
+    let (Some(soort), Some(datum)) = (
+        mutatie["soort"].as_u64().and_then(Soort::from_nr),
+        date_of(&mutatie["datum"]).map(dutch),
+    ) else {
+        return Vec::new();
+    };
+    let nr = soort.nr();
+    // The same number however it is written: "2026-0141 " and "2026-0141".
+    let number = |value: &Value| -> Option<(String, String)> {
+        let shown = value.as_str()?.trim().to_owned();
+        let known: String = shown.split_whitespace().collect::<String>().to_lowercase();
+        (!known.is_empty()).then_some((known, shown))
+    };
+    let cents = |value: &Value| crate::cents::of(value);
+    let rows = body["mutatieRegels"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    let relatie = mutatie["relatieId"].as_u64();
+    let in_ex = InEx::from_code(mutatie["inEx"].as_str().unwrap_or("IN"));
+    let mut found = Vec::new();
+    if soort.is_factuur()
+        && let (Some(relatie), Some((known, shown))) = (relatie, number(&mutatie["factuur"]))
+    {
+        found.push(Once {
+            what: "factuur boeken",
+            which: format!("{nr} {relatie} {known}"),
+            name: format!("factuur {shown} van relatie {relatie}"),
+            bankregel,
+        });
+    }
+    if let Some(id) = bankregel {
+        found.push(Once {
+            what: BANK_LINE,
+            which: id.to_string(),
+            name: format!("bankregel {id}"),
+            bankregel,
+        });
+    }
+    if soort.is_betaling() {
+        let mut per_relatie: Vec<(u64, i64)> = Vec::new();
+        for row in rows {
+            let (Some(relatie), Some((known, shown)), Some(bedrag)) = (
+                row["relatieId"].as_u64(),
+                number(&row["factuur"]),
+                cents(&row["bedrag"]),
+            ) else {
+                continue;
+            };
+            match per_relatie.iter_mut().find(|(r, _)| *r == relatie) {
+                Some((_, totaal)) => *totaal += bedrag,
+                None => per_relatie.push((relatie, bedrag)),
+            }
+            found.push(Once {
+                what: "factuur betalen",
+                which: format!("{nr} {relatie} {known} {bedrag} {datum}"),
+                name: format!(
+                    "de betaling van {} op factuur {shown} van relatie {relatie} op {datum}",
+                    crate::statement::euro(bedrag)
+                ),
+                bankregel,
+            });
+        }
+        // The same money to the same one on the same day, whatever invoice it names.
+        for (relatie, totaal) in per_relatie.into_iter().filter(|(_, totaal)| *totaal != 0) {
+            found.push(Once {
+                what: "bedrag boeken",
+                which: format!("{nr} relatie {relatie} {totaal} {datum}"),
+                name: format!(
+                    "{} van {} op {datum} bij relatie {relatie}",
+                    soort.naam(),
+                    crate::statement::euro(totaal)
+                ),
+                bankregel,
+            });
+        }
+    } else if let Some(totaal) = rows
+        .iter()
+        .map(|row| {
+            let code = row["btwCode"].as_str().unwrap_or_default();
+            Some(with_btw(cents(&row["bedrag"])?, code, in_ex))
+        })
+        .sum::<Option<i64>>()
+        // A memoriaal that comes to nothing is like every other one of its day.
+        .filter(|totaal| *totaal != 0)
+        && let Some(rekening) = mutatie["rekening"].as_u64()
+    {
+        let (which, bij) = match relatie {
+            Some(relatie) => (
+                format!("relatie {relatie}"),
+                format!(" bij relatie {relatie}"),
+            ),
+            None => (format!("rekening {rekening}"), String::new()),
+        };
+        found.push(Once {
+            what: "bedrag boeken",
+            which: format!("{nr} {which} {totaal} {datum}"),
+            name: format!(
+                "{} van {} op {datum}{bij}",
+                soort.naam(),
+                crate::statement::euro(totaal)
+            ),
+            bankregel,
+        });
+    }
+    found
+}
+
+/// The same of a mutation as `GET mutatie/nr/{nr}/model` gives it. Nothing for one EB MCP cannot read.
+pub fn once_of_model(model: &Value) -> Vec<Once> {
+    Mutatie::from_model(model).map_or(Vec::new(), |was| once_only(&was.body(None, None)))
+}
+
 /// An invoice that is still open, as one named row of `openpost/gridtable/openpost`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OpenPost {
@@ -4214,6 +4363,20 @@ mod tests {
             mutatie_nieuw(&args, &books(), None).unwrap().body["mutatie"]["inEx"],
             "EX",
             "memoriaal is always EX"
+        );
+    }
+
+    /// Two entries that come to nothing are not the same because they are of one day.
+    #[test]
+    fn a_memoriaal_that_comes_to_nothing_is_no_amount() {
+        let body = |bedragen: &[f64]| {
+            let rows: Vec<Value> = bedragen.iter().map(|b| json!({"bedrag": b})).collect();
+            json!({"mutatie": {"soort": 7, "datum": "2026-12-31", "rekening": 5}, "mutatieRegels": rows})
+        };
+        assert_eq!(once_only(&body(&[250.0, -250.0])), []);
+        assert_eq!(
+            once_only(&body(&[250.0]))[0].name,
+            "Memoriaal van 250,00 op 31-12-2026"
         );
     }
 

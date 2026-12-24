@@ -34,6 +34,8 @@ mod disk;
 mod folder;
 
 mod second;
+/// The same thing in two proposals.
+mod twice;
 
 mod kept;
 /// The server and the app as they really start.
@@ -465,6 +467,21 @@ fn booking() -> Value {
         "soort": "geld_uitgegeven", "datum": "2026-11-06", "rekening": "1010", "omschrijving": "Parkeergarage",
         "regels": [{"tegenrekening": "4550", "bedrag": 2}], "bankregel_id": 7
     })
+}
+
+/// Another payment: of another bank line, with the same amount and day.
+fn another_booking(fake: &Fake) -> Value {
+    fake.answer(
+        "GET import/gridtable",
+        bank_lines(json!([
+            [7, "2026-11-06T00:00:00", -2.0, "Parkeergarage", 11],
+            [8, "2026-11-06T00:00:00", -2.0, "Tol", 11]
+        ])),
+    );
+    let mut other = booking();
+    other["omschrijving"] = json!("Tol");
+    other["bankregel_id"] = json!(8);
+    other
 }
 
 fn mail() -> Value {
@@ -1153,9 +1170,10 @@ async fn the_changes_of_one_company_wait_for_one_another() {
     let talk = fake.talk().await;
     fake.answer("POST mutatie", json!({"__wait": true}));
     let first = talk.call("mutatie_toevoegen", booking()).await.id();
-    let mut other = booking();
-    other["omschrijving"] = json!("Tol");
-    let second = talk.call("mutatie_toevoegen", other).await.id();
+    let second = talk
+        .call("mutatie_toevoegen", another_booking(&fake))
+        .await
+        .id();
     let done = fake.state.approvals.decide_all(&[first, second], true, 1);
     assert_eq!(done.decided, vec![first, second]);
     while fake.sent().is_empty() {
@@ -1595,10 +1613,8 @@ async fn the_same_change_is_known_however_its_call_is_written() {
     assert_eq!(proposal.id, id);
     assert_eq!(proposal.lines[0].label, "Let op, al eerder verstuurd");
     // Another booking still goes by itself.
-    let mut other = booking();
-    other["omschrijving"] = json!("Tol");
     assert!(
-        talk.call("mutatie_toevoegen", other)
+        talk.call("mutatie_toevoegen", another_booking(&fake))
             .await
             .text
             .contains("3908")
