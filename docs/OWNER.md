@@ -1,0 +1,285 @@
+# The side of the owner: bookkeeping for Gideon
+
+The plan of part G5: what Gideon needs from this repository, held against the code of 0.10.0 (`d30c45b`). Until a step is merged it is a plan.
+The shapes and the calls are agreed with G6, who writes them in `docs/BOOKS.md` of gideon-app; the yes is `contract/yes/` there, of G1. This file says how
+they are made here. How a change goes from a proposal to e-Boekhouden is in [APPROVAL.md](APPROVAL.md), and nothing here makes a second road.
+
+Three reviewers held it against the code, and it was mended after each. What they found in the road that exists is step 0.
+
+## Is BOOKS.md still right
+
+It was read from 0.9.1. Of its six steps two are done.
+
+| BOOKS.md | In 0.10.0 |
+|---|---|
+| 1. Facts, `label`, `batch` | Not there. Amounts are in sentences, a relatie is `id 812`, a mail is words |
+| 2. A proposal that outlives the program | **Done** (`proposals.rs`, #18): files of its own, 7 days, a lock on the folder, `unknown` after a stop halfway. More than was asked: a proposal with a secret in it is not written, and says so |
+| 3. The work done again at the yes | **Done** (`again.rs`, #18), for every tool in `approve`. `Stopped` says `AlreadyBooked` or `Changed` and what differs. A question nobody answers goes on waiting |
+| 4. The socket | Not there |
+| 5. The companies over the socket | Not there. The app changes rights while it runs (`service.rs`, `account_update`), the server does not |
+| 6. The yes | Not there |
+
+What it says that is not so any more, or never was:
+
+- **The socket in the data folder is not enough.** On the gateway Gideon runs as `_gideon`, and that folder is closed to it. It has to be a socket for another
+  user, as mail-mcp has (`second.rs`).
+- **`version` is there** (`Proposal::revision`), and a yes names it. A no and a sending back do not name one yet.
+- **The mutation of `already_booked`** is a number, a day and a total: the only one of that day with that amount. No hour and no lines, and it is
+  "probably": e-Boekhouden does not say which one it was.
+- **The pdf of an invoice that is mailed cannot be read beforehand.** APPROVAL.md has the rule that no tool that changes something asks for `print`, since it
+  may count as printed, and nothing here can find that out without the real e-Boekhouden. So there is no paper with a mail.
+- **The history forgets.** After 90 days only the number, the dates, the company, the kind and the outcome are left.
+- **An unknown outcome can be settled** (`Approvals::settle`), on the server only with the service off. The owner should do that over the socket.
+- **What the queue adds to the words** ("Let op, al eerder verstuurd") did not exist. A screen that draws the facts would hide it.
+
+## As which user it runs, and the other ways to the books
+
+On spb-gateway-1 `eb-mcp-server` is a launch agent of the daily user (hub-setup, README, "Boekhouding"). Agents run there as that same user. So today an agent
+that can run a command has these ways to change the books, and **not one of them passes Gideon**:
+
+| Way | What it takes |
+|---|---|
+| Answer the question itself | The token in `~/.eb-mcp/server.env`, and an MCP client that says it shows questions and answers "accept". The server cannot tell it from Hando (`EB_MCP_CLIENT_APPROVAL=alles`) |
+| Raise the rights | `eb-mcp-server account rights <naam> --change auto`, or `accounts.json` in an editor |
+| Start a second server | The same signed program with another data folder and other settings: the Keychain gives it the passwords without asking |
+| Use the passwords | From the Keychain of that user, on the website of e-Boekhouden |
+| Change the program, or its data | `~/.local/bin/eb-mcp-server`, and the files in `proposals` |
+| Ask e-Boekhouden for a new password | By mail, when the address of the account is a mailbox agents read. Not verified here: to be looked at by the owner |
+| The app EB MCP on another Mac | A queue, rights and sign-in of its own, with an approval in its window |
+
+A yes that is checked against a key is therefore worth something only when all of this holds, as SENDING.md says for mail:
+
+1. The server runs as a user that never logs in (`_ebmcp`). Its program, its LaunchDaemon **and its settings file** belong to root, and its data folder is only its own. A settings file an
+   agent can write is a switch an agent can turn.
+2. The passwords are in a file in that folder: such a user has no login Keychain. The items of the daily user are removed, and also in the app EB MCP and in 1Password on machines where agents run. **The passwords at e-Boekhouden are changed**, and
+   the owner looks there for users, keys and a mail address that are not his own: a new password does not end what was made with the old one.
+3. The account list and the rights are set anew by root. `accounts.json` and `proposals` are not taken along: agents could write in them.
+4. With the yes of the owner on, no other yes counts: not the question in the client, not the chat, not `account rights`.
+5. The token of `/mcp` is given to Hando as a copy. It then gives reading, proposing, and what the owner lets go without a yes (`auto`), and no more.
+6. The password of root is never typed where agents run.
+
+Step E makes 2, 4 and 5 possible here. The installation is hub-setup, and the decision is the owner's.
+
+**What is left when all of it is done:** what stands on `auto`; the code itself, which agents write; root; whoever reads the mailbox for new passwords; and an owner who signs without reading.
+
+## Step 0: the road itself
+
+Faults the reviews found in what is there already. They count without Gideon too, so they go first.
+
+**Never twice** (in 0.10.0: `again/tests/twice.rs`, APPROVAL.md)
+
+| Fault | What it becomes |
+|---|---|
+| Of two equal changes that wait the second is carried out, and the first says nothing of it | Everything that waits hears it, as a new version, and it is looked up again at the yes, under the lock |
+| An invoice that was booked, or ended `onbekend`, is booked again with another description: no warning, and at `auto` no question | A booking is known by its invoice, its bank line, or its relatie with the amount and the day (`write::once_only`) |
+
+**The rest of the road** (0.10.1)
+
+| Fault | What it becomes |
+|---|---|
+| An agent puts up 2000 proposals and pushes an `onbekend` out of the history (`push`) | An `onbekend` nobody settled, or of this week, is never dropped. A guard against floods beside it: 500 for one company, far above honest work |
+| A change that began at `auto` still leaves after the owner set it to "vragen", and also after "uit" while it waits for its turn (`still_allowed`, 75 seconds) | Without a yes it needs `auto` at the gate, and the right is looked at once more when its turn has come. Only before the first request: a change that stops halfway is worse |
+| `geld_uitgegeven` with a `relatie_id` shows that relatie, and sends none (`lines` and `body` in `write.rs`) | `lines` shows what `body` sends, by one condition. A `relatie_id`, `factuur` or `termijn` that the call gives and this kind does not send is refused, with what to do. The `termijn` of a memoriaal is sent, so it is shown |
+| The description of a line is sent and not shown | It is shown |
+| An edited mutation shows only what it becomes | Each line says what it was where that was something else, and what disappears is named |
+| An invoice or memoriaal can use up a bank line of another amount without a word | The same warning as with the other kinds |
+| `already_booked` names any mutation with that amount, also an invoice | Only one of a kind that moves money, with the sign of the line. What cannot be told from the list is not named |
+| The layout of an invoice, with the bank account on it, changes as an ordinary change (`sjabloon_wijzigen`) | `opmaak` is `heavy`: never without a yes. Making a template is not: it copies a layout that is there |
+| U+034F and U+FE00 to U+FE0F pass `readable::shown` | Shown by number, but for one U+FE0F right after a symbol: that is an ordinary emoji |
+| The account list is written by several programs and the last one wins (step C has how) | One lock of the system, read again under it. On its own, before step C |
+
+## Step A: facts beside the words
+
+Two pull requests: `label` and `batch`, and the facts with the names.
+
+**Where they live.** A new `facts.rs`:
+
+```rust
+pub struct Facts {
+    pub about: Option<String>,   // "Houthandel De Eik"
+    pub what: Option<String>,    // "Factuur ontvangen"; the title when it is None
+    pub total: Option<Cents>,
+    pub booking: Option<Booking>,
+    pub mail: Option<InvoiceMail>,
+}
+```
+
+`Cents` is a whole number (`i64`) that is written as text. No amount becomes one but through `cents::of`. **The facts of a booking are made from its request** (`body`), with the names
+of ledgers, vat codes and relaties looked up beside it. So a fact cannot say what is not sent. When any amount in it is no whole cents (an old mutation can hold 12,345) there is no booking, only words.
+A relatie is an id **and** a name: two can have the same name, and an agent can make the second.
+
+**A tool hands them in** with `run.facts(..)` before `approve`, as it does with `run.attach` and `run.also`. `Built` stays as it is: its 109 places need
+nothing. `approve` puts them in `Shown`, so they are compared after the yes with everything else and stand in the file of the proposal. **What Gideon shows is
+therefore what is held against the second look.** Five places have to know it, and the compiler points out none of them:
+
+| `differs` | Names them, before it says that only the order is another |
+|---|---|
+| `holds_a_secret` | Looks in them |
+| `saved` | Takes the marks out, as it does for the request |
+| `believed`, `reopen` | Make what the record has from `Shown` |
+| `scrub` for the history | As for the words |
+
+`Known` does not count the facts. `Detail` keeps them for the history, and they go with the other contents after 90 days: `without_contents` names each field, so it has to be thought of.
+
+**Which tools.** `mutatie_toevoegen` and `mutatie_wijzigen` (a booking), `factuur_mailen` (a mail, with `totaal` of the invoice), `factuur_verwerken` (who and how much, from the row it
+reads already), `factuur_toevoegen`, `factuur_wijzigen` and `factuur_crediteren` (who). Everything else keeps its words. `for_good` follows from the kind: everything but `change`.
+
+**The name of a relatie** is read (`GET relatie/{id}`) for each relatie in the request, and stands in the words as well: "Houthandel De Eik (id 812)", since those are
+what the question in the client shows today.
+
+- It is read before the bank line, whose reading begins the 10 seconds in which the change has to leave.
+- For a new booking a relatie that is not there ends the call: e-Boekhouden answers that with a bare 500, and then the outcome is `onbekend`. For an edit the number alone stays when e-Boekhouden says there is none (404): an old
+  mutation may name one that is gone. Any other failure is no look.
+- A payment of more than ten relaties keeps the numbers: each name is a read, and there are 60 a minute.
+- **What waited since 0.10.0** becomes a new version at its yes, for every tool that has facts or other words now. Nothing is sent and it is asked again, as APPROVAL.md has it for another version of the program. The release notes say so. No special case for it.
+
+**The vat is said when it is sure and otherwise not.** e-Boekhouden works it out itself, and how it rounds is written nowhere. So:
+
+| Lines | `vat` | `total` |
+|---|---|---|
+| All `GEEN`, or a payment | 0 | The sum |
+| With vat in the amounts | **Null.** € 1,01 with 21% is 18 cents or 17, by whether the amount without vat is rounded first | The sum |
+| Without vat in the amounts, sure | The sum of each rounded | The sum and the vat |
+| Without vat in the amounts, not sure | Null | Null |
+
+Sure is: each code is `HOOG_INK_21`, `HOOG_VERK_21`, `LAAG_INK_9`, `LAAG_VERK_9` or `GEEN`, has in `btwinfo/all` the percentage of its name and fits the kind of mutation; and what rounding each line leaves over, upwards together and downwards together,
+is each less than 0,49 cent. Then rounding by line, by code, by ledger or over the whole gives the same. In whole numbers. A memoriaal with any other code than `GEEN` is not sure.
+
+The mutations that exist say for each line what e-Boekhouden made of it (`btw`, `bedragExclusief`, `bedragInclusief`). A script that only reads, run by the owner, could settle the second row for good. That is a question to the owner, and until then it is null.
+
+**`label` and `batch`** are two arguments every tool that changes something takes beside its own, read in `call_tool` where `ook_naast_voorstel` is read. They are not in what is
+kept to run the tool again, and make no other change of the same one. At most 80 characters each, one line; more is refused and not cut.
+`batch` becomes an id that says nothing: the same for calls of the same client, MCP session, **company** and word, as long as the last one was within the hour. Hando has one session for all its apps, so on the gateway only the
+company, the word and the hour keep them apart. It groups, and proves nothing.
+
+## Steps 2 and 3 of BOOKS.md
+
+Done, held against the code by a reviewer. What is missing of them against the shapes: `field` and `amounts` of what differs. They are made in step B, from the name of the field in the invoice (`totaalIncl`) and never from the text; what is not known there is `other`.
+
+## Step B: the socket for the owner
+
+Three pull requests: the queue (a no and a sending back for one version, the mark that something left, `place`, a look that does not sign in), then the door with the calls that read, then the calls that change and the history. The first is reviewed alone, since it touches "never twice".
+
+**The door** (`owner/door.rs`). Off until `eb-mcp-server service socket on --user _gideon`. `off`, `renew` and `status` beside it.
+
+- `/usr/local/var/eb-mcp-owner`, made once by root with the command that is printed, with `run/api.sock` (0660) and `run/secret` (0640), of the group of
+  that user. Every rule of `second.rs` of mail-mcp holds: the user has a group of its own, no folder above can be written by others, no link is followed, who is let in is
+  who the system says the connection is of, at most 32 at once.
+- There is no other door: one for the own user would be a second set of rules to guard, for nobody. A test makes its own.
+- The secret is new at each `on` and `renew`, is read at each call, and is not the token of `/mcp`. No call of the owner is on the TCP port, and a test holds that.
+- Unix only. The app does not open it: its owner has windows.
+- The lock on `proposals` is held before the door opens, so a socket that is there is one of a server that ended.
+
+**The calls** (`owner/api.rs`, axum, `/api/v1`), as mail-mcp has them: `Authorization: Bearer`, a call with an `Origin` is refused, an unknown name in a query or a body is refused, at most
+256 kB, the body is read to its end before the answer. Every answer has `ok`, `api` and `server` (the version).
+
+| Call | Here |
+|---|---|
+| `GET /status` | How many wait, whether the yes is on |
+| `GET /proposals` | What waits and runs, from memory. It never asks e-Boekhouden anything |
+| `GET /proposals/{id}` | One, also when it ended |
+| `POST /proposals/{id}/look` | `Approvals::look`. It does not sign in: `Work::Look` says so, and the run it starts keeps `revive` out. 25 seconds at most, and then `not_looked` with `busy`; the look goes on by itself, and one at a time for each proposal |
+| `GET /proposals/{id}/paper?version=N&shown=S` | The bytes that go along, for that version. `shown` is a SHA-256 over all that is given of a proposal: a number can come back after a damaged history, and this cannot |
+| `DELETE /proposals/{id}?version=N&shown=S` | A no for that version, under the one lock. **Also after a yes, as long as nothing left:** `sending` takes the turn, looks whether that yes still holds, marks the change as leaving and writes it, all under one lock, and says no when the yes is over. (Now `holds` and `sending` are two locks, and a no between them would be told as "niets gewijzigd" while the request goes.) `not_sent` takes the mark off. From the mark on, and for a change without a yes, it is 409 `running`. A question that is open in a client hears it at once |
+| `POST /proposals/{id}/return` | Back to the agent, only of one that waits. The remark is told as one that came through Gideon |
+| `POST /proposals/{id}/settle` | `Approvals::settle` |
+| `GET /history` | What ended, 50 at a time, by when it ended and its number: a no to many has one moment. With `search`. `failed_calls` from the request log: only of tools that read |
+| `POST /prepare`, `POST /confirm` | 403 `confirm_off` until step D |
+
+**The translation** (`owner/shapes.rs`) is one way and in one place: `ask` to `asks`, `auto` to `self`, `delete` to `remove`. All text of others goes through `readable`, as in the windows. It
+is the only file that knows the shapes of Gideon.
+
+**`warnings`** are the lines the queue adds, by their kind, and each line of a tool that begins with "Let op". The kind comes from where the line is made and not from its words. They
+stay in `words` as well.
+
+**Where an answer was given** gets a field of its own in the record (`place`: `chat`, `gideon`, `window`), set by who gives it. Not guessed from the words.
+
+## Step C: the companies
+
+- `GET /companies`, with `sign_in`: the state and since when. `AppState` keeps the moment of each change of state, also of a session that expired or was ended: those are no steps of a sign-in.
+- `PATCH /companies/{id}`: a level that goes down counts at once. The store first, then what waits of a kind that went off is refused. That part of `account_update` moves to one
+  function that the app and the socket both call. A level that goes up: 403 `only_lowered`, and nothing of the call is done, also not the rest of it.
+- **The account list is one file with several writers:** the server after each sign-in, the socket, and the command line, which reads it before it asks for a password. Now the last one wins, and a right that went down is up again. So each
+  change takes a lock of the system on a file beside it (as `proposals.rs` does), **reads the list again under that lock**, changes **the fields it is about** of one account, writes it (synced, for the same user, 0600), and only then changes that account in memory. Now `update` replaces every field from a copy that was read before, so a new user name would put an old right back.
+  "Only down" is judged under that lock, against the list just read. The command line lets go of the lock before it starts the service again. A write that fails changes nothing.
+- `POST /companies/{id}/sign-in`: one attempt, the answer is `busy`. 409 `busy` while one runs, and for a minute after one that failed: attempts that fail can block the account. An attempt of the owner counts for `revive` as well, so nothing tries again by itself after it. `DELETE` signs out; an agent
+  can sign in again with `inloggen`, as now.
+- No call takes or gives a password.
+
+## Step D: the yes
+
+By `contract/yes/` of G1, to the letter. This adds two actions there, with an example file and a vector: `booking` and `right`, both of server `books`.
+
+1. `prepare` takes ids with their versions and gives a statement. In `about` for each proposal: company with its administration, kind, version, all words, warnings, facts, name and SHA-256 of its file. `mark`: a hash over the requests and what
+   the tools named (`Shown`). It reads nothing at e-Boekhouden, so it answers at once: what has to be looked at is looked at after the yes, and nothing goes out that is something else. One that is not in the version that was asked for is not in the statement, and the answer says which.
+2. `confirm` takes `ticket`, `device` and `signature`. The checks are those of the contract, with `aws-lc-rs`, which is here already for TLS. The list of keys is read at each yes.
+3. The ticket is used up, whatever comes after. **The statement is made anew under the lock of the queue** and has to be the same bytes, but for the ticket and its time. All of it or nothing, as the contract has it: when one proposal is another by then, none gets a yes, and the answer names it.
+4. Under that same lock each gets its yes for its version, and from there on it is the road of every yes: the tool runs again, and only the same goes out. So one that turns out to be different in e-Boekhouden waits again by itself, and the others go.
+5. The outcomes come one by one, and one that may have gone is `unknown`. When the program stops, tickets and yeses are gone: what had not left waits again.
+
+**At most 20 proposals in a yes.** A booking takes about five calls, and there are 60 a minute. So reads after a yes wait a whole window for their turn, as a change does (75 seconds, now 45, after which the yes is used up). **A yes that has not left within 10 minutes is used up**, and what it was for waits again.
+A statement above the limit of the contract is not made: nothing is cut.
+
+Money in a statement is whole cents with `EUR` beside it, as the contract has it, and not the text of the calls.
+
+`right`, a pull request of its own: the company, the kind, `from` and `to`. It counts only when the level is still `from`. `send` and `heavy` never above `ask`, as everywhere. A key needs `right` in its `may` for it, apart from `booking`.
+
+**Off** means: no setting, no variable and no file turns it on in this step. The checker is there and tested with the vectors, `confirm` says `confirm_off`, and a test holds that. What turns it on is step E.
+
+## Step E: its own user, and the switch
+
+- `EB_MCP_PASSWORDS=bestand`: the passwords in `secrets.json` in the data folder, also on a Mac.
+- `EB_MCP_OWNER_APPROVAL=ja`: a change that needs a yes goes up and waits, whatever the client can show, and only a signature approves it. The server does not start with this together with one of the other two ways, nor when its program, its settings file, the
+  list of keys or a folder above them can be written by another than root, or its data folder by another than itself.
+- `account rights` refuses to raise a level then: that is a yes too. Root, who installs it, can, as the user of the server: a list that root writes for itself the server could not read.
+- **Files.** `EB_MCP_FILES` is now a folder of the daily user, closed to everybody else. As `_ebmcp` the server needs one that both can use, and it may not lie in or above the data folder. Made by root in the installation; without it a file comes through the upload service, as it can now.
+- `GET /status` says which ways to a yes are open, so Gideon can say it when there is another one than its own.
+- The text for hub-setup: the user, the LaunchDaemon, the settings, the folder for files, setting the companies anew, removing the old items. As a pull request there, for the lead.
+
+This step is built and stays off. The owner decides.
+
+## Tests
+
+No test calls e-Boekhouden: `EbClient` is made with an address of the test itself, and the stand-in of `again/tests.rs` answers. What counts is what reached it (`sent`).
+
+- **0:** each fault of its two tables, as it was found: the scenario, and what reached the stand-in.
+- **A:** every value in the request of a tool with facts stands in its words, or in a list in the test of what is not shown, with the reason. The numbers of the reviews for the vat: € 1,01 with 21% in it; 10,30, 10,30 and 10,70 without; a code with another percentage, one of the other
+  direction, a memoriaal. A name that changes between proposal and yes sends nothing. The same change with another `label` is the same change. Nothing of the facts is left after 90 days.
+- **B:** the real door on a real socket: another secret, another user, an `Origin`, a folder others can write, a second server. Of every call that no request reaches e-Boekhouden, and of all but the look no read either. A no for an older version does nothing; one after the yes stops it before its request, and never after it. A look does not sign in. No route of the
+  owner on the TCP port. The answers against the files of `contract/books/` of gideon-app.
+- **C:** down, up, both in one call, two at once, and one of another process between reading and writing; a full disk; what waits of a kind that goes off; one attempt is one.
+- **D:** the vectors of G1, copied with their commit; one bit changed in anything; a ticket twice, twice at once, too late, of another server; a key that may not book; a list others can write; a proposal that changed after `prepare`; fourteen of which the fifth fails and the sixth gets no answer.
+- Each guard has a test that falls when the guard is taken out.
+
+## What can go wrong
+
+| | What holds it |
+|---|---|
+| A fact is another thing than what is sent | Both are made from the same values in one place, and a test holds the cents against the request |
+| Two clients share a batch | Every proposal is shown with its company, and a yes names each |
+| A screen hides a warning | `warnings` apart, agreed with G6 |
+| An extra read for each booking uses up the 60 a minute | One, and at most ten. Fourteen bookings of a bank line are 70 calls: the last ones wait for their turn and are not given up |
+| Agents use up the 60 a minute, so a yes finds no turn | It waits 75 seconds, and then the proposal waits again. No share is kept apart: that is for when it is seen to happen |
+| The history file grows | The facts are at most what the words are; the limits of the history stay |
+| Somebody lowers and another raises at once | One lock |
+| Gideon is taken over | It can read, refuse, send back, lower, sign in and sign out. A remark it sends back is read by an agent as words of the owner, and what stands on `auto` can be done with that. It cannot approve, raise or read a password |
+
+## What was not chosen
+
+- **Facts in `Built`:** 109 places that would say `None`.
+- **Working the vat out as e-Boekhouden's forms do and showing it always:** nobody has seen that the server of e-Boekhouden rounds like its forms.
+- **Reading the pdf at the proposal:** it may mark an invoice as printed.
+- **Drawing the paper here:** a program that holds the books should not open a pdf of a stranger. Gideon does it, apart.
+- **One crate for the door, shared with mail-mcp:** the better end, but two repositories would wait for a third. The copy says where it comes from, and an issue says that they become one.
+- **A look at everything in `prepare`:** fourteen bookings would take minutes of a statement that lives five, and the look after the yes is the one that counts.
+- **The layout of an invoice among what a mail depends on:** it opens an editor session at e-Boekhouden for each mail. That it never changes without a yes closes the same hole.
+- **The calls of the owner on the TCP port with another token:** every agent behind Hando reaches that port.
+- **A yes by the secret of the socket:** whoever takes over Gideon could then book.
+
+## For the owner
+
+1. **A user of its own for eb-mcp on the gateway, the companies set anew, and new passwords at e-Boekhouden.** Advice: yes. Without it a yes on the phone protects nothing.
+2. **From that day the question in the chat approves no bookings any more.** Advice: yes, together with mail.
+3. **To which mailbox does e-Boekhouden send a new password?** If agents can read it, they can take the account over. Advice: an address they cannot read.
+4. **What goes without a yes now** (`auto`) goes on without one. Advice: look at it once per company.
+5. **May a script read some mutations once, to learn how e-Boekhouden rounds vat?** It changes nothing and prints no names or amounts. Advice: yes. Without it the vat of an amount with vat in it is not shown.
