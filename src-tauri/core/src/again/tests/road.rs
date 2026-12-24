@@ -61,6 +61,20 @@ async fn a_relatie_that_does_not_go_along_is_refused() {
         let said = talk.call("mutatie_toevoegen", call).await;
         assert!(said.error && said.text.contains(name), "{}", said.text);
     }
+    fake.answer(
+        "GET mutatie/nr/3908/model",
+        json!({
+            "mutatie": {"nr": 3908, "soort": 6, "datum": "2026-11-06T00:00:00", "rekening": 11, "omschrijving": "Parkeren", "inEx": "IN"},
+            "mutatieRegels": [{"index": 0, "tegenRekening": 45, "btwCode": "GEEN", "bedrag": 5}]
+        }),
+    );
+    let edit = json!({"nr": 3908, "relatie_id": 812});
+    let said = talk.call("mutatie_wijzigen", edit).await;
+    assert!(
+        said.error && said.text.contains("relatie_id"),
+        "{}",
+        said.text
+    );
     assert_eq!(fake.state.approvals.count(), 0);
     let mut call = booking();
     call["regels"][0]["omschrijving"] = json!("Dagkaart");
@@ -233,6 +247,31 @@ async fn a_right_that_goes_down_at_its_turn_refuses() {
         assert_eq!(ended.status, Status::Refused, "{tool}: {ended:?}");
         assert!(fake.sent().is_empty(), "{tool}: {:?}", fake.sent());
     }
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // Up again right after it went down: what was held back is still not called unknown.
+    let dir = std::env::temp_dir().join(format!("ebmcp-turn-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    pay(&fake);
+    let call =
+        json!({"posten": [{"factuur": "F001", "relatie_id": 7}], "map": dir.to_str().unwrap()});
+    let id = fake
+        .talk()
+        .await
+        .call("betaalbestand_maken", call)
+        .await
+        .id();
+    at_turn(&fake, Rights::OFF);
+    let (state, account) = (Arc::downgrade(&fake.state), fake.account.id);
+    *fake.state.after_turn.lock().unwrap() = Some(Box::new(move || {
+        let state = state.upgrade().unwrap();
+        state.accounts.update(account, input(Rights::ASK)).unwrap();
+    }));
+    assert_eq!(fake.state.approvals.approve_shown(id, 1, now_ms()), Ok(()));
+    let ended = fake.ended(id).await;
+    assert_eq!(ended.status, Status::Refused, "{ended:?}");
+    assert!(fake.sent().is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 
     // Without a yes, "vragen" is enough.

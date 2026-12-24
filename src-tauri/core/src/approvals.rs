@@ -370,6 +370,9 @@ pub struct Known {
     /// done once, such as booking an invoice, against everything that was done.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     concerns: Vec<Concern>,
+    /// A hash of the mutation it made or changed, once the history was cleared of everything else that says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mutation: Option<String>,
 }
 
 /// One thing a change does something with, an invoice it mails: a hash of what is done with which one, and its name.
@@ -386,6 +389,12 @@ pub struct Concern {
     /// It is the bank line itself.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     is_bank_line: bool,
+    /// For an invoice, booked or paid: hashes of its relatie with its number, each way it can be written (`write::loose`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    numbers: Vec<String>,
+    /// It is only an amount on a day: the least there is to know a booking by.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    is_amount: bool,
     /// A hash of the bank line that tells it from another one with the same key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     bankregel: Option<String>,
@@ -399,6 +408,8 @@ impl Concern {
             once: false,
             had: false,
             is_bank_line: false,
+            numbers: Vec::new(),
+            is_amount: false,
             bankregel: None,
         }
     }
@@ -407,6 +418,12 @@ impl Concern {
         Self {
             once: true,
             is_bank_line: one.what == crate::write::BANK_LINE,
+            numbers: one
+                .numbers
+                .iter()
+                .map(|number| hash(&json!([account_id, "nummer", number])))
+                .collect(),
+            is_amount: one.what == crate::write::AMOUNT,
             bankregel: one
                 .bankregel
                 .map(|id| hash(&json!([account_id, "bankregel", id]))),
@@ -503,6 +520,7 @@ impl Known {
             asked: (!raw.is_null()).then(|| hash(&json!([account_id, tool, said(raw)]))),
             built: None,
             concerns: Vec::new(),
+            mutation: None,
         }
     }
 
@@ -517,6 +535,23 @@ impl Known {
             concern.bankregel.clone_from(&line.bankregel);
         }
         self.concerns.push(Concern { had: true, ..line });
+    }
+
+    /// Whether two bookings look alike and no more: an amount and a day, for invoices that each have a number of their own. Those can
+    /// well be two real ones. A number that is only written in another way is the same number, and so is one an edit had already.
+    fn only_alike(&self, other: &Known) -> bool {
+        let numbers = |known: &Known| -> Vec<String> {
+            let all = known.concerns.iter().flat_map(|c| &c.numbers);
+            all.cloned().collect()
+        };
+        let (ours, theirs) = (numbers(self), numbers(other));
+        let own =
+            !ours.is_empty() && !theirs.is_empty() && !ours.iter().any(|n| theirs.contains(n));
+        let mut shared = self
+            .concerns
+            .iter()
+            .filter(|c| c.once && !c.had && other.concerns.iter().any(|o| o.is(c)));
+        own && !self.is(other) && shared.all(|c| c.is_amount)
     }
 
     /// Whether it was written by a version that says what a change is known by.
@@ -545,6 +580,17 @@ impl Known {
             .filter(|c| !c.had && other.concerns.iter().any(|o| o.is(c)))
             .map(|c| c.name.as_str())
             .collect()
+    }
+
+    /// The invoices it is about, as the user knows them.
+    fn invoices(&self) -> String {
+        let names: Vec<String> = self
+            .concerns
+            .iter()
+            .filter(|c| !c.numbers.is_empty() && !c.name.is_empty())
+            .map(|c| readable::one_line(&c.name))
+            .collect();
+        names.join(" en ")
     }
 
     /// What both do that is done once, by the name that says most.
@@ -915,6 +961,13 @@ pub struct Detail {
 }
 
 impl Detail {
+    /// By what its mutation is known: also when the history was cleared.
+    fn mutation_key(&self) -> Option<String> {
+        let account = self.record.proposal.account_id;
+        let known = self.known.mutation.clone();
+        known.or_else(|| Some(hash(&json!([account, "mutatie", self.mutation()?]))))
+    }
+
     /// The number of the mutation the change made, or made something else of.
     fn mutation(&self) -> Option<u64> {
         let made = self.result.as_ref()?["data"]["mutNr"].as_u64();
@@ -1249,6 +1302,15 @@ fn presented(lines: Vec<Line>) -> Vec<Line> {
 }
 
 impl Waiting {
+    /// The others that look alike and that it names as ones that wait.
+    fn knowing(&self) -> Vec<u64> {
+        let waits = self.waits.iter().flat_map(|waits| &waits.by);
+        waits
+            .filter(|(_, not_past)| !not_past)
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
     /// Whether what has to be written whole holds what looks like a secret: the arguments, to run them again, and what the
     /// user read. Then none of it is written, and the proposal ends with the program.
     fn holds_a_secret(&self) -> bool {
@@ -1873,7 +1935,7 @@ impl Approvals {
                 return Err(NotUp::TooMany);
             }
             let waits = Self::waits_too(&inner, None, &technical.known, None);
-            let done = Self::already(&inner, None, &technical.known, now);
+            let done = Self::already(&inner, None, &technical.known, now, &[]);
             let tried_before = Self::warning(&inner, &ask.tool, &technical.known, now);
             let kept = Kept {
                 raw: again.raw,
@@ -1948,7 +2010,8 @@ impl Approvals {
     }
 
     /// What waits as well and is the same, or does the same thing in other words. `named`: only those of these, that a proposal
-    /// says already.
+    /// says already. With each whether a yes may not go past it: `false` for one that only looks alike (`Known::only_alike`). A yes to
+    /// a version that named such a one was given knowing it, so that stays named when it was booked meanwhile, and makes no new version.
     fn waits_too(
         inner: &Inner,
         id: Option<u64>,
@@ -1958,25 +2021,33 @@ impl Approvals {
         let (mut by, mut same, mut told) = (Vec::new(), Vec::new(), Vec::new());
         for detail in &inner.records {
             let proposal = &detail.record.proposal;
-            if detail.record.status != Status::Waiting
-                || Some(proposal.id) == id
-                || named.is_some_and(|named| !named.iter().any(|(other, _)| *other == proposal.id))
-            {
+            let said = named.map(|named| named.iter().find(|(other, _)| *other == proposal.id));
+            let there = match detail.record.status {
+                Status::Waiting => true,
+                Status::Running | Status::Done => matches!(said, Some(Some((_, false)))),
+                _ => false,
+            };
+            if !there || Some(proposal.id) == id || said == Some(None) {
                 continue;
             }
             let this = (proposal.id, proposal.asked_at);
             if detail.known.is(known) {
                 same.push(this);
             } else if let Some(name) = known.shared_once(&detail.known) {
+                // Which is which: two that look alike are told apart by their numbers and nothing else.
+                let which = match (detail.known.invoices(), known.invoices()) {
+                    (there, here) if there.is_empty() || here.is_empty() => String::new(),
+                    (there, here) => format!(". Daar is het {there}, hier {here}"),
+                };
                 told.push(format!(
-                    "{} staat ook in {}",
+                    "{} staat ook in {}{which}",
                     Self::called(name),
                     Self::named(&[this])
                 ));
             } else {
                 continue;
             }
-            by.push((proposal.id, true));
+            by.push((proposal.id, !known.only_alike(&detail.known)));
         }
         if !same.is_empty() {
             told.insert(
@@ -2018,13 +2089,12 @@ impl Approvals {
         id: Option<u64>,
     ) -> Option<Concern> {
         let number = args["nr"].as_u64().filter(|_| tool == "mutatie_wijzigen")?;
+        // By its hash: the history can have been cleared of the number.
+        let mutation = Some(hash(&json!([account, "mutatie", number])));
         inner
             .records
             .iter()
-            .filter(|d| {
-                let of = &d.record.proposal;
-                (of.account_id, d.mutation()) == (account, Some(number)) && Some(of.id) != id
-            })
+            .filter(|d| Some(d.record.proposal.id) != id && d.mutation_key() == mutation)
             .flat_map(|d| &d.known.concerns)
             .find(|c| c.is_bank_line)
             .cloned()
@@ -2071,28 +2141,37 @@ impl Approvals {
 
     /// Whether something like that was done here to the mutation of a booking, after it.
     fn after_it(inner: &Inner, booking: &Detail, which: impl Fn(&Detail) -> bool) -> bool {
-        let Some(number) = booking.mutation() else {
+        let Some(mutation) = booking.mutation_key() else {
             return false;
         };
         let when = |d: &Detail| (d.finished_at, d.record.proposal.id);
         inner.records.iter().any(|d| {
             which(d)
-                && d.record.proposal.account_id == booking.record.proposal.account_id
                 && d.record.status == Status::Done
                 && when(d) > when(booking)
-                && d.args["nr"].as_u64() == Some(number)
+                && d.mutation_key().as_ref() == Some(&mutation)
         })
     }
 
     /// Who did, or is doing, what this change does: the very same since it was asked at `since`, or the same thing that is
     /// done once, whenever that was. It warns and forbids nothing: two real invoices can have one amount and one day.
-    fn already(inner: &Inner, id: Option<u64>, known: &Known, since: u64) -> Option<Already> {
+    /// `knowing`: those that look alike and that the user reads of already as ones that wait.
+    fn already(
+        inner: &Inner,
+        id: Option<u64>,
+        known: &Known,
+        since: u64,
+        knowing: &[u64],
+    ) -> Option<Already> {
         let mut by = Vec::new();
         let mut told = Vec::new();
         for detail in &inner.records {
             let record = &detail.record;
             let done = record.status == Status::Done;
-            if Some(record.proposal.id) == id || !(done || record.status == Status::Running) {
+            if Some(record.proposal.id) == id
+                || knowing.contains(&record.proposal.id)
+                || !(done || record.status == Status::Running)
+            {
                 continue;
             }
             let once = known
@@ -2171,8 +2250,9 @@ impl Approvals {
         tool: &str,
         since: u64,
         said: (Option<&Already>, Option<&Already>),
+        knowing: &[u64],
     ) -> (Option<Already>, Option<Already>) {
-        let done = Self::already(inner, Some(id), known, since);
+        let done = Self::already(inner, Some(id), known, since, knowing);
         // What went out in the week before it was asked counts as long as it waits.
         let tried = Self::warning(inner, tool, known, since);
         (
@@ -2196,12 +2276,18 @@ impl Approvals {
         let said = (waiting.done.as_ref(), waiting.tried_before.as_ref());
         let by = |one: Option<&Already>| one.map(|one| one.by.clone());
         let before = (by(said.0), by(said.1), by(waiting.waits.as_ref()));
-        let (done, tried) = Self::told_by_now(inner, id, &known, &tool, asked_at, said);
+        let knowing = waiting.knowing();
+        let (mut done, mut tried) =
+            Self::told_by_now(inner, id, &known, &tool, asked_at, said, &knowing);
         // One that came after it is no reason for a new version, and one it named that does not wait any more is.
         let named = before.2.as_deref().unwrap_or_default();
         let waits = Self::waits_too(inner, Some(id), &known, Some(named));
         let changed = before != (by(done.as_ref()), by(tried.as_ref()), by(waits.as_ref()));
         let all = changed.then(|| Self::waits_too(inner, Some(id), &known, None));
+        if changed && !knowing.is_empty() {
+            // The next version says of each how it is by then.
+            (done, tried) = Self::told_by_now(inner, id, &known, &tool, asked_at, said, &[]);
+        }
         let Some(waiting) = inner.pending.get_mut(&id) else {
             return;
         };
@@ -2355,7 +2441,7 @@ impl Approvals {
                 return Err((NotAlone::Same(*first), ask, technical));
             }
             let before = Self::warning(&inner, &ask.tool, &technical.known, now)
-                .or_else(|| Self::already(&inner, None, &technical.known, now))
+                .or_else(|| Self::already(&inner, None, &technical.known, now, &[]))
                 .or_else(|| Self::waits_too(&inner, None, &technical.known, None));
             if let Some(before) = before {
                 return Err((NotAlone::Before(before.line.value), ask, technical));
@@ -2656,7 +2742,8 @@ impl Approvals {
                 }
                 let done = detail.record.status == Status::Done;
                 if done && since.is_some_and(|since| detail.finished_at >= Some(since)) {
-                    let known = detail.known.without_names();
+                    let mut known = detail.known.without_names();
+                    known.mutation = detail.mutation_key();
                     *detail = detail.without_contents();
                     detail.known = known;
                     return true;
@@ -2714,8 +2801,9 @@ impl Approvals {
             .collect();
         for id in &over {
             let lapsed = Answer::Lapsed(LAPSED_EXPIRED.to_owned());
-            self.close(&mut inner, *id, lapsed, now, false);
+            self.close_one(&mut inner, *id, lapsed, now, false);
         }
+        self.tell_of(&mut inner, &over);
         over.len()
     }
 
@@ -2800,6 +2888,32 @@ impl Approvals {
     /// Ends a proposal without its change: one that waits, or one the runner found it may not send any more.
     /// `false` when it was neither.
     fn close(&self, inner: &mut Inner, id: u64, answer: Answer, now: u64, bulk: bool) -> bool {
+        let closed = self.close_one(inner, id, answer, now, bulk);
+        if closed {
+            self.tell_of(inner, &[id]);
+        }
+        closed
+    }
+
+    /// Those that say of one of these that it waits, or that it runs, hear once that it does not.
+    fn tell_of(&self, inner: &mut Inner, closed: &[u64]) {
+        let names = |one: &Option<Already>| {
+            one.as_ref()
+                .is_some_and(|one| one.by.iter().any(|(other, _)| closed.contains(other)))
+        };
+        let told: Vec<u64> = inner
+            .pending
+            .iter()
+            .filter(|(_, w)| names(&w.waits) || names(&w.done))
+            .map(|(other, _)| *other)
+            .collect();
+        for other in told {
+            self.hear(inner, other);
+        }
+    }
+
+    /// `close`, for one of several: they are told together after the last one (`tell_of`).
+    fn close_one(&self, inner: &mut Inner, id: u64, answer: Answer, now: u64, bulk: bool) -> bool {
         if inner.running.remove(&id).is_none() && inner.pending.remove(&id).is_none() {
             return false;
         }
@@ -2824,20 +2938,6 @@ impl Approvals {
             }
         }
         let _ = self.keep(inner, id, State::Ended);
-        // Those that say that it waits, or that it runs.
-        let names = |one: &Option<Already>| {
-            one.as_ref()
-                .is_some_and(|one| one.by.iter().any(|(other, _)| *other == id))
-        };
-        let told: Vec<u64> = inner
-            .pending
-            .iter()
-            .filter(|(_, w)| names(&w.waits) || names(&w.done))
-            .map(|(other, _)| *other)
-            .collect();
-        for other in told {
-            self.hear(inner, other);
-        }
         Self::tell(
             inner,
             id,
@@ -3046,6 +3146,7 @@ impl Approvals {
                     &tool,
                     asked_at,
                     (said.0.as_ref(), said.1.as_ref()),
+                    &[],
                 );
             }
         }
@@ -3222,7 +3323,10 @@ impl Approvals {
     ) -> DecideAll {
         let mut done = DecideAll::default();
         let mut inner = self.lock();
-        for &(id, revision) in shown {
+        // The oldest first: a later one names the ones before it that look alike, so the yes to it was given knowing them.
+        let mut shown = shown.to_vec();
+        shown.sort_by_key(|(id, _)| *id);
+        for (id, revision) in shown {
             if done.decided.contains(&id) || done.gone.contains(&id) {
                 continue;
             }
@@ -3231,7 +3335,7 @@ impl Approvals {
                     .is_ok()
             } else {
                 inner.pending.contains_key(&id)
-                    && self.close(
+                    && self.close_one(
                         &mut inner,
                         id,
                         Answer::Refused(REFUSED_BY_USER.to_owned()),
@@ -3244,6 +3348,9 @@ impl Approvals {
             } else {
                 done.gone.push(id);
             }
+        }
+        if !approve {
+            self.tell_of(&mut inner, &done.decided);
         }
         done
     }
@@ -3368,8 +3475,10 @@ impl Approvals {
             .filter_map(|d| pick(&d.record.proposal).map(|answer| (d.record.proposal.id, answer)))
             .collect();
         for (id, answer) in &ended {
-            self.close(&mut inner, *id, answer.clone(), now, false);
+            self.close_one(&mut inner, *id, answer.clone(), now, false);
         }
+        let ids: Vec<u64> = ended.iter().map(|(id, _)| *id).collect();
+        self.tell_of(&mut inner, &ids);
         ended.len()
     }
 
@@ -3832,7 +3941,12 @@ impl Approvals {
             let named = inner.pending.get(&id).and_then(|w| w.waits.as_ref());
             let named = named.map(|w| w.by.clone()).unwrap_or_default();
             let waits = Self::waits_too(inner, Some(id), &known, Some(&named));
-            let already = Self::already(inner, Some(id), &known, asked_at);
+            let knowing = inner
+                .pending
+                .get(&id)
+                .map(Waiting::knowing)
+                .unwrap_or_default();
+            let already = Self::already(inner, Some(id), &known, asked_at, &knowing);
             let tried = Self::warning(inner, &tool, &known, asked_at);
             let Some(waiting) = inner.pending.get_mut(&id) else {
                 continue;
@@ -5316,6 +5430,7 @@ mod tests {
                     which: "1 812 f1".into(),
                     name: "factuur F1 van relatie 812".into(),
                     bankregel: Some(465_233_844),
+                    numbers: Vec::new(),
                 },
             )]),
             ..technical()
@@ -5386,6 +5501,57 @@ mod tests {
         }
         assert!(approvals.get(booked).is_some());
         assert_eq!(approvals.since(0).len(), CAPACITY);
+    }
+
+    /// A no to many that name each other writes each of them once, and not once for every other one.
+    #[tokio::test]
+    async fn a_no_to_many_is_told_once() {
+        let dir = TempDir::new();
+        let (approvals, _work) = running();
+        approvals.open_in(&dir.0).unwrap();
+        let account = Uuid::new_v4();
+        let of = |n: usize| Technical {
+            known: Known::asked(account, "mutatie_toevoegen", &json!({"n": n})).concerning(vec![
+                Concern::once(
+                    account,
+                    &crate::write::Once {
+                        what: "factuur boeken",
+                        which: "1 812 f1".into(),
+                        name: "factuur F1 van relatie 812".into(),
+                        bankregel: None,
+                        numbers: Vec::new(),
+                    },
+                ),
+            ]),
+            ..technical()
+        };
+        let ids: Vec<u64> = (0..12)
+            .map(|n| {
+                up(&approvals, ask(account, &format!("Nr {n}")), of(n), 1)
+                    .0
+                    .id
+            })
+            .collect();
+        let written = || {
+            let done = approvals.folder_for_test().done.lock().unwrap();
+            done.iter().filter(|d| d.starts_with("write")).count()
+        };
+        let before = written();
+        let (last, rest) = ids.split_last().unwrap();
+        assert_eq!(approvals.decide_all(rest, false, 2).decided, rest);
+        // Each that ended, and the one that is left.
+        assert_eq!(written() - before, rest.len() + 1);
+        assert_eq!(approvals.open_of(*last).unwrap().1, 2);
+        // The same when their time is over, or their account goes, and one of another moment waits on.
+        let late = WAITS.as_millis() as u64;
+        let (next, _heard) = up(&approvals, ask(account, "Nr 20"), of(20), 5);
+        assert!(next.lines.iter().any(|l| l.label == SECOND));
+        assert_eq!(approvals.expire(late + 2), 1);
+        assert_eq!(approvals.open_of(next.id).unwrap().1, 2);
+        let (then, _heard) = up(&approvals, ask(account, "Nr 21"), of(21), 6);
+        let gone = |p: &Proposal| (p.id == next.id).then(|| Answer::Refused("weg".into()));
+        assert_eq!(approvals.end_account_where(account, gone, 7), 1);
+        assert_eq!(approvals.open_of(then.id).unwrap().1, 2);
     }
 
     /// A client that goes on asking is stopped long before what waits pushes anything out, and another company goes on.
