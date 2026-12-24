@@ -1500,7 +1500,7 @@ async fn without_approval_an_ordinary_change_goes_through_but_a_delete_still_ask
     // Writing turned off: refused before anything is asked.
     h.state
         .accounts
-        .update(h.account, account_input(Rights::OFF))
+        .update_as_it_is(h.account, account_input(Rights::OFF))
         .unwrap();
     let (is_error, _) = h.call("uur_verwijderen", json!({"id": 7})).await;
     assert!(is_error);

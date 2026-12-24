@@ -507,7 +507,7 @@ mod tests {
         let set_write = |mode: Rights| {
             state
                 .accounts
-                .update(
+                .update_as_it_is(
                     account.id,
                     AccountInput {
                         label: "Studio Noord".into(),
@@ -1576,6 +1576,12 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("niet telkens opnieuw"), "{text}");
+
+        // Right after it nothing is tried: a few of those close the account.
+        let (error, text) = inloggen().await;
+        assert!(error && text.contains("net mislukt"), "{text}");
+        assert_eq!(started.load(std::sync::atomic::Ordering::SeqCst), 1);
+        state.signins.forget_failed(account.id);
 
         *outcome.lock().unwrap() = Step::Cancelled;
         let (error, text) = inloggen().await;
@@ -3253,7 +3259,7 @@ mod tests {
         // An account that needs no approval for ordinary changes still asks before a mutatie is deleted.
         state
             .accounts
-            .update(account.id, input(Rights::AUTO))
+            .update_as_it_is(account.id, input(Rights::AUTO))
             .unwrap();
         let (is_error, text) = call("mutatie_verwijderen", serde_json::json!({"nr": 16})).await;
         assert!(!is_error, "{text}");
@@ -3300,7 +3306,7 @@ mod tests {
         let deleting = |delete: Level| {
             state
                 .accounts
-                .update(
+                .update_as_it_is(
                     account.id,
                     input(Rights {
                         delete,
@@ -3391,7 +3397,7 @@ mod tests {
         // A changed layout says what changes, and is saved in a new session only after the user's word.
         state
             .accounts
-            .update(account.id, input(Rights::ASK))
+            .update_as_it_is(account.id, input(Rights::ASK))
             .unwrap();
         let opmaak = serde_json::json!({"elements": [{"id": 1, "tag": "text", "x": 1, "y": 2, "width": 3, "height": 4, "content": "<h1>FACTUUR 2</h1>"}]});
         let (is_error, text) = call(

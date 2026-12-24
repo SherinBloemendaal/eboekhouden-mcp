@@ -33,7 +33,7 @@ use crate::approvals::{
 use crate::ebapi::Unread;
 use crate::facts::{self, Cents, Facts};
 use crate::reqlog::Outcome;
-use crate::state::{AppEvent, AppState, now_ms};
+use crate::state::{AppEvent, AppState, NotStarted, now_ms};
 use crate::write::{self, Books, Built};
 
 mod afschrift;
@@ -5400,7 +5400,13 @@ impl EbMcp {
         }
         // Listening starts before the sign-in does, so an end that comes at once is heard.
         let ended = self.state.signins.end_of(id, SIGN_IN_WAIT);
-        if !self.state.start_sign_in(id) {
+        if let Err(why) = self.state.start_sign_in(id) {
+            if let NotStarted::TooSoon(until) = why {
+                return Ok(self.fail(run, format!(
+                    "Het inloggen van {label} is net mislukt, dus EB MCP probeert het pas vanaf {} weer: na een paar mislukte pogingen blokkeert e-Boekhouden het account. Zeg de gebruiker dat het mislukte, en probeer het niet telkens opnieuw.",
+                    approvals::moment(until)
+                )));
+            }
             return Ok(self.fail(
                 run,
                 if self.state.headless() {

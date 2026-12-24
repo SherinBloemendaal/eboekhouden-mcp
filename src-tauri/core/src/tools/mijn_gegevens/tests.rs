@@ -617,7 +617,7 @@ async fn changing_the_own_details_always_asks_and_sends_only_after_approval() {
     // Writing without approval for ordinary changes: the company details still ask.
     state
         .accounts
-        .update(account.id, input(Rights::AUTO))
+        .update_as_it_is(account.id, input(Rights::AUTO))
         .unwrap();
 
     // Bad input is refused before anything is asked or sent.

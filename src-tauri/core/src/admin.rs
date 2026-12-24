@@ -135,12 +135,7 @@ pub fn with_levels(mut rights: Rights, changes: &[(Kind, Level)]) -> Result<Righ
                 kind.name()
             ));
         }
-        match kind {
-            Kind::Change => rights.change = level,
-            Kind::Delete => rights.delete = level,
-            Kind::Send => rights.send = level,
-            Kind::Heavy => rights.heavy = level,
-        }
+        *rights.of(kind) = level;
     }
     Ok(rights)
 }
@@ -170,18 +165,6 @@ pub fn find(accounts: &AccountStore, name: &str) -> Result<Account, String> {
                     .join(", ")
             ),
         })
-}
-
-fn input_of(account: &Account) -> AccountInput {
-    AccountInput {
-        label: account.label.clone(),
-        username: account.username.clone(),
-        store: account.store,
-        op_ref: account.op_ref.clone(),
-        op_title: account.op_title.clone(),
-        op_vault: account.op_vault.clone(),
-        rights: account.rights,
-    }
 }
 
 /// The accounts, each with its rights and where its credentials come from. Never a password.
@@ -300,15 +283,7 @@ pub fn set_password(
         ));
     }
     if username.is_some() || account.store != Store::System {
-        let mut input = input_of(&account);
-        if let Some(username) = username {
-            input.username = username.to_owned();
-        }
-        input.store = Store::System;
-        input.op_ref = None;
-        input.op_title = None;
-        input.op_vault = None;
-        accounts.update(account.id, input)?;
+        accounts.use_password(account.id, username)?;
     }
     passwords
         .set(&creds::password_key(account.id), password)
@@ -333,9 +308,7 @@ pub fn set_rights(
             rights_line(account.rights)
         ));
     }
-    let mut input = input_of(&account);
-    input.rights = with_levels(account.rights, changes)?;
-    let updated = accounts.update(account.id, input)?;
+    let updated = accounts.set_rights(account.id, |now| with_levels(now, changes))?;
     Ok(format!(
         "Rechten van {}: {}.",
         updated.label,

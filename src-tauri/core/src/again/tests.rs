@@ -38,6 +38,8 @@ mod facts;
 /// What a change is allowed and what is shown of it.
 mod road;
 mod second;
+/// Signing in as it really goes, against a made-up login page.
+mod sign_in;
 /// The same thing in two proposals.
 mod twice;
 
@@ -340,7 +342,7 @@ impl Fake {
     fn rights(&self, rights: Rights) {
         self.state
             .accounts
-            .update(self.account.id, input(rights))
+            .set_rights(self.account.id, |_| Ok(rights))
             .unwrap();
     }
 

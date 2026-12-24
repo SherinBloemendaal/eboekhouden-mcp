@@ -499,7 +499,7 @@ mod tests {
         // changes more than this product, so that still asks; the query says how far it goes.
         state
             .accounts
-            .update(account.id, input(Rights::AUTO))
+            .update_as_it_is(account.id, input(Rights::AUTO))
             .unwrap();
         let (is_error, text) = call(
             "artikel_wijzigen",

@@ -1703,7 +1703,7 @@ mod end_to_end {
         // An account that needs no approval for ordinary changes still asks before e-mail goes out.
         state
             .accounts
-            .update(account.id, input(Rights::AUTO))
+            .update_as_it_is(account.id, input(Rights::AUTO))
             .unwrap();
         let (is_error, text) = client.call("aanmaning_versturen", reminder.clone()).await;
         assert!(!is_error, "{text}");
@@ -1987,7 +1987,7 @@ mod end_to_end {
         // With approval asked for every change: marking as read waits too, and a refused check request sends nothing.
         state
             .accounts
-            .update(account.id, input(Rights::ASK))
+            .update_as_it_is(account.id, input(Rights::ASK))
             .unwrap();
         let (_, text) = client.call("bericht_gelezen", json!({"ids": [31]})).await;
         let id = waiting_id(&text);

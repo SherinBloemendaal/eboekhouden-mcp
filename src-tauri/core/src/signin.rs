@@ -27,6 +27,8 @@ use crate::state::{AppState, CookieJar, now_ms};
 pub const LOGIN_URL: &str = "https://secure.e-boekhouden.nl/bh/";
 /// How old a fetched login page may be when its form is posted.
 const STALE_PAGE: Duration = Duration::from_secs(60);
+/// How long nothing tries again after a sign-in that failed.
+const AFTER_FAILED: Duration = Duration::from_secs(60);
 /// How many finished sign-ins Instellingen › Diagnose keeps.
 const TRACES_KEPT: usize = 10;
 
@@ -108,6 +110,11 @@ pub struct Signins {
     /// Locked only while `pending` is held or on its own, never the other way round.
     last: Mutex<HashMap<Uuid, SigninEvent>>,
     traces: Mutex<VecDeque<(Instant, Trace)>>,
+    /// When the last sign-in of each account failed. Only one that worked, or other sign-in details, take it away: a few failures in a
+    /// row and e-Boekhouden closes the account.
+    failed: Mutex<HashMap<Uuid, u64>>,
+    /// When each account last went from signed in, signed out or signing in to another of these.
+    turned: Mutex<HashMap<Uuid, u64>>,
     /// The end state of every sign-in as it ends, for who waits on one (the `inloggen` tool).
     ended: tokio::sync::broadcast::Sender<SigninEvent>,
 }
@@ -121,6 +128,8 @@ impl Default for Signins {
             pending: Mutex::default(),
             last: Mutex::default(),
             traces: Mutex::default(),
+            failed: Mutex::default(),
+            turned: Mutex::default(),
             ended: tokio::sync::broadcast::channel(32).0,
         }
     }
@@ -207,6 +216,54 @@ impl Signins {
         (pending.contains_key(&id), last)
     }
 
+    /// The first moment a sign-in may be tried again by itself or for an app that is not here: a while after one that failed, also one
+    /// that was stopped after the password was sent. In whole seconds, so a try at the moment that was named is not too soon.
+    pub fn not_before(&self, id: Uuid) -> Option<u64> {
+        let failed = self.failed.lock().unwrap().get(&id).copied()?;
+        let not_before = (failed + AFTER_FAILED.as_millis() as u64).div_ceil(1000) * 1000;
+        (now_ms() < not_before).then_some(not_before)
+    }
+
+    fn note_failed(&self, id: Uuid) {
+        self.failed.lock().unwrap().insert(id, now_ms());
+    }
+
+    /// The account has other sign-in details now.
+    pub fn forget_failed(&self, id: Uuid) {
+        self.failed.lock().unwrap().remove(&id);
+    }
+
+    /// Somebody signed out: that the last try failed is no longer how it stands. When it failed still counts.
+    pub fn signed_out(&self, id: Uuid) {
+        let mut last = self.last.lock().unwrap();
+        let failed = |end: &SigninEvent| matches!(end.step, Step::Failed | Step::Unknown);
+        if last.get(&id).is_some_and(failed) {
+            last.remove(&id);
+            self.turn(id);
+        }
+    }
+
+    /// Does this unless the sign-in was stopped, and nobody can stop it in between: who signs out finds what this made.
+    fn unless_stopped(&self, cancel: &AtomicBool, last: impl FnOnce()) -> bool {
+        // `cancel` takes the same lock.
+        let _pending = self.pending.lock().unwrap();
+        if cancel.load(Ordering::SeqCst) {
+            return false;
+        }
+        last();
+        true
+    }
+
+    /// Notes that an account is signed in, signed out or signing in since now.
+    pub fn turn(&self, id: Uuid) {
+        self.turned.lock().unwrap().insert(id, now_ms());
+    }
+
+    /// Since when it is as it is now. `None` when nothing happened since the program started.
+    pub fn since(&self, id: Uuid) -> Option<u64> {
+        self.turned.lock().unwrap().get(&id).copied()
+    }
+
     /// Records a step of a running sign-in.
     fn note(&self, event: SigninEvent) {
         self.last.lock().unwrap().insert(event.account_id, event);
@@ -221,6 +278,12 @@ impl Signins {
                 .lock()
                 .unwrap()
                 .insert(event.account_id, event.clone());
+            self.turn(event.account_id);
+            match event.step {
+                Step::Done => self.forget_failed(event.account_id),
+                Step::Failed | Step::Unknown => self.note_failed(event.account_id),
+                _ => {}
+            }
         }
         let _ = self.ended.send(event);
     }
@@ -253,6 +316,25 @@ impl Signins {
         }
     }
 
+    /// Begins one as the real one does.
+    #[cfg(test)]
+    pub(crate) fn begin_for_test(&self, id: Uuid) {
+        let cancel = Arc::default();
+        let code = None;
+        self.pending
+            .lock()
+            .unwrap()
+            .insert(id, Pending { cancel, code });
+        self.turn(id);
+    }
+
+    /// Makes the last failure one of two minutes ago.
+    #[cfg(test)]
+    pub(crate) fn long_ago_for_test(&self, id: Uuid) {
+        let mut failed = self.failed.lock().unwrap();
+        failed.entry(id).and_modify(|at| *at -= 120_000);
+    }
+
     /// Ends a sign-in as the real one does, for a test that stands in for e-Boekhouden's login form.
     #[cfg(test)]
     pub(crate) fn end_for_test(&self, event: SigninEvent) {
@@ -262,6 +344,8 @@ impl Signins {
     /// Drops what is known about an account's sign-ins, when the account is removed.
     pub fn forget(&self, id: Uuid) {
         self.last.lock().unwrap().remove(&id);
+        self.turned.lock().unwrap().remove(&id);
+        self.failed.lock().unwrap().remove(&id);
     }
 
     /// Whether any sign-in is still running, for any account.
@@ -351,6 +435,7 @@ pub async fn sign_in(
             step: Step::Credentials,
             message: None,
         });
+        signins.turn(account_id);
     }
     let label = state
         .accounts
@@ -511,6 +596,10 @@ async fn run(
         format!("Uitkomst: {}", describe(&login.outcome)),
     );
     if cancel.load(Ordering::SeqCst) {
+        // The password was sent: what e-Boekhouden made of it counts for when it may be sent again.
+        if !matches!(login.outcome, Login::Session(_)) {
+            signins.note_failed(account_id);
+        }
         return (Step::Cancelled, None);
     }
     let classic = std::mem::take(&mut login.classic);
@@ -558,12 +647,21 @@ async fn run(
     state.jar_put(&key, cookies);
     // The classic host's own cookies, for the few classic pages a tool opens (state.rs, `api_classic`).
     state.jar_put(&crate::state::classic_key(&key), classic);
-    state.add_session(account_id, &account.label, &key);
+    let added = signins.unless_stopped(cancel, || {
+        state.add_session(account_id, &account.label, &key);
+    });
+    if !added {
+        state.jar_drop(&key);
+        return (Step::Cancelled, None);
+    }
     signins.trace(account_id, "Ingelogd; sessie staat alleen in het geheugen");
 
     match check.json.as_ref().and_then(administration_name) {
         Some(name) => {
-            state.set_administration(account_id, &name);
+            // It can wait for another program that has the list.
+            let state = state.clone();
+            let write = move || state.set_administration(account_id, &name);
+            let _ = tokio::task::spawn_blocking(write).await;
             signins.trace(account_id, "Administratienaam gelezen uit de API-controle");
         }
         None => signins.trace(

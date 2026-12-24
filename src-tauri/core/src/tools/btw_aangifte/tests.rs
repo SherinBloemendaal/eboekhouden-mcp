@@ -562,7 +562,7 @@ impl Harness {
     fn set_write(&self, mode: crate::accounts::Rights) {
         self.state
             .accounts
-            .update(self.account, Self::input(mode))
+            .update_as_it_is(self.account, Self::input(mode))
             .unwrap();
     }
 
