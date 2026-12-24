@@ -68,6 +68,13 @@ fn without_variables(colour: &str) -> &str {
     }
 }
 
+/// Whether a dark colour stands anywhere in a value, however deep: behind the comma of a `var()` more can stand than one colour.
+fn names_a_dark_colour(value: &str) -> bool {
+    value
+        .split(|c: char| matches!(c, '(' | ')' | ',') || c.is_whitespace())
+        .any(|word| !SAME.contains(&word) && shade(word) == Shade::Dark)
+}
+
 fn hides(name: &str, value: &str, unset: bool) -> bool {
     // Also `! important`, and with a comment between.
     let value = match value.rsplit_once('!') {
@@ -84,6 +91,7 @@ fn hides(name: &str, value: &str, unset: bool) -> bool {
             let seen = without_variables(part);
             (seen == *part || seen != "inherit")
                 && parts(seen).iter().any(|part| shade(part) == Shade::Dark)
+                || part.contains("var(") && names_a_dark_colour(part)
         }),
         "font-size" => unknown || pixels(value).is_some_and(|size| size < 5.0),
         "font" => parts(value)
@@ -114,6 +122,16 @@ enum Shade {
     Unknown,
 }
 
+/// The colour of what it stands in, which is looked at itself.
+const SAME: [&str; 6] = [
+    "inherit",
+    "initial",
+    "unset",
+    "revert",
+    "currentcolor",
+    "auto",
+];
+
 /// Light is what is hard to see on white. Every colour with something missing in it counts as dark.
 fn shade(colour: &str) -> Shade {
     const DARK: [&str; 26] = [
@@ -143,15 +161,6 @@ fn shade(colour: &str) -> Shade {
         "teal",
         "brown",
         "orange",
-    ];
-    // The colour of what it stands in, which is looked at itself.
-    const SAME: [&str; 6] = [
-        "inherit",
-        "initial",
-        "unset",
-        "revert",
-        "currentcolor",
-        "auto",
     ];
     let of = |channels: &[u32]| {
         if channels.iter().all(|c| *c >= 0xc0) {
@@ -297,6 +306,8 @@ mod tests {
             "*{content:'/*';color/**/:#fff;x:'*/'}",
             "*{content:'\"/*';color:#fff;x:'*/'}",
             "*{content:'\n;color/**/:#fff}",
+            "*{content:'\r;color/**/:#fff}",
+            "*{content:'\u{c};color/**/:#fff}",
             "*{background:url('a)/*');color:#fff;x:'*/'}",
             "*{background:url(/*);color:#fff;x:url(*/)}",
             "*{background:url( a'/* );color:#fff;x:url(*/)}",
@@ -311,6 +322,8 @@ mod tests {
             "background:var(--a, #000)",
             "background-color:VAR(--A,VAR(--B,BLACK)) !important",
             "background:url(x.png) var(--a, #111 no-repeat)",
+            "background:var(--a, var(--b, #000) no-repeat)",
+            "background:url(x.png)var(--a,var(--b, url(y.png) black))",
         ] {
             assert!(can_hide(css, false), "{css}");
             assert!(can_hide(css, true) || css == "color:var(--x)", "{css}");
@@ -331,6 +344,7 @@ mod tests {
             "background-color: rgba(0, 0, 0, 0)",
             "background:var(--a, #f4f4f4)",
             "background:var(--a)",
+            "background:var(--black, var(--b, inherit) url(black.png))",
             "/* color:#fff */ color:#333",
             "content:'/* color:#fff */';color:#333 !important",
             "background:url(//x.example/a.png) #fff;color:#333",
