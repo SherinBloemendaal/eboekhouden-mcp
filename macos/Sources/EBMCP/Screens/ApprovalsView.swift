@@ -524,7 +524,7 @@ private struct HistoryPane: View {
             Button("Annuleren", role: .cancel) {}
             Button("Leegmaken", role: .destructive, action: clear)
         } message: {
-            Text("\(over == 1 ? "1 wijziging gaat weg en komt" : "\(over) wijzigingen gaan weg en komen") niet terug. Wat wacht, loopt of onbekend is, blijft staan. In e-Boekhouden verandert niets.\n\nExports en back-ups ruimt EB MCP niet op. Verwijder die zelf.")
+            Text("\(over == 1 ? "1 wijziging gaat weg en komt" : "\(over) wijzigingen gaan weg en komen") niet terug. Wat wacht, loopt of onbekend is, blijft staan. In e-Boekhouden verandert niets.\n\nDezelfde teksten staan ook in Verzoeken, tot de bewaartijd daarvan voorbij is. Wil je ze daar nu ook weg? Klik dan op Verzoeken op Leegmaken.\n\nExports en back-ups ruimt EB MCP niet op. Verwijder die zelf.")
         }
         .inspector(isPresented: Binding(get: { chosen != nil }, set: { if !$0 { selected = nil } })) {
             ZStack {

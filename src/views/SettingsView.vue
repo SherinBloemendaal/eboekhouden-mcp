@@ -271,6 +271,7 @@ const appearances: { value: Appearance; label: string }[] = [
 .trace-outcome.run { color: var(--accent); }
 .trace-body { padding: 4px 6px 10px; }
 .diag-actions { display: flex; gap: 8px; margin-top: 10px; }
+.first-time { white-space: pre-line; }
 .hint { margin-top: 12px; font-size: 12px; color: var(--muted); }
 .row + .hint { margin-top: 0; padding-top: 12px; }
 /* Padding, not margin: the accordion's clipping child must not let a margin collapse through it. */

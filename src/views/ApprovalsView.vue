@@ -691,6 +691,7 @@ function outcome(record: ApprovalRecord): { tone: 'ok' | 'warn' | 'bad' | 'info'
   <Transition name="modal">
     <Alert v-if="clearing" title="Geschiedenis leegmaken?" tone="danger" @close="clearing = false">
       <p>{{ over === 1 ? '1 wijziging gaat' : `${over} wijzigingen gaan` }} weg en {{ over === 1 ? 'komt' : 'komen' }} niet terug. Wat wacht, loopt of onbekend is, blijft staan. In e-Boekhouden verandert niets.</p>
+      <p>Dezelfde teksten staan ook in Verzoeken, tot de bewaartijd daarvan voorbij is. Wil je ze daar nu ook weg? Klik dan op Verzoeken op Leegmaken.</p>
       <p>Exports en back-ups ruimt EB MCP niet op. Verwijder die zelf.</p>
       <template #buttons>
         <button type="button" class="btn" @click="clearing = false">Annuleren</button>

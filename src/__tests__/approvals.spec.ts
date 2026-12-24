@@ -1071,6 +1071,7 @@ describe('what is kept', () => {
     await click(document, 'Leegmaken')
     expect(alert().textContent).toContain('2 wijzigingen gaan weg en komen niet terug')
     expect(alert().textContent).toContain('Wat wacht, loopt of onbekend is, blijft staan')
+    expect(alert().textContent).toContain('Klik dan op Verzoeken op Leegmaken')
     expect(alert().textContent).toContain('Exports en back-ups ruimt EB MCP niet op')
     await click(alert(), 'Annuleren')
     expect(invoke).not.toHaveBeenCalledWith('approvals_clear')
