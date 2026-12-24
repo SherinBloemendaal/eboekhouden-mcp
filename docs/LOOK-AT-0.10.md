@@ -36,7 +36,7 @@ Then open `http://localhost:5174/demo.html` with one of the parts below behind i
 | 4 | A proposal that changed | `--screen approvals`, proposal 43 | `#/akkoord?open=43` | "Let op, veranderd" on top, with was and is nu on a line of their own |
 | 5 | Unknown outcome | `--screen approvals --pane history`, proposal 32 | `#/akkoord?open=32` | What to look at first, and the button Ik heb het nagekeken |
 | 6 | Cleaned up | The same, proposal 12 | `#/akkoord?open=12` | Only number, dates, company, kind and outcome. No empty parts, nothing on Technisch that is odd |
-| 7 | Geschiedenis leegmaken | The same, Leegmaken in the toolbar | `#/akkoord`, Geschiedenis, Leegmaken | The question says how many go and what stays. The button is not there with the Wachtrij |
+| 7 | Geschiedenis leegmaken | The same, Leegmaken in the toolbar | `#/akkoord`, Geschiedenis, Leegmaken | The question says how many go, what stays, and that Verzoeken has the same texts. The button is not there with the Wachtrij |
 | 8 | Verzoeken leegmaken | `--screen requests`, Leegmaken | `#/verzoeken`, Leegmaken | The shorter text |
 | 9 | A statement | `--screen approvals`, proposal 45 | Not in this demo | The sheet still opens and its ticks still work |
 
@@ -46,6 +46,6 @@ Look at each in light and dark. Not in a demo, so only on a real run: the notice
 
 It has nothing to look at but words, and those need a client that shows questions. On a copy with an account without sign-in details:
 
-- `eb-mcp-server history open`, `history settle <number>` and `history clear`, with the service off, and once with it on (it has to refuse);
+- `eb-mcp-server history open`, `history settle <number>`, `history clear` and `eb-mcp-server requests clear`, with the service off, and once with it on (it has to refuse);
 - the first lines of its log: how many days, and from which day it cleans up;
 - the tool `status` through the gateway: `bewaartijd`.

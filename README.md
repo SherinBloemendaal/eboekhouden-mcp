@@ -95,6 +95,7 @@ eb-mcp-server service off
 eb-mcp-server history open          # changes with an unknown outcome that nobody looked at yet
 eb-mcp-server history settle 12     # number 12 was looked at in e-Boekhouden
 eb-mcp-server history clear         # empties the history; what waits or is unknown stays
+eb-mcp-server requests clear        # empties the request log, which has the same texts
 eb-mcp-server service on
 ```
 
