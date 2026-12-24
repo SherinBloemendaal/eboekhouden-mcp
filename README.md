@@ -162,7 +162,7 @@ The steps for a Mac that runs the image with `docker compose` from `~/.eb-mcp` (
 **Putting a copy of the data back.** What waits in it was waiting when the copy was made, and may have been carried out since; nothing in the folder says so. So before the server starts on it, with the service off, withdraw all that waits:
 
 ```sh
-rm -f ~/.eb-mcp/data/proposals/*.json ~/.eb-mcp/data/proposals/*.file   # not the .sent files
+rm -f ~/.eb-mcp/data/proposals/proposal-*.json ~/.eb-mcp/data/proposals/proposal-*.file   # not the .sent files
 ```
 
 At the start each of those has lapsed. Then look in e-Boekhouden what was changed since the copy was made, before an AI client asks anything again (`docs/APPROVAL.md`).
