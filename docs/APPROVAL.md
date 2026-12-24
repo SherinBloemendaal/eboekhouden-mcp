@@ -167,6 +167,8 @@ and after the yes the period is opened and exactly that is put in it.
 - Two changes that were not the same can become it: a look makes a new version of the one, and that is what the other one does. So with each
   new version it is looked up again whether another one waits, was carried out since this one was asked, or went out without a clear answer, and the new version says so.
   When it became something else than what went out, that warning goes.
+- Two that are the same can both wait. When one of them ends `onbekend`, the other says so at once, as a new version: a yes to what it said
+  before sends nothing. The same for one about one of the same invoices.
 
 A conversation is known by its MCP session. A gateway that puts several conversations in one session makes them look like
 one; then the question is put again instead of the number being told, and still nothing goes up twice.
