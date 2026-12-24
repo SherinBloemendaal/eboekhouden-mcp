@@ -38,6 +38,8 @@ mod facts;
 /// What a change is allowed and what is shown of it.
 mod road;
 mod second;
+/// Signing in as it really goes, against a made-up login page.
+mod sign_in;
 /// The same thing in two proposals.
 mod twice;
 
@@ -340,7 +342,7 @@ impl Fake {
     fn rights(&self, rights: Rights) {
         self.state
             .accounts
-            .update(self.account.id, input(rights))
+            .set_rights(self.account.id, |_| Ok(rights))
             .unwrap();
     }
 
@@ -360,8 +362,13 @@ impl Fake {
 
     /// A conversation of an AI client that can show the user a question.
     async fn talk(&self) -> Talk<'_> {
+        self.talk_of(json!({"elicitation": {}})).await
+    }
+
+    /// One of a client that says it can do this.
+    async fn talk_of(&self, can: Value) -> Talk<'_> {
         let init = self
-            .post(None, json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {"elicitation": {}}, "clientInfo": {"name": "test", "title": "Claude", "version": "1"}}}))
+            .post(None, json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": can, "clientInfo": {"name": "test", "title": "Claude", "version": "1"}}}))
             .await;
         let session = init.headers()["mcp-session-id"]
             .to_str()

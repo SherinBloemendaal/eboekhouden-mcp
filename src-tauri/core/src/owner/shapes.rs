@@ -5,10 +5,11 @@
 
 use serde_json::{Value, json};
 
-use crate::accounts::Kind;
+use crate::accounts::{Account, Kind, Level};
 use crate::approvals::{Decision, Detail, Differs, Place, Status, Stopped, Whole, Why};
 use crate::readable;
 use crate::reqlog::FailedReads;
+use crate::state::{AppState, SignedIn};
 
 /// A moment in whole seconds.
 pub fn moment(ms: u64) -> String {
@@ -26,6 +27,46 @@ fn right(kind: Kind) -> &'static str {
         Kind::Send => "send",
         Kind::Heavy => "heavy",
     }
+}
+
+/// How far agents may go, in the word of the contract.
+pub fn freedom(level: Level) -> &'static str {
+    match level {
+        Level::Off => "off",
+        Level::Ask => "asks",
+        Level::Auto => "self",
+    }
+}
+
+/// One company, with its rights and its sign-in.
+pub fn company(state: &AppState, account: &Account) -> Value {
+    let (is, said) = match state.signed_in(account.id) {
+        SignedIn::Yes => ("signed_in", None),
+        SignedIn::Busy => ("busy", None),
+        SignedIn::Expired => ("expired", None),
+        SignedIn::Failed(said) => ("failed", Some(readable::one_line(&said))),
+        SignedIn::No => ("signed_out", None),
+    };
+    let rights: serde_json::Map<String, Value> = Kind::ALL
+        .iter()
+        .map(|kind| {
+            (
+                right(*kind).to_owned(),
+                json!(freedom(account.rights.level(*kind))),
+            )
+        })
+        .collect();
+    json!({
+        "id": account.id,
+        "name": readable::one_line(&account.label),
+        "administration": account.administration.as_deref().map(readable::one_line),
+        "sign_in": {
+            "state": is,
+            "since": state.signins.since(account.id).map(moment),
+            "said": said.filter(|said| !said.is_empty()),
+        },
+        "rights": rights,
+    })
 }
 
 fn state(status: Status) -> &'static str {
@@ -160,7 +201,7 @@ pub fn holds(detail: &Detail, words: &[String]) -> bool {
 }
 
 /// Calls of agents that got no answer. `None` for a company that is not in the list any more.
-pub fn failed(one: &FailedReads, accounts: &[crate::accounts::Account]) -> Option<Value> {
+pub fn failed(one: &FailedReads, accounts: &[Account]) -> Option<Value> {
     let account = accounts.iter().find(|a| a.label == one.account)?;
     Some(json!({
         "company": {"id": account.id, "name": readable::one_line(&account.label)},

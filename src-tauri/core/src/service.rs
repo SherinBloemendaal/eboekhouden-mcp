@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use uuid::Uuid;
 
-use crate::accounts::{self, Account, AccountInput, AccountStore, Store};
+use crate::accounts::{Account, AccountInput, AccountStore, Store};
 use crate::approvals::{self, Place};
 use crate::connect;
 use crate::creds;
@@ -20,7 +20,7 @@ use crate::menubar;
 use crate::reqlog;
 use crate::secrets;
 use crate::settings::{Settings, SettingsStore};
-use crate::signin::{self, SessionJar, SigninView};
+use crate::signin::{self, By, SessionJar, SigninView};
 use crate::state::{self, AppEvent, AppState, SessionView};
 use crate::statement;
 use crate::tools;
@@ -256,7 +256,7 @@ impl Service {
         let weak = Arc::downgrade(&service);
         service.state.on_sign_in(move |id| {
             if let Some(service) = weak.upgrade() {
-                service.sign_in(id);
+                service.sign_in_by(id, By::Itself);
             }
         });
         service.spawn_loops();
@@ -436,12 +436,17 @@ impl Service {
 
     /// Starts a sign-in for this account; its steps go to the shell.
     pub fn sign_in(&self, id: Uuid) {
+        self.sign_in_by(id, By::Window);
+    }
+
+    fn sign_in_by(&self, id: Uuid, by: By) {
         let view: Arc<dyn SigninView> = self.shell.clone();
         self.runtime.spawn(signin::sign_in(
             view,
             self.state.clone(),
             self.state.signins.clone(),
             id,
+            by,
         ));
     }
 
@@ -491,72 +496,56 @@ impl Service {
         if input.store == Store::System && password.as_deref().unwrap_or_default().is_empty() {
             return Err("Vul het wachtwoord in".into());
         }
-        let account = self.state.accounts.add(input)?;
+        let account = self.state.change_accounts(|accounts| accounts.add(input))?;
         if account.store == Store::System
             && let Err(e) =
                 creds::save_password(account.id, password.as_deref().unwrap_or_default())
         {
-            let _ = self.state.accounts.remove(account.id);
+            let _ = self
+                .state
+                .change_accounts(|accounts| accounts.remove(account.id));
             return Err(format!("Het wachtwoord kon niet in de sleutelhanger: {e}"));
         }
         self.sign_in(account.id);
         Ok(account)
     }
 
-    /// A new password is optional: empty keeps the one in the store.
+    /// `before` is what the window had when it opened: only what is another than that is changed. A new password is optional: empty keeps
+    /// the one in the store.
     pub fn account_update(
         &self,
         id: Uuid,
+        before: AccountInput,
         input: AccountInput,
         password: Option<String>,
     ) -> Result<Account, String> {
         let app_state = &self.state;
-        let before = app_state
+        let was = app_state
             .accounts
             .get(id)
             .ok_or("Dit account bestaat niet meer")?;
         if input.store == Store::System
-            && before.store != Store::System
+            && input.store != before.store
+            && was.store != Store::System
             && password.as_deref().unwrap_or_default().is_empty()
         {
             return Err("Vul het wachtwoord in voor de sleutelhanger".into());
         }
-        let account = app_state.accounts.update(id, input)?;
-        // A kind of change turned off: what this account still had waiting of that kind is refused. Other sign-in
-        // details: what waits was asked for the old ones, so it lapses. The store changed first (approve in
-        // tools.rs reads it again after it put a proposal up, so none slips through in between).
-        let now = state::now_ms();
-        let rights = account.rights;
-        let turned_off = app_state.approvals.end_account_where(
-            id,
-            |proposal| {
-                let kind = accounts::Kind::of(&proposal.tool, proposal.danger);
-                (rights.level(kind) == accounts::Level::Off)
-                    .then(|| approvals::Answer::Refused(approvals::turned_off(rights, kind)))
-            },
-            now,
-        );
-        let ended = turned_off
-            + if account.username != before.username || account.op_ref != before.op_ref {
-                app_state.approvals.end_account(
-                    id,
-                    approvals::Answer::Lapsed(approvals::LAPSED_ACCOUNT_CHANGED.into()),
-                    now,
-                )
-            } else {
-                0
-            };
-        if ended > 0 {
-            let _ = app_state.events.send(AppEvent::ApprovalsChanged);
-        }
+        let account = app_state.change_accounts(|accounts| accounts.update(id, &before, input))?;
+        let mut another_way = !was.signs_in_as(&account);
         match account.store {
             Store::System => {
                 if let Some(password) = password.filter(|p| !p.is_empty()) {
                     creds::save_password(id, &password)?;
+                    another_way = true;
                 }
             }
             // Switching to 1Password takes the old password out of the system store.
             Store::OnePassword => creds::delete_password(id)?,
+        }
+        // Only then a try is another one than the one that failed. A new name is not.
+        if another_way {
+            app_state.signins.forget_failed(id);
         }
         Ok(account)
     }
@@ -566,16 +555,7 @@ impl Service {
         app_state.signins.cancel(id);
         app_state.sign_out(id, "account verwijderd");
         creds::delete_password(id)?;
-        app_state.accounts.remove(id)?;
-        // After the store: approve (tools.rs) reads it again once its proposal is up.
-        if app_state.approvals.end_account(
-            id,
-            approvals::Answer::Refused(approvals::REFUSED_ACCOUNT_GONE.into()),
-            state::now_ms(),
-        ) > 0
-        {
-            let _ = app_state.events.send(AppEvent::ApprovalsChanged);
-        }
+        app_state.change_accounts(|accounts| accounts.remove(id))?;
         app_state.signins.forget(id);
         let _ = app_state.events.send(AppEvent::SessionsChanged);
         Ok(())
@@ -1180,17 +1160,72 @@ mod tests {
         }
     }
 
+    struct NoWindow;
+
+    impl crate::signin::SigninView for NoWindow {
+        fn step(&self, _: &crate::signin::SigninEvent) {}
+    }
+
+    impl Shell for NoWindow {
+        fn approvals_arrived(&self, _: &[approvals::Proposal]) {}
+    }
+
+    /// The window was open before the command line took the rights away, and longer than a minute, so the app knows of that by now. The
+    /// user saves only a new name.
+    #[tokio::test]
+    async fn a_window_that_was_open_for_long_puts_no_right_back() {
+        use crate::accounts::Rights;
+        let dir = std::env::temp_dir().join(format!("ebmcp-service-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = Config {
+            dir: dir.clone(),
+            downloads: None,
+            port: 0,
+        };
+        let runtime = tokio::runtime::Handle::current();
+        let service = Service::start(config, Arc::new(NoWindow), runtime).unwrap();
+        let opened = AccountInput {
+            label: "Studio Noord".into(),
+            username: "lisa@studionoord.example".into(),
+            store: Store::System,
+            op_ref: None,
+            op_title: None,
+            op_vault: None,
+            rights: Rights::ASK,
+        };
+        let id = service.state.accounts.add(opened.clone()).unwrap().id;
+        let command = AccountStore::open(&dir).unwrap();
+        command.set_rights(id, |_| Ok(Rights::OFF)).unwrap();
+        service.state.every_minute();
+        assert_eq!(service.state.accounts.get(id).unwrap().rights, Rights::OFF);
+        let mut named = opened.clone();
+        named.label = "Studio Zuid".into();
+        service.state.signins.end_for_test(signin::SigninEvent {
+            account_id: id,
+            step: signin::Step::Failed,
+            message: None,
+        });
+        let saved = service
+            .account_update(id, opened.clone(), named.clone(), None)
+            .unwrap();
+        assert_eq!(
+            (saved.label.as_str(), saved.rights),
+            ("Studio Zuid", Rights::OFF)
+        );
+        // With the same password a try would fail again. With another user name it is another one.
+        let too_soon = || service.state.signins.not_before(id).is_some();
+        assert!(too_soon());
+        let mut another = named.clone();
+        another.username = "piet@studionoord.example".into();
+        service.account_update(id, named, another, None).unwrap();
+        assert!(!too_soon());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// What the banner and Instellingen say, from the start of the app until the user chose: that his choice could not be read, also
     /// after another setting was saved, and that old contents will go only when there are any.
     #[tokio::test]
     async fn says_that_it_does_not_know_how_long_until_that_is_chosen() {
-        struct NoWindow;
-        impl crate::signin::SigninView for NoWindow {
-            fn step(&self, _: &crate::signin::SigninEvent) {}
-        }
-        impl Shell for NoWindow {
-            fn approvals_arrived(&self, _: &[approvals::Proposal]) {}
-        }
         let dir = std::env::temp_dir().join(format!("ebmcp-service-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("settings.json"), "{\"historyDays\": 36").unwrap();

@@ -252,8 +252,9 @@ export const addAccount = (input: AccountInput, password: string | null) =>
       return account
     })
     .finally(refresh)
-export const updateAccount = (id: string, input: AccountInput, password: string | null) =>
-  invoke<AccountView>('account_update', { id, input, password }).finally(refresh)
+/** `before` is the account as the form got it: only what the user made another than that is changed. */
+export const updateAccount = (id: string, before: AccountInput, input: AccountInput, password: string | null) =>
+  invoke<AccountView>('account_update', { id, before, input, password }).finally(refresh)
 export const removeAccount = (id: string) => invoke('account_remove', { id }).finally(refresh)
 export const signIn = (id: string) => {
   // Shown at once, in place of an earlier sign-in's end state; the app's own first step follows.

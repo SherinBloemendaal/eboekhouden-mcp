@@ -1,7 +1,7 @@
 //! The account list on disk: label, username or 1Password reference,
 //! administration and which store holds the password. Never a password.
 
-use std::fs;
+use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -43,7 +43,7 @@ pub struct Account {
 }
 
 /// How far AI clients may go with one kind of change.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Level {
     /// Refused.
@@ -148,6 +148,16 @@ impl Rights {
         }
     }
 
+    /// The level of a kind, to set it.
+    pub fn of(&mut self, kind: Kind) -> &mut Level {
+        match kind {
+            Kind::Change => &mut self.change,
+            Kind::Delete => &mut self.delete,
+            Kind::Send => &mut self.send,
+            Kind::Heavy => &mut self.heavy,
+        }
+    }
+
     pub fn level(&self, kind: Kind) -> Level {
         match kind {
             Kind::Change => self.change,
@@ -221,6 +231,13 @@ impl<'de> Deserialize<'de> for Rights {
     }
 }
 
+impl Account {
+    /// Whether both sign in with the same: the user name, and where the password is.
+    pub fn signs_in_as(&self, other: &Account) -> bool {
+        self.username == other.username && self.store == other.store && self.op_ref == other.op_ref
+    }
+}
+
 /// What the UI sends to add or change an account.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -235,6 +252,22 @@ pub struct AccountInput {
     pub op_vault: Option<String>,
     #[serde(default)]
     pub rights: Rights,
+}
+
+#[cfg(test)]
+impl Account {
+    /// As a window that opens has it.
+    pub fn shown(self) -> AccountInput {
+        AccountInput {
+            label: self.label,
+            username: self.username,
+            store: self.store,
+            op_ref: self.op_ref,
+            op_title: self.op_title,
+            op_vault: self.op_vault,
+            rights: self.rights,
+        }
+    }
 }
 
 pub struct AccountStore {
@@ -325,7 +358,6 @@ impl AccountStore {
 
     pub fn add(&self, input: AccountInput) -> Result<Account, String> {
         let input = validate(input)?;
-        let mut accounts = self.accounts.lock().unwrap();
         let account = Account {
             id: Uuid::new_v4(),
             label: input.label,
@@ -337,57 +369,194 @@ impl AccountStore {
             administration: None,
             rights: input.rights,
         };
-        accounts.push(account.clone());
-        self.save(&accounts)?;
-        Ok(account)
+        self.change(|accounts| {
+            accounts.push(account.clone());
+            Ok(account)
+        })
     }
 
-    pub fn update(&self, id: Uuid, input: AccountInput) -> Result<Account, String> {
+    /// What the user set of an account in a window that shows all of it. Only what is another than `before`, what that window had when it
+    /// opened: the rest can be something else by now, and saving a new name puts no right back.
+    pub fn update(
+        &self,
+        id: Uuid,
+        before: &AccountInput,
+        input: AccountInput,
+    ) -> Result<Account, String> {
+        // As the window gave both: `validate` leaves out what does not go with a choice.
+        let label = input.label != before.label;
+        let ways = |of: &AccountInput| {
+            let AccountInput {
+                username,
+                store,
+                op_ref,
+                op_title,
+                op_vault,
+                ..
+            } = of.clone();
+            (store, username, op_ref, op_title, op_vault)
+        };
+        // How it signs in is one thing.
+        let way = ways(&input) != ways(before);
         let input = validate(input)?;
-        let mut accounts = self.accounts.lock().unwrap();
-        let account = accounts
-            .iter_mut()
-            .find(|a| a.id == id)
-            .ok_or("Dit account bestaat niet meer")?;
-        account.label = input.label;
-        account.username = input.username;
-        account.store = input.store;
-        account.op_ref = input.op_ref;
-        account.op_title = input.op_title;
-        account.op_vault = input.op_vault;
-        account.rights = input.rights;
-        let updated = account.clone();
-        self.save(&accounts)?;
-        Ok(updated)
+        self.change_one(id, |account| {
+            if label {
+                account.label = input.label;
+            }
+            if way {
+                account.username = input.username;
+                account.store = input.store;
+                account.op_ref = input.op_ref;
+                account.op_title = input.op_title;
+                account.op_vault = input.op_vault;
+            }
+            for kind in Kind::ALL {
+                if input.rights.level(kind) != before.rights.level(kind) {
+                    *account.rights.of(kind) = input.rights.level(kind);
+                }
+            }
+            Ok(())
+        })
     }
 
+    /// `update` from a window that was opened this moment.
+    #[cfg(test)]
+    pub fn update_as_it_is(&self, id: Uuid, input: AccountInput) -> Result<Account, String> {
+        let before = self.get(id).ok_or(GONE)?.shown();
+        self.update(id, &before, input)
+    }
+
+    /// Only the levels, by what they are in the list at that moment.
+    pub fn set_rights(
+        &self,
+        id: Uuid,
+        set: impl FnOnce(Rights) -> Result<Rights, String>,
+    ) -> Result<Account, String> {
+        self.change_one(id, |account| {
+            account.rights = set(account.rights)?;
+            Ok(())
+        })
+    }
+
+    /// The account signs in with a password from the system's store from now on, and with this user name when one is given.
+    pub fn use_password(&self, id: Uuid, username: Option<&str>) -> Result<Account, String> {
+        self.change_one(id, |account| {
+            if let Some(username) = username {
+                account.username = username.trim().to_owned();
+            }
+            if account.username.trim().is_empty() {
+                return Err("Vul de gebruikersnaam of het e-mailadres in".into());
+            }
+            account.store = Store::System;
+            account.op_ref = None;
+            account.op_title = None;
+            account.op_vault = None;
+            Ok(())
+        })
+    }
+
+    /// Remembers the administration's name as last read from a session.
     pub fn set_administration(&self, id: Uuid, administration: &str) -> Result<(), String> {
-        let mut accounts = self.accounts.lock().unwrap();
-        if let Some(account) = accounts.iter_mut().find(|a| a.id == id) {
-            account.administration = Some(administration.to_owned());
+        if self
+            .get(id)
+            .is_some_and(|a| a.administration.as_deref() == Some(administration))
+        {
+            return Ok(());
         }
-        self.save(&accounts)
+        self.change_one(id, |account| {
+            account.administration = Some(administration.to_owned());
+            Ok(())
+        })
+        .map(|_| ())
     }
 
     pub fn remove(&self, id: Uuid) -> Result<Account, String> {
-        let mut accounts = self.accounts.lock().unwrap();
-        let index = accounts
-            .iter()
-            .position(|a| a.id == id)
-            .ok_or("Dit account bestaat niet meer")?;
-        let removed = accounts.remove(index);
-        self.save(&accounts)?;
-        Ok(removed)
+        self.change(|accounts| {
+            let index = accounts.iter().position(|a| a.id == id).ok_or(GONE)?;
+            Ok(accounts.remove(index))
+        })
     }
 
-    /// Writes next to the file and renames, so a crash never leaves half a file.
-    fn save(&self, accounts: &[Account]) -> Result<(), String> {
-        let text = serde_json::to_string_pretty(accounts).map_err(|e| e.to_string())?;
-        let tmp = self.path.with_extension("json.tmp");
-        fs::write(&tmp, text).map_err(|e| e.to_string())?;
-        fs::rename(&tmp, &self.path).map_err(|e| e.to_string())
+    fn change_one(
+        &self,
+        id: Uuid,
+        change: impl FnOnce(&mut Account) -> Result<(), String>,
+    ) -> Result<Account, String> {
+        self.change(|accounts| {
+            let account = accounts.iter_mut().find(|a| a.id == id).ok_or(GONE)?;
+            change(account)?;
+            Ok(account.clone())
+        })
+    }
+
+    /// The one way the list changes. The server, its command line and the app can have the same file, each with a copy of it in memory.
+    /// So under a lock of the system it is read again, changed, and written, and only then this copy follows: who writes last does not
+    /// put back what another one took away. When anything fails, nothing changed on the disk.
+    ///
+    /// What was read counts here from then on, also when nothing comes of the change. It can wait for another program, so async code calls
+    /// it through `spawn_blocking`; whoever only reads the list waits for nobody meanwhile.
+    fn change<T>(
+        &self,
+        change: impl FnOnce(&mut Vec<Account>) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let _alone = self.alone()?;
+        self.read_again()?;
+        let mut now = self.list();
+        let done = change(&mut now)?;
+        let text = serde_json::to_string_pretty(&now).map_err(|e| e.to_string())?;
+        crate::logstore::write_private(&self.path, text.as_bytes()).map_err(|e| e.to_string())?;
+        *self.accounts.lock().unwrap() = now;
+        Ok(done)
+    }
+
+    /// Takes over what another program wrote. Whether it was something else.
+    pub fn read_again(&self) -> Result<bool, String> {
+        // Held while it reads: else what was read before a change could come in its place after it.
+        let mut ours = self.accounts.lock().unwrap();
+        let now: Vec<Account> = match fs::read_to_string(&self.path) {
+            Ok(text) => serde_json::from_str(&text)
+                .map_err(|e| format!("accounts.json is beschadigd: {e}. Er is niets gewijzigd."))?,
+            // Not written yet, or somebody took it away: then this copy is what there is.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(e.to_string()),
+        };
+        let another = *ours != now;
+        *ours = now;
+        Ok(another)
+    }
+
+    /// The lock on the list, as long as what this gives is there. It goes with the program that has it, also when that is killed.
+    pub(crate) fn alone(&self) -> Result<File, String> {
+        let failed = |e: std::io::Error| format!("De lijst met accounts is niet te wijzigen: {e}");
+        let lock = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.path.with_extension("lock"))
+            .map_err(failed)?;
+        let until = std::time::Instant::now() + LOCK_WAIT;
+        loop {
+            match lock.try_lock() {
+                Ok(()) => return Ok(lock),
+                Err(fs::TryLockError::Error(e)) => return Err(failed(e)),
+                Err(fs::TryLockError::WouldBlock) if std::time::Instant::now() < until => {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Err(fs::TryLockError::WouldBlock) => {
+                    return Err(
+                        "Een andere EB MCP wijzigt de lijst met accounts op dit moment. Er is niets gewijzigd. Probeer het zo opnieuw."
+                            .into(),
+                    );
+                }
+            }
+        }
     }
 }
+
+const GONE: &str = "Dit account bestaat niet meer";
+
+/// How long a change waits for another program that changes the list. That takes as long as writing a small file.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 fn validate(mut input: AccountInput) -> Result<AccountInput, String> {
     input.label = input.label.trim().to_owned();
@@ -629,5 +798,184 @@ mod tests {
         assert!(!is_item_reference("op://Werk/item/password"));
         assert!(!is_item_reference("Werk/item"));
         assert!(!is_item_reference("op:///item"));
+    }
+
+    /// The server has read the list. The command line takes a right away in the same file, and then a sign-in of the server writes the
+    /// name of the administration: the right stays away.
+    #[test]
+    fn who_writes_last_puts_nothing_back() {
+        let dir = dir();
+        let server = AccountStore::open(&dir).unwrap();
+        let mut input = system("Atelier Zuid");
+        input.rights = Rights::ASK;
+        let id = server.add(input).unwrap().id;
+        let other = server.add(system("Studio Noord")).unwrap().id;
+        let command = AccountStore::open(&dir).unwrap();
+        command.set_rights(id, |_| Ok(Rights::OFF)).unwrap();
+        command.remove(other).unwrap();
+        server.set_administration(id, "Atelier Zuid B.V.").unwrap();
+        let on_disk = AccountStore::open(&dir).unwrap().list();
+        assert_eq!(on_disk.len(), 1);
+        assert_eq!(on_disk[0].rights, Rights::OFF);
+        assert_eq!(
+            on_disk[0].administration.as_deref(),
+            Some("Atelier Zuid B.V.")
+        );
+        assert_eq!(
+            server.list(),
+            on_disk,
+            "and the server knows it from then on"
+        );
+        // A new user name says nothing of the rights either.
+        server.set_rights(id, |_| Ok(Rights::ASK)).unwrap();
+        let changed = command
+            .use_password(id, Some("nieuw@atelierzuid.example"))
+            .unwrap();
+        assert_eq!(changed.rights, Rights::ASK);
+        // What is set follows from what is there, and not from what this copy had.
+        let seen = std::cell::Cell::new(Rights::OFF);
+        command
+            .set_rights(id, |now| {
+                seen.set(now);
+                Ok(now)
+            })
+            .unwrap();
+        assert_eq!(seen.get(), Rights::ASK);
+    }
+
+    /// Many at once, from two copies of the list: each change is there after it.
+    #[test]
+    fn changes_at_one_moment_are_all_there() {
+        let dir = dir();
+        let stores = [
+            AccountStore::open(&dir).unwrap(),
+            AccountStore::open(&dir).unwrap(),
+        ];
+        std::thread::scope(|scope| {
+            for (nth, store) in stores.iter().enumerate() {
+                scope.spawn(move || {
+                    for one in 0..15 {
+                        store.add(system(&format!("Bedrijf {nth} {one}"))).unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(AccountStore::open(&dir).unwrap().list().len(), 30);
+    }
+
+    /// When it cannot be written, or cannot be read again, nothing changed: not in memory either.
+    #[test]
+    fn a_change_that_cannot_be_written_did_not_happen() {
+        let dir = dir();
+        let store = AccountStore::open(&dir).unwrap();
+        let id = store.add(system("Atelier Zuid")).unwrap().id;
+        let before = store.list();
+        let path = dir.join("accounts.json");
+        let good = fs::read(&path).unwrap();
+        fs::write(&path, "[{").unwrap();
+        assert!(
+            store
+                .set_rights(id, |_| Ok(Rights::ASK))
+                .unwrap_err()
+                .contains("beschadigd")
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"[{", "it is left as it was");
+        assert_eq!(store.list(), before);
+        fs::remove_file(&path).unwrap();
+        fs::create_dir_all(path.join("in")).unwrap();
+        assert!(store.set_rights(id, |_| Ok(Rights::ASK)).is_err());
+        assert_eq!(store.list(), before);
+        fs::remove_dir_all(&path).unwrap();
+        fs::write(&path, good).unwrap();
+        assert!(store.set_rights(id, |_| Err("nee".into())).is_err());
+        assert_eq!(store.list(), before);
+        // The disk takes nothing.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let closed =
+                |mode| fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).unwrap();
+            closed(0o500);
+            // Root writes all the same.
+            if fs::write(dir.join("try"), "").is_err() {
+                assert!(store.set_rights(id, |_| Ok(Rights::ASK)).is_err());
+                assert_eq!(store.list(), before);
+            }
+            closed(0o700);
+        }
+        // Another program holds the list: this one waits for it, and does not go on without it.
+        let held = store.alone().unwrap();
+        let other = AccountStore::open(&dir).unwrap();
+        std::thread::scope(|scope| {
+            let waits = scope.spawn(|| other.set_rights(id, |_| Ok(Rights::ASK)));
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            assert!(!waits.is_finished());
+            // Who only reads does not wait for it.
+            assert_eq!(other.list(), before);
+            drop(held);
+            assert_eq!(waits.join().unwrap().unwrap().rights, Rights::ASK);
+        });
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "for its user alone");
+        }
+    }
+
+    /// The window was opened before the command line took the rights away. A new name saves the name.
+    #[test]
+    fn a_window_puts_back_only_what_was_changed_in_it() {
+        let dir = dir();
+        let app = AccountStore::open(&dir).unwrap();
+        let mut input = system("Atelier Zuid");
+        input.rights = Rights::ASK;
+        let id = app.add(input.clone()).unwrap().id;
+        let before = input.clone();
+        let command = AccountStore::open(&dir).unwrap();
+        command.set_rights(id, |_| Ok(Rights::OFF)).unwrap();
+        command
+            .use_password(id, Some("nieuw@atelierzuid.example"))
+            .unwrap();
+        let mut named = input.clone();
+        named.label = "Atelier Noord".into();
+        // Also when this program knows it by now.
+        app.read_again().unwrap();
+        let saved = app.update(id, &before, named).unwrap();
+        assert_eq!(
+            (saved.label.as_str(), saved.rights),
+            ("Atelier Noord", Rights::OFF)
+        );
+        assert_eq!(saved.username, "nieuw@atelierzuid.example");
+        // One right is one right.
+        let mut one = input;
+        one.rights.send = Level::Off;
+        command.set_rights(id, |_| Ok(Rights::ASK)).unwrap();
+        command
+            .set_rights(id, |mut now| {
+                now.heavy = Level::Off;
+                Ok(now)
+            })
+            .unwrap();
+        let saved = app.update(id, &before, one).unwrap();
+        assert_eq!(
+            (saved.rights.send, saved.rights.heavy, saved.rights.change),
+            (Level::Off, Level::Off, Level::Ask)
+        );
+    }
+
+    /// What was read is known, also when nothing came of the change.
+    #[test]
+    fn a_change_that_is_refused_still_learns() {
+        let dir = dir();
+        let server = AccountStore::open(&dir).unwrap();
+        let id = server.add(system("Atelier Zuid")).unwrap().id;
+        let command = AccountStore::open(&dir).unwrap();
+        command.set_rights(id, |_| Ok(Rights::ASK)).unwrap();
+        assert!(server.set_rights(id, |_| Err("nee".into())).is_err());
+        assert_eq!(server.get(id).unwrap().rights, Rights::ASK);
+        assert_eq!(server.read_again(), Ok(false));
+        command.remove(id).unwrap();
+        assert_eq!((server.read_again(), server.list().len()), (Ok(true), 0));
     }
 }

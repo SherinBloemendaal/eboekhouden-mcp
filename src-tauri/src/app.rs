@@ -249,15 +249,17 @@ fn account_add(
     service.account_add(input, password)
 }
 
-/// A new password is optional: empty keeps the one in the store.
+/// `before` is what the window had when it opened: only what is another than that is changed. A new password is optional: empty keeps the
+/// one in the store.
 #[tauri::command]
 fn account_update(
     service: Shared<'_, Service>,
     id: Uuid,
+    before: AccountInput,
     input: AccountInput,
     password: Option<String>,
 ) -> Result<Account, String> {
-    service.account_update(id, input, password)
+    service.account_update(id, before, input, password)
 }
 
 #[tauri::command]

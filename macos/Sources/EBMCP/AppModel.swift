@@ -279,9 +279,10 @@ final class AppModel {
         reload()
     }
 
-    func updateAccount(_ id: String, _ input: AccountInput, password: String?) async throws {
+    /// `before` is the account as the form got it: only what the user made another than that is changed.
+    func updateAccount(_ id: String, before: AccountInput, _ input: AccountInput, password: String?) async throws {
         let core = core
-        _ = try await Task.detached { try core.accountUpdate(id: id, input: input, password: password) }.value
+        _ = try await Task.detached { try core.accountUpdate(id: id, before: before, input: input, password: password) }.value
         reload()
     }
 

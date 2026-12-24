@@ -313,17 +313,19 @@ impl EbMcp {
         }
     }
 
-    /// A new password is optional: none or empty keeps the one in the store.
+    /// `before` is what the window had when it opened: only what is another than that is changed. A new password is optional: none or
+    /// empty keeps the one in the store.
     pub fn account_update(
         &self,
         id: String,
+        before: AccountInput,
         input: AccountInput,
         password: Option<String>,
     ) -> Result<Account, EbError> {
         match &self.backend {
             Backend::Live(live) => Ok(live
                 .service
-                .account_update(account_id(&id)?, input.into(), password)?
+                .account_update(account_id(&id)?, before.into(), input.into(), password)?
                 .into()),
             Backend::Demo(demo) => Ok(demo.account(&id).account),
         }
