@@ -481,14 +481,24 @@ private struct HistoryPane: View {
     @State private var status: ApprovalStatus?
     @State private var search = ""
     @State private var selected: UInt64? = Launch.isDemo && Launch.firstPane == "history" ? 33 : nil
+    @State private var clearing = false
+    @State private var clearError: String?
 
     private var records: [ApprovalRecord] { ApprovalTexts.filter(app.history, status: status, query: search) }
     private var chosen: ApprovalRecord? { app.history.first { $0.id == selected } }
+    /// How many Leegmaken takes away: what waits, runs or is unknown stays.
+    private var over: Int { app.history.filter { ApprovalTexts.isOver($0.status) }.count }
 
     var body: some View {
         VStack(spacing: 0) {
             Banners(app: app)
             ExportNote(core: app.core, exporter: exporter, warning: ApprovalsView.exportWarning)
+            if let clearError {
+                Note(text: clearError, tone: .bad) {
+                    Button("Sluiten") { self.clearError = nil }
+                }
+                .padding(12)
+            }
             list
         }
         .animation(.easeOut(duration: 0.2), value: Banners.key(app))
@@ -504,6 +514,17 @@ private struct HistoryPane: View {
                 }
                 .fixedSize()
             }
+            ToolbarItem {
+                Button(role: .destructive) { clearing = true } label: { Label("Leegmaken", systemImage: "trash") }
+                    .disabled(over == 0)
+                    .help("Haal alles weg wat klaar is")
+            }
+        }
+        .alert("Geschiedenis leegmaken?", isPresented: $clearing) {
+            Button("Annuleren", role: .cancel) {}
+            Button("Leegmaken", role: .destructive, action: clear)
+        } message: {
+            Text("\(over == 1 ? "1 wijziging gaat weg en komt" : "\(over) wijzigingen gaan weg en komen") niet terug. Wat wacht, loopt of onbekend is, blijft staan. In e-Boekhouden verandert niets.\n\nExports en back-ups ruimt EB MCP niet op. Verwijder die zelf.")
         }
         .inspector(isPresented: Binding(get: { chosen != nil }, set: { if !$0 { selected = nil } })) {
             ZStack {
@@ -523,6 +544,18 @@ private struct HistoryPane: View {
             search = ""
             selected = id
             app.openApproval = nil
+        }
+    }
+
+    private func clear() {
+        selected = nil
+        clearError = nil
+        Task {
+            do {
+                try await app.clearHistory()
+            } catch {
+                clearError = message(of: error)
+            }
         }
     }
 
@@ -559,7 +592,7 @@ private struct HistoryPane: View {
             TableColumn("Wijziging") { record in
                 VStack(alignment: .leading, spacing: 2) {
                     Text(record.proposal.title).lineLimit(1)
-                    Text("Voorstel \(record.proposal.id) · \(record.proposal.account) · \(record.proposal.client)")
+                    Text("Voorstel \(record.proposal.id) · \(record.proposal.account)\(record.proposal.client.isEmpty ? "" : " · \(record.proposal.client)")")
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 .padding(.vertical, 3)
@@ -586,6 +619,7 @@ private struct RecordDetail: View {
     @State private var kind: Kind = .human
     @State private var detail: ApprovalDetail?
     @State private var error: String?
+    @State private var settleError: String?
     @State private var copied = false
 
     var body: some View {
@@ -637,21 +671,26 @@ private struct RecordDetail: View {
                     Button("Naar de wachtrij") { app.openApproval = record.id }
                 }
             }
+            if record.status == .unknown, !record.forgotten { settling }
             if let remark = record.remark {
                 VStack(alignment: .leading, spacing: 6) {
                     SectionLabel("Je opmerking")
                     Text(remark).textSelection(.enabled)
                 }
             }
-            VStack(alignment: .leading, spacing: 6) {
-                SectionLabel("Wat")
-                ProposalLines(lines: record.proposal.lines)
+            if record.forgotten {
+                Note(text: "De inhoud is opgeruimd. Alleen dat dit is gebeurd, staat er nog. Kijk voor de rest in e-Boekhouden.", tone: .off)
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    SectionLabel("Wat")
+                    ProposalLines(lines: record.proposal.lines)
+                }
             }
             VStack(alignment: .leading, spacing: 6) {
                 SectionLabel("Wie en wanneer")
                 ProposalLines(lines: [
                     ProposalLine(label: "Voorstel", value: "\(record.proposal.id)"),
-                    ProposalLine(label: "Gevraagd door", value: record.proposal.client),
+                    ProposalLine(label: "Gevraagd door", value: record.proposal.client.isEmpty ? "Opgeruimd" : record.proposal.client),
                     ProposalLine(label: "Account", value: record.proposal.account),
                     ProposalLine(label: "Gevraagd", value: ApprovalTexts.stamp(record.proposal.askedAt, full: true)),
                     ProposalLine(label: "Beantwoord", value: record.decidedAt.map { ApprovalTexts.stamp($0, full: true) } ?? "Nog niet"),
@@ -660,6 +699,25 @@ private struct RecordDetail: View {
                 ])
             }
         }
+    }
+
+    /// Whether the user looked what became of it: until then nothing of it is cleaned up.
+    @ViewBuilder private var settling: some View {
+        if let at = record.settledAt {
+            Note(text: "Nagekeken op \(ApprovalTexts.stamp(at, full: true)). Vanaf die dag telt hoelang EB MCP de inhoud bewaart.", tone: .off)
+        } else {
+            Note(text: "Heb je in e-Boekhouden gezien wat er is gebeurd? Meld het hier. Tot dan bewaart EB MCP alles van deze wijziging.", tone: .info) {
+                Button("Ik heb het nagekeken") {
+                    do {
+                        try app.settle(record.id)
+                        settleError = nil
+                    } catch {
+                        settleError = message(of: error)
+                    }
+                }
+            }
+        }
+        if let settleError { Note(text: settleError, tone: .bad) }
     }
 
     @ViewBuilder private var tech: some View {

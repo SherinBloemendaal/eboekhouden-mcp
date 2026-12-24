@@ -323,7 +323,17 @@ async fn clearing_that_cannot_be_written_is_said_and_done_later() {
         "as long as the history does not say it, the file does"
     );
     std::fs::remove_dir_all(&file).unwrap();
+    // Every minute it asks to be saved until it was.
+    let mut events = state.events.subscribe();
+    state.minute_at(now_ms());
+    assert!(matches!(
+        events.try_recv(),
+        Ok(crate::state::AppEvent::ApprovalsChanged)
+    ));
     assert!(state.approvals.save().unwrap());
+    while events.try_recv().is_ok() {}
+    state.minute_at(now_ms());
+    assert!(events.try_recv().is_err());
     assert!(!json.exists());
     assert!(
         fake.killed_and_started()

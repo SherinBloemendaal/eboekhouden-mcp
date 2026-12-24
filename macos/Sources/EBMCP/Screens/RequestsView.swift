@@ -128,7 +128,7 @@ struct RequestsView: View {
                 }
             }
         } message: {
-            Text("EB MCP bewaart de log, ook na een herstart of update. Leegmaken haalt alle aanroepen weg, ook die van eerdere keren, en kan niet terug. Het dashboard telt door.")
+            Text("Alle verzoeken gaan weg, ook die van eerdere keren. Dit komt niet terug. Het dashboard telt door.")
         }
         .task {
             while !Task.isCancelled {

@@ -612,10 +612,10 @@ impl EbMcp {
         }
     }
 
-    /// From when on old contents go for the first time; nothing once that began.
-    pub fn forgetting_starts_at(&self) -> Option<u64> {
+    /// What the user has to know before old contents go for the first time; nothing once that began.
+    pub fn forgetting_notice(&self) -> Option<String> {
         match &self.backend {
-            Backend::Live(live) => live.service.forgetting_starts_at(),
+            Backend::Live(live) => live.service.forgetting_notice(),
             Backend::Demo(_) => None,
         }
     }

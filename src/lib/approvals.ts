@@ -75,6 +75,10 @@ export interface ApprovalRecord extends Proposal {
   version: string
   /** Answered with Alles goedkeuren or Alles weigeren rather than on its own. */
   bulk: boolean
+  /** When the user looked what became of a change with an unknown outcome. */
+  settledAt?: number | null
+  /** Its contents were removed, by their age or by Leegmaken: only that it happened is left. */
+  forgotten?: boolean
 }
 
 /** A record with what EB MCP got from the client, sent to e-Boekhouden and got back. */
@@ -185,6 +189,21 @@ export const decideAll = (shown: { id: number; revision: number }[], approve: bo
     .finally(refreshApprovals)
 
 export const approvalDetail = (id: number): Promise<ApprovalDetail> => invoke<ApprovalDetail>('approval_get', { id })
+
+/** Leegmaken: what is over leaves the history, on the disk as well. What waits, runs or is unknown stays. How many went. */
+export const clearApprovals = (): Promise<number> => invoke<number>('approvals_clear').finally(refreshHistory)
+
+/** The user looked in e-Boekhouden what became of a change with an unknown outcome. */
+export const settleApproval = (id: number): Promise<void> => invoke<void>('approval_settle', { id }).finally(refreshHistory)
+
+/** What to say before old contents go for the first time; null once that began. */
+export const forgettingNotice = (): Promise<string | null> => (inApp() ? invoke<string | null>('forgetting_notice') : Promise.resolve(null))
+
+/** Whether Leegmaken would take this one away. */
+export const isOver = (record: Pick<ApprovalRecord, 'status'>): boolean => !['waiting', 'running', 'unknown'].includes(record.status)
+
+/** "90 dagen", "1 jaar". */
+export const daysText = (days: number): string => (days === 365 ? '1 jaar' : `${days} dagen`)
 
 /** Writes the history to a .jsonl.gz file and gives its absolute path. */
 export const exportApprovals = (): Promise<string> => invoke<string>('approvals_export')

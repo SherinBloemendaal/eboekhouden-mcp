@@ -107,6 +107,40 @@ pub struct AccountView {
     pub signin: Option<signin::SigninEvent>,
 }
 
+/// "Vanaf 31 december ruimt EB MCP op", with what goes and what can be done about it.
+fn forgetting_words(at: u64, keep: crate::settings::Keep) -> String {
+    const MONTHS: [&str; 12] = [
+        "januari",
+        "februari",
+        "maart",
+        "april",
+        "mei",
+        "juni",
+        "juli",
+        "augustus",
+        "september",
+        "oktober",
+        "november",
+        "december",
+    ];
+    use chrono::Datelike;
+    let day = i64::try_from(at)
+        .ok()
+        .and_then(chrono::DateTime::from_timestamp_millis)
+        .map(|at| at.with_timezone(&chrono::Local))
+        .map(|at| format!("{} {}", at.day(), MONTHS[at.month0() as usize]))
+        .unwrap_or_default();
+    let days = |days: u32| match days {
+        365 => "1 jaar".to_owned(),
+        days => format!("{days} dagen"),
+    };
+    format!(
+        "Vanaf {day} ruimt EB MCP op. Van wijzigingen ouder dan {} gaan de namen, bedragen en teksten weg. Verzoeken ouder dan {} gaan helemaal weg. Dit komt niet terug. Wil je iets houden? Maak dan eerst een export, of kies bij Instellingen een langere tijd.",
+        days(keep.history_days),
+        days(keep.request_days)
+    )
+}
+
 /// The MCP token and whether the server runs.
 struct Server {
     token: Arc<RwLock<String>>,
@@ -346,7 +380,11 @@ impl Service {
 
     /// The notice of this start, if any; the UI shows it once it has loaded.
     pub fn startup_notice(&self) -> Option<String> {
-        self.notice.clone()
+        let notices: Vec<String> = [self.notice.clone(), self.forgetting_notice()]
+            .into_iter()
+            .flatten()
+            .collect();
+        (!notices.is_empty()).then(|| notices.join("\n\n"))
     }
 
     /// What the menu-bar icon shows (menubar.rs). `update_waiting`: the shell knows whether an update waits.
@@ -728,9 +766,14 @@ impl Service {
         written.map_err(|e| format!("De export kon niet worden bewaard: {e}"))
     }
 
-    /// From when on old contents go for the first time, for the windows to say it before that. `None` once it began.
-    pub fn forgetting_starts_at(&self) -> Option<u64> {
-        self.state.forgetting_starts_at()
+    /// What the user has to know before old contents go for the first time, in his words. `None` once that began, and when there
+    /// is nothing that can go.
+    pub fn forgetting_notice(&self) -> Option<String> {
+        let at = self.state.forgetting_starts_at()?;
+        if self.state.log.is_empty() && self.state.approvals.history(Some(1)).is_empty() {
+            return None;
+        }
+        Some(forgetting_words(at, self.state.keep()))
     }
 
     /// Leegmaken: the history of approvals, on the disk as well. What waits, runs or is `onbekend` stays. How many went.
@@ -1104,6 +1147,30 @@ mod tests {
             asked_at: 1,
             file: None,
             statement: None,
+        }
+    }
+
+    /// It says which day, what goes and what can be done, and the days that were chosen.
+    #[test]
+    fn says_beforehand_what_goes() {
+        use chrono::TimeZone;
+        let noon = chrono::Local
+            .with_ymd_and_hms(2026, 12, 31, 12, 0, 0)
+            .unwrap();
+        let words = forgetting_words(
+            noon.timestamp_millis() as u64,
+            crate::settings::Keep {
+                history_days: 365,
+                request_days: 14,
+            },
+        );
+        for part in [
+            "Vanaf 31 december ",
+            "wijzigingen ouder dan 1 jaar",
+            "Verzoeken ouder dan 14 dagen",
+            "export",
+        ] {
+            assert!(words.contains(part), "{words}");
         }
     }
 

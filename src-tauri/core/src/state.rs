@@ -236,11 +236,13 @@ impl AppState {
         // Contents go for good, so only by a time that can be believed.
         if let Some(now) = self.clock.see(now) {
             let keep = self.keep();
-            changed |= self.approvals.forget_contents(now, keep.history_days) > 0;
+            self.approvals.forget_contents(now, keep.history_days);
             if self.log.forget(now, keep.request_days) > 0 {
                 let _ = self.events.send(AppEvent::LogChanged);
             }
         }
+        // Also what could not be written before: the programs save on this event.
+        changed |= self.approvals.dirty();
         if changed {
             let _ = self.events.send(AppEvent::ApprovalsChanged);
         }

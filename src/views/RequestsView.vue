@@ -393,7 +393,7 @@ function initials(text: string | null): string {
   </div>
 
   <Alert v-if="clearing" :title="`${log.entries.length} verzoeken leegmaken?`" tone="danger" @close="clearing = false">
-    <p>EB MCP bewaart de log, ook na een herstart of update. Leegmaken haalt alle aanroepen weg, ook die van eerdere keren, en kan niet terug. Het dashboard telt door.</p>
+    <p>Alle verzoeken gaan weg, ook die van eerdere keren. Dit komt niet terug. Het dashboard telt door.</p>
     <template #buttons>
       <button type="button" class="btn" @click="clearing = false">Annuleren</button>
       <button type="button" class="btn danger-fill" @click="confirmClear">Leegmaken</button>

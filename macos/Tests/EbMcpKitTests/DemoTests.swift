@@ -34,6 +34,14 @@ import Testing
         #expect(throws: EbError.self) { try core.approvalGet(id: 1) }
     }
 
+    @Test func whatIsOpenIsNotOver() {
+        #expect([.waiting, .running, .unknown].allSatisfy { !ApprovalTexts.isOver($0) })
+        #expect([.done, .failed, .refused, .lapsed, .withdrawn, .returned].allSatisfy { ApprovalTexts.isOver($0) })
+        let settings = EbMcp.demo().settingsGet()
+        #expect(settings.historyDays == 90 && settings.requestDays == 14)
+        #expect(EbMcp.demo().forgettingNotice() == nil)
+    }
+
     @Test func theRequestLogListsNewestFirstWithoutBodies() throws {
         let log = core.logList()
         // Newest first: the e-Boekhouden call of the last MCP call, then that MCP call.

@@ -1,18 +1,20 @@
 <script setup lang="ts">
 // Instellingen (Cmd+,): appearance, when sessions end and how a change that needs approval reaches the AI client. Changes save at once, as in macOS settings.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import Alert from '../components/Alert.vue'
 import Icon from '../components/Icon.vue'
 import TraceView from '../components/TraceView.vue'
 import {
   connect, getSettings, outcomeLabel, saveSettings, signinTraces, store, type Appearance, type Settings, type Trace,
 } from '../lib/accounts'
+import { daysText, forgettingNotice } from '../lib/approvals'
 import { autostartGet, autostartSet, isMac, openLogDir } from '../lib/server'
 
-type Card = 'general' | 'view' | 'approval'
+type Card = 'general' | 'view' | 'approval' | 'keep'
 
 const settings = ref<Settings | null>(null)
 /** Each card shows its own errors. */
-const errors = ref<Record<Card, string | null>>({ general: null, view: null, approval: null })
+const errors = ref<Record<Card, string | null>>({ general: null, view: null, approval: null, keep: null })
 const autostart = ref(false)
 
 const traces = ref<Trace[]>([])
@@ -45,6 +47,7 @@ onMounted(async () => {
   void connect()
   await loadTraces()
   settings.value = await getSettings()
+  notice.value = await forgettingNotice().catch(() => null)
   autostart.value = await autostartGet().catch(() => false)
 })
 onBeforeUnmount(() => {
@@ -68,9 +71,37 @@ async function save(patch: Partial<Settings>, card: Card) {
   try {
     await saveSettings(next)
     settings.value = next
+    // It names the days that were chosen.
+    if (card === 'keep') notice.value = await forgettingNotice().catch(() => null)
   } catch (e) {
     errors.value[card] = String(e)
   }
+}
+
+// ---- Bewaren ----
+
+/** What goes for the first time, and when; null once that began. */
+const notice = ref<string | null>(null)
+const HISTORY_DAYS = [30, 90, 180, 365]
+const REQUEST_DAYS = [7, 14, 30, 90]
+/** A shorter time takes away what is older within a minute, so it is asked first. */
+const shorter = ref<Pick<Settings, 'historyDays'> | Pick<Settings, 'requestDays'> | null>(null)
+
+function choose(event: Event, key: 'historyDays' | 'requestDays') {
+  const select = event.target as HTMLSelectElement
+  const days = Number(select.value)
+  if (!settings.value) return
+  const patch = key === 'historyDays' ? { historyDays: days } : { requestDays: days }
+  if (days >= settings.value[key]) return void save(patch, 'keep')
+  // Until it is confirmed the old one stands.
+  select.value = String(settings.value[key])
+  shorter.value = patch
+}
+
+function confirmShorter() {
+  const patch = shorter.value
+  shorter.value = null
+  if (patch) void save(patch, 'keep')
 }
 
 const appearances: { value: Appearance; label: string }[] = [
@@ -148,6 +179,26 @@ const appearances: { value: Appearance; label: string }[] = [
         <div v-if="errors.approval" class="accordion"><div><p class="error" role="alert">{{ errors.approval }}</p></div></div>
       </Transition>
     </section>
+    <h2 class="section">Bewaren</h2>
+    <section class="group card">
+      <div class="row">
+        <span class="text"><strong>Geschiedenis van Akkoord</strong><small>Daarna gaan de namen, bedragen en teksten weg. Nummer, datum, bedrijf, soort en uitkomst blijven.</small></span>
+        <select class="select" :value="settings.historyDays" aria-label="Geschiedenis van Akkoord bewaren" @change="choose($event, 'historyDays')">
+          <option v-for="d in HISTORY_DAYS" :key="d" :value="d">{{ daysText(d) }}</option>
+        </select>
+      </div>
+      <div class="row">
+        <span class="text"><strong>Verzoeken</strong><small>Daarna gaan ze helemaal weg. Het dashboard telt door.</small></span>
+        <select class="select" :value="settings.requestDays" aria-label="Verzoeken bewaren" @change="choose($event, 'requestDays')">
+          <option v-for="d in REQUEST_DAYS" :key="d" :value="d">{{ daysText(d) }}</option>
+        </select>
+      </div>
+      <p class="hint">Wat nog wacht of loopt, blijft heel. Een onbekende uitkomst ook, tot je bij Akkoord meldt dat je hebt gekeken. Exports en back-ups ruimt EB MCP niet op: verwijder die zelf.</p>
+      <p v-if="notice" class="hint first-time" role="status">{{ notice }}</p>
+      <Transition name="accordion">
+        <div v-if="errors.keep" class="accordion"><div><p class="error" role="alert">{{ errors.keep }}</p></div></div>
+      </Transition>
+    </section>
     <h2 class="section">Diagnose</h2>
     <section class="group card diagnose">
       <p class="hint first">De laatste aanmeldingen, stap voor stap: wat EB MCP naar e-Boekhouden stuurde en terugkreeg. Zonder wachtwoorden, codes of tokens, dus veilig om te delen.</p>
@@ -169,6 +220,16 @@ const appearances: { value: Appearance; label: string }[] = [
       </div>
     </section>
   </div>
+  <Transition name="modal">
+    <Alert v-if="shorter" title="Korter bewaren?" tone="danger" @close="shorter = null">
+      <p v-if="'historyDays' in shorter">Van wijzigingen ouder dan {{ daysText(shorter.historyDays) }} gaan de namen, bedragen en teksten weg. Dat komt niet terug.</p>
+      <p v-else>Verzoeken ouder dan {{ daysText(shorter.requestDays) }} gaan weg. Dat komt niet terug.</p>
+      <template #buttons>
+        <button type="button" class="btn" @click="shorter = null">Annuleren</button>
+        <button type="button" class="btn danger-fill confirm-shorter" @click="confirmShorter">Korter bewaren</button>
+      </template>
+    </Alert>
+  </Transition>
 </template>
 
 <style scoped>

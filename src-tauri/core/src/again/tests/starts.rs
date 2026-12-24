@@ -66,6 +66,19 @@ async fn both_programs_take_up_what_was_kept() {
     let mut other = booking();
     other["omschrijving"] = json!("Tol");
     let ends = talk.call("mutatie_toevoegen", other).await.id();
+    // Decided long ago, on both sides of the days that are chosen below.
+    let mut long_ago = Vec::new();
+    for days in [200, 150] {
+        let mut one = booking();
+        one["omschrijving"] = json!(format!("Veer {days}"));
+        let id = talk.call("mutatie_toevoegen", one).await.id();
+        assert!(
+            fake.state
+                .approvals
+                .decide(id, false, now_ms() - days * DAY)
+        );
+        long_ago.push(id);
+    }
     fake.state.approvals.save().unwrap();
     for program in ["serves_as_the_server", "serves_as_the_app"] {
         let dir = copied(&fake.dir);
@@ -75,6 +88,10 @@ async fn both_programs_take_up_what_was_kept() {
         rewritten(&dir, waits, 1, |saved| {
             saved["detail"]["account"] = json!("Andere BV");
         });
+        // The clock has proved itself before; the app reads the days in its settings, the server in its environment.
+        let clock = json!({"format": 1, "believed": now_ms(), "last": null, "proved": 0});
+        std::fs::write(crate::clock::file(&dir), clock.to_string()).unwrap();
+        std::fs::write(dir.join("settings.json"), r#"{"historyDays": 180}"#).unwrap();
         let token =
             crate::secrets::load_or_create_token(crate::secrets::token_store(&dir).as_ref())
                 .unwrap();
@@ -92,6 +109,7 @@ async fn both_programs_take_up_what_was_kept() {
                 .env(DATA, &dir)
                 .env(LISTEN, address.to_string())
                 .env("EB_MCP_TOKEN", &token)
+                .env("EB_MCP_HISTORY_DAYS", "180")
                 .env("EB_MCP_CLIENT_APPROVAL", "alles")
                 .env("EB_MCP_CHAT_APPROVAL", "ja")
                 .stdout(std::process::Stdio::null())
@@ -186,6 +204,22 @@ async fn both_programs_take_up_what_was_kept() {
                 break;
             }
             assert!(tokio::time::Instant::now() < until, "{program}: {ended}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        loop {
+            let [old, younger] = [status(long_ago[0]).await, status(long_ago[1]).await];
+            assert!(
+                younger["regels"].to_string().contains("Veer 150"),
+                "{program}: {younger}"
+            );
+            if old["let_op"]
+                .as_str()
+                .is_some_and(|said| said.contains("is verwijderd"))
+            {
+                assert!(!old.to_string().contains("Veer"), "{program}: {old}");
+                break;
+            }
+            assert!(tokio::time::Instant::now() < until, "{program}: {old}");
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         // A second one waits for the first to stop, and then does not start.

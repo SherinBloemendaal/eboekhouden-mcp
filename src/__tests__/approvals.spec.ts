@@ -62,6 +62,10 @@ let onExport: () => Promise<string> = async () => '/Users/jan/Downloads/eb-mcp-a
 let onReveal: (path: string) => Promise<void> = async () => {}
 let onFile: (id: number) => Promise<unknown> = async () => ({ name: 'bon.png', kind: 'image/png', size: 8, changed: false, data: 'iVBORw==' })
 
+let onClear: () => Promise<number> = async () => 0
+let onSettle: (id: number) => Promise<void> = async () => {}
+let forgetting: string | null = null
+
 const mounted: { unmount(): void }[] = []
 beforeEach(() => {
   invoke.mockReset()
@@ -76,8 +80,13 @@ beforeEach(() => {
       case 'log_export_reveal': return onReveal(args!.path as string)
       case 'approval_file': return onFile(args!.id as number)
       case 'accounts_list': return []
-      case 'settings_get': return { idleMinutes: 30, appearance: 'system', showInDock: true, notifyApprovals: true, waitForApproval: true, waitMinutes: 5 }
+      case 'settings_get': return { idleMinutes: 30, appearance: 'system', showInDock: true, notifyApprovals: true, waitForApproval: true, waitMinutes: 5, historyDays: 90, requestDays: 14 }
       case 'log_list': return []
+      case 'approvals_clear': return onClear()
+      case 'approval_settle': return onSettle(args!.id as number)
+      case 'startup_notice': return null
+      case 'signin_traces': return []
+      case 'forgetting_notice': return forgetting
       default: return undefined
     }
   })
@@ -1025,5 +1034,112 @@ describe('the write setting of an account', () => {
     expect(rightsChip({ ...ask, delete: 'auto' })).toEqual({ label: 'Verwijdert zelf', tone: 'warn' })
     expect(rightsChip({ ...ask, change: 'off' })).toEqual({ label: 'Beperkt met akkoord', tone: 'info' })
     expect(rightsText({ ...ask, change: 'auto', delete: 'off' })).toBe('Boeken en wijzigen: zonder akkoord · Verwijderen: uit · Versturen: met akkoord · Ingrijpend: met akkoord')
+  })
+})
+
+describe('what is kept', () => {
+  const alert = () => document.querySelector<HTMLElement>('[role="alertdialog"]')!
+  const click = async (root: ParentNode, text: string) => {
+    const button = [...root.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === text)
+    if (!button) throw new Error(`no button ${text}`)
+    button.click()
+    await flushPromises()
+  }
+  async function openRecord(id: number) {
+    await mountAt('/akkoord')
+    await click(document, 'Geschiedenis')
+    document.querySelector<HTMLButtonElement>(`#record-${id}`)!.click()
+    await flushPromises()
+    return document.querySelector<HTMLElement>('aside.detail')!
+  }
+  afterEach(() => {
+    onClear = async () => 0
+    onSettle = async () => {}
+    forgetting = null
+  })
+
+  it('empties the history after a question that says what stays, and shows why it failed', async () => {
+    history = [record({ id: 1, status: 'done' }), record({ id: 2, status: 'refused' }), record({ id: 3, status: 'unknown' }), record({ id: 4, status: 'waiting' })]
+    onClear = async () => {
+      history = history.filter((r) => r.id > 2)
+      return 2
+    }
+    await mountAt('/akkoord')
+    // Not in the queue: there it could be read as emptying that.
+    expect(document.querySelector('.clear-history')).toBeNull()
+    await click(document, 'Geschiedenis')
+    await click(document, 'Leegmaken')
+    expect(alert().textContent).toContain('2 wijzigingen gaan weg en komen niet terug')
+    expect(alert().textContent).toContain('Wat wacht, loopt of onbekend is, blijft staan')
+    expect(alert().textContent).toContain('Exports en back-ups ruimt EB MCP niet op')
+    await click(alert(), 'Annuleren')
+    expect(invoke).not.toHaveBeenCalledWith('approvals_clear')
+    await click(document, 'Leegmaken')
+    await click(alert(), 'Leegmaken')
+    expect(invoke).toHaveBeenCalledWith('approvals_clear')
+    expect(approvalState.history.map((r) => r.id)).toEqual([3, 4])
+    // Nothing left that it would take away.
+    expect(document.querySelector<HTMLButtonElement>('.clear-history')!.disabled).toBe(true)
+
+    history = [record({ id: 5, status: 'done' })]
+    onClear = async () => { throw 'De geschiedenis kon niet worden bewaard' }
+    await mountAt('/akkoord')
+    await click(document, 'Geschiedenis')
+    await click(document, 'Leegmaken')
+    await click(alert(), 'Leegmaken')
+    expect(document.querySelector('.clear-error')!.textContent).toContain('kon niet worden bewaard')
+  })
+
+  it('shows what is left of a change whose contents were cleaned up', async () => {
+    history = [record({ id: 1, status: 'failed', title: 'Factuur mailen', client: '', lines: [], forgotten: true })]
+    const detail = await openRecord(1)
+    expect(detail.querySelector('.forgotten')!.textContent).toContain('De inhoud is opgeruimd')
+    expect(detail.querySelector('.outcome')!.textContent).toBe('Mislukt.')
+    expect(detail.textContent).not.toContain('Gevraagd door')
+    expect(detail.querySelector('.settle')).toBeNull()
+  })
+
+  it('lets the user say that an unknown outcome was looked at', async () => {
+    history = [record({ id: 1, status: 'unknown' })]
+    onSettle = async () => { throw 'Van voorstel 1 is de uitkomst al bekend.' }
+    const detail = await openRecord(1)
+    await click(detail, 'Ik heb het nagekeken')
+    expect(detail.textContent).toContain('is de uitkomst al bekend')
+    onSettle = async () => {
+      history = [record({ id: 1, status: 'unknown', settledAt: Date.now() })]
+    }
+    await click(detail, 'Ik heb het nagekeken')
+    expect(invoke).toHaveBeenCalledWith('approval_settle', { id: 1 })
+    expect(detail.textContent).toContain('Nagekeken op')
+    expect(detail.querySelector('.settle')).toBeNull()
+  })
+
+  it('keeps longer at once, and shorter only after a question', async () => {
+    forgetting = 'Vanaf 31 december ruimt EB MCP op.'
+    await mountAt('/instellingen')
+    const select = document.querySelector<HTMLSelectElement>('[aria-label="Geschiedenis van Akkoord bewaren"]')!
+    expect([...select.options].map((o) => o.textContent)).toEqual(['30 dagen', '90 dagen', '180 dagen', '1 jaar'])
+    expect(select.value).toBe('90')
+    expect(document.body.textContent).toContain('Vanaf 31 december ruimt EB MCP op.')
+    expect(document.body.textContent).toContain('Exports en back-ups ruimt EB MCP niet op')
+    const saved = () => invoke.mock.calls.filter((c) => c[0] === 'settings_set').map((c) => (c[1] as { value: { historyDays: number; requestDays: number } }).value)
+    const pick = async (el: HTMLSelectElement, value: string) => {
+      el.value = value
+      el.dispatchEvent(new Event('change'))
+      await flushPromises()
+    }
+    await pick(select, '30')
+    expect(alert().textContent).toContain('ouder dan 30 dagen')
+    expect(select.value).toBe('90')
+    await click(alert(), 'Annuleren')
+    expect(saved()).toEqual([])
+    await pick(select, '365')
+    expect(saved().at(-1)).toMatchObject({ historyDays: 365, requestDays: 14 })
+    const requests = document.querySelector<HTMLSelectElement>('[aria-label="Verzoeken bewaren"]')!
+    await pick(requests, '7')
+    expect(alert().textContent).toContain('Verzoeken ouder dan 7 dagen gaan weg')
+    await click(alert(), 'Korter bewaren')
+    expect(saved().at(-1)).toMatchObject({ historyDays: 365, requestDays: 7 })
+    expect(requests.value).toBe('7')
   })
 })

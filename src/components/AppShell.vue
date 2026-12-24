@@ -455,7 +455,7 @@ onBeforeUnmount(() => {
   border-radius: 10px; background: var(--warn-soft); color: var(--warn); font-size: 12px; line-height: 16px;
 }
 .notice-icon { flex: none; margin-top: 4px; }
-.notice-text { flex: 1; min-width: 0; padding-top: 4px; overflow-wrap: anywhere; }
+.notice-text { flex: 1; min-width: 0; padding-top: 4px; overflow-wrap: anywhere; white-space: pre-line; }
 .notice .btn { flex: none; color: var(--warn); }
 .notice.info { background: var(--info-soft); color: var(--info); }
 .notice.info .btn { color: var(--info); }

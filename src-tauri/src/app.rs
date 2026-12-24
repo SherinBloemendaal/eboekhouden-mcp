@@ -377,10 +377,10 @@ fn approval_settle(service: Shared<'_, Service>, id: u64) -> Result<(), String> 
     service.approval_settle(id)
 }
 
-/// From when on old contents go for the first time; nothing once that began.
+/// What the user has to know before old contents go for the first time; nothing once that began.
 #[tauri::command]
-fn forgetting_starts_at(service: Shared<'_, Service>) -> Option<u64> {
-    service.forgetting_starts_at()
+fn forgetting_notice(service: Shared<'_, Service>) -> Option<String> {
+    service.forgetting_notice()
 }
 
 #[tauri::command]
@@ -1207,7 +1207,7 @@ pub fn run() {
             approvals_export,
             approvals_clear,
             approval_settle,
-            forgetting_starts_at,
+            forgetting_notice,
             open_log_dir,
             open_op_install,
             log_list,
