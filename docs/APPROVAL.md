@@ -207,9 +207,9 @@ an hour, and `wacht_tot` says that moment.
 
 **A file is believed no further than it can be checked.** Its SHA-256 says that it is whole, and not who wrote it. So the title and the
 lines the user reads are made from what is compared after his yes, the company's name comes from the account list, and how it is
-asked from the tool and the settings. It waits until seven days from now at most, also when a clock ran ahead. A copy under another number is set
+asked from the tool and the settings. It waits until seven days from now at most, also when a clock ran ahead. That there was a warning, or a look that failed, is kept, and the words for it are made anew. A copy under another number is set
 aside, and so is one of a change that waits already. What cannot be checked: who asked it and when, and whether a
-warning was there that another try may have come through (that is made anew from the history). Who can write in this folder can also
+warning was there about a part of it (the one about the same change is made anew from the history). Who can write in this folder can also
 write in the history and the account list.
 
 **What is in the files.** The arguments whole, since a masked one cannot be run again. So nothing of these files goes into a

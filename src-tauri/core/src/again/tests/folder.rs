@@ -1,7 +1,7 @@
 use super::disk::{copied, copy, rewritten};
 use super::*;
 use crate::approvals::history_file;
-use crate::proposals::{Folder, NotOpen};
+use crate::proposals::Folder;
 
 const DAY: u64 = 24 * 60 * 60 * 1000;
 
@@ -633,7 +633,7 @@ async fn only_its_own_files_are_touched() {
             std::os::unix::fs::symlink(target.join("7.file"), own.join(link)).unwrap();
         }
         let approvals = crate::approvals::Approvals::default();
-        let Err(NotOpen::Failed(why)) = approvals.open_in(&data) else {
+        let Err(crate::proposals::NotOpen::Failed(why)) = approvals.open_in(&data) else {
             panic!("it opened");
         };
         assert!(why.contains("koppeling"), "{why}");
@@ -789,7 +789,10 @@ async fn nothing_of_a_secret_is_in_the_folder() {
     };
     let clean = |text: &str| {
         assert!(text.contains("[verborgen]") && !text.contains("[verborgen:"));
-        assert!(!text.contains("hunter") && !text.contains("4711"), "{text}");
+        assert!(
+            !text.contains("hunter") && !text.contains("\"4711\""),
+            "{text}"
+        );
         for pin in 0..10_000 {
             for written in [format!("{pin:04}"), format!("\"{pin:04}\"")] {
                 let hash = crate::proposals::sha256(written.as_bytes());
@@ -802,7 +805,9 @@ async fn nothing_of_a_secret_is_in_the_folder() {
     for changed in [relatie("4712", "hunter3"), relatie("4711", "hunter4")] {
         fake.answer("GET relatie/3", changed);
         fake.state.approvals.look(id).unwrap().await.unwrap();
-        let said = format!("{:?}", fake.state.approvals.list()[0]);
+        // Its words alone: a moment or an id can hold the same digits.
+        let now = fake.state.approvals.list().remove(0);
+        let said = format!("{:?} {:?}", now.lines, now.stopped.unwrap().differs);
         assert!(said.contains("iets dat EB MCP verbergt"), "{said}");
         assert!(!said.contains("471") && !said.contains("hunter") && !said.contains("[verborgen:"));
     }
@@ -832,7 +837,7 @@ async fn a_secret_in_the_request_is_not_kept() {
     let fake = Fake::new(Rights::ASK).await.serve(false).await;
     fake.answer(
         "GET relatie/3",
-        json!({"id": 3, "bedrijf": "De Eik", "email": "info@deeik.example", "code": "EIK", "beveiligingscode": "4711"}),
+        json!({"id": 3, "bedrijf": "De Eik", "email": "info@deeik.example", "code": "EIK", "beveiligingscode": "geheim4711"}),
     );
     fake.answer("PUT relatie/model", json!({"__wait": true}));
     let id = fake
@@ -845,19 +850,19 @@ async fn a_secret_in_the_request_is_not_kept() {
     let waits = kept("json");
     assert!(
         waits.contains("\"beveiligingscode\":\"[verborgen]\"")
-            && !waits.contains("4711")
+            && !waits.contains("geheim4711")
             && !waits.contains("[verborgen:"),
         "{waits}"
     );
     let detail = fake.state.approvals.get(id).unwrap();
-    assert!(!json!(detail).to_string().contains("4711"));
+    assert!(!json!(detail).to_string().contains("geheim4711"));
     assert!(fake.state.approvals.decide(id, true, now_ms()));
     fake.until_sent().await;
     assert!(
-        fake.sent()[0].1.to_string().contains("4711"),
+        fake.sent()[0].1.to_string().contains("geheim4711"),
         "it is sent whole"
     );
-    assert!(!kept("json").contains("4711") && !kept("sent").contains("4711"));
+    assert!(!kept("json").contains("geheim4711") && !kept("sent").contains("geheim4711"));
 }
 
 /// What has to be written whole, the arguments and the words the user reads, is not written when a secret stands in it.
