@@ -69,14 +69,22 @@ fn without_variables(colour: &str) -> &str {
 }
 
 fn hides(name: &str, value: &str, unset: bool) -> bool {
-    let value = value.trim_end_matches("!important").trim();
+    // Also `! important`, and with a comment between.
+    let value = match value.rsplit_once('!') {
+        Some((value, last)) if last.trim() == "important" => value.trim(),
+        _ => value,
+    };
     let unknown = value.contains("var(") || value.contains("calc(");
     match name {
         "color" if unset => shade(without_variables(value)) != Shade::Dark,
         "color" | "-webkit-text-fill-color" => shade(value) != Shade::Dark,
-        "background" | "background-color" => parts(value)
-            .iter()
-            .any(|part| matches!(shade(part), Shade::Dark)),
+        // What stands behind the comma of a `var()` may be what is seen, whatever the message sets. Without one there is no
+        // background here.
+        "background" | "background-color" => parts(value).iter().any(|part| {
+            let seen = without_variables(part);
+            (seen == *part || seen != "inherit")
+                && parts(seen).iter().any(|part| shade(part) == Shade::Dark)
+        }),
         "font-size" => unknown || pixels(value).is_some_and(|size| size < 5.0),
         "font" => parts(value)
             .iter()
@@ -214,16 +222,36 @@ fn parts(value: &str) -> Vec<&str> {
         .collect()
 }
 
+/// With a space in the place of each comment. In a string and in a bare `url(..)` a `/*` begins none.
+///
+/// It knows no escapes, and need not: `can_hide` says yes to any that is left.
 fn without_comments(css: &str) -> String {
     let mut out = String::new();
     let mut rest = css;
-    while let Some(at) = rest.find("/*") {
-        out.push_str(&rest[..at]);
-        rest = rest[at + 2..]
-            .split_once("*/")
-            .map_or("", |(_, after)| after);
+    while let Some(c) = rest.chars().next() {
+        let end = if let Some(comment) = rest.strip_prefix("/*") {
+            out.push(' ');
+            rest = comment.split_once("*/").map_or("", |(_, after)| after);
+            continue;
+        } else if matches!(c, '"' | '\'') {
+            // To the same quote, or to the end of the line, where a string that is not closed ends.
+            let after = &rest[1..];
+            let end = after.find([c, '\n', '\r', '\u{c}']);
+            end.map_or(rest.len(), |end| end + 2)
+        } else if rest.starts_with("url(") && !out.ends_with(in_a_name) {
+            let after = rest[4..].trim_start();
+            if after.starts_with(['"', '\'']) {
+                rest.len() - after.len()
+            } else {
+                rest.find(')').map_or(rest.len(), |end| end + 1)
+            }
+        } else {
+            c.len_utf8()
+        };
+        out.push_str(&rest[..end]);
+        rest = &rest[end..];
     }
-    out + rest
+    out
 }
 
 #[cfg(test)]
@@ -263,6 +291,25 @@ mod tests {
             "col\\6fr:#fff",
             "/* x */color/* y */:/* z */#fff",
             ".a{color:#111}.b{color:#fff}",
+            // What only looks like a comment.
+            "*{content:'/*';color:#fff;x:'*/'}",
+            "*{content:\"/*\";color:#fff;x:\"*/\"}",
+            "*{content:'/*';color/**/:#fff;x:'*/'}",
+            "*{content:'\"/*';color:#fff;x:'*/'}",
+            "*{content:'/*\n;color:#fff;x:'*/'}",
+            "*{background:url(/*);color:#fff;x:url(*/)}",
+            "*{background:url( a'/* );color:#fff;x:url(*/)}",
+            "*{background:url( '/*' );color:#fff;x:'*/'}",
+            // And what is one: a space, and no more.
+            "background:#000/**/url(x.png)",
+            "*{x:myurl(/*);color:#111;x:*/);color:#fff}",
+            "*{x:/*'*/1;color:#fff;y:/*'*/1}",
+            "background-color:#000! important",
+            "position:absolute !/**/important",
+            // A dark one behind the comma.
+            "background:var(--a, #000)",
+            "background-color:VAR(--A,VAR(--B,BLACK)) !important",
+            "background:url(x.png) var(--a, #111 no-repeat)",
         ] {
             assert!(can_hide(css, false), "{css}");
             assert!(can_hide(css, true) || css == "color:var(--x)", "{css}");
@@ -281,6 +328,11 @@ mod tests {
             "color:inherit;background:none",
             "background:#f4f4f4;border:1px solid #ddd;padding:0 10px",
             "background-color: rgba(0, 0, 0, 0)",
+            "background:var(--a, #f4f4f4)",
+            "background:var(--a)",
+            "/* color:#fff */ color:#333",
+            "content:'/* color:#fff */';color:#333 !important",
+            "background:url(//x.example/a.png) #fff;color:#333",
             "margin:0cm;margin-bottom:.0001pt;font-size:11.0pt;font-family:\"Calibri\",sans-serif",
             "margin-left:36.0pt;text-indent:-18.0pt;mso-list:l0 level1 lfo1",
             "width:100%;max-width:600px;height:auto;min-height:0",

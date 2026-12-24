@@ -5352,6 +5352,16 @@ mod tests {
                 "{why}"
             );
             // It does not send an agent to change the books until the tool goes.
+            // Which one it is, to find it in e-Boekhouden: two can have the same name.
+            assert!(
+                why.lines()
+                    .filter(|line| line.contains("relatie De Eik"))
+                    .all(|line| {
+                        let of = |begin: &str| line.split(begin).nth(1)?.split(',').next();
+                        of("relatie De Eik ").is_some_and(|n| line.ends_with(&format!(", id {n}")))
+                    }),
+                "{why}"
+            );
             assert!(
                 why.ends_with("De gebruiker kan deze facturen in e-Boekhouden zelf maken. Verander er de abonnementen niet voor."),
                 "{why}"

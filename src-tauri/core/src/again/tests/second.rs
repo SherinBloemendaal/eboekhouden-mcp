@@ -690,12 +690,26 @@ async fn a_preview_has_the_name_of_the_call() {
         let id = fake.talk().await.call(tool, call).await.id();
         let dir = copied(&fake.dir);
         rewritten(&dir, id, 1, |saved| {
+            // Arguments the tool does not have, that another one does.
+            let strange = match tool {
+                "archief_uploaden" => ["bijlage_naam", "bijlage"],
+                _ => ["naam", "pad"],
+            };
+            for key in strange {
+                saved["waiting"]["raw"][key] = json!("/tmp/anders.pdf");
+            }
+            saved["waiting"]["source"]["path"] = json!("/tmp/anders.pdf");
             saved["waiting"]["source"]["name"] = json!("anders.pdf");
             saved["detail"]["file"]["name"] = json!("anders.pdf");
         });
         let again = fake.started_from(dir).await;
         let file = again.state.approvals.get(id).unwrap().record.proposal.file;
-        assert_eq!(file.unwrap().name, name, "{tool}");
+        let file = file.unwrap();
+        assert_eq!(
+            (file.name.as_str(), file.path.as_str()),
+            (name, ""),
+            "{tool}"
+        );
     }
 }
 
@@ -773,4 +787,84 @@ async fn a_new_version_says_what_went_out_before() {
     place(&fake, "Emmen");
     alone.state.approvals.look(first).unwrap().await.unwrap();
     assert!(warned(&alone, first).is_some());
+}
+
+/// Two that are the same wait, and one of them goes out without a clear answer: the other says so at once, as a new version, so a
+/// yes to what it said before sends nothing. One that is about the same invoice too, and one about something else not.
+#[tokio::test]
+async fn the_other_one_hears_at_once_that_it_may_have_happened() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let talk = fake.talk().await;
+    let first = talk.call("factuur_mailen", mail()).await.id();
+    let mut call = mail();
+    call["ook_naast_voorstel"] = json!(first);
+    let second = talk.call("factuur_mailen", call).await.id();
+    let part = json!({"id": 12, "onderwerp": "Herinnering", "bericht": "Hierbij nog eens"});
+    let part = talk.call("factuur_mailen", part).await.id();
+    let other = talk.call("mutatie_toevoegen", booking()).await.id();
+    fake.answer("POST factuur/mail", json!({"__status": 500}));
+    let approvals = &fake.state.approvals;
+    assert!(approvals.decide(second, true, now_ms()));
+    assert_eq!(fake.ended(second).await.status, Status::Unknown);
+    let again = fake.killed_and_started().await;
+    for state in [&fake, &again] {
+        let revision = |id: u64| {
+            state
+                .state
+                .approvals
+                .get(id)
+                .unwrap()
+                .record
+                .proposal
+                .revision
+        };
+        let words = warned(state, first).unwrap();
+        assert!(
+            words.contains(&format!("als voorstel {second} ")),
+            "{words}"
+        );
+        assert!(warned(state, part).unwrap().contains("factuur F00012"));
+        assert_eq!(
+            (revision(first), revision(part), revision(other)),
+            (2, 2, 1)
+        );
+        assert_eq!(warned(state, other), None);
+        // Neither a yes to the version before, nor one that names none.
+        let approvals = &state.state.approvals;
+        assert!(approvals.approve_shown(first, 1, now_ms()).is_err());
+        assert!(!approvals.decide(first, true, now_ms()));
+    }
+    // A second one of it changes nothing for one that says it already.
+    assert!(approvals.approve_shown(first, 2, now_ms()).is_ok());
+    assert_eq!(fake.ended(first).await.status, Status::Unknown);
+    assert_eq!(fake.sent().len(), 2);
+}
+
+/// What a change is about is taken from every look, and not only from the one that sends: its new version is held against what went
+/// out by that.
+#[tokio::test]
+async fn a_look_says_what_a_change_is_about() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let id = fake.talk().await.call("factuur_mailen", mail()).await.id();
+    let dir = copied(&fake.dir);
+    rewritten(&dir, id, 1, |saved| {
+        saved["detail"]["known"]["concerns"] = json!([]);
+    });
+    let again = fake.started_from(dir).await;
+    let other = json!({"id": 12, "onderwerp": "Herinnering", "bericht": "Hierbij nog eens"});
+    let other = again.talk().await.call("factuur_mailen", other).await.id();
+    fake.answer("POST factuur/mail", json!({"__status": 500}));
+    assert!(again.state.approvals.decide(other, true, now_ms()));
+    assert_eq!(again.ended(other).await.status, Status::Unknown);
+    assert_eq!(
+        warned(&again, id),
+        None,
+        "its file does not say that it is about this invoice"
+    );
+    fake.answer(
+        "GET factuuritem/griditems",
+        json!([{"id": 1, "omschrijving": "Advies", "aantal": 1, "prijs": 90.0}]),
+    );
+    again.state.approvals.look(id).unwrap().await.unwrap();
+    assert!(warned(&again, id).unwrap().contains("factuur F00012"));
 }

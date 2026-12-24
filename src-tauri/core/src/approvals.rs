@@ -1362,23 +1362,18 @@ fn believed(detail: &mut Detail, waiting: &mut Waiting, now: u64) {
     proposal.statement = waiting.statement.as_ref().map(Statement::info);
     proposal.file = match &waiting.kept.source {
         Some(source) if waiting.statement.is_none() => {
-            // The window opens it from there, so it is the path in the call or none.
-            let said = |path: &&Path| {
-                let mut args = waiting.kept.raw.as_object().into_iter().flatten();
-                args.any(|(_, arg)| {
-                    arg.as_str()
-                        .is_some_and(|arg| Path::new(arg.trim()) == *path)
-                })
+            // By what the tool itself reads, and no other argument: its file can have more of them than the call had.
+            let (name, pad) = match proposal.tool.as_str() {
+                "mutatie_toevoegen" => ("bijlage_naam", "bijlage"),
+                _ => ("naam", "pad"),
             };
+            let arg = |key: &str| waiting.kept.raw.get(key).and_then(Value::as_str);
+            // The window opens it from there, so it is the path in the call or none.
+            let said = |path: &&Path| arg(pad).is_some_and(|pad| Path::new(pad.trim()) == *path);
             let path = source.path.as_deref().filter(said);
             let path = path.unwrap_or(Path::new(""));
             // Its name is what the tool will give it: that of the call, or else the one it was uploaded under.
-            let arg = |keys: [&str; 2]| {
-                let raw = &waiting.kept.raw;
-                keys.iter().find_map(|key| raw.get(*key)?.as_str())
-            };
-            let name =
-                crate::tools::name_in_call(arg(["bijlage_naam", "naam"]), arg(["bijlage", "pad"]));
+            let name = crate::tools::name_in_call(arg(name), arg(pad));
             let name = name.or_else(|| source.upload.clone());
             let name = name.as_deref().unwrap_or(&source.name);
             Some(Attachment {
@@ -1795,6 +1790,38 @@ impl Approvals {
                 ),
             )
         })
+    }
+
+    /// The same for proposal `id` as it is now.
+    fn warning_now(inner: &Inner, id: u64) -> Option<Line> {
+        let of_id = |d: &&Detail| d.record.proposal.id == id;
+        let detail = inner.records.iter().find(of_id)?;
+        let proposal = &detail.record.proposal;
+        Self::warning(inner, &proposal.tool, &detail.known, proposal.asked_at)
+    }
+
+    /// Tells what waits that the same, or a part of it, just went out without a clear answer. Its question becomes another one with
+    /// that, so it is a new version: a yes to the one without it does not count.
+    fn warn_the_others(&self, inner: &mut Inner) {
+        let ids: Vec<u64> = inner.pending.keys().copied().collect();
+        for id in ids {
+            let warning = Self::warning_now(inner, id);
+            let Some(waiting) = inner.pending.get_mut(&id) else {
+                continue;
+            };
+            if warning.is_none() || warning == waiting.tried_before {
+                continue;
+            }
+            waiting.tried_before = warning;
+            waiting.differed = true;
+            let waiting = waiting.clone();
+            if let Some(detail) = inner.record_mut(id) {
+                let proposal = &mut detail.record.proposal;
+                proposal.revision += 1;
+                proposal.lines = waiting.lines(proposal.stopped.as_ref());
+            }
+            self.keep_version(inner, id, true);
+        }
     }
 
     fn named(some: &[(u64, u64)]) -> String {
@@ -2523,12 +2550,11 @@ impl Approvals {
             if another {
                 proposal.revision += 1;
                 let (known, asked_at) = (detail.known.clone(), proposal.asked_at);
-                let tool = proposal.tool.clone();
                 waiting.beside = Self::second_now(&inner, id, &known, asked_at);
                 // Of this version: it can have become what went out before, or something else than that. What went out in the
                 // week before it was asked counts as long as it waits. A warning that only its file knows of cannot be held
                 // against anything, so that one stays.
-                let warning = Self::warning(&inner, &tool, &known, asked_at);
+                let warning = Self::warning_now(&inner, id);
                 let only_its_file = |line: &Line| line.value == TRIED_ONCE;
                 waiting.tried_before =
                     warning.or(waiting.tried_before.take().filter(only_its_file));
@@ -2931,6 +2957,7 @@ impl Approvals {
         detail.result = Some(kept_result(result));
         detail.finished_at = Some(now);
         let _ = self.keep(&mut inner, id, State::Ended);
+        self.warn_the_others(&mut inner);
         drop(inner);
         self.changed();
     }
