@@ -443,6 +443,7 @@ fn a_call_from_a_clock_that_was_ahead_goes_as_well() {
     log.finish_mcp(id, crate::reqlog::Outcome::Ok, None, None);
     // Seen from a clock that was right all the time.
     let right = now_ms() - 60 * DAY;
+    assert_eq!(log.forget(right, 0), 0, "a day at least, whatever is asked");
     assert_eq!(log.forget(right, 14), 0);
     assert_eq!(log.forget(right + 13 * DAY, 14), 0);
     assert_eq!(log.forget(right + 14 * DAY, 14), 1);
@@ -482,6 +483,9 @@ async fn no_copy_stays_beside_the_files() {
         .unwrap()
         .set_modified(long_ago)
         .unwrap();
+    // The clock proved itself before, so from the first minute on things can go.
+    let clock = json!({"format": 1, "believed": now_ms(), "last": null, "proved": 0});
+    std::fs::write(crate::clock::file(&dir), clock.to_string()).unwrap();
     let again = fake.started_from(dir.clone()).await;
     assert!(halves.iter().all(|half| !half.exists()));
     assert!(other.exists() && another.exists());
