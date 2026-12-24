@@ -4901,6 +4901,18 @@ fn changes_something(tool: &rmcp::model::Tool) -> bool {
             .is_some_and(|a| a.read_only_hint == Some(false))
 }
 
+/// Whether a tool of this name can change something at e-Boekhouden.
+#[cfg(unix)]
+pub(crate) fn is_a_change(tool: &str) -> bool {
+    static CHANGES: std::sync::LazyLock<std::collections::BTreeSet<String>> =
+        std::sync::LazyLock::new(|| {
+            let all = EbMcp::routers().list_all();
+            let changes = all.into_iter().filter(changes_something);
+            changes.map(|tool| tool.name.into_owned()).collect()
+        });
+    CHANGES.contains(tool)
+}
+
 /// The tools of the parts that live in their own module (tools/*.rs): the ones that read, the ones that
 /// change the books, and of those the ones that cannot be undone.
 #[cfg(test)]
@@ -6879,7 +6891,7 @@ impl EbMcp {
                     line("Bedrag", shown.get("bedrag").and_then(Value::as_f64).map_or("onbekend".to_owned(), write::euro)),
                     line("Rekening", format!("{} tegen {}", text("rekening"), text("tegenrekening"))),
                     line("Omschrijving", mutatie.get("omschrijving").and_then(Value::as_str).unwrap_or_default()),
-                    line("Let op", "boekhoudkundig wordt verwijderen afgeraden: een tegenboeking laat zien wat er is gebeurd. Dit is niet terug te draaien."),
+                    line("Gevolg", "boekhoudkundig wordt verwijderen afgeraden: een tegenboeking laat zien wat er is gebeurd. Dit is niet terug te draaien."),
                 ],
             };
             run.also("de mutatie", &model);
@@ -7066,7 +7078,7 @@ impl EbMcp {
             lines.push(line("Van", format!("{van_naam} <{van_email}>")));
             lines.push(line("Onderwerp", &subject));
             lines.push(line("Bijlage", format!("factuur {nummer} als pdf{}; {PDF_LATER}", if ubl { " en als UBL" } else { "" })));
-            lines.push(line("Let op", "dit verstuurt echte e-mail en is niet terug te draaien"));
+            lines.push(line("Gevolg", "dit verstuurt echte e-mail en is niet terug te draaien"));
             let letter = message_lines("Bericht", &body)?;
             // The mail names only the id of the invoice, and e-Boekhouden makes the pdf while it sends. So the
             // invoice itself is part of what is approved; it is read last, right before it goes out.

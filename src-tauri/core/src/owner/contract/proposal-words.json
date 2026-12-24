@@ -1,0 +1,56 @@
+{
+  "id": "4431",
+  "version": 1,
+  "shown": "b6e11b8292f8a459876be7d571468fad5d41e3295bac46b80dc44ae825e4c68d",
+  "state": "waiting",
+  "company": {
+    "id": "c-bouw",
+    "name": "Noordduin Bouw"
+  },
+  "right": "heavy",
+  "about": "Relatie wijzigen: Steigerverhuur Hoog en Droog",
+  "what": "Relatie wijzigen: Steigerverhuur Hoog en Droog",
+  "total": null,
+  "client": "Claude",
+  "label": "Relaties bijwerken",
+  "made_at": "2026-12-23T10:10:00Z",
+  "expires_at": "2026-12-30T10:10:00Z",
+  "batch": null,
+  "for_good": false,
+  "warnings": [
+    {
+      "kind": "other",
+      "text": "Betalingen aan deze relatie gaan voortaan naar het nieuwe IBAN."
+    },
+    {
+      "kind": "tried_before",
+      "text": "Dezelfde wijziging is gisteren naar e-Boekhouden gegaan zonder duidelijk antwoord. Kijk eerst of het IBAN al anders is."
+    }
+  ],
+  "words": [
+    {
+      "label": "Relatie",
+      "value": "377 Steigerverhuur Hoog en Droog"
+    },
+    {
+      "label": "IBAN was",
+      "value": "NL00 VOOR 0000 0000 01"
+    },
+    {
+      "label": "IBAN wordt",
+      "value": "NL00 VOOR 0000 0000 02"
+    },
+    {
+      "label": "Let op",
+      "value": "Betalingen aan deze relatie gaan voortaan naar het nieuwe IBAN."
+    },
+    {
+      "label": "Let op",
+      "value": "Dezelfde wijziging is gisteren naar e-Boekhouden gegaan zonder duidelijk antwoord. Kijk eerst of het IBAN al anders is."
+    }
+  ],
+  "booking": null,
+  "mail": null,
+  "paper": null,
+  "stopped": null
+}

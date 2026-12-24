@@ -1,0 +1,92 @@
+{
+  "id": "4399",
+  "version": 2,
+  "shown": "d5a4b254008cda0aa60b057f85ca7887401fef612257ed20dedff8fb2feb0c4d",
+  "state": "waiting",
+  "company": {
+    "id": "c-duinzicht",
+    "name": "Duinzicht Beheer"
+  },
+  "right": "change",
+  "about": "Parkeren Centrum",
+  "what": "Geld uitgegeven",
+  "total": "1875",
+  "client": "Claude",
+  "label": "Bankregels december",
+  "made_at": "2026-12-22T14:24:00Z",
+  "expires_at": "2026-12-29T14:24:00Z",
+  "batch": null,
+  "for_good": false,
+  "warnings": [],
+  "words": [
+    {
+      "label": "Soort",
+      "value": "Geld uitgegeven"
+    },
+    {
+      "label": "Datum",
+      "value": "21-12-2026"
+    },
+    {
+      "label": "Rekening",
+      "value": "1010 Bank"
+    },
+    {
+      "label": "Bankregel",
+      "value": "21-12-2026, -18,75: PARKEREN CENTRUM (id 772); deze boeking verwerkt hem"
+    },
+    {
+      "label": "Bedragen",
+      "value": "inclusief btw"
+    },
+    {
+      "label": "Regel 1",
+      "value": "4320 Parkeren: 18,75 (BTW hoog 21%)"
+    },
+    {
+      "label": "Totaal",
+      "value": "18,75"
+    }
+  ],
+  "booking": {
+    "day": "2026-12-21",
+    "term_days": null,
+    "relation": null,
+    "invoice": null,
+    "account": {
+      "code": "1010",
+      "name": "Bank"
+    },
+    "text": null,
+    "with_vat": true,
+    "lines": [
+      {
+        "ledger": {
+          "code": "4320",
+          "name": "Parkeren"
+        },
+        "amount": "1875",
+        "vat": "BTW hoog 21%",
+        "text": null
+      }
+    ],
+    "payments": [],
+    "vat": null,
+    "bank": {
+      "id": "772",
+      "day": "2026-12-21",
+      "amount": "-1875",
+      "text": "PARKEREN CENTRUM"
+    }
+  },
+  "mail": null,
+  "paper": null,
+  "stopped": {
+    "why": "gone",
+    "found_at": "2026-12-22T15:10:00Z",
+    "after_yes": true,
+    "shows": "before",
+    "mutation": null,
+    "differs": []
+  }
+}

@@ -24,6 +24,8 @@ pub mod logstore;
 pub mod mail_text;
 pub mod mcp;
 pub mod menubar;
+#[cfg(unix)]
+pub mod owner;
 pub mod proposals;
 pub mod question;
 pub mod readable;

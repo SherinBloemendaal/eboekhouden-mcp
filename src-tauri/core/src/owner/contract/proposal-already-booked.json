@@ -1,0 +1,96 @@
+{
+  "id": "4398",
+  "version": 2,
+  "shown": "923d357d3de0ee23e001418b806b9428b1079c6e4d1c86ec925055c86c6501ab",
+  "state": "waiting",
+  "company": {
+    "id": "c-duinzicht",
+    "name": "Duinzicht Beheer"
+  },
+  "right": "change",
+  "about": "Garage Van Loon",
+  "what": "Geld uitgegeven",
+  "total": "41261",
+  "client": "Codex",
+  "label": "Bankregels december",
+  "made_at": "2026-12-22T14:22:00Z",
+  "expires_at": "2026-12-29T14:22:00Z",
+  "batch": null,
+  "for_good": false,
+  "warnings": [],
+  "words": [
+    {
+      "label": "Soort",
+      "value": "Geld uitgegeven"
+    },
+    {
+      "label": "Datum",
+      "value": "21-12-2026"
+    },
+    {
+      "label": "Rekening",
+      "value": "1010 Bank"
+    },
+    {
+      "label": "Bankregel",
+      "value": "21-12-2026, -412,61: GARAGE VAN LOON DUINZICHT (id 771); deze boeking verwerkt hem"
+    },
+    {
+      "label": "Bedragen",
+      "value": "inclusief btw"
+    },
+    {
+      "label": "Regel 1",
+      "value": "4390 Overige autokosten: 412,61 (BTW hoog 21%)"
+    },
+    {
+      "label": "Totaal",
+      "value": "412,61"
+    }
+  ],
+  "booking": {
+    "day": "2026-12-21",
+    "term_days": null,
+    "relation": null,
+    "invoice": null,
+    "account": {
+      "code": "1010",
+      "name": "Bank"
+    },
+    "text": null,
+    "with_vat": true,
+    "lines": [
+      {
+        "ledger": {
+          "code": "4390",
+          "name": "Overige autokosten"
+        },
+        "amount": "41261",
+        "vat": "BTW hoog 21%",
+        "text": null
+      }
+    ],
+    "payments": [],
+    "vat": null,
+    "bank": {
+      "id": "771",
+      "day": "2026-12-21",
+      "amount": "-41261",
+      "text": "GARAGE VAN LOON DUINZICHT"
+    }
+  },
+  "mail": null,
+  "paper": null,
+  "stopped": {
+    "why": "already_booked",
+    "found_at": "2026-12-22T15:10:00Z",
+    "after_yes": false,
+    "shows": "before",
+    "mutation": {
+      "number": 1187,
+      "day": "2026-12-21",
+      "total": "41261"
+    },
+    "differs": []
+  }
+}

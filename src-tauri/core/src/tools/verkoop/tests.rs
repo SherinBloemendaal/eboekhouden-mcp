@@ -72,7 +72,7 @@ fn a_quote_mail_takes_the_template_then_the_relatie_and_the_user() {
         shown("Bericht, links en afbeeldingen").as_deref(),
         Some("https://x.example")
     );
-    assert!(shown("Let op").unwrap().contains("echte e-mail"));
+    assert!(shown("Gevolg").unwrap().contains("echte e-mail"));
     assert!(
         offerte_mail_built("OF-00007", &mail, false)
             .unwrap()
@@ -686,7 +686,7 @@ fn an_incasso_file_lists_every_invoice_and_uses_the_settings_as_they_are() {
         built
             .lines
             .iter()
-            .any(|l| l.label == "Let op" && l.value.contains("betaalopdracht"))
+            .any(|l| l.label == "Gevolg voor de bank" && l.value.contains("betaalopdracht"))
     );
     // Refusals: nothing ready, a problem with a mandate, a list that does not match, a date in the past, no settings.
     let today = (2026, 11, 12);
@@ -1045,7 +1045,7 @@ fn a_bulk_mail_shows_every_recipient_and_text_as_it_is_sent() {
         shown("Van bij elke mail").as_deref(),
         Some("Atelier Zuid <f@atelierzuid.example>")
     );
-    assert!(shown("Let op").unwrap().contains("2 echte e-mails"));
+    assert!(shown("Gevolg").unwrap().contains("2 echte e-mails"));
     assert!(
         !built.lines.iter().any(|l| l.value.contains("vult")),
         "no claim that codes get filled"

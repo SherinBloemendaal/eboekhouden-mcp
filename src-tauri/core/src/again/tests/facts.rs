@@ -16,7 +16,7 @@ fn words(fake: &Fake, id: u64) -> Vec<String> {
         .collect()
 }
 
-async fn with_btw(rights: Rights) -> Fake {
+pub(super) async fn with_btw(rights: Rights) -> Fake {
     let fake = Fake::new(rights).await.serve(false).await;
     fake.answer(
         "GET grootboekrekening/gridtable",
@@ -44,7 +44,7 @@ async fn with_btw(rights: Rights) -> Fake {
     fake
 }
 
-fn wood() -> Value {
+pub(super) fn wood() -> Value {
     json!({
         "soort": "factuur_ontvangen", "datum": "2026-12-17", "relatie_id": 812, "factuur": "HE-26-4417", "termijn": 30,
         "omschrijving": "Hout voor de schutting aan de Zaagweg", "bedragen": "excl",

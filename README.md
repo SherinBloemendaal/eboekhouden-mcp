@@ -67,6 +67,23 @@ eb-mcp-server service off
 
 `GET /health` on the server's address answers `{"name":"eb-mcp-server","version":"..."}` without a token: `curl http://127.0.0.1:47821/health`.
 
+### For Gideon
+
+```sh
+eb-mcp-server service socket on --user _gideon
+eb-mcp-server service socket status
+eb-mcp-server service socket renew
+eb-mcp-server service socket off
+```
+
+Gideon is an app of the owner that runs as a user of its own. This socket shows it what waits, with the file that goes along, and the history. Over it the owner can look in e-Boekhouden whether something is still so, refuse it, send it back with a remark, and say that he looked what became of a change with an unknown outcome. It is off until you turn it on, and it can approve nothing: `prepare` and `confirm` answer `confirm_off`.
+
+- The folder is `/usr/local/var/eb-mcp-owner`, with `run` in it: of the user of the server, with the group of `_gideon`, mode 2750. `install-gideon` of hub-setup makes it, and then `socket on` asks for nothing more. When it is not there, `socket on` prints the command with which root makes it. A server that runs opens the socket within two seconds.
+- **When the folder is there and not right**, root sets it aside as a whole first: `sudo mv /usr/local/var/eb-mcp-owner /usr/local/var/eb-mcp-owner.oud`. Never make it anew over the old one: whoever runs as the user of the server can put a link in it, and root would follow that.
+- Only that one user can open it, and it needs a group of its own. The secret beside the socket is another one than the token of `/mcp`; `socket renew` replaces it at once.
+- It keeps out other users of the computer, and not a program that runs as the user of the server, such as an agent that can run commands there. [docs/OWNER.md](docs/OWNER.md) says what is needed for that.
+- On a Mac and on Linux only. The app has no such socket.
+
 ### Accounts and passwords
 
 ```sh

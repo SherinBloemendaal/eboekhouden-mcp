@@ -352,7 +352,7 @@ pub(super) fn aanmaning(
         lines.push(line("Kopie naar", kopie));
     }
     lines.push(line(
-        "Let op",
+        "Gevolg",
         "dit verstuurt echte e-mail naar de relaties en is niet terug te draaien",
     ));
     let title = match posten {
@@ -1378,7 +1378,7 @@ pub(super) fn bericht(
     }
     lines.push(line("Onderwerp", onderwerp));
     lines.push(line(
-        "Let op",
+        "Gevolg",
         "dit verstuurt een bericht aan de accountant via e-Boekhouden en is niet terug te draaien",
     ));
     // Plain text, and shown as it is; where it points goes before it.
@@ -1466,7 +1466,7 @@ pub(super) fn controle_aanvraag(
         lines.push(line("Opmerking", opmerking.trim()));
     }
     lines.push(line(
-        "Let op",
+        "Gevolg",
         "dit stuurt een controle-opdracht naar de accountant en is niet terug te draaien",
     ));
     Ok(Built {
@@ -1510,7 +1510,7 @@ pub(super) fn controle_beoordeling(
         lines.push(line("Opmerking aan de klant", opmerking.trim()));
     }
     lines.push(line(
-        "Let op",
+        "Gevolg",
         "de klant ziet dit besluit in e-Boekhouden; het is niet terug te draaien",
     ));
     Ok(Built {

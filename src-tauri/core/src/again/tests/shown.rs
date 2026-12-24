@@ -92,6 +92,7 @@ async fn a_version_that_comes_between_the_parts_is_not_what_the_yes_is_for() {
                         mutation: None,
                         differs: Vec::new(),
                         seen: false,
+                        before: false,
                     };
                     let look = crate::approvals::Turn::Look(shown.revision);
                     fake.state.approvals.blocked(shown.id, look, stopped);
@@ -319,6 +320,7 @@ async fn closing_an_old_question_leaves_the_new_version_waiting() {
                     mutation: None,
                     differs: Vec::new(),
                     seen: false,
+                    before: false,
                 };
                 fake.state.approvals.blocked(
                     shown.id,

@@ -251,7 +251,7 @@ fn mail_lines(mail: &Mail, bijlage: String) -> Result<Vec<Line>, String> {
         Some(line("Onderwerp", &mail.onderwerp)),
         Some(line("Bijlage", bijlage)),
         Some(line(
-            "Let op",
+            "Gevolg",
             "dit verstuurt echte e-mail en is niet terug te draaien",
         )),
     ]
@@ -1359,7 +1359,7 @@ pub(super) fn incasso_plan(
         "e-Boekhouden maakt een SEPA-incassobestand van deze facturen; ze staan daarna niet meer klaar voor incasso. EB MCP zet het bestand op deze computer; het geld wordt pas geïncasseerd als iemand het bestand bij de bank aanbiedt.",
     ));
     lines.push(line(
-        "Let op",
+        "Gevolg voor de bank",
         "dit is een betaalopdracht voor de bank en is in EB MCP niet terug te draaien. Komt er voor het maken een factuur bij of gaat er een af, dan maakt EB MCP het bestand niet.",
     ));
     Ok((
@@ -1428,7 +1428,7 @@ pub(super) fn peppol_plan(
                 write::euro(amount_of(factuur, "totaal").unwrap_or(0.0)),
             ),
             line(
-                "Let op",
+                "Gevolg",
                 "de factuur gaat via het Peppol-netwerk naar de klant; dat kan maar één keer en is niet terug te draaien",
             ),
         ],
@@ -1571,7 +1571,7 @@ pub(super) fn facturen_mail_built(ontvangers: &[Ontvanger], ubl: bool) -> Result
         },
     ));
     lines.push(line(
-        "Let op",
+        "Gevolg",
         format!(
             "dit verstuurt {} echte e-mails, één per factuur, precies zoals hierboven, en is niet terug te draaien",
             ontvangers.len()

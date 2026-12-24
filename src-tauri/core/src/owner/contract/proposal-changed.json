@@ -1,0 +1,139 @@
+{
+  "id": "4428",
+  "version": 2,
+  "shown": "ba82e3030df7e590c7d55cc80eeb7073dbd116715df5dd6f710df3162da2cbca",
+  "state": "waiting",
+  "company": {
+    "id": "c-bouw",
+    "name": "Noordduin Bouw"
+  },
+  "right": "send",
+  "about": "Zorggroep Het Lage Land",
+  "what": "Factuur 2026-0141 mailen",
+  "total": "369050",
+  "client": "Claude",
+  "label": "Facturen december",
+  "made_at": "2026-12-23T12:58:00Z",
+  "expires_at": "2026-12-30T12:58:00Z",
+  "batch": null,
+  "for_good": true,
+  "warnings": [],
+  "words": [
+    {
+      "label": "Aan",
+      "value": "Zorggroep Het Lage Land <administratie@lageland-zorg.example>"
+    },
+    {
+      "label": "Van",
+      "value": "Noordduin Bouw <facturen@noordduin.example>"
+    },
+    {
+      "label": "Onderwerp",
+      "value": "Factuur 2026-0141 van Noordduin Bouw"
+    },
+    {
+      "label": "Tekst",
+      "value": "Beste administratie,\n\nIn de bijlage staat factuur 2026-0141 voor het herstel van de gevel aan de noordkant.\n\nWe krijgen het bedrag graag binnen 30 dagen.\n\nMet vriendelijke groet,\nNoordduin Bouw"
+    },
+    {
+      "label": "Link",
+      "value": "\"Bekijk online\" gaat naar https://facturen.noordduin.example/2026-0141"
+    },
+    {
+      "label": "Bijlage",
+      "value": "factuur 2026-0141 als pdf, van 22-12-2026, betalen binnen 30 dagen"
+    },
+    {
+      "label": "Totaal van de factuur",
+      "value": "3690,50"
+    },
+    {
+      "label": "Let op",
+      "value": "dit verstuurt echte e-mail en is niet terug te draaien"
+    }
+  ],
+  "booking": null,
+  "mail": {
+    "invoice": {
+      "number": "2026-0141",
+      "day": "2026-12-22",
+      "term_days": 30,
+      "with_vat": false,
+      "lines": [
+        {
+          "text": "Gevel noordkant herstellen, uur",
+          "quantity": "38",
+          "price": "6500",
+          "vat": "BTW hoog 21%"
+        },
+        {
+          "text": "Mortel en verf",
+          "quantity": "1",
+          "price": "58000",
+          "vat": "BTW hoog 21%"
+        }
+      ],
+      "total": "369050"
+    },
+    "from": {
+      "name": "Noordduin Bouw",
+      "address": "facturen@noordduin.example"
+    },
+    "to": {
+      "name": "Zorggroep Het Lage Land",
+      "address": "administratie@lageland-zorg.example"
+    },
+    "cc": null,
+    "bcc": null,
+    "subject": "Factuur 2026-0141 van Noordduin Bouw",
+    "text": "Beste administratie,\n\nIn de bijlage staat factuur 2026-0141 voor het herstel van de gevel aan de noordkant.\n\nWe krijgen het bedrag graag binnen 30 dagen.\n\nMet vriendelijke groet,\nNoordduin Bouw",
+    "notes": [
+      {
+        "label": "Link",
+        "value": "\"Bekijk online\" gaat naar https://facturen.noordduin.example/2026-0141"
+      }
+    ]
+  },
+  "paper": null,
+  "stopped": {
+    "why": "changed",
+    "found_at": "2026-12-23T13:05:00Z",
+    "after_yes": true,
+    "shows": "now",
+    "mutation": null,
+    "differs": [
+      {
+        "field": "line",
+        "label": "Regel 2, Mortel en verf",
+        "was": "38000",
+        "now": "58000",
+        "amounts": true,
+        "text": null
+      },
+      {
+        "field": "total_without_vat",
+        "label": "Totaal excl. btw",
+        "was": "285000",
+        "now": "305000",
+        "amounts": true,
+        "text": null
+      },
+      {
+        "field": "vat",
+        "label": "Btw",
+        "was": "59850",
+        "now": "64050",
+        "amounts": true,
+        "text": null
+      },
+      {
+        "field": "total",
+        "label": "Totaal incl. btw",
+        "was": "344850",
+        "now": "369050",
+        "amounts": true,
+        "text": null
+      }
+    ]
+  }
+}
