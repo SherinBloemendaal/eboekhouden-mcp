@@ -213,6 +213,12 @@ mod tests {
                 assert_eq!(seen.see(START + jump * 400 * DAY), None, "{jump}");
             }
         }
+        // A jump in the first week that is put right does not keep it from beginning.
+        let mut seen = Seen::default();
+        seen.see(START);
+        seen.see(START + 4000 * DAY);
+        assert_eq!(run(&mut seen, START + DAY, 7), None);
+        assert!(seen.see(START + 8 * DAY).is_some());
         // Back and forth neither.
         let mut seen = Seen::default();
         seen.believe(START);
