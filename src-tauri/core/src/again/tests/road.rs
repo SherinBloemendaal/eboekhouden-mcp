@@ -326,3 +326,61 @@ async fn the_editor_and_the_hub_ask_as_well() {
     }
     assert!(fake.asked.lock().unwrap().is_empty());
 }
+
+/// e-Boekhouden makes an incassobestand on a GET. When it dropped the session on that very request, EB MCP signs in for the next read, and
+/// does not ask for the file a second time.
+#[tokio::test]
+async fn a_change_that_goes_as_a_get_is_sent_once() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    for (key, value) in [
+        (
+            "GET administratie/incassoinfo",
+            json!({"iban": "NL00 VOOR 0000 0000 01", "incassoContractId": "NL00ZZZ000000000000"}),
+        ),
+        (
+            "GET factuur/incassoinfo",
+            json!({"aantal": 1, "bedrag": 121.0}),
+        ),
+        (
+            "GET factuur/machtiginggrid",
+            grid(
+                &["nummer", "bedrijf", "bedrag", "machtigingMessage"],
+                json!([["F00012", "Houthandel De Eik", 121.0, ""]]),
+            ),
+        ),
+        ("GET incassobestand/create", json!({"__status": 401})),
+    ] {
+        fake.answer(key, value);
+    }
+    let started = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (count, state) = (started.clone(), Arc::downgrade(&fake.state));
+    fake.state.on_sign_in(move |id| {
+        count.fetch_add(1, Ordering::SeqCst);
+        let state = state.upgrade().unwrap();
+        state.add_session(id, "Studio Noord", "sessie");
+        tokio::spawn(async move {
+            tokio::task::yield_now().await;
+            state.signins.end_for_test(crate::signin::SigninEvent {
+                account_id: id,
+                step: crate::signin::Step::Done,
+                message: None,
+            });
+        });
+    });
+    let dir = std::env::temp_dir().join(format!("ebmcp-incasso-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let call = json!({"map": dir.to_str().unwrap()});
+    let id = fake
+        .talk()
+        .await
+        .call("incassobestand_maken", call)
+        .await
+        .id();
+    assert!(fake.state.approvals.decide(id, true, now_ms()));
+    let ended = fake.ended(id).await;
+    let asked = fake.asked.lock().unwrap().clone();
+    let made = asked.iter().filter(|a| *a == "GET incassobestand/create");
+    assert_eq!(made.count(), 1, "{ended:?}");
+    assert_ne!(ended.status, Status::Done);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

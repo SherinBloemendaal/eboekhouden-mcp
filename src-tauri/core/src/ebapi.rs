@@ -1536,6 +1536,12 @@ pub async fn leaving_if<T>(still: Still, call: impl Future<Output = T>) -> T {
     STILL.scope(still, call).await
 }
 
+/// Whether the running task's call is part of a change (`leaving_if`): of one the method does not say it, since e-Boekhouden makes an
+/// incassobestand on a GET.
+pub fn is_a_change() -> bool {
+    STILL.try_with(|_| ()).is_ok()
+}
+
 /// How long the running task's call has left; `None` when nothing limits it.
 fn left() -> Option<Duration> {
     LEAVE_BY
