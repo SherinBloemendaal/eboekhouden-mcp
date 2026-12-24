@@ -203,13 +203,24 @@ impl AppState {
 
     /// Goes on with what was kept in the data folder, once the approvals are open: what the account list does not allow any
     /// more ends, and the request log hears which of its calls still wait. The one way a program starts, with windows or
-    /// without.
+    /// without. After the settings that say how a change is asked: they count for what waits.
     pub fn take_up(&self, data: &std::path::Path) {
-        self.approvals.check_accounts(&self.accounts, now_ms());
+        self.approvals.check_accounts(
+            &self.accounts,
+            &|danger| self.headless() && self.client_approval().covers(danger),
+            now_ms(),
+        );
         self.log.open_with(
             crate::logstore::log_file(data),
             &self.approvals.waiting_log_ids(),
         );
+    }
+
+    /// What has to be done every minute as long as the program runs, for what waits and for its files.
+    pub fn every_minute(&self) {
+        if self.approvals.tidy(now_ms()) > 0 {
+            let _ = self.events.send(AppEvent::ApprovalsChanged);
+        }
     }
 
     /// Says EB MCP runs without a window; set once at the start, before the server takes calls.

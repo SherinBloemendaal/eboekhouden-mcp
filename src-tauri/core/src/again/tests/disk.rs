@@ -2,19 +2,20 @@ use super::*;
 use crate::approvals::{Approvals, Decision, history_file, scrub};
 use crate::proposals::{Folder, NotOpen};
 
-fn copied(from: &std::path::Path) -> std::path::PathBuf {
-    fn copy(from: &std::path::Path, to: &std::path::Path) {
-        std::fs::create_dir_all(to).unwrap();
-        for entry in std::fs::read_dir(from).unwrap() {
-            let entry = entry.unwrap();
-            let to = to.join(entry.file_name());
-            if entry.path().is_dir() {
-                copy(&entry.path(), &to);
-            } else {
-                std::fs::copy(entry.path(), to).unwrap();
-            }
+pub(super) fn copy(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let to = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy(&entry.path(), &to);
+        } else {
+            std::fs::copy(entry.path(), to).unwrap();
         }
     }
+}
+
+pub(super) fn copied(from: &std::path::Path) -> std::path::PathBuf {
     let to = std::env::temp_dir().join(format!("ebmcp-again-{}", Uuid::new_v4()));
     copy(from, &to);
     to
@@ -22,12 +23,33 @@ fn copied(from: &std::path::Path) -> std::path::PathBuf {
 
 impl Fake {
     /// EB MCP killed at this very moment and started again: a new one, on what the disk has now and nothing else.
-    async fn killed_and_started(&self) -> Fake {
+    pub(super) async fn killed_and_started(&self) -> Fake {
         self.started_from(copied(&self.dir)).await
     }
 
-    async fn started_from(&self, dir: std::path::PathBuf) -> Fake {
-        let state = started(&dir, &self.base);
+    pub(super) async fn killed_and_started_as_server(&self) -> Fake {
+        self.started_as(copied(&self.dir), true, |_| {}).await
+    }
+
+    pub(super) async fn started_from(&self, dir: std::path::PathBuf) -> Fake {
+        self.started_as(dir, false, |_| {}).await
+    }
+
+    /// The same with settings of its own, as the program has them before it takes up what was kept. `server`: with
+    /// Akkoord via de client.
+    pub(super) async fn started_as(
+        &self,
+        dir: std::path::PathBuf,
+        server: bool,
+        settings: impl FnOnce(&AppState),
+    ) -> Fake {
+        let state = started_with(&dir, &self.base, |state| {
+            if server {
+                state.set_headless();
+                state.set_client_approval(ClientApproval::All);
+            }
+            settings(state);
+        });
         Fake {
             base: self.base.clone(),
             dir,
@@ -41,21 +63,26 @@ impl Fake {
             url: String::new(),
             http: self.http.clone(),
         }
-        .serve(false)
+        .serve(server)
         .await
     }
 
-    fn on_disk(&self, name: &str) -> std::path::PathBuf {
+    pub(super) fn on_disk(&self, name: &str) -> std::path::PathBuf {
         Folder::path(&self.dir).join(name)
     }
 
-    async fn until_sent(&self) {
-        while self.sent().is_empty() {
-            tokio::task::yield_now().await;
-        }
+    pub(super) async fn until_sent(&self) {
+        let sent = async {
+            while self.sent().is_empty() {
+                tokio::task::yield_now().await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(20), sent)
+            .await
+            .expect("nothing was sent");
     }
 
-    fn status(&self, id: u64) -> Status {
+    pub(super) fn status(&self, id: u64) -> Status {
         self.state.approvals.get(id).unwrap().record.status
     }
 }
@@ -511,7 +538,7 @@ async fn a_half_written_file_changes_nothing_and_does_not_stay() {
     let dir = copied(&fake.dir);
     let folder = Folder::path(&dir);
     let whole = std::fs::read(folder.join(format!("{id}.json"))).unwrap();
-    let half = folder.join(format!(".{id}.json.4f0c.tmp"));
+    let half = folder.join(format!(".{id}.json.{}.tmp", Uuid::new_v4()));
     std::fs::write(&half, &whole[..whole.len() / 2]).unwrap();
     // The bytes are written first: killed right after that, there is no proposal that has them.
     let alone = folder.join(format!("{}.file", id + 1));
@@ -543,7 +570,7 @@ async fn a_half_written_file_changes_nothing_and_does_not_stay() {
 }
 
 /// Writes a proposal in the folder over as another program would have: whole, with the sum that belongs to it.
-fn rewritten(dir: &std::path::Path, id: u64, format: u64, change: impl Fn(&mut Value)) {
+pub(super) fn rewritten(dir: &std::path::Path, id: u64, format: u64, change: impl Fn(&mut Value)) {
     let path = Folder::path(dir).join(format!("{id}.json"));
     let text = std::fs::read_to_string(&path).unwrap();
     let mut saved: Value = serde_json::from_str(text.split_once('\n').unwrap().1).unwrap();
@@ -707,7 +734,7 @@ async fn a_question_that_cannot_be_noted_does_not_outlive_the_program() {
         .id();
     fake.state.approvals.save().unwrap();
     fake.state.approvals.disk_full_for_test(true);
-    fake.state.approvals.put_by_question(id);
+    fake.state.approvals.put_question(id, None).unwrap();
     assert_eq!(fake.status(id), Status::Waiting, "as long as it runs");
     let again = fake.killed_and_started().await;
     assert_eq!(again.status(id), Status::Lapsed);

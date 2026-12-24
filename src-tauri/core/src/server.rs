@@ -52,7 +52,7 @@ use uuid::Uuid;
 use crate::accounts::AccountStore;
 use crate::ebapi::EbClient;
 use crate::signin::{SessionJar, SigninEvent, SigninView};
-use crate::state::{AppEvent, AppState, now_ms};
+use crate::state::{AppEvent, AppState};
 use crate::{approvals, creds, mcp, signin};
 
 /// How the server was asked to run.
@@ -77,6 +77,8 @@ const SAVE_EVERY: Duration = Duration::from_secs(30);
 
 /// How long a server that starts waits for the one before it to let go of the data folder.
 const TAKE_OVER: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 15 });
+
+const MINUTE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 60 });
 
 /// How often Blijf ingelogd asks e-Boekhouden whether each session still stands (as in the app).
 const KEEP_ALIVE_EVERY: Duration = Duration::from_secs(5 * 60);
@@ -444,12 +446,12 @@ pub async fn run(config: Config, accounts: AccountStore) -> Result<(), String> {
     ));
     // The proposals first: the log then knows which of its calls still wait. The folder is this server's alone.
     open_approvals(&state.approvals, &config.data).await?;
-    state.take_up(&config.data);
     // A call through a gateway may not stay open for minutes: a change that needs approval answers at once.
     state.set_approval_wait(None);
     state.set_headless();
     state.set_chat_approval(config.chat_approval);
     state.set_client_approval(config.client_approval);
+    state.take_up(&config.data);
     crate::tools::limit_files_to(config.files.clone());
 
     let signing = state.clone();
@@ -495,10 +497,8 @@ pub async fn run(config: Config, accounts: AccountStore) -> Result<(), String> {
     tokio::spawn(async move {
         let mut kept_alive: Option<std::time::Instant> = None;
         loop {
-            tokio::time::sleep(Duration::from_secs(60)).await;
-            if idle_state.approvals.expire(now_ms()) > 0 {
-                let _ = idle_state.events.send(AppEvent::ApprovalsChanged);
-            }
+            tokio::time::sleep(MINUTE).await;
+            idle_state.every_minute();
             if keep {
                 if kept_alive.is_none_or(|at| at.elapsed() >= KEEP_ALIVE_EVERY) {
                     kept_alive = Some(std::time::Instant::now());

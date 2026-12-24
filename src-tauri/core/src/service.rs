@@ -33,11 +33,13 @@ const LOG_SAVE_INTERVAL: Duration = Duration::from_secs(30);
 /// last, and costs one small request per account.
 const KEEP_ALIVE_EVERY: Duration = Duration::from_secs(5 * 60);
 
+const MINUTE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 60 });
+
 /// How long proposals that come up close together are gathered into one notification.
 const NOTIFY_GATHER: Duration = Duration::from_secs(2);
 
 /// How long an app that starts waits for the one before it (an update starts it again) to let go of its folder.
-const TAKE_OVER: Duration = Duration::from_secs(5);
+const TAKE_OVER: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 5 });
 
 /// Opens the approvals in `dir`, which is this app's alone while it runs.
 fn open_approvals(approvals: &approvals::Approvals, dir: &Path) -> Result<(), String> {
@@ -277,10 +279,8 @@ impl Service {
         self.runtime.spawn(async move {
             let mut kept_alive: Option<std::time::Instant> = None;
             loop {
-                tokio::time::sleep(Duration::from_secs(60)).await;
-                if idle_state.approvals.expire(state::now_ms()) > 0 {
-                    let _ = idle_state.events.send(AppEvent::ApprovalsChanged);
-                }
+                tokio::time::sleep(MINUTE).await;
+                idle_state.every_minute();
                 let now = settings.get();
                 if now.keep_signed_in {
                     // Right after it is turned on, then every KEEP_ALIVE_EVERY.

@@ -30,6 +30,10 @@ struct Meanwhile {
 }
 /// What waits is kept on the disk: the same stand-in, stopped at the worst moments and started again.
 mod disk;
+/// The folder of what waits when something else than this program wrote in it, and what it says after that.
+mod folder;
+/// The server and the app as they really start.
+mod starts;
 
 struct Fake {
     base: String,
@@ -83,12 +87,22 @@ fn day(rows: Value) -> Value {
 
 /// EB MCP as it starts in `dir`, with its one account signed in.
 fn started(dir: &std::path::Path, base: &str) -> Arc<AppState> {
+    started_with(dir, base, |_| {})
+}
+
+fn started_with(
+    dir: &std::path::Path,
+    base: &str,
+    settings: impl FnOnce(&AppState),
+) -> Arc<AppState> {
     let state = Arc::new(AppState::new(
         crate::accounts::AccountStore::open(dir).unwrap(),
         crate::ebapi::EbClient::new(base).unhurried(),
         Arc::<crate::state::testing::FakeJar>::default(),
     ));
+    state.approvals.set_rest(Duration::ZERO);
     state.approvals.open_in(dir).unwrap();
+    settings(&state);
     state.take_up(dir);
     if let Some(account) = state.accounts.list().first() {
         state.jar_put("sessie", vec![("auth-token".into(), "jwt".into())]);

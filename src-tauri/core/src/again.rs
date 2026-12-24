@@ -384,6 +384,19 @@ fn leaves(name: &str, was: &Value, now: &Value, found: &mut Vec<Differs>) {
             }
         }
         _ => {
+            // What is hidden in it is said to be another one, and never what stands for it (hidden.rs).
+            let (seen, is) = (crate::hidden::plain(was), crate::hidden::plain(now));
+            if seen == is {
+                found.push(Differs {
+                    label: name.to_owned(),
+                    was: None,
+                    now: None,
+                    text: Some(format!(
+                        "{name}: hierin staat iets dat EB MCP verbergt (een wachtwoord, token of code), en dat is veranderd of na een herstart van EB MCP niet meer te vergelijken"
+                    )),
+                });
+                return;
+            }
             let word = |v: &Value| match v {
                 Value::Null => None,
                 Value::String(text) => Some(text.clone()),
@@ -393,7 +406,7 @@ fn leaves(name: &str, was: &Value, now: &Value, found: &mut Vec<Differs>) {
                 }
                 other => Some(other.to_string()),
             };
-            found.push(changed(name, word(was).as_deref(), word(now).as_deref()));
+            found.push(changed(name, word(&seen).as_deref(), word(&is).as_deref()));
         }
     }
 }
