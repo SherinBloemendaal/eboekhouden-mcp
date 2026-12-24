@@ -122,19 +122,20 @@ fn name_of(name: &str) -> Option<Of> {
     {
         return Some(Of::Secret);
     }
-    (0..words.len())
-        .rev()
-        .take(3)
-        .map(|from| words[from..].concat())
-        .find_map(|last| {
-            if SURE.contains(&last.as_str()) {
-                Some(Of::Secret)
-            } else if ALSO_A_WORD.contains(&last.as_str()) {
-                Some(Of::Perhaps)
-            } else {
-                None
-            }
-        })
+    let ends_with = |names: &[&str]| {
+        (0..words.len())
+            .rev()
+            .take(3)
+            .any(|from| names.contains(&words[from..].concat().as_str()))
+    };
+    // `client_secret` ends with a word that can mean something else, and is sure as a whole.
+    if ends_with(&SURE) {
+        Some(Of::Secret)
+    } else if ends_with(&ALSO_A_WORD) {
+        Some(Of::Perhaps)
+    } else {
+        None
+    }
 }
 
 /// Written as a code, and not as a word, a number or the number of an order: letters and digits together, and long.
@@ -655,6 +656,18 @@ mod tests {
             ),
             ("Basic bGlzYTpnZWhlaW0=", "Basic [verborgen]"),
             ("X-Api-Key: 9f8e7d", "X-Api-Key: [verborgen]"),
+            // Sure as a whole, though the last word of each is an ordinary one.
+            ("X-Auth-Token: 9f8e7d", "X-Auth-Token: [verborgen]"),
+            ("client_secret: 9f8e7d", "client_secret: [verborgen]"),
+            ("client-secret: 9f8e7d", "client-secret: [verborgen]"),
+            ("access_token: 9f8e7d", "access_token: [verborgen]"),
+            ("refresh_token: 9f8e7d", "refresh_token: [verborgen]"),
+            ("id_token: 9f8e7d", "id_token: [verborgen]"),
+            ("sessionToken: 9f8e7d", "sessionToken: [verborgen]"),
+            ("X-CSRF-Token: 9f8e7d", "X-CSRF-Token: [verborgen]"),
+            ("bearer-token: 9f8e7d", "bearer-token: [verborgen]"),
+            ("API-sleutel: 9f8e7d", "API-sleutel: [verborgen]"),
+            ("Set-Cookie: s=9f8e7d", "Set-Cookie: [verborgen]"),
             (
                 "{\"apiKey\": \"abc\", \"b\": 1}",
                 "{\"apiKey\": \"[verborgen]\", \"b\": 1}",
