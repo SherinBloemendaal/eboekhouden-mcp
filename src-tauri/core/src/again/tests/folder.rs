@@ -430,6 +430,29 @@ async fn what_was_sent_does_not_wait_again_with_an_old_file() {
     assert_eq!(again.state.approvals.count(), 0);
 }
 
+/// A whole copy of the data folder that is put back does not know what was carried out since. With the files of what waits
+/// removed first, as the instructions say, each of them has lapsed.
+#[tokio::test]
+async fn a_copy_that_is_put_back_waits_until_its_files_are_removed() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let id = fake
+        .talk()
+        .await
+        .call("mutatie_toevoegen", booking())
+        .await
+        .id();
+    fake.state.approvals.save().unwrap();
+    let backup = copied(&fake.dir);
+    assert!(fake.state.approvals.decide(id, true, now_ms()));
+    assert_eq!(fake.ended(id).await.status, Status::Done);
+    let again = fake.started_from(copied(&backup)).await;
+    assert_eq!(again.status(id), Status::Waiting, "nothing in it says so");
+    std::fs::remove_file(Folder::path(&backup).join(format!("{id}.json"))).unwrap();
+    let again = fake.started_from(backup).await;
+    assert_eq!(again.status(id), Status::Lapsed);
+    assert!(!again.state.approvals.decide(id, true, now_ms()));
+}
+
 /// A folder that was there already: a link is refused, and in a real one only the files of this program are touched.
 #[cfg(unix)]
 #[tokio::test]
@@ -696,6 +719,38 @@ async fn nothing_of_a_secret_is_in_the_folder() {
     approve(revision + 1).unwrap();
     again.until_sent().await;
     clean(&all(&again));
+}
+
+/// What the tool sends holds a secret that e-Boekhouden gave: the request is whole, and what is kept of it is not.
+#[tokio::test]
+async fn a_secret_in_the_request_is_not_kept() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    fake.answer(
+        "GET relatie/3",
+        json!({"id": 3, "bedrijf": "De Eik", "email": "info@deeik.example", "code": "EIK", "beveiligingscode": "4711"}),
+    );
+    fake.answer("PUT relatie/model", json!({"__wait": true}));
+    let id = fake
+        .talk()
+        .await
+        .call("relatie_wijzigen", json!({"id": 3, "plaats": "Groningen"}))
+        .await
+        .id();
+    let kept = |part: &str| std::fs::read_to_string(fake.on_disk(&format!("{id}.{part}"))).unwrap();
+    let waits = kept("json");
+    assert!(
+        waits.contains("\"beveiligingscode\":\"[verborgen]\"") && !waits.contains("4711"),
+        "{waits}"
+    );
+    let detail = fake.state.approvals.get(id).unwrap();
+    assert!(!json!(detail).to_string().contains("4711"));
+    assert!(fake.state.approvals.decide(id, true, now_ms()));
+    fake.until_sent().await;
+    assert!(
+        fake.sent()[0].1.to_string().contains("4711"),
+        "it is sent whole"
+    );
+    assert!(!kept("json").contains("4711") && !kept("sent").contains("4711"));
 }
 
 /// What has to be written whole, the arguments and the words the user reads, is not written when a secret stands in it.
