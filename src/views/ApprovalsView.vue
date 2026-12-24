@@ -16,7 +16,7 @@ import StatementSheet from '../components/StatementSheet.vue'
 import { store } from '../lib/accounts'
 import {
   ago, approvalDetail, approvalState, clearApprovals, connectApprovals, decideAll, decideApproval, decisionLabel, exportApprovals, filterHistory,
-  followSelection, isOver, isWarning, nameList, proposalKind, refreshApprovals, refreshHistory, returnApproval, settleApproval, splitTitle, stamp, recordStatus, STATUSES, watchHistory,
+  followSelection, isOver, isWarning, namedInAll, nameList, proposalKind, refreshApprovals, refreshHistory, returnApproval, settleApproval, splitTitle, stamp, recordStatus, STATUSES, warningsOf, watchHistory,
   type ApprovalDetail, type ApprovalRecord, type ApprovalStatus, type DecideAllResult, type Proposal,
 } from '../lib/approvals'
 import { useExport } from '../lib/exporting'
@@ -167,8 +167,8 @@ async function decideFromSheet(proposal: Proposal, approve: boolean, revision?: 
 }
 
 /** What Alles goedkeuren asks about: the proposals on screen when it was clicked, and only those. */
-interface Pending { ids: number[]; shown: { id: number; revision: number }[]; accounts: string[]; danger: number; signedOut: string[]; items: { id: number; title: string; account: string; danger: boolean }[] }
-/** How many of them the confirmation names; the rest as "en nog N". */
+interface Pending { ids: number[]; shown: { id: number; revision: number }[]; accounts: string[]; danger: number; signedOut: string[]; warned: number; named: Proposal[] }
+/** How many of them the confirmation names; the rest as "en nog N". One with a warning is always named (`namedInAll`). */
 const NAMED = 8
 const confirming = ref<Pending | null>(null)
 const arrived = computed(() => {
@@ -179,7 +179,7 @@ const arrived = computed(() => {
 function askApproveAll() {
   const list = queue.value
   if (!list.length || bulk.value) return
-  confirming.value = { ids: list.map((p) => p.id), shown: list.map((p) => ({ id: p.id, revision: p.revision })), accounts: list.map((p) => p.account), danger: list.filter((p) => p.danger).length, signedOut: list.filter((p) => signedOut.value.has(p.accountId)).map((p) => p.account), items: list.map((p) => ({ id: p.id, title: p.title, account: p.account, danger: p.danger })) }
+  confirming.value = { ids: list.map((p) => p.id), shown: list.map((p) => ({ id: p.id, revision: p.revision })), accounts: list.map((p) => p.account), danger: list.filter((p) => p.danger).length, signedOut: list.filter((p) => signedOut.value.has(p.accountId)).map((p) => p.account), warned: list.filter((p) => warningsOf(p).length).length, named: namedInAll(list, NAMED) }
 }
 
 function report(result: DecideAllResult, approve: boolean): { tone: 'ok' | 'warn'; text: string } {
@@ -670,20 +670,27 @@ function outcome(record: ApprovalRecord): { tone: 'ok' | 'warn' | 'bad' | 'info'
   </div>
 
   <Transition name="modal">
-    <Alert v-if="confirming" :title="`${changes(confirming.ids.length)} goedkeuren?`" :tone="confirming.danger ? 'danger' : undefined" @close="confirming = null">
+    <Alert v-if="confirming" :title="`${changes(confirming.ids.length)} goedkeuren?`" :tone="confirming.danger ? 'danger' : confirming.warned ? 'warn' : undefined" @close="confirming = null">
       <p>Voor {{ nameList(confirming.accounts) }}. EB MCP voert ze daarna een voor een uit in e-Boekhouden.</p>
-      <ul class="confirm-list selectable">
-        <li v-for="item in confirming.items.slice(0, NAMED)" :key="item.id" :class="{ danger: item.danger }"><span class="confirm-account">{{ item.id }} · </span>{{ item.title }}<span class="confirm-account"> · {{ item.account }}</span></li>
-        <li v-if="confirming.items.length > NAMED" class="more">en nog {{ confirming.items.length - NAMED }}</li>
+      <!-- In the order of Tab, so its warnings can be read with the keyboard as well. -->
+      <ul class="confirm-list selectable" tabindex="0" aria-label="Wat je goedkeurt">
+        <li v-for="item in confirming.named" :key="item.id" :class="{ danger: item.danger }">
+          <span class="confirm-account">{{ item.id }} · </span>{{ item.title }}<span class="confirm-account"> · {{ item.account }}</span>
+          <span v-for="(line, i) in warningsOf(item)" :key="i" class="confirm-warning"><strong>{{ line.label }}:</strong> {{ line.value }}</span>
+        </li>
+        <li v-if="confirming.ids.length > confirming.named.length" class="more">en nog {{ confirming.ids.length - confirming.named.length }}</li>
       </ul>
       <p v-if="confirming.danger" class="alert-danger">
         {{ confirming.danger === confirming.ids.length ? (confirming.danger === 1 ? 'Deze is' : 'Ze zijn allemaal') : `${confirming.danger} daarvan ${confirming.danger === 1 ? 'is' : 'zijn'}` }} niet terug te draaien.
       </p>
       <p v-if="confirming.signedOut.length">{{ nameList(confirming.signedOut) }} {{ new Set(confirming.signedOut).size === 1 ? 'is' : 'zijn' }} niet ingelogd in EB MCP: EB MCP kan die niet eerst nakijken en verstuurt ze dus niet: ze blijven wachten tot je daar bent ingelogd en ze opnieuw goedkeurt.</p>
       <p v-if="arrived">Intussen {{ arrived === 1 ? 'kwam er 1 wijziging' : `kwamen er ${arrived} wijzigingen` }} bij; die {{ arrived === 1 ? 'blijft' : 'blijven' }} wachten.</p>
+      <!-- At the button, so it is there as well when the list has to scroll. -->
+      <p v-if="confirming.warned" class="confirm-warned">{{ confirming.warned }} met een waarschuwing</p>
       <template #buttons>
         <button type="button" class="btn" @click="confirming = null">Annuleren</button>
-        <button type="button" class="btn confirm-all" :class="confirming.danger ? 'danger-fill' : 'primary'" :disabled="bulk === 'approve'" :aria-busy="bulk === 'approve'" @click="approveAll">
+        <!-- With a warning it is no default button: then Enter cancels, as with one that cannot be undone. -->
+        <button type="button" class="btn confirm-all" :class="{ 'danger-fill': confirming.danger, primary: !confirming.danger && !confirming.warned }" :disabled="bulk === 'approve'" :aria-busy="bulk === 'approve'" @click="approveAll">
           <span class="btn-label">Goedkeuren</span>
         </button>
       </template>
@@ -895,9 +902,12 @@ h3 { margin: 0; }
 .icon-btn:hover { background: var(--hover); color: var(--text); }
 .icon-btn:active { transform: scale(0.92); }
 .alert-danger { font-weight: 600; color: var(--danger); }
-.confirm-list { margin: 0; padding: 8px 10px; list-style: none; max-height: 168px; overflow: auto; border-radius: 8px; background: var(--sunken); text-align: left; font-size: 12px; line-height: 18px; }
+.confirm-list { margin: 0; padding: 8px 10px; list-style: none; max-height: max(168px, min(280px, calc(100vh - 420px))); overflow: auto; border-radius: 8px; background: var(--sunken); text-align: left; font-size: 12px; line-height: 18px; }
 .confirm-list li { overflow-wrap: anywhere; }
 .confirm-list li.danger { color: var(--danger); }
+.confirm-warning { display: block; margin: 2px 0 6px; color: var(--text); white-space: pre-line; }
+.confirm-warning strong { color: var(--warn); font-weight: 600; }
+.confirm-warned { color: var(--warn); font-weight: 600; }
 .confirm-list .confirm-account, .confirm-list .more { color: var(--muted); }
 /* Below the default window width (1240): the detail keeps its full 400 at the size the app opens in. */
 @media (max-width: 1239px) { .detail { width: 340px; } }
