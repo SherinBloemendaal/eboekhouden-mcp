@@ -166,6 +166,18 @@ The word changes with every line of it, also with one that says that a look coul
 A look he asks for from there (`look_only`) uses the sign-in that is there and never makes a new one: looking is no reason to sign in somewhere. It is one at a time for each proposal, also when nobody waits for it any more, and says why it could not look: nobody signed
 in, too busy, no answer.
 
+### A yes from Gideon, and the stop
+
+The owner can say yes on his phone (`core/src/yes.rs`, `owner/booking.rs`), by the form every server shares (`contract/yes` in gideon-app). **It is off in this version**: a program of root says whether a yes is his, the server is started without one, and every `confirm` answers `confirm_off`.
+
+- It is one yes to at most ten proposals, each held against what was signed under the lock of the queue: its words, its warnings, its file, and a mark over what it is run with again. One that is another by then is left out, and the others go.
+- From there on it is the road of every yes. Nothing is sent by that code: the tool runs again, and only the same goes out.
+- It is good for five minutes. The gate asks that at the last moment (`NotLeft::Expired`), so one that waits too long for its turn does not leave.
+- That a yes is carried out is on the disk before anything can leave (`yeses.json`), and how it ended after it. When the program stops in between, what became of each booking is told from the history at the next start. Nothing is tried again.
+
+**A stop holds for everything that leaves** (`POST /stop` in Gideon). The gate asks for it under the lock of the queue, and each request asks once more when its turn has come: a yes in a window, a question or the chat, a change without a yes, and the second mail of twenty. **No yes outlives a stop**, also not when that is over: each keeps the mark of the last stop there was when it
+was given. A stop is in `stopped.json`, on the disk before it is answered. One that cannot be read counts as a stop, and only `eb-mcp-server resume` ends that.
+
 ### Looking changes nothing
 
 The look runs all a tool does before `approve`, so none of that may change anything at e-Boekhouden. Every request that

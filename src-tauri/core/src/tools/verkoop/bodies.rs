@@ -1584,22 +1584,6 @@ pub(super) fn facturen_mail_built(ontvangers: &[Ontvanger], ubl: bool) -> Result
     })
 }
 
-/// Whether an error of a change means e-Boekhouden certainly did not do it: it refused in words, the session
-/// was gone, or the request never went out. A timeout or a lost connection can come after the change was done.
-pub(super) fn certainly_not_done(error: &str) -> bool {
-    [
-        "e-Boekhouden weigert dit",
-        "Niet (meer) ingelogd",
-        "Niet ingelogd",
-        "Geen toegang",
-        "Dit bestaat niet (meer) bij e-Boekhouden",
-        "e-Boekhouden vraagt om rustiger",
-        crate::ebapi::TOO_LATE,
-    ]
-    .iter()
-    .any(|start| error.starts_with(start))
-}
-
 /// What a bulk mail that stopped at invoice `at` says: what went out, what happened to that one, what was not tried.
 pub(super) fn bulk_mail_stopped(
     ontvangers: &[Ontvanger],

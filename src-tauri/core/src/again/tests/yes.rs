@@ -1,0 +1,920 @@
+//! The yes of the owner in Gideon: with a made-up checker, since the real one belongs to root. And the stop, for everything that leaves.
+
+use std::os::unix::fs::PermissionsExt;
+
+use super::socket::{Answer, Open, example, is, same_shape};
+use super::*;
+use crate::yes::{Checker, LIFE};
+
+/// A checker that finds the signature "good" good, and gives another one this answer.
+fn checker(fake: &Fake, otherwise: &str) -> Checker {
+    let program = fake.dir.join("gideon-yes");
+    let text = format!(
+        "#!/bin/sh\n[ \"$1\" = check ] || exit 3\nread -r all\ncase \"$all\" in\n*'\"signature\":\"good\"'*) echo '{{\"good\": true, \"device\": \"iPhone van Sherin\"}}' ;;\n*) {otherwise} ;;\nesac\n"
+    );
+    std::fs::write(&program, text).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    Checker {
+        program,
+        wait: Duration::from_secs(5),
+    }
+}
+
+const NO: &str = "echo '{\"good\": false, \"why\": \"signature\"}'";
+
+async fn on(fake: Fake) -> Open {
+    let checker = checker(&fake, NO);
+    fake.state.open_yeses(&fake.dir, Some(checker));
+    Open::new(fake).await
+}
+
+/// What the app gives back on a statement.
+fn given(statement: &Value, signature: &str) -> String {
+    let ticket = &statement["ticket"];
+    json!({"ticket": ticket, "device": "6c65dyz6h5etjc8v9ff1", "signature": signature}).to_string()
+}
+
+fn outcome(answer: &Answer) -> (Value, Value) {
+    let body = answer.json();
+    assert_eq!(answer.status, 200, "{body}");
+    (body["outcome"].clone(), body["why"].clone())
+}
+
+impl Open {
+    /// The statement of a `prepare`, read.
+    async fn prepare(&self, path: &str, body: Value) -> Value {
+        let answer = self
+            .give(&format!("{path}/prepare"), &body.to_string())
+            .await;
+        let body = answer.json();
+        assert_eq!(answer.status, 200, "{body}");
+        serde_json::from_str(body["statement"].as_str().unwrap()).unwrap()
+    }
+
+    async fn confirm(&self, path: &str, statement: &Value) -> Answer {
+        self.give(&format!("{path}/confirm"), &given(statement, "good"))
+            .await
+    }
+
+    /// A statement for these proposals as they are now.
+    async fn ask(&self, ids: &[u64]) -> Value {
+        let mut proposals = Vec::new();
+        for id in ids {
+            let one = self.proposal(*id).await;
+            proposals
+                .push(json!({"id": one["id"], "version": one["version"], "shown": one["shown"]}));
+        }
+        let body = json!({"draws": ["books/booking/1"], "proposals": proposals});
+        self.prepare("/proposals", body).await
+    }
+
+    async fn tries(&self) -> Vec<Value> {
+        let all = self.get("/proposals").await;
+        all["last_tries"].as_array().unwrap().clone()
+    }
+}
+
+fn test_draws() -> Value {
+    json!({"draws": ["books/test/1", "books/resume/1"]})
+}
+
+/// Two bookings that have nothing in common.
+async fn two(fake: &Fake) -> (u64, u64) {
+    let talk = fake.talk().await;
+    let first = talk.call("mutatie_toevoegen", booking()).await.id();
+    (first, talk.call("factuur_mailen", mail()).await.id())
+}
+
+/// As it is in this version: nothing checks a yes, so none is taken, whatever is given and before that is looked at.
+#[tokio::test]
+async fn without_a_checker_there_is_no_yes() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let (first, _) = two(&fake).await;
+    fake.state.open_yeses(&fake.dir, None);
+    let open = Open::new(fake).await;
+    let yes = open.get("/status").await["yes"].clone();
+    assert_eq!(
+        yes,
+        json!({"on": false, "stopped": false, "stopped_at": null})
+    );
+    let statement = open.ask(&[first]).await;
+    for path in ["/proposals", "/test", "/resume"] {
+        for body in [given(&statement, "good"), "{".into(), String::new()] {
+            let said = open.give(&format!("{path}/confirm"), &body).await;
+            assert_eq!(said.refused(), is(403, "confirm_off"), "{path}");
+        }
+    }
+    let test = open.prepare("/test", test_draws()).await;
+    assert_eq!(
+        open.confirm("/test", &test).await.refused(),
+        is(403, "confirm_off")
+    );
+    assert_eq!(open.proposal(first).await["state"], "waiting");
+    assert!(open.tries().await.is_empty() && open.fake.sent().is_empty());
+}
+
+/// The server itself is started without a checker, and no setting gives it one.
+#[test]
+fn nothing_in_this_version_turns_it_on() {
+    let source = std::fs::read_to_string(format!("{}/src/server.rs", env!("CARGO_MANIFEST_DIR")));
+    let source = source.unwrap();
+    assert!(source.contains("open_yeses(&config.data, None)"));
+    for file in ["server.rs", "service.rs", "settings.rs", "admin.rs"] {
+        let path = format!("{}/src/{file}", env!("CARGO_MANIFEST_DIR"));
+        let source = std::fs::read_to_string(path).unwrap();
+        assert!(!source.contains("of_root"), "{file}");
+    }
+}
+
+#[tokio::test]
+async fn a_ticket_is_good_once_and_only_with_a_good_check() {
+    let open = on(Fake::new(Rights::ASK).await).await;
+    assert_eq!(open.get("/status").await["yes"]["on"], true);
+    let statement = open.prepare("/test", test_draws()).await;
+    assert_eq!(
+        (
+            &statement["server"],
+            &statement["action"],
+            &statement["form"]
+        ),
+        (&json!("books"), &json!("test"), &json!(1))
+    );
+    let bad = open.give("/test/confirm", &given(&statement, "bad")).await;
+    assert_eq!(bad.refused(), is(403, "proof_refused"));
+    assert_eq!(bad.json()["reason"], "signature");
+    // The ticket stayed, and is one of a test and of nothing else.
+    let elsewhere = open.confirm("/proposals", &statement).await;
+    assert_eq!(elsewhere.refused(), is(409, "no_approval"));
+    let (one, other) = tokio::join!(
+        open.confirm("/test", &statement),
+        open.confirm("/test", &statement)
+    );
+    let mut said = [one.status, other.status];
+    said.sort_unstable();
+    assert_eq!(said, [200, 409], "of two at one moment one gets it");
+    let good = if one.status == 200 { &one } else { &other };
+    assert_eq!(outcome(good), (json!("done"), Value::Null));
+    for draws in [json!({}), json!({"draws": ["mail/test/1"]})] {
+        let said = open.give("/test/prepare", &draws.to_string()).await;
+        assert_eq!(said.refused(), is(409, "app_too_old"));
+    }
+}
+
+/// Whatever the checker does but its one good line is no, and leaves the ticket.
+#[tokio::test]
+async fn anything_else_of_the_checker_is_no() {
+    for otherwise in [
+        "exit 0",
+        "echo '{\"good\": true, \"device\": \"x\"}'; exit 1",
+        "echo '{\"good\": true, \"device\": \"x\"}'; echo more",
+        "echo '{\"good\": true}'",
+        "echo true",
+    ] {
+        let fake = Fake::new(Rights::ASK).await;
+        let checker = checker(&fake, otherwise);
+        fake.state.open_yeses(&fake.dir, Some(checker));
+        let open = Open::new(fake).await;
+        let statement = open.prepare("/test", test_draws()).await;
+        let said = open.give("/test/confirm", &given(&statement, "bad")).await;
+        assert_eq!(said.refused(), is(403, "proof_refused"), "{otherwise}");
+        let good = open.confirm("/test", &statement).await;
+        assert_eq!(good.status, 200, "{otherwise}");
+    }
+}
+
+/// A yes to two proposals carries both out, once, and says so for each.
+#[tokio::test]
+async fn a_yes_to_two_proposals() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let (first, second) = two(&fake).await;
+    let open = on(fake).await;
+    let shown = [open.proposal(first).await, open.proposal(second).await];
+    let statement = open.ask(&[second, first]).await;
+    assert_eq!(statement["action"], "booking");
+    assert_eq!(statement["mark"], Value::Null);
+    let about = statement["about"]["proposals"].as_array().unwrap();
+    for (one, seen) in about.iter().zip(&shown) {
+        for name in [
+            "id", "version", "about", "what", "total", "for_good", "warnings", "words",
+        ] {
+            assert_eq!(one[name], seen[name], "{name}");
+        }
+        assert_eq!(one["kind"], seen["right"]);
+        assert_eq!(one["company"]["administration"], "Studio Noord B.V.");
+        assert_eq!(one["mark"].as_str().unwrap().len(), 64);
+    }
+    // As the app draws it: the first is a booking and the second a mail, there and here.
+    let theirs = example("yes-booking");
+    for (at, one) in about.iter().enumerate() {
+        same_shape(one, &theirs["about"]["proposals"][at], "proposal");
+    }
+    same_shape(&statement, &theirs, "statement");
+    // The lines of the invoice are nowhere in the words of a mail.
+    assert_eq!(about[1]["invoice"], shown[1]["mail"]["invoice"]);
+    assert_ne!(about[0]["mark"], about[1]["mark"]);
+    let again = open.ask(&[first, second]).await;
+    assert_eq!(
+        again["about"], statement["about"],
+        "the same in whatever order it is asked"
+    );
+
+    let said = open.confirm("/proposals", &statement).await;
+    assert_eq!(outcome(&said), (json!("done"), Value::Null));
+    let part = |id: u64| json!({"id": id.to_string(), "outcome": "done", "why": null});
+    assert_eq!(said.json()["parts"], json!([part(first), part(second)]));
+    assert_eq!(open.fake.sent().len(), 2);
+    let line = open.get("/history").await["items"][0].clone();
+    assert_eq!(
+        (&line["by"], &line["place"]),
+        (&json!("owner"), &json!("gideon"))
+    );
+    // It is there to ask after, by its ticket.
+    let tries = open.tries().await;
+    assert_eq!(tries.len(), 1);
+    assert_eq!(tries[0]["ticket"], statement["ticket"]);
+    assert_eq!(
+        (&tries[0]["outcome"], &tries[0]["parts"]),
+        (&json!("done"), &said.json()["parts"])
+    );
+    let twice = open.confirm("/proposals", &statement).await;
+    assert_eq!(twice.refused(), is(409, "no_approval"));
+    // The other statement is of what is done by now.
+    let late = open.confirm("/proposals", &again).await;
+    assert_eq!(outcome(&late), (json!("not_done"), Value::Null));
+    assert_eq!(open.fake.sent().len(), 2);
+}
+
+/// One that is another by the time of the yes is left out, and the others go. So is one that turns out to be another at e-Boekhouden.
+#[tokio::test]
+async fn one_that_changed_is_left_out() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let (first, second) = two(&fake).await;
+    let open = on(fake).await;
+    let statement = open.ask(&[first, second]).await;
+    // A look finds another invoice before the yes.
+    open.fake.answer(
+        "GET factuuritem/griditems",
+        json!([{"id": 1, "omschrijving": "Advies", "aantal": 1, "prijs": 900.0}]),
+    );
+    open.fake
+        .state
+        .approvals
+        .look(second)
+        .unwrap()
+        .await
+        .unwrap();
+    let said = open.confirm("/proposals", &statement).await.json();
+    assert_eq!(said["outcome"], "partly");
+    assert_eq!(said["parts"][0]["outcome"], "done");
+    assert_eq!(
+        said["parts"][1],
+        json!({"id": second.to_string(), "outcome": "not_done", "why": "changed"})
+    );
+    assert_eq!(open.fake.sent().len(), 1);
+    assert_eq!(open.proposal(second).await["state"], "waiting");
+
+    // The same, but found only after the yes.
+    let statement = open.ask(&[second]).await;
+    open.fake.answer(
+        "GET factuuritem/griditems",
+        json!([{"id": 1, "omschrijving": "Advies", "aantal": 1, "prijs": 950.0}]),
+    );
+    let said = open.confirm("/proposals", &statement).await.json();
+    assert_eq!(said["parts"][0]["why"], "changed");
+    // And when it could not be looked at.
+    let statement = open.ask(&[second]).await;
+    open.fake.answer("GET factuur/12", json!({"__status": 500}));
+    let said = open.confirm("/proposals", &statement).await.json();
+    assert_eq!(said["parts"][0]["why"], "not_looked");
+    assert_eq!(open.fake.sent().len(), 1);
+}
+
+/// What may have gone is not known, and nothing tries it again.
+#[tokio::test]
+async fn one_without_an_answer_is_not_known() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let (first, second) = two(&fake).await;
+    let open = on(fake).await;
+    open.fake.answer("POST mutatie", json!({"__cut": true}));
+    let statement = open.ask(&[first, second]).await;
+    let said = open.confirm("/proposals", &statement).await.json();
+    assert_eq!(said["outcome"], "not_known");
+    let outcomes: Vec<&Value> = said["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| &p["outcome"])
+        .collect();
+    assert_eq!(outcomes, [&json!("not_known"), &json!("done")]);
+    assert_eq!(open.proposal(first).await["state"], "unknown");
+    assert_eq!(open.fake.sent().len(), 2);
+}
+
+/// The program stops while it carries a yes out. After it the try says how it ended, from what became of each.
+#[tokio::test]
+async fn a_yes_that_broke_off_is_told_after_a_restart() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let (first, second) = two(&fake).await;
+    let open = on(fake).await;
+    open.fake.answer("POST mutatie", json!({"__wait": true}));
+    let statement = open.ask(&[first, second]).await;
+    let path = "/proposals/confirm";
+    let body = given(&statement, "good");
+    let asks = open.give(path, &body);
+    let stops = async {
+        for _ in 0..500 {
+            if !open.fake.sent().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        // While it goes on neither is there.
+        let going = open.tries().await.remove(0);
+        assert_eq!(
+            (&going["outcome"], &going["parts"]),
+            (&Value::Null, &Value::Null)
+        );
+        let again = open.fake.killed_and_started().await;
+        again.state.open_yeses(&again.dir, None);
+        let tries = again.state.tries().unwrap().last("booking").unwrap();
+        assert_eq!(tries[0]["ticket"], statement["ticket"]);
+        assert_eq!(tries[0]["outcome"], "not_known");
+        assert_eq!(tries[0]["parts"][0]["outcome"], "not_known");
+        assert_eq!(
+            tries[0]["parts"][1],
+            json!({"id": second.to_string(), "outcome": "not_done", "why": "not_looked"})
+        );
+        open.fake.go_on.add_permits(1);
+    };
+    let (said, ()) = tokio::join!(asks, stops);
+    assert_eq!(said.json()["outcome"], "done");
+}
+
+/// A yes is good for a few minutes. One whose turn comes later does not leave.
+#[tokio::test]
+async fn a_yes_that_is_over_does_not_leave() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let (first, _) = two(&fake).await;
+    let checker = checker(&fake, NO);
+    let line = json!([[7, "2026-11-06T00:00:00", -2.0, "Parkeergarage", 11]]);
+    fake.state
+        .open_yeses_for(&fake.dir, Some(checker), Duration::from_secs(2));
+    let open = Open::new(fake).await;
+    let statement = open.ask(&[first]).await;
+    open.fake.answer(
+        "GET import/gridtable",
+        json!({"__wait": true, "then": bank_lines(line)}),
+    );
+    let body = given(&statement, "good");
+    let asks = open.give("/proposals/confirm", &body);
+    let late = async {
+        tokio::time::sleep(Duration::from_millis(3100)).await;
+        open.fake.go_on.add_permits(1);
+    };
+    let (said, ()) = tokio::join!(asks, late);
+    assert_eq!(said.json()["parts"][0]["why"], "expired");
+    assert!(open.fake.sent().is_empty());
+    let waits = open.proposal(first).await;
+    assert_eq!(waits["state"], "waiting");
+    let words = waits["words"][0]["value"].as_str().unwrap();
+    assert!(words.contains("een paar minuten geldig"), "{words}");
+    // One that is over before it is given is no yes at all.
+    let statement = open.ask(&[first]).await;
+    tokio::time::sleep(Duration::from_millis(3100)).await;
+    let said = open.confirm("/proposals", &statement).await;
+    assert_eq!(said.refused(), is(409, "no_approval"));
+}
+
+/// What a yes is asked for has to wait as it was shown, at most ten at once.
+#[tokio::test]
+async fn a_statement_is_of_what_waits() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let (first, second) = two(&fake).await;
+    let open = on(fake).await;
+    let one = open.proposal(first).await;
+    let of =
+        |one: &Value| json!({"id": one["id"], "version": one["version"], "shown": one["shown"]});
+    let ask = async |proposals: Value| {
+        let body = json!({"draws": ["books/booking/1"], "proposals": proposals});
+        open.give("/proposals/prepare", &body.to_string()).await
+    };
+    let mut other = one.clone();
+    other["version"] = json!(9);
+    assert_eq!(ask(json!([of(&other)])).await.refused(), is(409, "changed"));
+    other["id"] = json!("999");
+    assert_eq!(
+        ask(json!([of(&other)])).await.refused(),
+        is(404, "no_proposal")
+    );
+    // The number as the server writes it, and no other way.
+    let mut zero = of(&one);
+    zero["id"] = json!(format!("0{first}"));
+    assert_eq!(ask(json!([zero])).await.refused(), is(404, "no_proposal"));
+    assert_eq!(ask(json!([])).await.refused(), is(400, "bad_request"));
+    assert_eq!(
+        ask(json!([of(&one), of(&one)])).await.refused(),
+        is(400, "bad_request")
+    );
+    let eleven: Vec<Value> = (0..11).map(|_| of(&one)).collect();
+    assert_eq!(ask(json!(eleven)).await.refused(), is(400, "bad_request"));
+    assert!(open.fake.state.approvals.decide(second, false, now_ms()));
+    let gone = open.proposal(second).await;
+    let said = ask(json!([of(&one), of(&gone)])).await;
+    assert_eq!(said.refused(), is(409, "ended"));
+    assert_eq!(said.json()["proposal"]["id"], gone["id"]);
+}
+
+/// Nothing leaves while there is a stop: on no yes from anywhere, and without one neither. No yes of before it counts after it.
+#[tokio::test]
+async fn a_stop_holds_for_everything_that_leaves() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let (first, second) = two(&fake).await;
+    let open = on(fake).await;
+    let state = &open.fake.state;
+    let statement = open.ask(&[first]).await;
+    let stopped = open.call("POST", "/stop").await.json();
+    let at = stopped["stopped_at"].clone();
+    assert!(at.is_string());
+    assert_eq!(
+        open.call("POST", "/stop").await.json()["stopped_at"],
+        at,
+        "of the first"
+    );
+    assert_eq!(
+        open.get("/status").await["yes"],
+        json!({"on": true, "stopped": true, "stopped_at": at})
+    );
+    // No yes is prepared or taken, but for the two that go through it.
+    let one = open.proposal(first).await;
+    let body = json!({"draws": ["books/booking/1"], "proposals": [{"id": one["id"], "version": one["version"], "shown": one["shown"]}]});
+    let said = open.give("/proposals/prepare", &body.to_string()).await;
+    assert_eq!(said.refused(), is(403, "stopped"));
+    assert_eq!(
+        open.confirm("/proposals", &statement).await.refused(),
+        is(403, "stopped")
+    );
+    let test = open.prepare("/test", test_draws()).await;
+    assert_eq!(outcome(&open.confirm("/test", &test).await).0, "done");
+    // One in the window of EB MCP leaves nothing either, and it says why.
+    assert!(state.approvals.decide(first, true, now_ms()));
+    let waits = waits_again(state, first).await;
+    assert!(
+        waits.lines[0].value.contains("EB MCP is gestopt"),
+        "{:?}",
+        waits.lines[0]
+    );
+    // Nor what needs no yes.
+    open.fake.rights(Rights::AUTO);
+    let mut other = booking();
+    other["omschrijving"] = json!("Tol");
+    other["regels"][0]["bedrag"] = json!(3);
+    other.as_object_mut().unwrap().remove("bankregel_id");
+    let talk = open.fake.talk().await;
+    let said = talk.call("mutatie_toevoegen", other.clone()).await;
+    assert!(
+        said.error && said.text.contains("EB MCP is gestopt"),
+        "{}",
+        said.text
+    );
+    assert!(open.fake.sent().is_empty(), "{:?}", open.fake.sent());
+    // It outlives the program.
+    let again = open.fake.killed_and_started().await;
+    again.state.open_yeses(&again.dir, None);
+    assert_eq!(again.state.stop_mark(), None);
+
+    // A yes ends it, and what was agreed to before it stays worth nothing.
+    let resume = open.prepare("/resume", test_draws()).await;
+    assert_eq!(resume["about"], json!({"stopped_at": at}));
+    assert_eq!(outcome(&open.confirm("/resume", &resume).await).0, "done");
+    assert_eq!(open.get("/status").await["yes"]["stopped"], false);
+    assert_eq!(
+        open.confirm("/proposals", &statement).await.refused(),
+        is(409, "no_approval")
+    );
+    let none = open
+        .give("/resume/prepare", &test_draws().to_string())
+        .await;
+    assert_eq!(none.refused(), is(409, "not_stopped"));
+    let said = talk.call("mutatie_toevoegen", other).await;
+    assert!(!said.error, "{}", said.text);
+    assert_eq!(
+        outcome(&open.confirm("/proposals", &open.ask(&[second]).await).await).0,
+        "done"
+    );
+    assert_eq!(open.fake.sent().len(), 2);
+}
+
+/// A stop that comes and goes while a yes is on its way: that yes is over. So is the second mail of two when the first has gone.
+#[tokio::test]
+async fn a_stop_ends_what_is_on_its_way() {
+    for with_gideon in [true, false] {
+        let fake = Fake::new(Rights::ASK).await.serve(false).await;
+        let (first, _) = two(&fake).await;
+        let open = on(fake).await;
+        let line = json!([[7, "2026-11-06T00:00:00", -2.0, "Parkeergarage", 11]]);
+        let statement = open.ask(&[first]).await;
+        let slow = json!({"__wait": true, "then": bank_lines(line)});
+        open.fake.answer("GET import/gridtable", slow);
+        let reads = || {
+            let asked = open.fake.asked.lock().unwrap();
+            asked.iter().filter(|a| a.contains("import/")).count()
+        };
+        let before = reads();
+        let body = given(&statement, "good");
+        let yes = async {
+            if with_gideon {
+                let said = open.give("/proposals/confirm", &body).await.json();
+                assert_eq!(said["parts"][0]["why"], "stopped");
+            } else {
+                assert!(open.fake.state.approvals.decide(first, true, now_ms()));
+            }
+        };
+        let stop = async {
+            for _ in 0..500 {
+                if reads() > before {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            open.call("POST", "/stop").await.json();
+            crate::admin::resume(&open.fake.dir).unwrap();
+            assert_eq!(open.get("/status").await["yes"]["stopped"], false);
+            open.fake.go_on.add_permits(1);
+        };
+        tokio::join!(yes, stop);
+        let waits = waits_again(&open.fake.state, first).await;
+        assert!(
+            waits.lines[0].value.contains("gestopt"),
+            "{:?}",
+            waits.lines[0]
+        );
+        assert!(open.fake.sent().is_empty());
+    }
+
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    two_invoices(&fake);
+    let id = fake.talk().await.call("facturen_mailen", bulk()).await.id();
+    let open = on(fake).await;
+    let state = Arc::downgrade(&open.fake.state);
+    *open.fake.state.after_turn.lock().unwrap() = Some(Box::new(move || {
+        let state = state.upgrade().unwrap();
+        let _ = state.yeses().unwrap().stop();
+    }));
+    assert!(open.fake.state.approvals.decide(id, true, now_ms()));
+    let ended = open.fake.ended(id).await;
+    let mails = open
+        .fake
+        .sent()
+        .iter()
+        .filter(|(key, _)| key.contains("mail"))
+        .count();
+    assert_eq!(mails, 1, "{ended:?}");
+}
+
+/// Two invoices are mailed on one yes, and this happens after the first mail went. What came of the yes, and the server.
+async fn after_the_first_mail(
+    then: impl Fn(&AppState, &Answers, &std::path::Path) + Send + Sync + 'static,
+) -> (Value, Open, u64) {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    two_invoices(&fake);
+    let id = fake.talk().await.call("facturen_mailen", bulk()).await.id();
+    let open = on(fake).await;
+    let statement = open.ask(&[id]).await;
+    let state = Arc::downgrade(&open.fake.state);
+    let (answers, dir) = (open.fake.answers.clone(), open.fake.dir.clone());
+    let once = std::sync::atomic::AtomicBool::new(false);
+    *open.fake.state.after_turn.lock().unwrap() = Some(Box::new(move || {
+        if !once.swap(true, Ordering::SeqCst) {
+            then(&state.upgrade().unwrap(), &answers, &dir);
+        }
+    }));
+    let said = open.confirm("/proposals", &statement).await.json();
+    *open.fake.state.after_turn.lock().unwrap() = None;
+    let mails = open
+        .fake
+        .sent()
+        .iter()
+        .filter(|(key, _)| key.contains("mail"))
+        .count();
+    assert_eq!(mails, 1, "the first went, and no other");
+    (said, open, id)
+}
+
+/// A stop ends the whole of a series, also when it was lifted before the next of it. And what went is not said to be nothing.
+#[tokio::test]
+async fn a_stop_that_was_lifted_ends_a_series_all_the_same() {
+    let (said, open, id) = after_the_first_mail(|state, _, dir| {
+        state.yeses().unwrap().stop().unwrap();
+        crate::admin::resume(dir).unwrap();
+    })
+    .await;
+    assert_eq!(said["outcome"], "not_known");
+    let record = open.fake.state.approvals.get(id).unwrap().record;
+    let why = record.error.unwrap();
+    assert!(
+        why.contains("is niet verstuurd: EB MCP is gestopt") && !why.contains("mogelijk verstuurd"),
+        "{why}"
+    );
+}
+
+/// One mail went and the next invoice is another by then. The owner is not told that surely nothing happened, also not after a restart.
+#[tokio::test]
+async fn a_series_of_which_a_part_went_is_not_nothing() {
+    let (said, open, id) = after_the_first_mail(|_, answers, _| {
+        for one in ["GET factuur/12", "GET factuur/13"] {
+            let mut answers = answers.lock().unwrap();
+            answers.insert(one.into(), json!({"__status": 500}));
+        }
+    })
+    .await;
+    let part = json!({"id": id.to_string(), "outcome": "not_known", "why": null});
+    assert_eq!(
+        (&said["outcome"], &said["parts"][0]),
+        (&json!("not_known"), &part)
+    );
+    let again = open.fake.killed_and_started().await;
+    let ended = crate::owner::tries::how_it_stands(&again.state.approvals, id);
+    assert_eq!(ended, crate::yes::Ended::NOT_KNOWN);
+}
+
+/// Told to stop, or its time over, at the very moment its turn comes. Nothing leaves, and it says which of the two it was.
+#[tokio::test]
+async fn at_its_turn_it_is_looked_at_once_more() {
+    for (stops, why) in [(true, "stopped"), (false, "expired")] {
+        let fake = Fake::new(Rights::ASK).await.serve(false).await;
+        let (first, _) = two(&fake).await;
+        let checker = checker(&fake, NO);
+        let life = Duration::from_secs(if stops { 60 } else { 2 });
+        fake.state.open_yeses_for(&fake.dir, Some(checker), life);
+        let open = Open::new(fake).await;
+        let statement = open.ask(&[first]).await;
+        let state = Arc::downgrade(&open.fake.state);
+        *open.fake.state.at_turn.lock().unwrap() = Some(Box::new(move || match stops {
+            true => {
+                let state = state.upgrade().unwrap();
+                state.yeses().unwrap().stop().unwrap();
+            }
+            false => std::thread::sleep(Duration::from_millis(3100)),
+        }));
+        let said = open.confirm("/proposals", &statement).await.json();
+        *open.fake.state.at_turn.lock().unwrap() = None;
+        assert_eq!(said["parts"][0]["why"], why, "{said}");
+        assert_eq!(said["outcome"], "not_done");
+        assert!(open.fake.sent().is_empty());
+    }
+}
+
+/// What came of a yes has to be written down before anything is done on it. When that cannot be, nothing is.
+#[tokio::test]
+async fn a_yes_that_cannot_be_written_down_does_nothing() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let (first, _) = two(&fake).await;
+    // A folder in its place: it cannot be opened.
+    std::fs::create_dir(fake.dir.join("yeses.json")).unwrap();
+    let open = on(fake).await;
+    let statement = open.ask(&[first]).await;
+    let said = open.confirm("/proposals", &statement).await.json();
+    assert_eq!(
+        (&said["outcome"], &said["parts"][0]["why"]),
+        (&json!("not_done"), &json!("other"))
+    );
+    assert_eq!(open.proposal(first).await["state"], "waiting");
+    let path = open.path();
+    let body = json!({"draws": ["books/right/1"], "rights": {"change": "self"}});
+    let statement = open.prepare(&path, body).await;
+    let said = open.confirm(&path, &statement).await;
+    assert_eq!(outcome(&said), (json!("not_done"), json!("other")));
+    assert_eq!(open.company().await["rights"]["change"], "asks");
+    assert!(open.fake.sent().is_empty());
+    // Nor is it said that there were none.
+    for list in ["/proposals", "/companies"] {
+        assert_eq!(open.get(list).await["last_tries"], Value::Null, "{list}");
+    }
+}
+
+/// A damaged file is kept beside the new one. As long as a yes in it can be asked after, the list does not say that there was none.
+#[tokio::test]
+async fn a_damaged_file_of_tries_is_set_aside() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let (first, _) = two(&fake).await;
+    std::fs::write(fake.dir.join("yeses.json"), "[{\"ticket\":").unwrap();
+    let open = on(fake).await;
+    let aside = || {
+        let files = std::fs::read_dir(&open.fake.dir).unwrap().flatten();
+        let names = files.map(|one| one.file_name().into_string().unwrap());
+        names
+            .filter(|name| name.contains("damaged"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(aside().len(), 1);
+    assert_eq!(open.get("/proposals").await["last_tries"], Value::Null);
+    let statement = open.ask(&[first]).await;
+    let said = open.confirm("/proposals", &statement).await.json();
+    assert_eq!(
+        said["outcome"], "done",
+        "a yes is carried out and written down"
+    );
+    // One of more than a week ago says nothing about a yes of now.
+    let old = open.fake.dir.join("yeses.json.damaged-1000");
+    std::fs::rename(open.fake.dir.join(&aside()[0]), old).unwrap();
+    assert_eq!(open.tries().await.len(), 1);
+}
+
+/// A stop nobody can read holds, and only the administrator ends it.
+#[tokio::test]
+async fn a_damaged_stop_is_for_the_administrator() {
+    let open = on(Fake::new(Rights::ASK).await).await;
+    let file = open.fake.dir.join("stopped.json");
+    std::fs::write(&file, "{").unwrap();
+    let yes = open.get("/status").await["yes"].clone();
+    assert_eq!(
+        yes,
+        json!({"on": true, "stopped": true, "stopped_at": null})
+    );
+    let said = open
+        .give("/resume/prepare", &test_draws().to_string())
+        .await;
+    assert_eq!(said.refused(), is(403, "stopped"));
+    assert_eq!(
+        open.call("POST", "/stop").await.json()["stopped_at"],
+        Value::Null
+    );
+    assert!(
+        crate::admin::resume(&open.fake.dir)
+            .unwrap()
+            .contains("gaat weer verder")
+    );
+    assert_eq!(open.get("/status").await["yes"]["stopped"], false);
+    assert!(
+        crate::admin::resume(&open.fake.dir)
+            .unwrap()
+            .contains("niet gestopt")
+    );
+    assert!(LIFE <= Duration::from_secs(300));
+}
+
+/// A yes to more in one company: for all of it or for none, by what it says from what to what.
+#[tokio::test]
+async fn a_yes_to_more_rights() {
+    use crate::accounts::Level;
+    let open = on(Fake::new(Rights::OFF).await).await;
+    let path = open.path();
+    let ask = async |rights: Value| {
+        let body = json!({"draws": ["books/right/1"], "rights": rights});
+        open.give(&format!("{path}/prepare"), &body.to_string())
+            .await
+    };
+    let prepared = async |rights: Value| -> Value {
+        let body = ask(rights).await.json();
+        serde_json::from_str(
+            body["statement"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{body}")),
+        )
+        .unwrap()
+    };
+    // Nothing that goes up, or one that never goes without a yes.
+    for none in [
+        json!({}),
+        json!({"send": "self"}),
+        json!({"change": "asks", "heavy": "self"}),
+    ] {
+        assert_eq!(ask(none).await.refused(), is(400, "bad_request"));
+    }
+    // By what another program wrote a moment ago, and not by what is in memory here.
+    let command = crate::accounts::AccountStore::open(&open.fake.dir).unwrap();
+    let id = open.fake.account.id;
+    command.set_rights(id, |_| Ok(Rights::ASK)).unwrap();
+    let asks = json!({"change": "asks"});
+    assert_eq!(ask(asks).await.refused(), is(409, "not_more"));
+    let one_is_so = json!({"change": "self", "send": "asks"});
+    assert_eq!(ask(one_is_so).await.refused(), is(409, "not_more"));
+    let less = json!({"change": "off"});
+    assert_eq!(ask(less).await.refused(), is(409, "not_more"));
+    command.set_rights(id, |_| Ok(Rights::OFF)).unwrap();
+    let statement = prepared(json!({"send": "asks", "change": "self"})).await;
+    assert_eq!(statement["action"], "right");
+    assert_eq!(statement["about"]["company"]["name"], "Studio Noord");
+    assert_eq!(
+        statement["about"]["rights"],
+        json!([{"kind": "change", "from": "off", "to": "self"}, {"kind": "send", "from": "off", "to": "asks"}])
+    );
+    same_shape(&statement, &example("yes-right"), "statement");
+    let again = prepared(json!({"change": "self", "send": "asks"})).await;
+    assert_eq!(
+        (&again["about"], &again["mark"]),
+        (&statement["about"], &statement["mark"])
+    );
+    let said = open.confirm(&path, &statement).await;
+    assert_eq!(outcome(&said), (json!("done"), Value::Null));
+    let rights = json!({"change": "self", "remove": "off", "send": "asks", "heavy": "off"});
+    assert_eq!(said.json()["company"]["rights"], rights);
+    let kept = crate::accounts::AccountStore::open(&open.fake.dir).unwrap();
+    let kept = kept.list().remove(0).rights;
+    assert_eq!((kept.change, kept.send), (Level::Auto, Level::Ask));
+    // The other statement is of what it was before.
+    let late = open.confirm(&path, &again).await;
+    assert_eq!(outcome(&late), (json!("not_done"), json!("changed")));
+    let tries = open.get("/companies").await["last_tries"].clone();
+    assert_eq!(
+        (&tries[0]["ticket"], &tries[0]["outcome"]),
+        (&statement["ticket"], &json!("done"))
+    );
+    assert_eq!(tries[1]["why"], "changed");
+    assert!(open.tries().await.is_empty(), "those are no bookings");
+}
+
+/// The owner takes something back, or says once more that they get no more than this: every yes to more that is on its way is over,
+/// also when the levels are again what they were.
+#[tokio::test]
+async fn taking_a_right_back_ends_a_yes_to_more() {
+    let open = on(Fake::new(Rights::ASK).await).await;
+    let (path, id) = (open.path(), open.fake.account.id);
+    let statement = async || {
+        let body = json!({"draws": ["books/right/1"], "rights": {"change": "self"}});
+        open.prepare(&path, body).await
+    };
+    // Said once more, over the socket.
+    let first = statement().await;
+    let same = json!({"change": "asks"}).to_string();
+    let said = open
+        .send("PATCH", &path, &serde_json::from_str(&same).unwrap())
+        .await;
+    assert_eq!(said.status, 200);
+    assert_eq!(
+        outcome(&open.confirm(&path, &first).await),
+        (json!("not_done"), json!("changed"))
+    );
+    // Another right, by the command line, down and up again.
+    let second = statement().await;
+    let command = crate::accounts::AccountStore::open(&open.fake.dir).unwrap();
+    command.set_rights(id, |_| Ok(Rights::OFF)).unwrap();
+    command.set_rights(id, |_| Ok(Rights::ASK)).unwrap();
+    assert_eq!(
+        outcome(&open.confirm(&path, &second).await),
+        (json!("not_done"), json!("changed"))
+    );
+    // By the command line and by a window, the same level said once more.
+    let again = statement().await;
+    let ask = [(crate::accounts::Kind::Change, crate::accounts::Level::Ask)];
+    crate::admin::set_rights(&command, "Studio Noord", &ask).unwrap();
+    assert_eq!(
+        outcome(&open.confirm(&path, &again).await),
+        (json!("not_done"), json!("changed"))
+    );
+    let again = statement().await;
+    let mut before = input(Rights::ASK);
+    before.rights.change = crate::accounts::Level::Auto;
+    command.update(id, &before, input(Rights::ASK)).unwrap();
+    assert_eq!(
+        outcome(&open.confirm(&path, &again).await),
+        (json!("not_done"), json!("changed"))
+    );
+    // A stop as well.
+    let third = statement().await;
+    let state = &open.fake.state;
+    state.yeses().unwrap().stop().unwrap();
+    crate::admin::resume(&open.fake.dir).unwrap();
+    assert_eq!(
+        open.confirm(&path, &third).await.refused(),
+        is(409, "no_approval")
+    );
+    assert_eq!(state.accounts.get(id).unwrap().rights, Rights::ASK);
+    let good = statement().await;
+    assert_eq!(outcome(&open.confirm(&path, &good).await).0, "done");
+    // Of one company, and not of another.
+    let other = state.accounts.add(input(Rights::ASK)).unwrap().id;
+    let of_other = format!("/companies/{other}");
+    let body = json!({"draws": ["books/right/1"], "rights": {"change": "self"}});
+    let statement = open.prepare(&of_other, body).await;
+    assert_eq!(
+        open.confirm(&path, &statement).await.refused(),
+        is(409, "no_approval")
+    );
+}
+
+/// What counts as the same as what the owner said yes to is agreed as well: the pairs of the contract come out here as they do there.
+#[test]
+fn the_same_is_what_the_contract_says() {
+    use crate::owner::{booking::BOOKING, right::RIGHT};
+    use crate::yes::Says;
+    let says = |text: &Value| {
+        let mut read: Value = serde_json::from_str(text.as_str().unwrap()).unwrap();
+        let form = [BOOKING, RIGHT]
+            .into_iter()
+            .find(|form| read["action"] == form.action && read["form"] == form.form)
+            .unwrap();
+        Says {
+            form,
+            about: read["about"].take(),
+            mark: read["mark"].as_str().map(str::to_owned),
+        }
+    };
+    let pairs = example("yes-same");
+    let pairs = pairs.as_array().unwrap();
+    assert!(pairs.len() > 10);
+    for pair in pairs {
+        let same = says(&pair["one"]) == says(&pair["other"]);
+        assert_eq!(json!(same), pair["same"], "{}", pair["what"]);
+    }
+}

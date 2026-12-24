@@ -189,6 +189,8 @@ pub async fn invoke(
                         return Err(format!("e-Boekhouden weigerde de verbinding: {error}"));
                     }
                     let call = json!({"type": 1, "invocationId": "0", "target": target, "arguments": [argument]});
+                    // Once more: getting this far took a few calls, each of up to half a minute.
+                    crate::ebapi::may_leave()?;
                     // From the first byte of this on, the hub may have it.
                     handed_over.store(true, Ordering::Relaxed);
                     socket
@@ -441,6 +443,19 @@ mod tests {
                 json!({"createdIds": [41, 42], "errorMessages": []})
             ))
         );
+    }
+
+    /// It may not go any more by the time the connection stands: then the job is not handed over, and that is no job of which nobody knows.
+    #[tokio::test]
+    async fn a_job_that_may_not_go_any_more_is_not_handed_over() {
+        let base = mock().await;
+        let cookies = vec![("auth-token".to_owned(), "jwt".to_owned())];
+        let hub = "factuur/abonnementenfactureren";
+        let argument = json!({"aantal": 2});
+        let job = invoke(&base, &cookies, hub, "create", &argument);
+        let still: crate::ebapi::Still = std::sync::Arc::new(|| Err("gestopt".to_owned()));
+        let outcome = crate::ebapi::leaving_if(still, job).await;
+        assert_eq!(outcome, Err("gestopt".to_owned()));
     }
 
     #[tokio::test]

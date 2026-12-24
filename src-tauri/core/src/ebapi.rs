@@ -52,18 +52,22 @@ pub struct ApiCall {
     /// fault. A change that ends so is neither done nor failed.
     #[serde(skip)]
     pub unclear: bool,
-    /// EB MCP held it back: it did not get its turn under the limit in time.
+    /// EB MCP held it back: it did not get its turn under the limit in time, or was not to leave any more by then.
     #[serde(skip)]
     pub no_turn: bool,
 }
 
-/// Why e-Boekhouden could not be read.
+/// Why nothing was looked at, or nothing left after it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unread {
     SignedOut,
     /// Too many calls at once, here or there, or EB MCP is being updated.
     Busy,
     NoAnswer,
+    /// EB MCP was told to stop (yes.rs).
+    Stopped,
+    /// The yes was good for a few minutes, and those were over before it left.
+    Expired,
 }
 
 impl ApiCall {
@@ -905,6 +909,12 @@ impl EbClient {
         if !cookies.is_empty() {
             request = request.header(reqwest::header::COOKIE, cookie_header(cookies));
         }
+        // A GET here can be a sending as well: the page that brings a payment file to the bank.
+        if let Err(why) = may_leave() {
+            call.no_turn = true;
+            call.error = Some(why);
+            return (call, None);
+        }
         let started = Instant::now();
         let result = request.send().await;
         let answer = match result {
@@ -1582,7 +1592,7 @@ fn left() -> Option<Duration> {
 }
 
 /// Whether the running task's call may still leave: asked right before it does.
-fn may_leave() -> Result<(), String> {
+pub(crate) fn may_leave() -> Result<(), String> {
     match left() {
         Some(left) if left.is_zero() => Err(TOO_LATE.into()),
         _ => STILL.try_with(|still| still()).unwrap_or(Ok(())),

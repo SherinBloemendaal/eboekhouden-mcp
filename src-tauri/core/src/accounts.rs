@@ -40,6 +40,10 @@ pub struct Account {
     /// Before 0.6.0 the file held one setting, `write`; `Rights` reads that too.
     #[serde(default, alias = "write")]
     pub rights: Rights,
+    /// Another word each time agents were given less here (`AccountStore::change`), whoever did that. What the owner is asked for a yes
+    /// to more is held against it, so taking something back ends every such yes that is on its way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub less: Option<String>,
 }
 
 /// How far AI clients may go with one kind of change.
@@ -232,6 +236,16 @@ impl<'de> Deserialize<'de> for Rights {
 }
 
 impl Account {
+    /// Gives it these levels. See `AccountStore::name_levels`.
+    fn named(&mut self, levels: &[(Kind, Level)]) {
+        for (kind, to) in levels {
+            if *to <= self.rights.level(*kind) {
+                self.less = Some(another());
+            }
+            *self.rights.of(*kind) = *to;
+        }
+    }
+
     /// Whether both sign in with the same: the user name, and where the password is.
     pub fn signs_in_as(&self, other: &Account) -> bool {
         self.username == other.username && self.store == other.store && self.op_ref == other.op_ref
@@ -368,6 +382,7 @@ impl AccountStore {
             op_vault: input.op_vault,
             administration: None,
             rights: input.rights,
+            less: None,
         };
         self.change(|accounts| {
             accounts.push(account.clone());
@@ -410,11 +425,13 @@ impl AccountStore {
                 account.op_title = input.op_title;
                 account.op_vault = input.op_vault;
             }
-            for kind in Kind::ALL {
-                if input.rights.level(kind) != before.rights.level(kind) {
-                    *account.rights.of(kind) = input.rights.level(kind);
-                }
-            }
+            let set = |kind: &Kind| input.rights.level(*kind) != before.rights.level(*kind);
+            let named: Vec<(Kind, Level)> = Kind::ALL
+                .into_iter()
+                .filter(set)
+                .map(|kind| (kind, input.rights.level(kind)))
+                .collect();
+            account.named(&named);
             Ok(())
         })
     }
@@ -432,9 +449,52 @@ impl AccountStore {
         id: Uuid,
         set: impl FnOnce(Rights) -> Result<Rights, String>,
     ) -> Result<Account, String> {
+        self.set_account_rights(id, |account| set(account.rights))
+    }
+
+    /// The levels somebody named. One that does not go up says that agents get no more than that, also when it was so already, and ends
+    /// every yes to more.
+    pub fn name_levels(&self, id: Uuid, levels: &[(Kind, Level)]) -> Result<Account, String> {
         self.change_one(id, |account| {
-            account.rights = set(account.rights)?;
+            account.named(levels);
             Ok(())
+        })
+    }
+
+    /// The same by all of the account.
+    pub fn set_account_rights(
+        &self,
+        id: Uuid,
+        set: impl FnOnce(&Account) -> Result<Rights, String>,
+    ) -> Result<Account, String> {
+        self.change_one(id, |account| {
+            account.rights = set(account)?;
+            Ok(())
+        })
+    }
+
+    /// Gives agents less, or says once more that they have no more than this: `set` may not give more, and is refused with that word.
+    pub fn give_less(
+        &self,
+        id: Uuid,
+        set: impl FnOnce(Rights) -> Rights,
+    ) -> Result<Account, NotLess> {
+        let mut more = false;
+        let done = self.change_one(id, |account| {
+            let to = set(account.rights);
+            more = Kind::ALL
+                .iter()
+                .any(|kind| to.level(*kind) > account.rights.level(*kind));
+            if more {
+                return Err(String::new());
+            }
+            account.rights = to;
+            account.less = Some(another());
+            Ok(())
+        });
+        done.map_err(|why| match more {
+            true => NotLess::More,
+            false => NotLess::Failed(why),
         })
     }
 
@@ -500,9 +560,21 @@ impl AccountStore {
         change: impl FnOnce(&mut Vec<Account>) -> Result<T, String>,
     ) -> Result<T, String> {
         let _alone = self.alone()?;
+        // What another program wrote counts here from now on, also when nothing comes of this change.
         self.read_again()?;
         let mut now = self.list();
+        let before: Vec<(Uuid, Rights)> = now.iter().map(|a| (a.id, a.rights)).collect();
         let done = change(&mut now)?;
+        for account in &mut now {
+            let was = before.iter().find(|(id, _)| *id == account.id);
+            let less = |(_, was): &(Uuid, Rights)| {
+                let down = |kind: &Kind| account.rights.level(*kind) < was.level(*kind);
+                Kind::ALL.iter().any(down)
+            };
+            if was.is_some_and(less) {
+                account.less = Some(another());
+            }
+        }
         let text = serde_json::to_string_pretty(&now).map_err(|e| e.to_string())?;
         crate::logstore::write_private(&self.path, text.as_bytes()).map_err(|e| e.to_string())?;
         *self.accounts.lock().unwrap() = now;
@@ -527,30 +599,26 @@ impl AccountStore {
 
     /// The lock on the list, as long as what this gives is there. It goes with the program that has it, also when that is killed.
     pub(crate) fn alone(&self) -> Result<File, String> {
-        let failed = |e: std::io::Error| format!("De lijst met accounts is niet te wijzigen: {e}");
-        let lock = File::options()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(self.path.with_extension("lock"))
-            .map_err(failed)?;
-        let until = std::time::Instant::now() + LOCK_WAIT;
-        loop {
-            match lock.try_lock() {
-                Ok(()) => return Ok(lock),
-                Err(fs::TryLockError::Error(e)) => return Err(failed(e)),
-                Err(fs::TryLockError::WouldBlock) if std::time::Instant::now() < until => {
-                    std::thread::sleep(std::time::Duration::from_millis(20));
-                }
-                Err(fs::TryLockError::WouldBlock) => {
-                    return Err(
-                        "Een andere EB MCP wijzigt de lijst met accounts op dit moment. Er is niets gewijzigd. Probeer het zo opnieuw."
-                            .into(),
-                    );
-                }
+        crate::logstore::alone(&self.path.with_extension("lock"), LOCK_WAIT).map_err(|e| {
+            match e.kind() {
+                std::io::ErrorKind::WouldBlock => "Een andere EB MCP wijzigt de lijst met accounts op dit moment. Er is niets gewijzigd. Probeer het zo opnieuw.".to_owned(),
+                _ => format!("De lijst met accounts is niet te wijzigen: {e}"),
             }
-        }
+        })
     }
+}
+
+/// Why `give_less` did nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotLess {
+    /// It would give more.
+    More,
+    Failed(String),
+}
+
+/// A word nobody has seen.
+fn another() -> String {
+    Uuid::new_v4().simple().to_string()
 }
 
 const GONE: &str = "Dit account bestaat niet meer";

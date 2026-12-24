@@ -1,0 +1,249 @@
+//! What came of the yeses the owner gave in Gideon, each for a week: when the answer to one got lost, Gideon asks after it by its ticket
+//! (`last_tries` in `contract/yes`). A file in the data folder, written before anything leaves on that yes.
+//!
+//! It says how the yes ended. What became of a booking itself stands in the history, and a try that has no end when the program starts is
+//! told from there (`Tries::open`).
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::approvals::{Approvals, Status};
+use crate::state::now_ms;
+use crate::yes::{Came, Ended, stamp};
+
+/// How long a try is kept.
+const KEPT: u64 = 8 * 24 * 60 * 60;
+
+const FILE: &str = "yeses.json";
+
+/// The name of one that could not be read, with the second it was set aside.
+const DAMAGED: &str = "yeses.json.damaged-";
+
+/// One yes that was good, and what came of it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Try {
+    pub ticket: String,
+    pub action: String,
+    /// What the owner calls the device he said it on.
+    pub device: String,
+    /// When it began, in seconds since 1970.
+    pub at: u64,
+    /// The proposals it was for.
+    #[serde(default)]
+    pub ids: Vec<u64>,
+    /// `None` while it goes on.
+    pub ended: Option<How>,
+}
+
+/// How a yes ended, with each of its parts where it is for several.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct How {
+    pub outcome: Whole,
+    pub why: Option<String>,
+    pub parts: Option<Vec<Part>>,
+}
+
+/// The outcome of a yes. `Partly` stands over parts only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Whole {
+    Done,
+    NotDone,
+    NotKnown,
+    Partly,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Part {
+    pub id: String,
+    pub outcome: Came,
+    pub why: Option<String>,
+}
+
+impl How {
+    pub fn one(ended: Ended) -> Self {
+        Self {
+            outcome: match ended.outcome {
+                Came::Done => Whole::Done,
+                Came::NotDone => Whole::NotDone,
+                Came::NotKnown => Whole::NotKnown,
+            },
+            why: ended.why.map(str::to_owned),
+            parts: None,
+        }
+    }
+
+    /// Of a yes for each of several: one that is not known makes the whole so, all alike makes that, and else it is partly.
+    pub fn of(parts: Vec<Part>) -> Self {
+        let any = |came| parts.iter().any(|part| part.outcome == came);
+        let outcome = match (any(Came::NotKnown), any(Came::Done), any(Came::NotDone)) {
+            (true, ..) => Whole::NotKnown,
+            (_, true, false) => Whole::Done,
+            (_, true, true) => Whole::Partly,
+            _ => Whole::NotDone,
+        };
+        Self {
+            outcome,
+            why: None,
+            parts: Some(parts),
+        }
+    }
+
+    pub fn body(&self) -> Value {
+        json!({"outcome": self.outcome, "why": self.why, "parts": self.parts})
+    }
+}
+
+impl Part {
+    pub fn new(id: u64, ended: Ended) -> Self {
+        Self {
+            id: id.to_string(),
+            outcome: ended.outcome,
+            why: ended.why.map(str::to_owned),
+        }
+    }
+}
+
+impl Try {
+    fn body(&self) -> Value {
+        let mut body = match &self.ended {
+            Some(how) => how.body(),
+            None => json!({"outcome": null, "why": null, "parts": null}),
+        };
+        body["ticket"] = json!(self.ticket);
+        body["at"] = json!(stamp(self.at));
+        body
+    }
+}
+
+/// How a booking stands that a yes was given to, told from the history: for one nobody waited for.
+pub fn how_it_stands(approvals: &Approvals, id: u64) -> Ended {
+    let detail = approvals.get(id);
+    // Part of it was carried out before it failed: that is not nothing.
+    if detail.as_ref().is_some_and(|detail| detail.some_done) {
+        return Ended::NOT_KNOWN;
+    }
+    match detail.map(|detail| detail.record.status) {
+        Some(Status::Done) => Ended::DONE,
+        Some(Status::Failed) => Ended::not_done("failed"),
+        Some(Status::Refused | Status::Lapsed) => Ended::not_done("refused"),
+        // It waits again, so nothing left.
+        Some(Status::Waiting) => Ended::not_done("not_looked"),
+        // Or it is not there any more, and then nobody can say.
+        _ => Ended::NOT_KNOWN,
+    }
+}
+
+/// Whether tries of the last days stand in a file that was set aside.
+fn some_lost(file: &Path) -> bool {
+    let since = (now_ms() / 1000).saturating_sub(KEPT);
+    let Some(Ok(files)) = file.parent().map(std::fs::read_dir) else {
+        return true;
+    };
+    files.flatten().any(|one| {
+        let name = one.file_name();
+        let at = name.to_str().and_then(|name| name.strip_prefix(DAMAGED));
+        at.is_some_and(|at| at.parse::<u64>().is_ok_and(|at| at > since))
+    })
+}
+
+#[derive(Default)]
+pub struct Tries {
+    /// Where they are written. Without it they live in memory only.
+    file: Option<PathBuf>,
+    /// The file of before could not be opened. It stays as it is, and no yes is carried out: that could not be written down.
+    closed: bool,
+    all: Mutex<Vec<Try>>,
+}
+
+impl Tries {
+    /// The tries of before. One without an end broke off with the program: `approvals` knows by now what became of its bookings, and of
+    /// one that was about something else nobody does.
+    pub fn open(data: &Path, approvals: &Approvals) -> Self {
+        let file = data.join(FILE);
+        let mut closed = false;
+        let mut all: Vec<Try> = match std::fs::read(&file) {
+            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
+                log::error!("what came of earlier yeses is damaged, and is set aside: {e}");
+                let aside = data.join(format!("{DAMAGED}{}", now_ms() / 1000));
+                closed = std::fs::rename(&file, aside).is_err();
+                Vec::new()
+            }),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => {
+                log::error!(
+                    "what came of earlier yeses cannot be opened, so none is carried out: {e}"
+                );
+                closed = true;
+                Vec::new()
+            }
+        };
+        for one in all.iter_mut().filter(|one| one.ended.is_none()) {
+            one.ended = Some(match one.ids.is_empty() {
+                true => How::one(Ended::NOT_KNOWN),
+                false => {
+                    let part = |id: &u64| Part::new(*id, how_it_stands(approvals, *id));
+                    How::of(one.ids.iter().map(part).collect())
+                }
+            });
+        }
+        let tries = Self {
+            file: Some(file),
+            closed,
+            all: Mutex::new(all),
+        };
+        let _ = tries.write(&tries.lock());
+        tries
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<Try>> {
+        self.all.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn write(&self, all: &[Try]) -> Result<(), String> {
+        let Some(file) = &self.file else {
+            return Ok(());
+        };
+        if self.closed {
+            return Err("the file of before cannot be opened".into());
+        }
+        let bytes = serde_json::to_vec(all).map_err(|e| e.to_string())?;
+        crate::logstore::write_private(file, &bytes).map_err(|e| e.to_string())
+    }
+
+    /// Writes down that a yes is carried out, before anything is. `Err`: it is not on the disk, and then nothing may be.
+    pub fn begin(&self, one: Try) -> Result<(), String> {
+        let mut all = self.lock();
+        let now = one.at;
+        all.retain(|one| one.at + KEPT > now);
+        all.push(one);
+        self.write(&all).inspect_err(|_| {
+            all.pop();
+        })
+    }
+
+    /// Writes down how it ended. When the disk does not take that, it is told from the history at the next start.
+    pub fn end(&self, ticket: &str, how: How) {
+        let mut all = self.lock();
+        if let Some(one) = all.iter_mut().find(|one| one.ticket == ticket) {
+            one.ended = Some(how);
+        }
+        if let Err(why) = self.write(&all) {
+            log::error!("how a yes ended is not on the disk: {why}");
+        }
+    }
+
+    /// Those of an action, the oldest first, as the contract has them. `None` when some of them may be missing: a yes that is not there
+    /// did nothing, and that cannot be said then.
+    pub fn last(&self, action: &str) -> Option<Vec<Value>> {
+        if self.closed || self.file.as_deref().is_some_and(some_lost) {
+            return None;
+        }
+        let all = self.lock();
+        let of = all.iter().filter(|one| one.action == action);
+        Some(of.map(Try::body).collect())
+    }
+}

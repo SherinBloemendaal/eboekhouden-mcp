@@ -1,0 +1,236 @@
+//! The yes to one or more proposals: what it says (`booking`, `contract/yes`), and what is done on it.
+//!
+//! What is done is the road of every yes: the tool of the proposal runs again, and only what is still the very same goes out (again.rs).
+//! So nothing here sends anything. One that changed is left out and the others go.
+
+use std::sync::Arc;
+
+use axum::body::Bytes;
+use axum::extract::rejection::BytesRejection;
+use axum::extract::{RawQuery, State};
+use axum::response::Response;
+use serde_json::{Value, json};
+
+use super::api::{Refused, answer, body, query};
+use super::tries::{How, Part, Tries, Try, how_it_stands};
+use super::{shapes, yeses};
+use crate::approvals::{AsShown, Good, Status, Told, Whole};
+use crate::ebapi::Unread;
+use crate::state::{AppEvent, AppState, now_ms};
+use crate::yes::{CHANGED, EXPIRED, Ended, Form, STOPPED, Says, Taken};
+
+pub const BOOKING: Form = Form {
+    action: "booking",
+    form: 1,
+};
+
+/// The most proposals in one yes: each takes about five calls, there are sixty a minute, and a statement lives five minutes.
+const MOST: usize = 10;
+
+/// What this yes is about, as a ticket has it.
+const THING: &str = "proposals";
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Prepare {
+    #[serde(default)]
+    draws: Option<Vec<String>>,
+    proposals: Vec<Shown>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Shown {
+    id: String,
+    version: u64,
+    shown: String,
+}
+
+/// All that has to be seen of one proposal before a yes to it. Its words say everything there is, but for the lines of an invoice that
+/// is mailed: those stand beside them.
+fn one(state: &AppState, whole: &Whole, mark: &str) -> Value {
+    let all = shapes::proposal(whole);
+    let account = state.accounts.get(whole.record.proposal.account_id);
+    let administration = account.and_then(|account| account.administration);
+    let mail = &all["mail"]["invoice"];
+    json!({
+        "id": all["id"],
+        "version": all["version"],
+        "company": {
+            "id": all["company"]["id"],
+            "name": all["company"]["name"],
+            // As e-Boekhouden calls it. Null before the first sign-in.
+            "administration": administration.as_deref().map(crate::readable::one_line),
+        },
+        "kind": all["right"],
+        "about": all["about"],
+        "what": all["what"],
+        "total": all["total"],
+        "for_good": all["for_good"],
+        "warnings": all["warnings"],
+        "words": all["words"],
+        "invoice": mail,
+        "file": all["paper"],
+        "mark": mark,
+    })
+}
+
+fn says(form: Form, proposals: Vec<Value>) -> Says {
+    Says {
+        form,
+        about: json!({"proposals": proposals}),
+        // Each has its own.
+        mark: None,
+    }
+}
+
+/// The statement of all the owner has to see before a yes to these proposals. It reads nothing at e-Boekhouden: that is looked at after
+/// the yes, and nothing goes out that is something else by then.
+pub(super) async fn prepare(
+    State(state): State<Arc<AppState>>,
+    RawQuery(given): RawQuery,
+    bytes: Result<Bytes, BytesRejection>,
+) -> Response {
+    let prepare = async {
+        let [] = query(given.as_deref(), [])?;
+        let Prepare { draws, proposals } = body(bytes)?;
+        let form = yeses::prepares_with(&state, &[BOOKING], draws).await?;
+        if !(1..=MOST).contains(&proposals.len()) {
+            return Err(Refused::bad(format!(
+                "Een akkoord is voor 1 tot {MOST} voorstellen."
+            )));
+        }
+        let mut shown = Vec::new();
+        for one in &proposals {
+            let id: u64 = one.id.parse().map_err(|_| Refused::no_proposal())?;
+            if one.id != id.to_string() {
+                return Err(Refused::no_proposal());
+            }
+            if shown.iter().any(|(other, _)| *other == id) {
+                return Err(Refused::bad("Een voorstel staat er twee keer in."));
+            }
+            let seen = AsShown {
+                revision: one.version,
+                word: &one.shown,
+            };
+            shown.push((id, seen));
+        }
+        // A fixed order, so two statements of the same are the same.
+        shown.sort_by_key(|(id, _)| *id);
+        let whole = state.approvals.whole_marked(&shown);
+        let whole = whole.map_err(|(id, why)| Refused::of(why, &state, id))?;
+        let all = whole
+            .iter()
+            .map(|(whole, mark)| one(&state, whole, mark))
+            .collect();
+        yeses::statement(&state, THING, says(form, all)).await
+    };
+    answer(prepare.await)
+}
+
+pub(super) async fn confirm(
+    State(state): State<Arc<AppState>>,
+    given: Result<Bytes, BytesRejection>,
+) -> Response {
+    let ended = yeses::on_yes(&state, BOOKING, THING, given, carry_out).await;
+    answer(ended.map(|ended| ended.unwrap_or_else(|| Ended::NOT_KNOWN.body())))
+}
+
+/// Gives each proposal its yes, hears what comes of it, and writes that down.
+async fn carry_out(state: Arc<AppState>, taken: Taken) -> Value {
+    let agreed = taken.about()["proposals"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let id_of = |one: &Value| one["id"].as_str().and_then(|id| id.parse::<u64>().ok());
+    let ids: Vec<u64> = agreed.iter().filter_map(id_of).collect();
+    let nothing = |why| {
+        How::of(
+            ids.iter()
+                .map(|id| Part::new(*id, Ended::not_done(why)))
+                .collect(),
+        )
+    };
+    // On the disk before anything can leave.
+    let begins = Try {
+        ticket: taken.ticket.clone(),
+        action: BOOKING.action.to_owned(),
+        device: taken.device.clone(),
+        at: now_ms() / 1000,
+        ids: ids.clone(),
+        ended: None,
+    };
+    let Some(tries) = state.tries().cloned() else {
+        return nothing("other").body();
+    };
+    let begun = tries.clone();
+    let begun = tokio::task::spawn_blocking(move || begun.begin(begins)).await;
+    if let Err(why) = begun.unwrap_or_else(|e| Err(e.to_string())) {
+        log::error!("a yes was not carried out, since it could not be written down: {why}");
+        return nothing("other").body();
+    }
+    let good = Good {
+        until: taken.until * 1000,
+        stop_mark: taken.mark.clone(),
+    };
+    // It writes to the disk for each of them.
+    let (all, to) = (state.clone(), ids.clone());
+    let given = tokio::task::spawn_blocking(move || {
+        let same = |whole: &Whole, mark: &str| {
+            let id = whole.record.proposal.id;
+            let now = one(&all, whole, mark);
+            agreed
+                .iter()
+                .any(|one| id_of(one) == Some(id) && *one == now)
+        };
+        all.approvals.approve_same(&to, &good, &same, now_ms())
+    })
+    .await;
+    // It broke off: which of them got their yes nobody knows.
+    let Ok(given) = given else {
+        let unknown = ids.iter().map(|id| Part::new(*id, Ended::NOT_KNOWN));
+        let how = How::of(unknown.collect());
+        ends(tries, taken.ticket, how.clone()).await;
+        return how.body();
+    };
+    let _ = state.events.send(AppEvent::ApprovalsChanged);
+    let mut parts = Vec::new();
+    for (id, told) in given {
+        let ended = match told {
+            None => Ended::not_done(CHANGED),
+            Some(told) => came_of(&state, id, told).await,
+        };
+        parts.push(Part::new(id, ended));
+    }
+    let how = How::of(parts);
+    ends(tries, taken.ticket, how.clone()).await;
+    how.body()
+}
+
+/// Writes down how a yes ended, before it is answered.
+pub(super) async fn ends(tries: Arc<Tries>, ticket: String, how: How) {
+    let _ = tokio::task::spawn_blocking(move || tries.end(&ticket, how)).await;
+}
+
+/// What came of the yes to one proposal.
+async fn came_of(state: &AppState, id: u64, told: tokio::sync::oneshot::Receiver<Told>) -> Ended {
+    match told.await {
+        Ok(Told::Waits) => Ended::not_done(match state.approvals.why_not_sent(id) {
+            Some(Unread::Stopped) => STOPPED,
+            Some(Unread::Expired) => EXPIRED,
+            Some(_) => "not_looked",
+            None => CHANGED,
+        }),
+        Ok(Told::Ended { .. }) => match state.approvals.get(id).map(|d| d.record.status) {
+            Some(Status::Waiting | Status::Running) | None => Ended::NOT_KNOWN,
+            _ => how_it_stands(&state.approvals, id),
+        },
+        Err(_) => Ended::NOT_KNOWN,
+    }
+}
+
+/// What came of the yeses to proposals, beside the list of those.
+pub(super) fn last_tries(state: &AppState) -> Option<Vec<Value>> {
+    let tries = state.tries().map(|tries| tries.last(BOOKING.action));
+    tries.unwrap_or_else(|| Some(Vec::new()))
+}

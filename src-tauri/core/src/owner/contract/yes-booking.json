@@ -1,0 +1,71 @@
+{
+  "format": 1,
+  "action": "booking",
+  "server": "books",
+  "form": 1,
+  "ticket": "3e9a51c07b2d4f688a1c5e7d90b2f364",
+  "expires": "2026-12-24T14:05:00Z",
+  "about": {
+    "proposals": [
+      {
+        "id": "4417",
+        "version": 1,
+        "company": {"id": "7b0e2c54-1d3f-4a86-9c57-2e8f40d1a6b3", "name": "Noordduin Verhuur", "administration": "Noordduin Verhuur B.V."},
+        "kind": "change",
+        "about": "Houthandel De Eik",
+        "what": "Factuur ontvangen",
+        "total": "128429",
+        "for_good": false,
+        "warnings": [{"kind": "second", "text": "Factuur HE-26-4417 van relatie 812 staat ook in voorstel 4402."}],
+        "words": [
+          {"label": "Let op, een tweede", "value": "Factuur HE-26-4417 van relatie 812 staat ook in voorstel 4402."},
+          {"label": "Soort", "value": "Factuur ontvangen"},
+          {"label": "Datum", "value": "17-12-2026"},
+          {"label": "Rekening", "value": "1600 Crediteuren"},
+          {"label": "Relatie", "value": "812 Houthandel De Eik"},
+          {"label": "Factuur", "value": "HE-26-4417"},
+          {"label": "Bedragen", "value": "excl. btw"},
+          {"label": "Regel 1", "value": "7010 Inkoop materialen: 1061,40 (BTW hoog 21%)"},
+          {"label": "Btw", "value": "222,89"},
+          {"label": "Totaal", "value": "1284,29"}
+        ],
+        "invoice": null,
+        "file": {"name": "De Eik HE-26-4417.pdf", "bytes": 184320, "content_type": "application/pdf", "sha256": "df9d69d826562955b9567bb5573926d773476e08b538f92bb24247f4cee0c208"},
+        "mark": "1f0c7e52b9a34d6880c1f5e2d7b39a4650e8c2f1a7d94b3682f05c6e1d9ab473"
+      },
+      {
+        "id": "4428",
+        "version": 2,
+        "company": {"id": "c41f9d08-6e2a-4b75-8f13-95a07c3be2d6", "name": "Noordduin Bouw", "administration": null},
+        "kind": "send",
+        "about": "Zorggroep Het Lage Land",
+        "what": "Factuur 2026-0141 mailen",
+        "total": "369050",
+        "for_good": true,
+        "warnings": [],
+        "words": [
+          {"label": "Aan", "value": "administratie@lageland-zorg.example"},
+          {"label": "Van", "value": "Noordduin Bouw <facturen@noordduin.example>"},
+          {"label": "Onderwerp", "value": "Factuur 2026-0141 van Noordduin Bouw"},
+          {"label": "Bijlage", "value": "factuur 2026-0141 als pdf"},
+          {"label": "Gevolg", "value": "dit verstuurt echte e-mail en is niet terug te draaien"},
+          {"label": "Bericht", "value": "Beste administratie,\n\nIn de bijlage staat factuur 2026-0141.\n\nMet vriendelijke groet,\nNoordduin Bouw"}
+        ],
+        "invoice": {
+          "number": "2026-0141",
+          "day": "2026-12-22",
+          "term_days": 30,
+          "with_vat": false,
+          "lines": [
+            {"text": "Gevel noordkant herstellen, uur", "quantity": "38", "price": "6500", "vat": "Btw hoog 21%"},
+            {"text": "Mortel en verf", "quantity": "1", "price": null, "vat": "Btw hoog 21%"}
+          ],
+          "total": "369050"
+        },
+        "file": null,
+        "mark": "8a6d2f94c0e7415bb35e1c8f7a02d96e4b1f83c5d7a92e60f4c8b1537e0d2a96"
+      }
+    ]
+  },
+  "mark": null
+}

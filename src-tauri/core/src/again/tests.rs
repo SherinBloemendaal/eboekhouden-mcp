@@ -51,6 +51,9 @@ mod owner;
 mod socket;
 /// The server and the app as they really start.
 mod starts;
+/// The yes of the owner over that socket, and the stop.
+#[cfg(unix)]
+mod yes;
 
 struct Fake {
     base: String,

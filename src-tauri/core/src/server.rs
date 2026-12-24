@@ -493,6 +493,13 @@ pub async fn run(config: Config, accounts: AccountStore) -> Result<(), String> {
     state.set_chat_approval(config.chat_approval);
     state.set_client_approval(config.client_approval);
     state.set_keep(config.keep);
+    // Off: there is nothing to check a yes of the owner with, so none is taken (docs/OWNER.md, step E).
+    state.open_yeses(&config.data, None);
+    if state.stop_mark().is_none() {
+        log::warn!(
+            "EB MCP is gestopt, of kan niet lezen of dat zo is: er gaat niets naar e-Boekhouden tot dat is opgeheven"
+        );
+    }
     state.take_up(&config.data);
     crate::tools::limit_files_to(config.files.clone());
 

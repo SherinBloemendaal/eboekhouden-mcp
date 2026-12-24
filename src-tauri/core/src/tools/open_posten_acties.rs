@@ -582,11 +582,12 @@ impl EbMcp {
             }
             let answer = match this.change(&run, "POST", "openpost/verrekenen", Some(&built.body)).await {
                 Ok(answer) => Ok(answer),
-                Err(Halt::Error(e) | Halt::Refused(e)) if built::zeker_niet_gedaan(&e) => {
+                Err(halt) if halt.nothing_happened() => {
+                    let e = halt.text();
                     return Err(Halt::Error(format!("{e}. Er is niets verrekend")));
                 }
                 // A timeout, a lost connection or a server error: the two mutaties may be booked all the same.
-                Err(Halt::Error(e) | Halt::Refused(e)) => Err(e),
+                Err(Halt::Error(e) | Halt::Refused(e) | Halt::Held(e)) => Err(e),
             };
             // What is open afterwards is read back, so the answer says what e-Boekhouden really did. A failed
             // read does not undo the verrekening, so it is reported as unknown and not as an error.
@@ -705,7 +706,7 @@ impl EbMcp {
             // The approval may have waited: an amount, an IBAN or the own IBAN may have changed since, and the
             // user approved the payments as they were shown.
             let (nu, _, payments) = this.opa_betaalbestand(&run, &args).await.map_err(|e| match e {
-                Halt::Error(e) | Halt::Refused(e) => Halt::Error(format!("{e}. Na het akkoord is alles opnieuw gelezen; er is geen betaalbestand gemaakt")),
+                Halt::Error(e) | Halt::Refused(e) | Halt::Held(e) => Halt::Error(format!("{e}. Na het akkoord is alles opnieuw gelezen; er is geen betaalbestand gemaakt")),
             })?;
             if nu.body != built.body || nu.lines != built.lines {
                 return Err(Halt::Error(
@@ -719,7 +720,7 @@ impl EbMcp {
                     "EB MCP heeft voor {} geen werkende sessie op de oude site van e-Boekhouden, en die is nodig om naar de bank te sturen. Log het account opnieuw in (inloggen), of laat naar_bank weg om alleen het bestand te maken. Er is niets gemaakt.",
                     run.account.label
                 );
-                run.could_not_look(&why);
+                run.could_not_look(crate::ebapi::Unread::NoAnswer, &why);
                 return Err(Halt::Error(why));
             }
             let query = vec![("isCreditFactuur".to_owned(), "false".to_owned())];
@@ -730,10 +731,11 @@ impl EbMcp {
             });
             let answer = match this.change_query(&run, "POST", "openpost/export/betaalbestand", &query, Some(&built.body)).await {
                 Ok(answer) => answer,
-                Err(Halt::Error(e) | Halt::Refused(e)) if built::zeker_niet_gedaan(&e) => {
+                Err(halt) if halt.nothing_happened() => {
+                    let e = halt.text();
                     return Err(Halt::Error(format!("e-Boekhouden heeft het betaalbestand niet gemaakt: {e}")));
                 }
-                Err(Halt::Error(e) | Halt::Refused(e)) => return Ok(onbekend(&e)),
+                Err(Halt::Error(e) | Halt::Refused(e) | Halt::Held(e)) => return Ok(onbekend(&e)),
             };
             let (file_id, aantal) = match betaalbestand_gemaakt(&answer) {
                 Ok(made) => made,
@@ -814,7 +816,19 @@ impl EbMcp {
                                 page = got;
                                 call
                             })
-                            .await?;
+                            .await;
+                        let call = match call {
+                            Ok(call) => call,
+                            // The file is there, and it did not go to the bank.
+                            Err(halt) => {
+                                done["naar_bank"] = json!({
+                                    "uitkomst": "niet_verstuurd",
+                                    "bank": "ING",
+                                    "let_op": format!("Het bestand is wel gemaakt, maar niet naar ING gestuurd. {}", halt.text()),
+                                });
+                                return Ok(done);
+                            }
+                        };
                         naar_ing(
                             call.status,
                             page.as_ref().map(|p| p.body.as_str()),

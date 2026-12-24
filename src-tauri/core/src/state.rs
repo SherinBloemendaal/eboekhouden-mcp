@@ -117,6 +117,11 @@ pub struct AppState {
     updating: AtomicBool,
     /// The sign-ins that run and how the last one of each account ended (signin.rs).
     pub signins: Arc<crate::signin::Signins>,
+    /// The yeses of the owner in his own app, and the stop (`open_yeses`). Not there in the app with windows.
+    yeses: OnceLock<Arc<crate::yes::Yeses>>,
+    /// What came of those yeses.
+    #[cfg(unix)]
+    tries: OnceLock<Arc<crate::owner::tries::Tries>>,
     /// Starts a sign-in the way the app's own button does. Set once the app runs (lib.rs).
     sign_in: OnceLock<Box<dyn Fn(Uuid) + Send + Sync>>,
     /// How long a tool call waits for the user's approval, in seconds; 0 when it answers at once with status
@@ -225,6 +230,9 @@ impl AppState {
             at_turn: Mutex::default(),
             #[cfg(test)]
             after_turn: Mutex::default(),
+            yeses: OnceLock::new(),
+            #[cfg(unix)]
+            tries: OnceLock::new(),
             revived: Mutex::default(),
         }
     }
@@ -242,6 +250,43 @@ impl AppState {
     /// Whether EB MCP runs without a window (`eb-mcp-server`).
     pub fn headless(&self) -> bool {
         self.headless.load(Ordering::Relaxed)
+    }
+
+    /// From here on a stop holds for everything that leaves, and yeses of the owner are kept. Once, before anything is taken up. Without
+    /// a `checker` no such yes is ever taken.
+    pub fn open_yeses(&self, data: &std::path::Path, checker: Option<crate::yes::Checker>) {
+        self.open_yeses_for(data, checker, crate::yes::LIFE);
+    }
+
+    /// The same with statements that are good for this long.
+    pub(crate) fn open_yeses_for(
+        &self,
+        data: &std::path::Path,
+        checker: Option<crate::yes::Checker>,
+        life: Duration,
+    ) {
+        let yeses = crate::yes::Yeses::new(data.to_path_buf(), checker, life);
+        let yeses = self.yeses.get_or_init(|| Arc::new(yeses)).clone();
+        self.approvals.stop_by(move || yeses.mark());
+        #[cfg(unix)]
+        self.tries
+            .get_or_init(|| Arc::new(crate::owner::tries::Tries::open(data, &self.approvals)));
+    }
+
+    #[cfg(unix)]
+    pub fn tries(&self) -> Option<&Arc<crate::owner::tries::Tries>> {
+        self.tries.get()
+    }
+
+    pub fn yeses(&self) -> Option<&Arc<crate::yes::Yeses>> {
+        self.yeses.get()
+    }
+
+    /// The mark of the last stop, `None` while there is one.
+    pub fn stop_mark(&self) -> Option<String> {
+        self.yeses
+            .get()
+            .map_or(Some(String::new()), |yeses| yeses.mark())
     }
 
     /// Goes on with what was kept in the data folder, once the approvals are open: what the account list does not allow any

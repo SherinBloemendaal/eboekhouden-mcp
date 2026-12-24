@@ -749,22 +749,6 @@ pub(super) fn verrekend(answer: &Value, posten: &[Post], open_na: Option<&[Post]
     })
 }
 
-/// Whether an error of a change means e-Boekhouden certainly did not do it: it refused in words, the session
-/// was gone, or the request never went out. A timeout or a lost connection can come after the change was done.
-pub(super) fn zeker_niet_gedaan(error: &str) -> bool {
-    [
-        "e-Boekhouden weigert dit",
-        "Niet (meer) ingelogd",
-        "Niet ingelogd",
-        "Geen toegang",
-        "Dit bestaat niet (meer) bij e-Boekhouden",
-        "e-Boekhouden vraagt om rustiger",
-        crate::ebapi::TOO_LATE,
-    ]
-    .iter()
-    .any(|start| error.starts_with(start))
-}
-
 /// An IBAN as e-Boekhouden's own form cleans it: no spaces or dots, capitals.
 pub(super) fn iban_schoon(value: &str) -> String {
     value
