@@ -36,6 +36,9 @@ async fn the_first_of_two_equal_ones_says_that_the_second_was_done() {
     let approvals = &fake.state.approvals;
     assert_eq!(approvals.approve_shown(second, 1, now_ms()), Ok(()));
     assert_eq!(fake.ended(second).await.status, Status::Done);
+    // At once, and not only when somebody says yes to it.
+    assert_eq!(revision(&fake, first), 2);
+    assert!(done_already(&fake, first).is_some());
 
     assert_eq!(
         approvals.approve_shown(first, 1, now_ms()),
@@ -844,4 +847,177 @@ async fn an_amount_is_the_same_with_and_without_btw() {
     assert!(done_already(&fake, id).is_some());
     let other = talk.call("mutatie_toevoegen", spent("excl", 121)).await;
     assert!(other.text.contains("3908"), "{}", other.text);
+}
+
+fn waits_too(fake: &Fake, id: u64) -> Option<String> {
+    let lines = fake.state.approvals.get(id).unwrap().record.proposal.lines;
+    let line = lines.into_iter().find(|l| l.label == "Let op, een tweede");
+    line.map(|line| line.value)
+}
+
+/// What a proposal says of others that wait is of its version: a restart changes nothing, and one that is taken back makes a new
+/// version of the one that named it.
+#[tokio::test]
+async fn others_that_wait_are_named_by_version() {
+    for exact in [true, false] {
+        let fake = Fake::new(Rights::ASK).await.serve(false).await;
+        let talk = fake.talk().await;
+        let first = talk.call("mutatie_toevoegen", invoice("Hout")).await.id();
+        let mut call = invoice(if exact { "Hout" } else { "Mortel" });
+        call["ook_naast_voorstel"] = json!(first);
+        if !exact {
+            call.as_object_mut().unwrap().remove("ook_naast_voorstel");
+        }
+        let second = talk.call("mutatie_toevoegen", call).await.id();
+        let words = waits_too(&fake, second).unwrap();
+        let again = fake.killed_and_started().await;
+        for id in [first, second] {
+            assert_eq!(revision(&again, id), 1);
+        }
+        assert_eq!(waits_too(&again, first), None, "{exact}");
+        assert_eq!(waits_too(&again, second), Some(words), "{exact}");
+
+        let talk = again.talk().await;
+        talk.call("akkoord_intrekken", json!({"voorstel_id": first}))
+            .await;
+        assert_eq!(revision(&again, second), 2);
+        assert_eq!(waits_too(&again, second), None, "{exact}");
+    }
+}
+
+/// Two equal ones wait, the one is booked and deleted again: the other does not go on saying that it is there.
+#[tokio::test]
+async fn a_deleted_booking_is_not_there_for_an_equal_one_either() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let talk = fake.talk().await;
+    let first = talk.call("mutatie_toevoegen", invoice("Hout")).await.id();
+    let mut again = invoice("Hout");
+    again["ook_naast_voorstel"] = json!(first);
+    let second = talk.call("mutatie_toevoegen", again).await.id();
+    let approvals = &fake.state.approvals;
+    assert_eq!(approvals.approve_shown(first, 1, now_ms()), Ok(()));
+    fake.ended(first).await;
+    assert!(done_already(&fake, second).is_some());
+    fake.edits("2026-0141");
+    fake.deletes();
+    let delete = talk
+        .call("mutatie_verwijderen", json!({"nr": 3908}))
+        .await
+        .id();
+    assert!(approvals.decide(delete, true, now_ms()));
+    assert_eq!(fake.ended(delete).await.status, Status::Done);
+    assert_eq!(done_already(&fake, second), None);
+}
+
+/// An edit of which nobody knows whether it came through keeps the bank line, and counts for nothing once its mutation is deleted.
+#[tokio::test]
+async fn an_unknown_edit_keeps_its_line_and_goes_with_its_mutation() {
+    let rights = Rights {
+        delete: Level::Auto,
+        ..Rights::AUTO
+    };
+    let fake = Fake::new(rights).await.serve(false).await;
+    let talk = fake.talk().await;
+    let on_line = |line: u64, factuur: &str| {
+        let mut call = invoice("Hout");
+        call["bankregel_id"] = json!(line);
+        call["factuur"] = json!(factuur);
+        call
+    };
+    let _ = another_booking(&fake);
+    assert!(!talk.call("mutatie_toevoegen", on_line(7, "F1")).await.error);
+    fake.edits("F1");
+    fake.answer("PUT mutatie", json!({"__status": 500}));
+    let edit = talk
+        .call("mutatie_wijzigen", json!({"nr": 3908, "factuur": "F2"}))
+        .await;
+    assert_eq!(edit.json()["status"], "onbekend");
+    // Another bank line is another thing, whatever its number.
+    let other = talk.call("mutatie_toevoegen", on_line(8, "F2")).await;
+    assert!(other.text.contains("3908"), "{}", other.text);
+    // Without a line it may be the one of that edit.
+    let mut by_hand = invoice("Hout");
+    by_hand["factuur"] = json!("F2");
+    by_hand["datum"] = json!("2026-11-20");
+    fake.answer("POST mutatie", json!({"mutNr": 3950}));
+    let waits = talk.call("mutatie_toevoegen", by_hand.clone()).await.id();
+    let told = |id: u64| {
+        let proposal = fake.state.approvals.get(id).unwrap().record.proposal;
+        proposal
+            .lines
+            .into_iter()
+            .map(|l| l.label)
+            .collect::<Vec<_>>()
+    };
+    assert!(told(waits).contains(&"Let op, al eerder verstuurd".to_owned()));
+    fake.deletes();
+    assert!(
+        !talk
+            .call("mutatie_verwijderen", json!({"nr": 3908}))
+            .await
+            .error
+    );
+    assert!(
+        !told(waits).contains(&"Let op, al eerder verstuurd".to_owned()),
+        "{:?}",
+        told(waits)
+    );
+}
+
+/// A payment that is taken out of a mutation of several is not paid any more.
+#[tokio::test]
+async fn a_payment_that_was_taken_out_is_not_there() {
+    let fake = Fake::new(Rights::AUTO).await.serve(false).await;
+    let talk = fake.talk().await;
+    let one = |relatie: u64, factuur: &str| json!({"relatie_id": relatie, "factuur": factuur, "bedrag": 50});
+    let pay = |betalingen: Value| {
+        json!({
+            "soort": "factuurbetaling_verstuurd", "datum": "2026-11-06", "rekening": "1010", "betalingen": betalingen
+        })
+    };
+    let both = pay(json!([one(812, "F1"), one(900, "F9")]));
+    assert!(!talk.call("mutatie_toevoegen", both).await.error);
+    let row = |relatie: u64, factuur: &str| json!({"bedrag": 50, "openPostModel": {"relatieId": relatie, "factuurNummer": factuur}});
+    fake.answer(
+        "GET mutatie/nr/3908/model",
+        json!({
+            "mutatie": {"nr": 3908, "soort": 4, "datum": "2026-11-06T00:00:00", "rekening": 11, "omschrijving": ""},
+            "mutatieRegels": [row(812, "F1"), row(900, "F9")]
+        }),
+    );
+    fake.answer("PUT mutatie", json!({}));
+    let edit = json!({"nr": 3908, "betalingen": [one(812, "F1")]});
+    let edit = talk.call("mutatie_wijzigen", edit).await;
+    assert!(!edit.error, "{}", edit.text);
+    let sent = fake.sent().len();
+    let apart = talk
+        .call("mutatie_toevoegen", pay(json!([one(900, "F9")])))
+        .await;
+    assert!(apart.text.contains("3908"), "{}", apart.text);
+    assert_eq!(fake.sent().len(), sent + 1);
+    // The one that stayed is still there.
+    talk.call("mutatie_toevoegen", pay(json!([one(812, "F1")])))
+        .await
+        .id();
+}
+
+impl Fake {
+    /// Mutation 3908 as it is, an invoice with this number, so it can be edited and deleted.
+    fn edits(&self, factuur: &str) {
+        self.answer(
+            "GET mutatie/nr/3908/model",
+            json!({
+                "mutatie": {"nr": 3908, "soort": 1, "datum": "2026-11-06T00:00:00", "rekening": 11, "relatieId": 812, "factuur": factuur, "omschrijving": "Hout", "inEx": "IN"},
+                "mutatieRegels": [{"index": 0, "tegenRekening": 45, "btwCode": "GEEN", "bedrag": 1284.29}]
+            }),
+        );
+    }
+
+    fn deletes(&self) {
+        self.answer(
+            "GET mutatie/gridtable",
+            day(json!([[41, 3908, "2026-11-06T00:00:00", 1284.29]])),
+        );
+        self.answer("POST mutatie/bulk/delete", json!({"removedIds": [41]}));
+    }
 }
