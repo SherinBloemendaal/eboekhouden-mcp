@@ -679,7 +679,7 @@ private struct RecordDetail: View {
                 }
             }
             if record.forgotten {
-                Note(text: "De inhoud is opgeruimd. Alleen dat dit is gebeurd, staat er nog. Kijk voor de rest in e-Boekhouden.", tone: .off)
+                Note(text: Self.cleanedUp, tone: .off)
             } else {
                 VStack(alignment: .leading, spacing: 6) {
                     SectionLabel("Wat")
@@ -720,8 +720,12 @@ private struct RecordDetail: View {
         if let settleError { Note(text: settleError, tone: .bad) }
     }
 
+    private static let cleanedUp = "De inhoud is opgeruimd. Alleen dat dit is gebeurd, staat er nog. Kijk voor de rest in e-Boekhouden."
+
     @ViewBuilder private var tech: some View {
-        if let error {
+        if record.forgotten {
+            Note(text: Self.cleanedUp, tone: .off)
+        } else if let error {
             Note(text: error, tone: .bad)
         } else if let detail {
             VStack(alignment: .leading, spacing: 16) {

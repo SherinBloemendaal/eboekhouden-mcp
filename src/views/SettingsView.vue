@@ -244,7 +244,7 @@ const appearances: { value: Appearance; label: string }[] = [
 .seg button { height: 24px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; font-size: 12px; transition: background-color 180ms var(--ease), box-shadow 180ms var(--ease); }
 .seg button:hover { background: var(--hover); }
 .seg button.on { background: var(--seg-on); box-shadow: var(--seg-on-shadow); font-weight: 500; }
-.select { height: 24px; padding: 0 8px; border: 0; border-radius: 7px; background: var(--glass-bar); box-shadow: var(--glass-bar-edge); }
+.select { min-width: 104px; height: 24px; padding: 0 8px; border: 0; border-radius: 7px; background: var(--glass-bar); box-shadow: var(--glass-bar-edge); }
 .section { margin: 18px 4px 8px; font-size: 12px; font-weight: 600; color: var(--muted); }
 .section:first-child { margin-top: 0; }
 .group + .section { margin-top: 22px; }

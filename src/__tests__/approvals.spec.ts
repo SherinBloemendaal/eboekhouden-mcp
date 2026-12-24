@@ -1098,6 +1098,10 @@ describe('what is kept', () => {
     expect(detail.querySelector('.outcome')!.textContent).toBe('Mislukt.')
     expect(detail.textContent).not.toContain('Gevraagd door')
     expect(detail.querySelector('.settle')).toBeNull()
+    // Nothing technical is left either, and an empty block would say that nothing was asked.
+    await click(detail, 'Technisch')
+    expect(detail.querySelector('.tech .forgotten')!.textContent).toContain('De inhoud is opgeruimd')
+    expect(detail.querySelector('.copy')).toBeNull()
   })
 
   it('lets the user say that an unknown outcome was looked at', async () => {
