@@ -16,7 +16,7 @@
   "made_at": "2026-12-23T10:10:00Z",
   "expires_at": "2026-12-30T10:10:00Z",
   "batch": null,
-  "for_good": false,
+  "for_good": true,
   "warnings": [
     {
       "kind": "other",

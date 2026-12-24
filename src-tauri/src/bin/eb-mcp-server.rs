@@ -604,7 +604,7 @@ fn data_of(var: &impl Fn(&str) -> Option<String>) -> Result<PathBuf, String> {
     let data = server::data_folder(var)?;
     if envfile::of_another(&data) {
         return Err(format!(
-            "De datamap {} is van een andere gebruiker. Geef deze opdracht als die gebruiker: sudo -u <gebruiker> eb-mcp-server ...",
+            "De datamap {} is van een andere gebruiker. Geef deze opdracht als die gebruiker: /usr/bin/sudo -u <gebruiker> <het hele pad van eb-mcp-server> ...",
             data.display()
         ));
     }

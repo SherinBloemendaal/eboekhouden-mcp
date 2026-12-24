@@ -98,7 +98,7 @@ An agent that runs commands as the user of the server can raise a right, read th
 - **The server does not start with it on ground that others can change.** The program, the settings file and the program that checks a yes (`/usr/local/libexec/gideon-yes/gideon-yes`) have to be of root, with every folder above them. The data folder is of the server alone (mode 700). `EB_MCP_PASSWORDS=bestand` keeps the passwords there, since such a user has no Keychain. `EB_MCP_CLIENT_APPROVAL` and `EB_MCP_CHAT_APPROVAL` are off.
 - **The settings file** is of root, with the group of the server and mode 640: the token stands in it, so nobody else may read it. No password of an account stands in it.
 - `EB_MCP_FILES`, when it is set, is a folder that the server and the daily user share, in a place of root, beside the data folder and not in it or above it.
-- Commands such as `account` and `resume` are given as that user: `sudo -u _ebmcp /usr/local/libexec/eb-mcp/eb-mcp-server account list --env-file ...`.
+- Commands such as `account` and `resume` are given as that user: `/usr/bin/sudo -u _ebmcp /usr/local/libexec/eb-mcp/eb-mcp-server account list --env-file ...`.
 - **Set the companies up anew there, with new passwords at e-Boekhouden**, and take the old ones out of the Keychain of the daily user. An old password, or a list an agent could write in, brings everything along again. [docs/OWNER.md](docs/OWNER.md) has the whole of it.
 
 ### Accounts and passwords
