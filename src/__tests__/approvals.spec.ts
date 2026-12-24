@@ -512,6 +512,58 @@ describe('Alles goedkeuren', () => {
     expect(named.at(-1)).toBe('en nog 3')
   })
 
+  it('names each change with a warning, first and with its text, however many there are', async () => {
+    const twice = { label: 'Let op, een tweede', value: 'Factuur ontvangen van 1.284,29 staat ook in voorstel 4.\nDaar 2026-0141, hier 2026-0142' }
+    const plain = { label: 'Let op', value: 'dit verstuurt echte e-mail' }
+    waiting = Array.from({ length: 11 }, (_, i) => proposal({ id: 20 + i, title: `Mutatie ${i + 1}`, lines: i === 10 ? [twice, plain] : [plain] }))
+    waiting[9]!.lines = [{ label: 'Nog niet verstuurd', value: 'EB MCP kon niet nakijken of dit nog klopt.' }]
+    await mountAt('/akkoord')
+    buttons(document, 'Alles goedkeuren (11)')[0]!.click()
+    await flushPromises()
+    const dialog = alertDialog()!
+    const named = [...dialog.querySelectorAll('.confirm-list li')]
+    expect(named.map((li) => li.textContent!.split(' · ')[0])).toEqual(['29', '30', '20', '21', '22', '23', '24', '25', 'en nog 3'])
+    expect(named.map((li) => li.querySelectorAll('.confirm-warning').length)).toEqual([1, 1, 0, 0, 0, 0, 0, 0, 0])
+    expect(named[1]!.querySelector('.confirm-warning')!.textContent).toBe(`${twice.label}: ${twice.value}`)
+    expect(dialog.querySelector('.confirm-warned')!.textContent).toBe('2 met een waarschuwing')
+    // Enter goes to the button with the focus: that one cancels.
+    expect(document.activeElement!.textContent).toBe('Annuleren')
+    expect(buttons(dialog, 'Goedkeuren')[0]!.classList.contains('primary')).toBe(false)
+    // What is approved keeps the order of the queue.
+    buttons(dialog, 'Goedkeuren')[0]!.click()
+    await flushPromises()
+    expect(decideCalls()[0]![1]).toMatchObject({ ids: Array.from({ length: 11 }, (_, i) => 20 + i) })
+  })
+
+  it('says yes to the version that stood in the question, and not to a later one', async () => {
+    waiting = [proposal({ revision: 3 }), proposal({ id: 8 })]
+    await mountAt('/akkoord')
+    buttons(document, 'Alles goedkeuren (2)')[0]!.click()
+    await flushPromises()
+    waiting = [proposal({ revision: 4, lines: [{ label: 'Let op, veranderd', value: 'was 2,00, is nu 3,00' }] }), proposal({ id: 8 })]
+    await refreshApprovals()
+    await flushPromises()
+    // The list can be read with the keyboard, and the whole question is what a screen reader says.
+    const dialog = alertDialog()!
+    expect(dialog.querySelector<HTMLElement>('.confirm-list')!.tabIndex).toBe(0)
+    expect(document.getElementById(dialog.getAttribute('aria-describedby')!)!.contains(dialog.querySelector('.confirm-list'))).toBe(true)
+    buttons(dialog, 'Goedkeuren')[0]!.click()
+    await flushPromises()
+    expect(decideCalls()[0]![1]).toEqual({ ids: [7, 8], revisions: [3, 1], approve: true })
+  })
+
+  it('never counts a change with a warning among the rest', async () => {
+    const lines = [{ label: 'Let op, al eerder verstuurd', value: 'kijk eerst in e-Boekhouden' }]
+    waiting = Array.from({ length: 11 }, (_, i) => proposal({ id: 20 + i, lines: i ? lines : [] }))
+    await mountAt('/akkoord')
+    buttons(document, 'Alles goedkeuren (11)')[0]!.click()
+    await flushPromises()
+    const named = [...alertDialog()!.querySelectorAll('.confirm-list li')].map((li) => li.textContent)
+    expect(named).toHaveLength(11)
+    expect(named.at(-1)).toBe('en nog 1')
+    expect(alertDialog()!.querySelector('.confirm-warned')!.textContent).toBe('10 met een waarschuwing')
+  })
+
   it('warns before approving for an account that is not signed in', async () => {
     waiting = [proposal(), proposal({ id: 8, accountId: 'a2', account: 'Bakkerij Zuid' })]
     await mountAt('/akkoord')

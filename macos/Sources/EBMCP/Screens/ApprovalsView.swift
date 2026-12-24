@@ -78,6 +78,9 @@ struct QueuePane: View {
         let signedOut: [String]
         var ids: [UInt64] { proposals.map(\.id) }
         var danger: Int { proposals.filter(\.danger).count }
+        var warned: Int { proposals.filter { !ApprovalTexts.warnings($0).isEmpty }.count }
+        /// Something to read first: Return cancels then, and never approves.
+        var careful: Bool { danger > 0 || warned > 0 }
     }
 
     private var queue: [Proposal] { app.approvals }
@@ -422,6 +425,24 @@ struct ProposalLines: View {
                 }
             }
         }
+    }
+}
+
+/// The warnings above a proposal, for where its other lines are not shown.
+struct WarningLines: View {
+    let proposal: Proposal
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(Array(ApprovalTexts.warnings(proposal).enumerated()), id: \.offset) { _, line in
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(line.label).fontWeight(.semibold).foregroundStyle(StatusColor.warn.color)
+                    Text(line.value).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .font(.callout)
+        .textSelection(.enabled)
     }
 }
 
@@ -834,8 +855,9 @@ private struct ApproveAllSheet: View {
     let cancel: () -> Void
     let approve: () -> Void
 
-    /// How many rows it names, as the Vue app; the rest as "en nog N".
-    private static let named = 8
+    /// How many rows it names, as the Vue app; the rest as "en nog N". One with a warning is always named.
+    private static let most = 8
+    private var named: [Proposal] { ApprovalTexts.namedInAll(pending.proposals, most: Self.most) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -854,36 +876,57 @@ private struct ApproveAllSheet: View {
             .padding(20)
             Divider()
             HStack {
+                // At the button, so it is there as well when the list has to scroll.
+                if pending.warned > 0 {
+                    Text("\(pending.warned) met een waarschuwing").fontWeight(.semibold).foregroundStyle(StatusColor.warn.color)
+                }
                 Spacer()
-                // With a change that cannot be undone in the batch, Return cancels: it never approves such a batch.
+                // With a change that cannot be undone or one with a warning in the batch, Return cancels: it never approves such a batch.
                 Button("Annuleren", action: cancel)
-                    .keyboardShortcut(pending.danger > 0 ? .defaultAction : .cancelAction)
+                    .keyboardShortcut(pending.careful ? .defaultAction : .cancelAction)
                     .disabled(busy)
-                Button(action: approve) { BusyLabel(title: "Goedkeuren", busy: busy) }
-                    .buttonStyle(.borderedProminent)
-                    .tint(pending.danger > 0 ? .red : .accentColor)
-                    .keyboardShortcut(pending.danger > 0 ? nil : .defaultAction)
-                    .disabled(busy)
-                    .accessibilityValue(busy ? "Bezig" : "")
+                Group {
+                    // One button looks like the default, and that is the one Return presses.
+                    if pending.careful, pending.danger == 0 {
+                        Button(action: approve) { BusyLabel(title: "Goedkeuren", busy: busy) }
+                    } else {
+                        Button(action: approve) { BusyLabel(title: "Goedkeuren", busy: busy) }
+                            .buttonStyle(.borderedProminent)
+                            .tint(pending.danger > 0 ? .red : .accentColor)
+                            .keyboardShortcut(pending.careful ? nil : .defaultAction)
+                    }
+                }
+                .disabled(busy)
+                .accessibilityValue(busy ? "Bezig" : "")
             }
             .padding(16)
         }
         .frame(width: 520)
-        // Escape cancels too when Annuleren holds Return.
+        // Escape cancels too when Annuleren holds Return. The exit command only reaches the sheet while something in it has the
+        // focus; the hidden cancel button takes Escape always.
         .onExitCommand { if !busy { cancel() } }
+        .background {
+            if pending.careful {
+                Button("Annuleren", action: cancel)
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(busy)
+                    .hidden()
+                    .accessibilityHidden(true)
+            }
+        }
         .interactiveDismissDisabled(busy)
     }
 
     private var rows: some View {
         ScrollView {
             VStack(spacing: 0) {
-                ForEach(Array(pending.proposals.prefix(Self.named).enumerated()), id: \.element.id) { index, proposal in
+                ForEach(Array(named.enumerated()), id: \.element.id) { index, proposal in
                     if index > 0 { Divider() }
                     row(proposal)
                 }
-                if pending.proposals.count > Self.named {
+                if pending.proposals.count > named.count {
                     Divider()
-                    Text("en nog \(pending.proposals.count - Self.named)")
+                    Text("en nog \(pending.proposals.count - named.count)")
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 10)
@@ -898,25 +941,32 @@ private struct ApproveAllSheet: View {
     }
 
     private func row(_ proposal: Proposal) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text("\(proposal.id)")
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .frame(minWidth: 28, alignment: .trailing)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(proposal.title)
-                    .foregroundStyle(proposal.danger ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(proposal.account).font(.callout).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text("\(proposal.id)")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .frame(minWidth: 28, alignment: .trailing)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(proposal.title)
+                        .foregroundStyle(proposal.danger ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(proposal.account).font(.callout).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                if proposal.danger {
+                    Label("Niet terug te draaien", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .fixedSize()
+                }
             }
-            Spacer(minLength: 8)
-            if proposal.danger {
-                Label("Niet terug te draaien", systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption)
-                    .foregroundStyle(.red)
-                    .fixedSize()
+            // Below the row and not in its column, so a long one has the whole width.
+            if !ApprovalTexts.warnings(proposal).isEmpty {
+                WarningLines(proposal: proposal).padding(.leading, 38)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
         .textSelection(.enabled)

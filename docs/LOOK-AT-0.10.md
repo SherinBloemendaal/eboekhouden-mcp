@@ -39,6 +39,7 @@ Then open `http://localhost:5174/demo.html` with one of the parts below behind i
 | 7 | Geschiedenis leegmaken | The same, Leegmaken in the toolbar | `#/akkoord`, Geschiedenis, Leegmaken | The question says how many go, what stays, and that Verzoeken has the same texts. The button is not there with the Wachtrij |
 | 8 | Verzoeken leegmaken | `--screen requests`, Leegmaken | `#/verzoeken`, Leegmaken | The shorter text |
 | 9 | A statement | `--screen approvals`, proposal 45 | Not in this demo | The sheet still opens and its ticks still work |
+| 10 | Alles goedkeuren with a warning | `--screen approvals`, Alles goedkeuren | `#/akkoord`, Alles goedkeuren | Proposal 43 comes first, with "Let op, veranderd" and its text. Return cancels |
 
 Look at each in light and dark. Not in a demo, so only on a real run: the notice "Nagekeken op ...", a history that is really emptied, and until when a proposal waits after a restart.
 

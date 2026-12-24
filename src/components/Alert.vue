@@ -2,12 +2,13 @@
 // A macOS alert: app icon, short title, text and equal buttons. Esc cancels, also on top of a sheet: then only the
 // alert closes. Tab stays inside it. Mount it inside <Transition name="modal"> so it can leave: a v-if alone takes it
 // out in one frame.
-import { ref } from 'vue'
+import { ref, useId } from 'vue'
 import { useDialogLayer } from './Sheet.vue'
 
 const props = defineProps<{ title: string; tone?: 'danger' | 'warn' }>()
 const emit = defineEmits<{ close: [] }>()
 const panel = ref<HTMLElement | null>(null)
+const text = useId()
 
 // The default button gets the focus; without one (a destructive choice) the first button, so Enter never deletes.
 useDialogLayer(panel, () => emit('close'), (el) =>
@@ -17,13 +18,13 @@ useDialogLayer(panel, () => emit('close'), (el) =>
 
 <template>
   <div class="scrim" data-tauri-drag-region>
-    <div ref="panel" class="alert" role="alertdialog" aria-modal="true" tabindex="-1" :aria-label="props.title">
+    <div ref="panel" class="alert" role="alertdialog" aria-modal="true" tabindex="-1" :aria-label="props.title" :aria-describedby="text">
       <span class="icon">
         <img src="/app-icon.png" alt="" width="56" height="56" />
         <span v-if="props.tone" class="badge" :class="props.tone">!</span>
       </span>
       <h2>{{ props.title }}</h2>
-      <div class="text"><slot /></div>
+      <div :id="text" class="text"><slot /></div>
       <div class="buttons"><slot name="buttons" /></div>
     </div>
   </div>
