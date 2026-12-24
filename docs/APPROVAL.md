@@ -57,7 +57,10 @@ The words of a proposal come from invoices, bank lines, mails and arguments; any
     and links in it stand with those of the text.
   - Styling that can hide or move a text (a light or unknown colour, a dark one behind it, letters of next to nothing, a place off the page)
     gives one line: "deze mail heeft opmaak die tekst kan verbergen". Nothing is compared: a doubt is enough
-    (`core/src/mail_text/style.rs`).
+    (`core/src/mail_text/style.rs`). One value is known without being there: `color:var(--name)` is the colour around it, by the rules of
+    CSS, when nothing in the message sets any custom property and nothing stands behind a comma in the `var()`. A signature tool leaves
+    such a colour in a template, and then every mail would warn. Any `--name` in a style, any escape in one, an `@import` or a linked style sheet
+    ends that. A page that shows a mail inside itself and sets such a name of its own is not known here.
   - **HTML of more than 100 kB is refused before anything reads it**, for every tool that takes or fetches a message, and for what
     changes in the layout of a template together. The parser takes four times as long for twice as much when it is nested deep enough.
   - **A net below it** knows nothing of HTML. It reads the source as plain characters and names every word that is in none of the
@@ -76,7 +79,8 @@ The words of a proposal come from invoices, bank lines, mails and arguments; any
   the user knows it by (`core/src/listed.rs`): every bank line and rule of `importregels_verwerken`, every subscription of
   `abonnementen_factureren`, every hour line, every line of a statement. When e-Boekhouden counts another number than EB MCP
   can name, or it is not certain which subscriptions it will take, nothing is proposed. `abonnementen_factureren` proposes only when
-  the count is both the number that surely fall in the period and the number that may; the refusal names them, a stopped one first. The test
+  the count is both the number that surely fall in the period and the number that may; the refusal names them, a stopped one first. A subscription is said in words (name, relatie, both amounts, period, dates), with what is on (`e-mailen`,
+  `printen`, `incasso`, no invoice), and a column that is not known as it is. The test
   `no_proposal_says_only_how_many` looks at every place in the source where a proposal gives a number.
 - What differs in a long text is shown around the place where it differs.
 
