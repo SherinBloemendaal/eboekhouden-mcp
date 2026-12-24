@@ -120,9 +120,10 @@ impl SettingsStore {
         // What goes by the days does not come back. So when it cannot be known what was chosen it is the longest there is, and
         // the user has to hear it.
         let longest = |choices: [u32; 4]| choices.into_iter().max().unwrap_or(u32::MAX);
-        let mut unsure = read.is_err();
+        let mut unsure = false;
         let mut value = read.unwrap_or_else(|e| {
             log::warn!("{} cannot be read: {e}", path.display());
+            // No choice, so both are the longest below.
             Settings {
                 history_days: 0,
                 request_days: 0,
