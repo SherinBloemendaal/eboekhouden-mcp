@@ -282,7 +282,7 @@ fn word_end(text: &str, at: usize) -> usize {
 
 /// How much of a value is looked at to tell whether it is a secret. Only one that is gets followed to its end, and the search
 /// goes on behind it.
-const ENOUGH: usize = 300;
+const ENOUGH: usize = 100;
 
 /// The first characters of a text.
 fn first(text: &str, from: usize) -> &str {
@@ -309,7 +309,7 @@ fn mark(text: &str, at: usize) -> Option<(usize, usize)> {
 /// Past the white space, quotes and tags that can stand between a name and its value. `lines`: also to the next line.
 fn skip(text: &str, mut at: usize, lines: bool) -> usize {
     /// More than this between a name and its value is no name and value.
-    const LONGEST: usize = 400;
+    const LONGEST: usize = 200;
     let stop = at + LONGEST;
     while at < stop {
         looked(1);
@@ -330,7 +330,7 @@ fn skip(text: &str, mut at: usize, lines: bool) -> usize {
 }
 
 /// How long a tag is at most: none that stands between a name and its value goes on for longer.
-const TAG: usize = 200;
+const TAG: usize = 150;
 
 /// How long the tag is that a text begins with.
 fn tag(text: &str) -> Option<usize> {
@@ -890,7 +890,7 @@ mod tests {
                 let of = |size: usize| format!("{begin}{}", part.repeat(size / part.len()));
                 let (once, twice) = (work(&of(3_000)), work(&of(6_000)));
                 assert!(
-                    twice <= 2 * once + once / 10 + 2_000 && twice <= 250 * 6_000,
+                    twice <= 2 * once + once / 10 + 2_000 && twice <= 110 * 6_000,
                     "{begin:?} and {part:?}: {once} and {twice}"
                 );
             }
