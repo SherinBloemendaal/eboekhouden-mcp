@@ -159,6 +159,14 @@ The steps for a Mac that runs the image with `docker compose` from `~/.eb-mcp` (
 
 **The way back**, at any step before 8: `~/.local/bin/eb-mcp-server service off`, then `docker compose -f ~/.eb-mcp/compose.yaml start`, and check `docker compose -f ~/.eb-mcp/compose.yaml ps`. After step 8 it is `service off` and `docker compose -f ~/.eb-mcp/compose.yaml up -d`. When the account list itself went wrong, put `accounts.json` back from the copy of step 1 first. The passwords in the Keychain can stay: the container does not read them.
 
+**Putting a copy of the data back.** What waits in it was waiting when the copy was made, and may have been carried out since; nothing in the folder says so. So before the server starts on it, with the service off, withdraw all that waits:
+
+```sh
+rm -f ~/.eb-mcp/data/proposals/*.json ~/.eb-mcp/data/proposals/*.file   # not the .sent files
+```
+
+At the start each of those has lapsed. Then look in e-Boekhouden what was changed since the copy was made, before an AI client asks anything again (`docs/APPROVAL.md`).
+
 **An update later**: run `install.sh` again, then `eb-mcp-server service on`.
 
 ## Develop
