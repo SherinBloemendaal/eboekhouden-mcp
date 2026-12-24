@@ -72,6 +72,9 @@ async fn both_programs_take_up_what_was_kept() {
         rewritten(&dir, ends, 1, |saved| {
             saved["detail"]["expiresAt"] = json!(now_ms() + 5_000);
         });
+        rewritten(&dir, waits, 1, |saved| {
+            saved["detail"]["account"] = json!("Andere BV");
+        });
         let token =
             crate::secrets::load_or_create_token(crate::secrets::token_store(&dir).as_ref())
                 .unwrap();
@@ -90,6 +93,7 @@ async fn both_programs_take_up_what_was_kept() {
                 .env(LISTEN, address.to_string())
                 .env("EB_MCP_TOKEN", &token)
                 .env("EB_MCP_CLIENT_APPROVAL", "alles")
+                .env("EB_MCP_CHAT_APPROVAL", "ja")
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .spawn()
@@ -130,8 +134,8 @@ async fn both_programs_take_up_what_was_kept() {
             json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
         )
         .await;
-        let status = async |id: u64| -> Value {
-            let answer = post(Some(session.clone()), json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "akkoord_status", "arguments": {"voorstel_id": id}}}))
+        let call = async |tool: &str, arguments: Value| -> String {
+            let answer = post(Some(session.clone()), json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": tool, "arguments": arguments}}))
                 .await
                 .unwrap()
                 .text()
@@ -141,7 +145,14 @@ async fn both_programs_take_up_what_was_kept() {
                 .into_iter()
                 .find(|m| m["id"] == 2)
                 .unwrap();
-            serde_json::from_str(said["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
+            said["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let status = async |id: u64| -> Value {
+            let said = call("akkoord_status", json!({"voorstel_id": id})).await;
+            serde_json::from_str(&said).unwrap()
         };
         let first = status(waits).await;
         assert_eq!(
@@ -150,6 +161,12 @@ async fn both_programs_take_up_what_was_kept() {
             "{program}: {first}"
         );
         assert!(first["wacht_tot"].is_string());
+        if program == "serves_as_the_server" {
+            // The settings of the server count for what it took up: here the user is asked himself.
+            let yes = json!({"voorstel_id": waits, "antwoord_van_de_gebruiker": "ja"});
+            let said = call("akkoord_geven", yes).await;
+            assert!(said.contains("alleen zijn antwoord daarop telt"), "{said}");
+        }
         // Put there while it runs, so it is not the start that removes it.
         let old = Folder::path(&dir).join("900.json.damaged");
         std::fs::write(&old, b"x").unwrap();

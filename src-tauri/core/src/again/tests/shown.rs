@@ -813,6 +813,21 @@ async fn a_question_is_not_put_again_and_again() {
             said.questions[0]
         );
     }
+    // It rests from when it was closed, however long it was open.
+    fake.state.approvals.set_rest(Duration::from_millis(50));
+    let open = || std::thread::sleep(Duration::from_millis(600));
+    let other = fake.talk().await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let ask = |before: fn()| {
+        other.asked(
+            "akkoord_opnieuw_vragen",
+            json!({"voorstel_id": id}),
+            "cancel",
+            before,
+        )
+    };
+    assert_eq!(ask(open).await.questions.len(), 1);
+    assert!(ask(|| {}).await.questions.is_empty());
     // How often is still known after a restart; from which conversation is not, and then nothing is said of it.
     let again = fake.killed_and_started_as_server().await;
     let said = again
@@ -826,7 +841,7 @@ async fn a_question_is_not_put_again_and_again() {
         )
         .await;
     assert!(
-        said.questions[0].contains("voor de 4e keer")
+        said.questions[0].contains("voor de 5e keer")
             && !said.questions[0].contains("ander gesprek"),
         "{}",
         said.questions[0]

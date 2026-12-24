@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::approvals::{Detail, Line, Shown, Source};
+use crate::approvals::{Detail, Shown, Source};
 use crate::logstore;
 use crate::statement::Statement;
 
@@ -68,15 +68,16 @@ pub struct Again {
     pub shown: Shown,
     pub source: Option<SavedSource>,
     pub statement: Option<SavedStatement>,
-    pub beside: Option<Line>,
-    pub tried: Option<String>,
-    pub differed: bool,
+    /// The user was told that the same waits already, that a look could not be made, and that the same may have gone out
+    /// before (`tried_before`). Not in which words: those would be words of the file.
+    pub beside: bool,
+    pub tried: bool,
     pub blocked: bool,
     pub by_question: bool,
     /// Whose sign-in it was asked for (`identity`), without naming it.
     pub identity: String,
     /// The same, or a part of it, went out before without a clear answer.
-    pub tried_before: Option<Line>,
+    pub tried_before: bool,
     /// What the user last said yes to, and whether there was such a yes: a difference is told against it.
     pub seen: Shown,
     pub answered: bool,

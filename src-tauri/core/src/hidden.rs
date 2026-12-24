@@ -495,6 +495,9 @@ mod tests {
             let guess = crate::proposals::sha256(format!("{n:04}").as_bytes());
             assert!(!mark.contains(&guess[..24]));
         }
+        let mut without_a_key = vec![0; 32];
+        without_a_key.extend(b"1234");
+        assert!(!mark.contains(&crate::proposals::sha256(&without_a_key)[..24]));
         assert_eq!(plain(&json!({"pincode": mark})), json!({"pincode": HIDDEN}));
         assert_eq!(
             plain(&json!(format!("was {mark}, is nu 2"))),
