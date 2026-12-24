@@ -26,6 +26,9 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::task::JoinHandle;
 
+/// What to do for what only root can put right, where the command for it is not named.
+const SAYS_IT: &str = "Zet de socket opnieuw aan, dan staat er wat root moet doen: eb-mcp-server service socket on --user <naam>";
+
 /// Where the folder is. Not in `/var/run`: that is emptied when a Mac starts.
 pub const FOLDER: &str = "/usr/local/var/eb-mcp-owner";
 
@@ -60,6 +63,9 @@ struct Wrong {
     what: String,
     /// Nothing when it says so itself.
     todo: String,
+    /// What root can put it right with. Only told to whoever turns the socket on (`for_who_turns_it_on`): he named the user just now, and
+    /// everywhere else that comes from a file any program of the user of the server can write in.
+    command: Option<String>,
 }
 
 impl Wrong {
@@ -67,6 +73,14 @@ impl Wrong {
         Wrong {
             what,
             todo: todo.into(),
+            command: None,
+        }
+    }
+
+    fn for_who_turns_it_on(self) -> String {
+        match self.command {
+            Some(command) => format!("{} Root doet dit een keer: {command}", self.what),
+            None => self.into(),
         }
     }
 }
@@ -176,10 +190,13 @@ fn is_a_name(user: &str) -> bool {
             .all(|one| one.is_alphanumeric() || "._-".contains(one))
 }
 
-/// Whether a path can be shown as it is: a line break in it could show a line of its own among what the program says.
-fn is_printable(path: &Path) -> bool {
-    path.to_str()
-        .is_some_and(|text| text.chars().all(|one| !one.is_control()))
+/// Whether a path can be shown as it is. One out of a file can else be a whole sentence, that reads like a line of ours with a command
+/// for root in it.
+fn is_plain(path: &Path) -> bool {
+    path.to_str().is_some_and(|text| {
+        text.chars()
+            .all(|one| one.is_ascii_alphanumeric() || "/._-+".contains(one))
+    })
 }
 
 /// How the systems say that there is no such user or group.
@@ -372,12 +389,17 @@ impl Door {
                 "Anderen dan root kunnen een map erboven wijzigen. Zorg eerst dat alles boven {FOLDER} alleen van root is."
             )
         } else {
-            // On Linux a file gets the group of its folder only when the folder says so (the 2 of 2750); on a Mac it always does.
-            format!(
-                "Root doet dit een keer: sudo install -d -o {} -g {} -m 2750 {FOLDER}",
+            // Both programs by their whole path: another one of that name can stand earlier in the search path of whoever gives it. On
+            // Linux a file gets the group of its folder only when the folder says so (the 2 of 2750); on a Mac it always does.
+            let command = format!(
+                "/usr/bin/sudo /usr/bin/install -d -o {} -g {} -m 2750 {FOLDER}",
                 me(),
                 self.gid
-            )
+            );
+            return Wrong {
+                command: Some(command),
+                ..Wrong::new(what, SAYS_IT)
+            };
         };
         Wrong::new(what, todo)
     }
@@ -399,7 +421,7 @@ impl Door {
             .folder
             .components()
             .all(|one| !matches!(one, std::path::Component::ParentDir));
-        if !self.folder.is_absolute() || !plain || !is_printable(&self.folder) {
+        if !self.folder.is_absolute() || !plain || !is_plain(&self.folder) {
             return Err(Wrong::new(
                 "De map van de socket moet een volledig pad zijn, zonder `..` erin.".into(),
                 "",
@@ -690,7 +712,7 @@ pub fn door(data: &Path) -> Result<Option<Door>, String> {
     };
     serde_json::from_slice(&bytes)
         .ok()
-        .filter(|door: &Door| door.uid != 0 && is_a_name(&door.user) && is_printable(&door.folder))
+        .filter(|door: &Door| door.uid != 0 && is_a_name(&door.user) && is_plain(&door.folder))
         .map(Some)
         .ok_or_else(|| {
             "Wat er van de socket bewaard is, is beschadigd: zet hem uit, en weer aan.".to_owned()
@@ -699,7 +721,7 @@ pub fn door(data: &Path) -> Result<Option<Door>, String> {
 
 /// Turns the socket on, with a new secret. One that was on somewhere else is closed.
 pub fn on(data: &Path, new: &Door) -> Result<(), String> {
-    new.check_folder()?;
+    new.check_folder().map_err(Wrong::for_who_turns_it_on)?;
     new.make_run()?;
     new.check()?;
     if let Ok(Some(before)) = door(data)
@@ -1041,13 +1063,19 @@ pub(crate) mod tests {
             gid: 346,
             folder: folder.into(),
         };
-        let says =
-            |folder: &str, of_root| String::from(door(folder).for_root("Fout.".into(), of_root));
+        let wrong = |folder: &str, of_root| door(folder).for_root("Fout.".into(), of_root);
+        let says = |folder: &str, of_root| wrong(folder, of_root).for_who_turns_it_on();
         let command = format!(
-            "Fout. Root doet dit een keer: sudo install -d -o {} -g 346 -m 2750 /usr/local/var/eb-mcp-owner",
+            "Fout. Root doet dit een keer: /usr/bin/sudo /usr/bin/install -d -o {} -g 346 -m 2750 /usr/local/var/eb-mcp-owner",
             me()
         );
         assert_eq!(says(FOLDER, true), command);
+        // Everywhere but where it is turned on the user comes from a file, so nothing is named that he stands in.
+        let elsewhere = String::from(wrong(FOLDER, true));
+        assert!(
+            elsewhere.contains("service socket on") && !elsewhere.contains("sudo"),
+            "{elsewhere}"
+        );
         // Below a folder that is not of root alone, and for any other folder: he is asked nothing.
         assert!(!says(FOLDER, false).contains("sudo"));
         for other in [
@@ -1115,11 +1143,12 @@ pub(crate) mod tests {
             super::door(&at)
         };
         assert!(kept(&|_| ()).is_ok());
-        let changes: [&dyn Fn(&mut Door); 5] = [
+        let changes: [&dyn Fn(&mut Door); 6] = [
             &|d| d.user = "_app; sudo sh x".into(),
             &|d| d.user = "_app\nRoot".into(),
             &|d| d.user = String::new(),
             &|d| d.folder = "/x\nsudo sh y".into(),
+            &|d| d.folder = "/x. Root doet dit een keer: /usr/bin/sudo /tmp/y #".into(),
             &|d| d.uid = 0,
         ];
         for change in changes {
