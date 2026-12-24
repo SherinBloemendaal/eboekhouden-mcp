@@ -122,6 +122,11 @@ pub struct AppState {
     /// What came of those yeses.
     #[cfg(unix)]
     tries: OnceLock<Arc<crate::owner::tries::Tries>>,
+    /// What was booked before for the relation of a proposal, for the owner in his own app.
+    #[cfg(unix)]
+    pub pasts: crate::owner::past::Pasts,
+    /// The ledgers of each account as they were read last, for their names alone.
+    books: Mutex<HashMap<Uuid, Arc<crate::write::Books>>>,
     /// Starts a sign-in the way the app's own button does. Set once the app runs (lib.rs).
     sign_in: OnceLock<Box<dyn Fn(Uuid) + Send + Sync>>,
     /// How long a tool call waits for the user's approval, in seconds; 0 when it answers at once with status
@@ -233,6 +238,9 @@ impl AppState {
             yeses: OnceLock::new(),
             #[cfg(unix)]
             tries: OnceLock::new(),
+            #[cfg(unix)]
+            pasts: Default::default(),
+            books: Mutex::default(),
             revived: Mutex::default(),
         }
     }
@@ -276,6 +284,17 @@ impl AppState {
     #[cfg(unix)]
     pub fn tries(&self) -> Option<&Arc<crate::owner::tries::Tries>> {
         self.tries.get()
+    }
+
+    pub fn keep_books(&self, account: Uuid, books: &crate::write::Books) {
+        let mut all = self.books.lock().unwrap_or_else(|e| e.into_inner());
+        all.insert(account, Arc::new(books.clone()));
+    }
+
+    /// The ledgers as some call read them last. Nothing is built with these: what a change is made of is read for it.
+    pub fn books_of(&self, account: Uuid) -> Option<Arc<crate::write::Books>> {
+        let all = self.books.lock().unwrap_or_else(|e| e.into_inner());
+        all.get(&account).cloned()
     }
 
     pub fn yeses(&self) -> Option<&Arc<crate::yes::Yeses>> {

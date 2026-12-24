@@ -49,7 +49,13 @@ struct Shown {
 /// All that has to be seen of one proposal before a yes to it. Its words say everything there is, but for the lines of an invoice that
 /// is mailed: those stand beside them.
 fn one(state: &AppState, whole: &Whole, mark: &str) -> Value {
-    let all = shapes::proposal(whole);
+    let all = shapes::shown(whole);
+    // Only what a person reads of them: what they lead to is for a screen, and can become another without the proposal changing.
+    let warnings: Vec<Value> = whole
+        .minds
+        .iter()
+        .map(|one| json!({"kind": one.kind, "text": one.text}))
+        .collect();
     let account = state.accounts.get(whole.record.proposal.account_id);
     let administration = account.and_then(|account| account.administration);
     let mail = &all["mail"]["invoice"];
@@ -67,7 +73,7 @@ fn one(state: &AppState, whole: &Whole, mark: &str) -> Value {
         "what": all["what"],
         "total": all["total"],
         "for_good": all["for_good"],
-        "warnings": all["warnings"],
+        "warnings": warnings,
         "words": all["words"],
         "invoice": mail,
         "file": all["paper"],

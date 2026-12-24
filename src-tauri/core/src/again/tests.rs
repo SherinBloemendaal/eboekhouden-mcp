@@ -46,6 +46,9 @@ mod twice;
 mod kept;
 /// The answers and the looks that come from Gideon.
 mod owner;
+/// What Gideon shows beside a proposal: where a warning leads to, how it can be approved, and what was booked before.
+#[cfg(unix)]
+mod past;
 /// The same over the socket for the owner.
 #[cfg(unix)]
 mod socket;

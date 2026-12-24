@@ -41,6 +41,7 @@ use crate::readable;
 use crate::reqlog::{APP_VERSION, MASK, Outcome, RequestLog, shorten, without_pay_links};
 use crate::state::now_ms;
 use crate::statement::Statement;
+use crate::write::Soort;
 
 /// How long a change that ended `onbekend` counts as one that may have come through: the same change asks again.
 pub const RECENT: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
@@ -1415,6 +1416,8 @@ struct Waiting {
     waits: Option<Already>,
     /// The same was done already, or is being done.
     done: Option<Already>,
+    /// It pays invoices that wait to be booked themselves.
+    unbooked: Option<Already>,
     /// EB MCP could not look, and why.
     tried: Option<Tried>,
     /// A look found it different once: a yes that does not say for which revision it is no longer counts.
@@ -1458,6 +1461,8 @@ pub enum Mind {
     /// The same waits as well.
     Second,
     AlreadyDone,
+    /// It pays an invoice that is not booked yet.
+    InvoiceWaits,
     /// It ends with the program.
     NotKept,
     NotLooked,
@@ -1481,11 +1486,34 @@ pub struct Whole {
     pub record: Record,
     /// As they are, while it waits. The record of one that ended has them without what looks like a secret.
     pub facts: Option<Facts>,
-    pub minds: Vec<(Mind, Line)>,
+    pub minds: Vec<Warning>,
     pub paper: Option<Paper>,
     /// It could not be made anew, so what is shown is what it was before.
     pub before: bool,
+    /// Its question went to the user by an AI client: no word in the chat counts for it any more.
+    pub by_question: bool,
+    /// What kind of mutation it books, and which one it changes.
+    pub soort: Option<Soort>,
+    pub changes: Option<u64>,
     pub word: String,
+}
+
+/// Something to look at first, with what its words name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Warning {
+    pub kind: Mind,
+    pub text: String,
+    /// The other proposals it is about, as far as they are still here.
+    pub proposals: Vec<u64>,
+    /// The mutation that one of them made, when it is about one.
+    pub mutation: Option<u64>,
+}
+
+/// One line of a proposal, with of which kind it is when it says to look first, and which other proposals it is about.
+struct Said {
+    kind: Option<Mind>,
+    line: Line,
+    by: Vec<u64>,
 }
 
 /// A look that could not be made.
@@ -1581,6 +1609,11 @@ impl Waiting {
                 .map(|w| w.by.clone())
                 .unwrap_or_default(),
             done: self.done.as_ref().map(|d| d.by.clone()).unwrap_or_default(),
+            unbooked: self
+                .unbooked
+                .as_ref()
+                .map(|u| u.by.clone())
+                .unwrap_or_default(),
             tried: self.tried.as_ref().is_some_and(|tried| tried.had_yes),
             blocked: self.blocked,
             by_question: self.by_question,
@@ -1628,6 +1661,13 @@ impl Waiting {
                 by: saved.done,
                 line: line(DONE_ALREADY, DONE_ONCE),
             }),
+            unbooked: (!saved.unbooked.is_empty()).then(|| Already {
+                by: saved.unbooked,
+                line: line(
+                    UNBOOKED,
+                    "een factuur hiervan moet eerst geboekt zijn, en was een voorstel",
+                ),
+            }),
             tried: saved.tried.then(|| Tried {
                 what: Unread::NoAnswer,
                 had_yes: true,
@@ -1672,18 +1712,25 @@ impl Waiting {
 
     /// The lines of the proposal as the user reads them: what the queue has to say first, then the tool's own.
     fn lines(&self, stopped: Option<&Stopped>) -> Vec<Line> {
-        presented(self.said(stopped).into_iter().map(|(_, l)| l).collect())
+        presented(
+            self.said(stopped)
+                .into_iter()
+                .map(|said| said.line)
+                .collect(),
+        )
     }
 
     /// The same, with for each line that says to look first of which kind it is. That comes from where it is made, and not from its
     /// words. What a tool begins with "Let op" is `Mind::Other`.
-    fn said(&self, stopped: Option<&Stopped>) -> Vec<(Option<Mind>, Line)> {
+    fn said(&self, stopped: Option<&Stopped>) -> Vec<Said> {
         let made = match &self.statement {
             Some(statement) => statement.lines(),
             None => self.kept.shown.lines.clone(),
         };
         let mut lines = Vec::new();
-        let mut mind = |kind, line| lines.extend(Option::map(line, |line| (kind, line)));
+        let mut told =
+            |kind, line: Option<Line>, by| lines.extend(line.map(|line| Said { kind, line, by }));
+        let mut mind = |kind, line| told(kind, line, Vec::new());
         // Told on its own (`Proposal::stopped`).
         mind(None, stopped.map(|s| line("Let op, veranderd", s.words())));
         let tried = self.tried.as_ref().map(|Tried { had_yes, why, .. }| match had_yes {
@@ -1697,10 +1744,17 @@ impl Waiting {
             ),
         });
         mind(Some(Mind::NotLooked), tried);
-        let of = |one: &Option<Already>| one.as_ref().map(|one| one.line.clone());
-        mind(Some(Mind::TriedBefore), of(&self.tried_before));
-        mind(Some(Mind::AlreadyDone), of(&self.done));
-        mind(Some(Mind::Second), of(&self.waits));
+        for (kind, others) in [
+            (Mind::TriedBefore, &self.tried_before),
+            (Mind::AlreadyDone, &self.done),
+            (Mind::Second, &self.waits),
+            (Mind::InvoiceWaits, &self.unbooked),
+        ] {
+            let by = others.iter().flat_map(|one| &one.by).map(|(id, _)| *id);
+            let line = others.as_ref().map(|one| one.line.clone());
+            told(Some(kind), line, by.collect());
+        }
+        let mut mind = |kind, line| told(kind, line, Vec::new());
         mind(Some(Mind::NotKept), self.unkept.map(Self::words_of));
         for line in made {
             let kind = line.label.starts_with("Let op").then_some(Mind::Other);
@@ -1770,6 +1824,9 @@ const TRIED_ONCE: &str = "deze wijziging, of een deel ervan, ging al eerder naar
 
 /// The label of the line that says that the same waits as well.
 const SECOND: &str = "Let op, een tweede";
+
+/// The label of the line that says that an invoice it pays is no booking yet.
+const UNBOOKED: &str = "Let op, nog niet geboekt";
 
 /// The label of the line that says that the same was done already.
 const DONE_ALREADY: &str = "Let op, al gedaan";
@@ -2271,6 +2328,7 @@ impl Approvals {
             let waits = Self::waits_too(&inner, None, &technical.known, None);
             let done = Self::already(&inner, None, &technical.known, now, &[]);
             let tried_before = Self::warning(&inner, &ask.tool, &technical.known, now);
+            let unbooked = Self::unbooked(&inner, None, ask.account_id, ask.facts.as_ref(), None);
             let kept = Kept {
                 raw: again.raw,
                 shown: Shown {
@@ -2312,6 +2370,7 @@ impl Approvals {
                 conversation,
                 waits,
                 done,
+                unbooked,
                 tried: None,
                 differed: false,
                 blocked: false,
@@ -2407,6 +2466,63 @@ impl Approvals {
                     told.join("\n")
                 ),
             ),
+        })
+    }
+
+    /// The invoices a payment is for that are no booking yet, since they wait as a proposal of the same company. `named` as in
+    /// `waits_too`: who gives the one its yes and then the other did both knowing it, so nothing changes in between.
+    fn unbooked(
+        inner: &Inner,
+        id: Option<u64>,
+        account: Uuid,
+        facts: Option<&Facts>,
+        named: Option<&[(u64, bool)]>,
+    ) -> Option<Already> {
+        let payments = &facts?.booking.as_ref()?.payments;
+        let same =
+            |one: &str, other: &str| one.trim().to_lowercase() == other.trim().to_lowercase();
+        let (mut by, mut told) = (Vec::new(), Vec::new());
+        for detail in &inner.records {
+            let proposal = &detail.record.proposal;
+            let number = proposal.id;
+            let there = match (detail.record.status, named) {
+                (Status::Waiting, None) => true,
+                (Status::Waiting | Status::Running | Status::Done, Some(named)) => {
+                    named.iter().any(|(other, _)| *other == number)
+                }
+                _ => false,
+            };
+            // One that changes a mutation is about an invoice that is booked.
+            let books = proposal.tool == "mutatie_toevoegen" && proposal.account_id == account;
+            if !there || !books || Some(number) == id {
+                continue;
+            }
+            let waiting = inner
+                .pending
+                .get(&number)
+                .or_else(|| inner.running.get(&number));
+            let facts = waiting.map_or(detail.facts.as_ref(), |w| w.kept.shown.facts.as_ref());
+            let Some(booking) = facts.and_then(|facts| facts.booking.as_ref()) else {
+                continue;
+            };
+            let (Some(relation), Some(invoice)) = (&booking.relation, &booking.invoice) else {
+                continue;
+            };
+            let paid = payments.iter().any(|payment| {
+                let its = payment.invoice.as_ref();
+                payment.relation.id == relation.id && its.is_some_and(|its| same(its, invoice))
+            });
+            if paid {
+                by.push((number, false));
+                told.push(format!(
+                    "factuur {} moet eerst geboekt zijn: dat is voorstel {number}",
+                    readable::one_line(invoice)
+                ));
+            }
+        }
+        (!by.is_empty()).then(|| Already {
+            by,
+            line: line(UNBOOKED, told.join("\n")),
         })
     }
 
@@ -2604,9 +2720,15 @@ impl Approvals {
     /// Holds a waiting proposal against what was done, is being done, or went out without a clear answer by now. When there is
     /// something new to say it is a new version: a yes to it without that does not count.
     fn hear(&self, inner: &mut Inner, id: u64) {
-        let Some((known, tool, asked_at)) = inner.record_mut(id).map(|d| {
+        let Some((known, tool, asked_at, account)) = inner.record_mut(id).map(|d| {
             let proposal = &d.record.proposal;
-            (d.known.clone(), proposal.tool.clone(), proposal.asked_at)
+            let tool = proposal.tool.clone();
+            (
+                d.known.clone(),
+                tool,
+                proposal.asked_at,
+                proposal.account_id,
+            )
         }) else {
             return;
         };
@@ -2616,14 +2738,24 @@ impl Approvals {
         let said = (waiting.done.as_ref(), waiting.tried_before.as_ref());
         let by = |one: Option<&Already>| one.map(|one| one.by.clone());
         let before = (by(said.0), by(said.1), by(waiting.waits.as_ref()));
+        let unbooked_before = by(waiting.unbooked.as_ref());
+        let facts = waiting.kept.shown.facts.clone();
+        let unbooked = |named: Option<&[(u64, bool)]>| {
+            Self::unbooked(inner, Some(id), account, facts.as_ref(), named)
+        };
         let knowing = waiting.knowing();
         let (mut done, mut tried) =
             Self::told_by_now(inner, id, &known, &tool, asked_at, said, &knowing);
         // One that came after it is no reason for a new version, and one it named that does not wait any more is.
         let named = before.2.as_deref().unwrap_or_default();
         let waits = Self::waits_too(inner, Some(id), &known, Some(named));
-        let changed = before != (by(done.as_ref()), by(tried.as_ref()), by(waits.as_ref()));
-        let all = changed.then(|| Self::waits_too(inner, Some(id), &known, None));
+        let still_unbooked = unbooked(Some(unbooked_before.as_deref().unwrap_or_default()));
+        let changed = before != (by(done.as_ref()), by(tried.as_ref()), by(waits.as_ref()))
+            || unbooked_before != by(still_unbooked.as_ref());
+        let all = changed.then(|| {
+            let waits = Self::waits_too(inner, Some(id), &known, None);
+            (waits, unbooked(None))
+        });
         if changed && !knowing.is_empty() {
             // The next version says of each how it is by then.
             (done, tried) = Self::told_by_now(inner, id, &known, &tool, asked_at, said, &[]);
@@ -2633,7 +2765,7 @@ impl Approvals {
         };
         (waiting.done, waiting.tried_before) = (done, tried);
         let Some(all) = all else { return };
-        waiting.waits = all;
+        (waiting.waits, waiting.unbooked) = all;
         waiting.differed = true;
         let waiting = waiting.clone();
         if let Some(detail) = inner.record_mut(id) {
@@ -3286,7 +3418,7 @@ impl Approvals {
         let told: Vec<u64> = inner
             .pending
             .iter()
-            .filter(|(_, w)| names(&w.waits) || names(&w.done))
+            .filter(|(_, w)| names(&w.waits) || names(&w.done) || names(&w.unbooked))
             .map(|(other, _)| *other)
             .collect();
         for other in told {
@@ -3568,11 +3700,26 @@ impl Approvals {
         let id = &proposal.id;
         let waiting = inner.pending.get(id).or_else(|| inner.running.get(id));
         let minds = waiting.map_or_else(Vec::new, |waiting| {
-            let (kinds, lines): (Vec<_>, Vec<_>) =
-                waiting.said(proposal.stopped.as_ref()).into_iter().unzip();
-            let lines = kinds.into_iter().zip(presented(lines));
-            lines.filter_map(|(kind, l)| Some((kind?, l))).collect()
+            let said = waiting.said(proposal.stopped.as_ref()).into_iter();
+            let warning = |said: Said| {
+                let of = |id: &u64| inner.records.iter().find(|d| d.record.proposal.id == *id);
+                let others: Vec<&Detail> = said.by.iter().filter_map(of).collect();
+                let kind = said.kind?;
+                Some(Warning {
+                    kind,
+                    text: presented(vec![said.line]).pop()?.value,
+                    proposals: others.iter().map(|d| d.record.proposal.id).collect(),
+                    mutation: match others[..] {
+                        [one] if kind == Mind::AlreadyDone && one.record.status == Status::Done => {
+                            one.mutation()
+                        }
+                        _ => None,
+                    },
+                })
+            };
+            said.filter_map(warning).collect()
         });
+        let soort = waiting.and_then(|w| w.kept.shown.body["mutatie"]["soort"].as_u64());
         let hash = waiting.and_then(|w| w.file_hash.clone());
         Whole {
             record: detail.record.clone(),
@@ -3595,6 +3742,11 @@ impl Approvals {
             // One from the file of 0.10 does not say it itself.
             before: proposal.stopped.as_ref().is_some_and(|s| s.before)
                 || waiting.is_some_and(|w| w.blocked),
+            by_question: waiting.is_some_and(|w| w.by_question),
+            soort: soort.and_then(Soort::from_nr),
+            changes: detail.args["nr"]
+                .as_u64()
+                .filter(|_| proposal.tool == "mutatie_wijzigen"),
             word: Self::word(inner, detail),
         }
     }
@@ -3804,16 +3956,25 @@ impl Approvals {
         if let Some(detail) = inner.record_mut(id) {
             let proposal = &mut detail.record.proposal;
             another = change(&mut waiting, proposal);
+            let account = proposal.account_id;
             detail.known = std::mem::take(&mut detail.known).built(
                 proposal.account_id,
                 &proposal.tool,
                 &waiting.kept.shown,
                 waiting.kept.source.as_ref(),
             );
+            let (known, asked_at) = (detail.known.clone(), proposal.asked_at);
+            let tool = proposal.tool.clone();
+            let facts = waiting.kept.shown.facts.as_ref();
+            let unbooked = Self::unbooked(&inner, Some(id), account, facts, None);
+            let by = |one: &Option<Already>| one.as_ref().map(|one| one.by.clone());
+            // Whoever looks sees how it is by now: the invoice was booked, or came to wait.
+            another |= !had_yes && by(&unbooked) != by(&waiting.unbooked);
             if another {
-                proposal.revision += 1;
-                let (known, asked_at) = (detail.known.clone(), proposal.asked_at);
-                let tool = proposal.tool.clone();
+                waiting.unbooked = unbooked;
+                if let Some(detail) = inner.record_mut(id) {
+                    detail.record.proposal.revision += 1;
+                }
                 waiting.waits = Self::waits_too(&inner, Some(id), &known, None);
                 // Of this version: it can have become what went out before, or something else than that.
                 let said = (waiting.done.take(), waiting.tried_before.take());
@@ -4666,9 +4827,15 @@ impl Approvals {
             };
             let (known, asked_at) = (detail.known.clone(), detail.record.proposal.asked_at);
             let tool = detail.record.proposal.tool.clone();
+            let account = detail.record.proposal.account_id;
             let named = inner.pending.get(&id).and_then(|w| w.waits.as_ref());
             let named = named.map(|w| w.by.clone()).unwrap_or_default();
             let waits = Self::waits_too(inner, Some(id), &known, Some(&named));
+            let unbooked = inner.pending.get(&id).and_then(|waiting| {
+                let named = &waiting.unbooked.as_ref()?.by;
+                let facts = waiting.kept.shown.facts.as_ref();
+                Self::unbooked(inner, Some(id), account, facts, Some(named))
+            });
             let knowing = inner
                 .pending
                 .get(&id)
@@ -4684,6 +4851,7 @@ impl Approvals {
                 (&mut waiting.done, already),
                 (&mut waiting.tried_before, tried),
                 (&mut waiting.waits, waits),
+                (&mut waiting.unbooked, unbooked),
             ] {
                 if let (Some(said), Some(now)) = (said, now)
                     && said.by == now.by

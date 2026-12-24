@@ -9,7 +9,7 @@ use crate::accounts::{Account, Kind, Level};
 use crate::approvals::{Decision, Detail, Differs, Place, Status, Stopped, Whole, Why};
 use crate::readable;
 use crate::reqlog::FailedReads;
-use crate::state::{AppState, SignedIn};
+use crate::state::{AppState, ClientApproval, SignedIn, now_ms};
 
 /// A moment in whole seconds.
 pub fn moment(ms: u64) -> String {
@@ -83,8 +83,68 @@ fn state(status: Status) -> &'static str {
     }
 }
 
+/// How a yes can be given on this server now, to whatever takes one.
+#[derive(Clone, Copy, Debug)]
+pub struct Ways {
+    client: ClientApproval,
+    chat: bool,
+    gideon: bool,
+    /// The owner told it to stop.
+    stopped: bool,
+    now: u64,
+}
+
+impl Ways {
+    pub fn of(state: &AppState) -> Self {
+        Self {
+            client: state.client_approval(),
+            chat: state.chat_approval(),
+            gideon: state.yeses().is_some_and(|yeses| yeses.on()),
+            stopped: state.stop_mark().is_none(),
+            now: now_ms(),
+        }
+    }
+
+    /// Those that are open for something.
+    pub fn all(self) -> Vec<&'static str> {
+        Self::named(self.client != ClientApproval::Off, self.chat, self.gideon)
+    }
+
+    /// Those that are open for this one.
+    fn for_one(self, whole: &Whole) -> Vec<&'static str> {
+        let proposal = &whole.record.proposal;
+        if whole.record.status != Status::Waiting || whole.before || self.stopped {
+            return Vec::new();
+        }
+        let until = proposal.asked_at + crate::tools::CHAT_APPROVAL_MAX.as_millis() as u64;
+        let chat = self.chat && !proposal.danger && !whole.by_question && self.now <= until;
+        Self::named(self.client.covers(proposal.danger), chat, self.gideon)
+    }
+
+    fn named(client: bool, chat: bool, gideon: bool) -> Vec<&'static str> {
+        let ways = [("client", client), ("chat", chat), ("gideon", gideon)];
+        ways.iter()
+            .filter(|(_, open)| *open)
+            .map(|(way, _)| *way)
+            .collect()
+    }
+}
+
+/// A ledger with its number and its name.
+pub fn ledger(one: &crate::facts::Ledger) -> Value {
+    json!({"code": readable::one_line(&one.code), "name": readable::one_line(&one.name)})
+}
+
 /// One proposal, with everything there is of it.
-pub fn proposal(whole: &Whole) -> Value {
+pub fn proposal(state: &AppState, ways: &Ways, whole: &Whole) -> Value {
+    let mut all = shown(whole);
+    all["ways"] = json!(ways.for_one(whole));
+    all["before"] = state.pasts.of(whole);
+    all
+}
+
+/// The same without what is only so at this moment on this server.
+pub fn shown(whole: &Whole) -> Value {
     let proposal = &whole.record.proposal;
     let kind = Kind::of(&proposal.tool, proposal.danger);
     let facts = whole.facts.as_ref();
@@ -100,7 +160,10 @@ pub fn proposal(whole: &Whole) -> Value {
     let warnings: Vec<Value> = whole
         .minds
         .iter()
-        .map(|(kind, line)| json!({"kind": kind, "text": line.value}))
+        .map(|one| {
+            let proposals: Vec<String> = one.proposals.iter().map(u64::to_string).collect();
+            json!({"kind": one.kind, "text": one.text, "proposals": proposals, "mutation": one.mutation})
+        })
         .collect();
     let paper = whole.paper.as_ref().map(|paper| {
         json!({

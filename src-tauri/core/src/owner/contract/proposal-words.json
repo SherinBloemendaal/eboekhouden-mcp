@@ -17,14 +17,21 @@
   "expires_at": "2026-12-30T10:10:00Z",
   "batch": null,
   "for_good": true,
+  "ways": [
+    "client"
+  ],
   "warnings": [
     {
       "kind": "other",
-      "text": "Betalingen aan deze relatie gaan voortaan naar het nieuwe IBAN."
+      "text": "Betalingen aan deze relatie gaan voortaan naar het nieuwe IBAN.",
+      "proposals": [],
+      "mutation": null
     },
     {
       "kind": "tried_before",
-      "text": "Dezelfde wijziging is gisteren naar e-Boekhouden gegaan zonder duidelijk antwoord. Kijk eerst of het IBAN al anders is."
+      "text": "Dezelfde wijziging is gisteren naar e-Boekhouden gegaan zonder duidelijk antwoord. Kijk eerst of het IBAN al anders is.",
+      "proposals": [],
+      "mutation": null
     }
   ],
   "words": [
@@ -50,6 +57,7 @@
     }
   ],
   "booking": null,
+  "before": null,
   "mail": null,
   "paper": null,
   "stopped": null

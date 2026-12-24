@@ -191,7 +191,14 @@ Three pull requests: the queue (a no and a sending back for one version, the mar
 is the only file that knows the shapes of Gideon.
 
 **`warnings`** are the lines the queue adds, by their kind, and each line of a tool that begins with "Let op". The kind comes from where the line is made and not from its words. They
-stay in `words` as well.
+stay in `words` as well. A warning names the other proposals it is about (`proposals`), only those that can still be opened, and the mutation that the one it is about made. A yes says only the kind and the words of it.
+
+**A payment of an invoice that waits itself** says so (`invoice_waits`), by the relation and the number of the invoice, out of what waits: no call. Who gives the invoice its yes and then the payment did the last one knowing the first, so that makes no new version. A no to the invoice does, and so does a look once it is booked. A booking an account lets go without a yes is not held up by it.
+
+**How each proposal can be approved** (`ways`): the chat takes only adding and changing, for half an hour, and no more once a client put the question to the user. Empty for one that could not be made anew, that ended, and for all while the owner stopped it. One that became another waits as a new version, and takes a yes as any other.
+
+**What was booked before** (`owner/past.rs`): the last three of the same kind of that relation, read when the owner looks at a proposal and never else: one call for the list, one for each to know its ledger. It is in memory, in no yes and not in `shown`. Whatever is not sure is null: a page that is full, a call that failed, nobody signed in. `new` is never true: whether e-Boekhouden
+keeps the list to a period by itself nobody has seen, and a test does not ask it.
 
 **Where an answer was given** gets a field of its own in the record (`place`: `chat`, `gideon`, `window`), set by who gives it. Not guessed from the words.
 
@@ -229,7 +236,7 @@ is fixed in the code: a setting that moves it would be a yes.
    `not_done`, `not_looked`, and goes on waiting. Ten can take minutes, so the answer can get lost: Gideon waits 300 seconds, and then asks after the ticket. A yes that is for no one thing in the path stands in a list, `last_tries`, for 7 days. Each booking is written down as it goes; in the list `outcome` and
    `parts` are both null until the last one ended, and then both are there.
 6. **A series of which a part went is `not_known`, whatever ended it** (`Detail::some_done`): of twenty mails three went, and then an invoice was another. `not_done` says that surely nothing happened, and the owner would give all of it his yes again. The history says which went.
-7. When the file with the tries is damaged it is set aside, and when it cannot be opened no yes is carried out. As long as a yes in it can be asked after, `last_tries` is null: a yes that is not in the list did nothing, and that cannot be said then.
+7. When the file with the tries is damaged it is set aside, and when it cannot be opened no yes is carried out. As long as a yes in it can be asked after, `last_tries` is null: a yes that is not in the list did nothing, and that cannot be said then. At most 50 of one action are kept: what surely did nothing goes first, then the oldest, and one that goes on never.
 
 **`right`**, a pull request of its own: one company, and for each kind that goes up `from` and `to`, for all of them or for none. It counts only when each level is still `from`. `send` and `heavy` never above `asks`, as everywhere. **`mark` is over how often agents were given less in that
 company**, also when a level was only said once more: when the owner takes a right back, a yes to give more that is still on its way is worth nothing. So each lowering puts another word there (`Account::less`), in the file with the rights, under the lock of step C, whatever way it came: the window, `account rights` or Gideon.
@@ -301,4 +308,4 @@ No test calls e-Boekhouden: `EbClient` is made with an address of the test itsel
 2. **From that day the question in the chat approves no bookings any more.** Advice: yes, together with mail.
 3. **To which mailbox does e-Boekhouden send a new password?** If agents can read it, they can take the account over. Advice: an address they cannot read.
 4. **What goes without a yes now** (`auto`) goes on without one. Advice: look at it once per company.
-5. **May a script read some mutations once, to learn how e-Boekhouden rounds vat?** It changes nothing and prints no names or amounts. Advice: yes. Without it the vat of an amount with vat in it is not shown.
+5. **May a script read some things once: some mutations, to learn how e-Boekhouden rounds vat, and the list of one relation, to learn whether it goes back over all years?** It changes nothing and prints no names or amounts. Advice: yes. Without it the vat of an amount with vat in it is not shown.

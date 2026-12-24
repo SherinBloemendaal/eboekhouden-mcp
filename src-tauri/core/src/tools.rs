@@ -46,7 +46,7 @@ mod rekeningschema;
 mod uren_beheer;
 mod verkoop;
 
-const MAX_ROWS: u32 = 200;
+pub(crate) const MAX_ROWS: u32 = 200;
 const GET_PATHS: &str = include_str!("../data/get-paths.txt");
 
 static ALLOWED: LazyLock<Vec<Vec<String>>> = LazyLock::new(|| {
@@ -249,6 +249,14 @@ fn grid(limit: Option<u32>, offset: Option<u32>) -> Result<Vec<(String, String)>
     ])
 }
 
+/// The query for `mutatie/gridtable` of the mutations of one relation, as many as one page has.
+#[cfg(unix)]
+pub(crate) fn mutations_of(relation: u64) -> Vec<(String, String)> {
+    let mut query = grid(Some(MAX_ROWS), None).unwrap_or_default();
+    query.push(("relatieId".into(), relation.to_string()));
+    query
+}
+
 /// The query for `import/gridtable`, with the filters of e-Boekhouden's own grids: `search<KIND><column>`.
 /// Checked against a real administration on 2026-11-11: `BETWE` takes ISO dates and includes both ends,
 /// `CONTA` matches part of the text. A date outside the calendar never goes out (the API answers 500 on one).
@@ -278,7 +286,7 @@ fn bankregels_query(args: &BankregelsArgs) -> Result<Vec<(String, String)>, Stri
 /// A grid answer with its rows as objects. e-Boekhouden sends each row as a list of values and the column
 /// names apart (`colMetadata`); here every row carries its names, so nobody has to count columns.
 /// An answer of another shape comes back unchanged.
-fn named_rows(mut grid: Value) -> Value {
+pub(crate) fn named_rows(mut grid: Value) -> Value {
     let names: Option<Vec<(usize, String)>> = grid
         .get("colMetadata")
         .and_then(Value::as_array)
@@ -3119,7 +3127,9 @@ impl EbMcp {
         ];
         let grootboek = self.fetch(run, "grootboekrekening/gridtable", all).await?;
         let btw = self.fetch(run, "btwinfo/all", Vec::new()).await?;
-        Books::from_api(&grootboek, &btw)
+        let books = Books::from_api(&grootboek, &btw)?;
+        self.state.keep_books(run.account.id, &books);
+        Ok(books)
     }
 
     /// The one place every change passes between being built and being sent. The account sets a level per kind
@@ -5058,7 +5068,7 @@ fn withdrawal_reason(client: &str, reason: Option<&str>) -> String {
 
 /// How old a proposal may be when the AI client approves it in the chat: the user's yes belongs to a change
 /// they just saw.
-const CHAT_APPROVAL_MAX: Duration = Duration::from_secs(30 * 60);
+pub(crate) const CHAT_APPROVAL_MAX: Duration = Duration::from_secs(30 * 60);
 
 /// How long `akkoord_geven` waits for the approved change to finish before it answers with status bezig. Well
 /// inside the 90 seconds a gateway's Code Mode gives one script.

@@ -305,6 +305,37 @@ async fn a_yes_to_two_proposals() {
     assert_eq!(open.fake.sent().len(), 2);
 }
 
+/// What a screen shows beside a proposal is in no yes: the form of that has no place for it, and it can become another meanwhile.
+#[tokio::test]
+async fn a_statement_says_only_what_the_proposal_is() {
+    let fake = super::facts::with_btw(Rights::ASK).await;
+    let talk = fake.talk().await;
+    let invoice = talk
+        .call("mutatie_toevoegen", super::facts::wood())
+        .await
+        .id();
+    let payment = json!({
+        "soort": "factuurbetaling_verstuurd", "datum": "2026-12-22", "rekening": "1010", "omschrijving": "Hout",
+        "betalingen": [{"relatie_id": 812, "factuur": "HE-26-4417", "bedrag": 1284.29}]
+    });
+    let payment = talk.call("mutatie_toevoegen", payment).await.id();
+    let open = on(fake).await;
+    let statement = open.ask(&[invoice, payment]).await;
+    let theirs = &example("yes-booking")["about"]["proposals"][0];
+    let names = |one: &Value| one.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+    let ours = statement["about"]["proposals"].as_array().unwrap();
+    for one in ours {
+        assert_eq!(names(one), names(theirs));
+    }
+    let warning = &ours[1]["warnings"][0];
+    assert_eq!(names(warning), names(&theirs["warnings"][0]));
+    assert_eq!(warning["kind"], "invoice_waits");
+    // One yes to both: the invoice and then its payment.
+    let said = open.confirm("/proposals", &statement).await;
+    assert_eq!(outcome(&said), (json!("done"), Value::Null));
+    assert_eq!(open.fake.sent().len(), 2);
+}
+
 /// One that is another by the time of the yes is left out, and the others go. So is one that turns out to be another at e-Boekhouden.
 #[tokio::test]
 async fn one_that_changed_is_left_out() {

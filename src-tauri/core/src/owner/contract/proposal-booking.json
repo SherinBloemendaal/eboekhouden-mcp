@@ -17,6 +17,10 @@
   "expires_at": "2026-12-30T12:31:00Z",
   "batch": null,
   "for_good": false,
+  "ways": [
+    "client",
+    "chat"
+  ],
   "warnings": [],
   "words": [
     {
@@ -109,6 +113,51 @@
     "payments": [],
     "vat": "22289",
     "bank": null
+  },
+  "before": {
+    "new": false,
+    "last": [
+      {
+        "mutation": 871,
+        "day": "2026-11-19",
+        "what": "Factuur ontvangen",
+        "total": "96412",
+        "ledgers": [
+          {
+            "code": "7010",
+            "name": "Inkoop materialen"
+          }
+        ]
+      },
+      {
+        "mutation": 842,
+        "day": "2026-10-22",
+        "what": "Factuur ontvangen",
+        "total": "131890",
+        "ledgers": [
+          {
+            "code": "7010",
+            "name": "Inkoop materialen"
+          },
+          {
+            "code": "4610",
+            "name": "Vrachtkosten"
+          }
+        ]
+      },
+      {
+        "mutation": 799,
+        "day": "2026-09-17",
+        "what": "Factuur ontvangen",
+        "total": "40535",
+        "ledgers": [
+          {
+            "code": "7010",
+            "name": "Inkoop materialen"
+          }
+        ]
+      }
+    ]
   },
   "mail": null,
   "paper": {

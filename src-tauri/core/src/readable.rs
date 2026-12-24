@@ -1,14 +1,26 @@
 //! What a person reads before a yes, made so that nothing in it can hide or pass for something else. The words of a
 //! proposal come from invoices, bank lines, mails and arguments of an AI client: anyone may have written them.
 
-/// Characters that show nothing, or turn the text around them, and so can make a line read as another one.
+/// Characters that show nothing, or turn the text around them, and so can make a line read as another one. With the blanks that are no
+/// ordinary space it is the list of Gideon (`web/src/lib/unseen.ts`), but for the numbers Unicode gave no character yet.
 fn unseen(c: char) -> bool {
-    matches!(c,
+    is_blank(c)
+        || matches!(c,
         '\u{0}'..='\u{8}' | '\u{b}'..='\u{1f}' | '\u{7f}'..='\u{9f}'
         | '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}'
         | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}'
         | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}'
-        | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
+        | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}'
+        | '\u{600}'..='\u{605}' | '\u{6dd}' | '\u{70f}' | '\u{890}' | '\u{891}' | '\u{8e2}' | '\u{110bd}' | '\u{110cd}'
+        | '\u{13430}'..='\u{1343f}' | '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..='\u{10ffff}')
+}
+
+/// A blank of another width than a space. Whoever looks in a text takes it for one.
+fn is_blank(c: char) -> bool {
+    matches!(
+        c,
+        '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{202f}' | '\u{205f}' | '\u{3000}'
+    )
 }
 
 /// The text with every character that does not show by its number: "[U+202E]". Line breaks stay.
@@ -57,7 +69,7 @@ pub fn below(value: &str) -> String {
 /// digits and letters that only look like the plain ones made plain.
 pub fn plain(text: &str) -> String {
     text.chars()
-        .filter(|c| !unseen(*c) || *c == '\u{2028}')
+        .filter(|c| !unseen(*c) || *c == '\u{2028}' || is_blank(*c))
         .map(|c| match c {
             '\n' => '\n',
             c if c.is_whitespace() => ' ',
@@ -331,6 +343,45 @@ pub fn around_the_difference(was: &str, now: &str, max: usize) -> (String, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The list of Gideon (`unseen.ts`): what that one shows by its number, this one does as well.
+    #[test]
+    fn whatever_does_not_show_is_shown_by_its_number() {
+        for c in [
+            '\u{600}',
+            '\u{605}',
+            '\u{6dd}',
+            '\u{70f}',
+            '\u{891}',
+            '\u{8e2}',
+            '\u{1680}',
+            '\u{2000}',
+            '\u{200a}',
+            '\u{202f}',
+            '\u{205f}',
+            '\u{3000}',
+            '\u{e000}',
+            '\u{f8ff}',
+            '\u{110bd}',
+            '\u{13430}',
+            '\u{f0000}',
+            '\u{10ffff}',
+            '\u{202e}',
+            '\u{200b}',
+        ] {
+            assert_eq!(shown(&format!("a{c}b")), format!("a[U+{:04X}]b", c as u32));
+        }
+        for text in [
+            "Café Ünï, € 1.234,56",
+            "日本語",
+            "🎄 ©\u{fe0f}",
+            "een\ntwee",
+        ] {
+            assert_eq!(shown(text), text);
+        }
+        // Who looks for it finds it all the same.
+        assert_eq!(plain("1\u{202f}234\u{2009}56\u{200b}7"), "1 234 567");
+    }
 
     #[test]
     fn a_hidden_mark_is_shown_and_an_emoji_stays() {
