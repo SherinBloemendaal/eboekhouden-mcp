@@ -33,6 +33,8 @@ mod disk;
 /// The folder of what waits when something else than this program wrote in it, and what it says after that.
 mod folder;
 
+/// What a change is allowed and what is shown of it.
+mod road;
 mod second;
 /// The same thing in two proposals.
 mod twice;
@@ -88,7 +90,7 @@ fn bank_lines(rows: Value) -> Value {
 }
 
 fn day(rows: Value) -> Value {
-    grid(&["id", "mutatieNr", "datum", "bedrag"], rows)
+    grid(&["id", "mutatieNr", "datum", "bedrag", "soortValue"], rows)
 }
 
 /// EB MCP as it starts in `dir`, with its one account signed in.
@@ -499,8 +501,8 @@ async fn a_bank_line_that_was_booked_meanwhile_is_not_booked_again() {
     fake.answer(
         "GET mutatie/gridtable",
         day(json!([
-            [1, 3900, "2026-11-06T00:00:00", 50.0],
-            [2, 3901, "2026-11-06T00:00:00", 2.0]
+            [1, 3900, "2026-11-06T00:00:00", 50.0, 6],
+            [2, 3901, "2026-11-06T00:00:00", 2.0, 6]
         ])),
     );
     assert!(fake.state.approvals.decide(id, true, 1));
@@ -530,8 +532,8 @@ async fn a_bank_line_that_was_booked_meanwhile_is_not_booked_again() {
     fake.answer(
         "GET mutatie/gridtable",
         day(json!([
-            [1, 3900, "2026-11-06T00:00:00", 2.0],
-            [2, 3901, "2026-11-06T00:00:00", -2.0]
+            [1, 3900, "2026-11-06T00:00:00", 2.0, 6],
+            [2, 3901, "2026-11-06T00:00:00", -2.0, 6]
         ])),
     );
     assert_eq!(fake.state.approvals.approve_shown(id, 2, 2), Ok(()));
@@ -1986,9 +1988,10 @@ fn no_proposal_says_only_how_many() {
 #[test]
 fn no_label_begins_with_a_name() {
     // The first argument is a label of our own, handed over: one of a fixed list.
-    const FIXED: [&str; 14] = [
+    const FIXED: [&str; 15] = [
         "line(label, ",
         "line(&format!(\"{label} was\")",
+        "line( &format!(\"{label} was\")",
         "line(&format!(\"{label} wordt\")",
         "line( &format!(\"{label} wordt\")",
         "line(&format!(\"{what} was\")",

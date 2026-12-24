@@ -3401,7 +3401,8 @@ mod tests {
         assert_eq!(list.len(), 1);
         let proposal = &list[0];
         assert_eq!(proposal.id, id);
-        assert!(!proposal.danger);
+        // The bank account of an invoice stands in it.
+        assert!(proposal.danger);
         assert!(
             proposal
                 .lines

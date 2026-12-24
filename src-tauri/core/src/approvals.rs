@@ -58,6 +58,8 @@ const FORGOTTEN: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 const FAR: u64 = 1_000_000;
 /// How many records the history keeps. Older answered ones go first; waiting and running ones stay.
 pub const CAPACITY: usize = 2000;
+/// How many proposals can wait for one company: far more than anybody answers, and a stop for a client that goes on asking.
+pub const MOST_WAITING: usize = 500;
 /// The shortest time the history is kept whole, whatever the settings say, in days. What prevents that a thing is done twice needs
 /// two weeks: a proposal waits a week, and is held against what went out in the week before it was asked. And a clock can be
 /// a week ahead before it has to prove itself (clock.rs).
@@ -779,6 +781,8 @@ pub enum NotAlone {
 pub enum NotUp {
     /// The very same waits already, as this one.
     Same(u64),
+    /// `MOST_WAITING` of this account wait already.
+    TooMany,
     /// It could not be kept on the disk, so it would not outlive EB MCP.
     NotKept(String),
 }
@@ -1629,15 +1633,25 @@ impl Inner {
     fn push(&mut self, detail: Detail) {
         self.records.push_back(detail);
         while self.records.len() > CAPACITY {
-            // The oldest of what is over. Then of what is `onbekend` and was looked at, and only then of what nobody looked at: those
-            // say that something may have happened.
+            // The oldest of what was not carried out, then of what was, and then of what is `onbekend`, was looked at, and is not of this week. What nobody looked at
+            // stays, however many there are: it says that something may have happened.
+            let now = now_ms();
             let oldest = |which: &dyn Fn(&Record) -> bool| {
                 self.records.iter().position(|d| which(&d.record))
             };
             let unknown = |r: &Record| r.status == Status::Unknown;
-            let found = oldest(&|r| !r.status.open() && !unknown(r))
-                .or_else(|| oldest(&|r| unknown(r) && r.settled_at.is_some()))
-                .or_else(|| oldest(&unknown));
+            let week = RECENT.as_millis() as u64;
+            let done = |r: &Record| r.status == Status::Done;
+            // First what never happened: what was done tells that the same was booked already.
+            let found = oldest(&|r| !r.status.open() && !unknown(r) && !done(r))
+                .or_else(|| oldest(&done))
+                .or_else(|| {
+                    oldest(&|r| {
+                        unknown(r)
+                            && r.settled_at
+                                .is_some_and(|at| now >= at.saturating_add(week))
+                    })
+                });
             let Some(oldest) = found else { break };
             self.records.remove(oldest);
         }
@@ -1851,6 +1865,12 @@ impl Approvals {
                 && !beside.is_some_and(|beside| same.iter().any(|(id, _)| *id == beside))
             {
                 return Err(NotUp::Same(*first));
+            }
+            let of_account = inner.records.iter().filter(|d| {
+                d.record.status == Status::Waiting && d.record.proposal.account_id == ask.account_id
+            });
+            if of_account.count() >= MOST_WAITING {
+                return Err(NotUp::TooMany);
             }
             let waits = Self::waits_too(&inner, None, &technical.known, None);
             let done = Self::already(&inner, None, &technical.known, now);
@@ -3493,8 +3513,13 @@ impl Approvals {
             .records
             .iter()
             .rev()
-            .take(limit.unwrap_or(CAPACITY))
-            .map(|d| d.record.clone())
+            .enumerate()
+            // What somebody still has to look at is told however many came after it.
+            .filter(|(nth, d)| {
+                let to_settle = d.record.status == Status::Unknown && d.record.settled_at.is_none();
+                *nth < limit.unwrap_or(CAPACITY) || limit.is_none() && to_settle
+            })
+            .map(|(_, d)| d.record.clone())
             .collect()
     }
 
@@ -5248,8 +5273,15 @@ mod tests {
         approvals.finish_unknown(lost, &json!({}), "kijk eerst".into(), 2);
         let (waits, _heard) = up(&approvals, ask(account, "Mutatie"), of(), 3);
         assert_eq!(waits.lines[0].label, TRIED_BEFORE);
+        // It goes only a week after somebody looked at it.
+        approvals.settle(lost, 3).unwrap();
         for n in 0..CAPACITY {
-            up(&approvals, ask(account, &format!("Nr {n}")), technical(), 3);
+            up(
+                &approvals,
+                ask(Uuid::new_v4(), &format!("Nr {n}")),
+                technical(),
+                3,
+            );
         }
         assert!(approvals.get(lost).is_none());
         let shown = Shown {
@@ -5299,10 +5331,10 @@ mod tests {
         assert!(!kept.contains("465233844"), "{kept}");
     }
 
-    /// What is over goes first when there are too many, however new: an `onbekend` says that something may have happened, and goes
-    /// last of all when nobody looked at it.
+    /// What is over goes first when there are too many, however new: an `onbekend` says that something may have happened. It goes
+    /// only a week after somebody looked at it, and never when nobody did, however many there are.
     #[test]
-    fn what_nobody_looked_at_goes_last() {
+    fn what_nobody_looked_at_never_goes() {
         let approvals = Approvals::default();
         let account = Uuid::new_v4();
         let put = |n: usize, unknown: bool| {
@@ -5316,21 +5348,60 @@ mod tests {
         };
         let (open, looked) = (put(1, true), put(2, true));
         approvals.settle(looked, 3).unwrap();
+        let today = put(3, true);
+        approvals.settle(today, now_ms()).unwrap();
         for n in 0..CAPACITY + 5 {
             put(n, false);
         }
         assert_eq!(approvals.history(None).len(), CAPACITY);
         assert!(approvals.get(open).is_some() && approvals.get(looked).is_some());
-        // Until nothing else is left: then the one that was looked at, and then the oldest.
-        for n in 0..CAPACITY - 2 {
+        // Until nothing else is left: then the one that was looked at long ago, and no other.
+        for n in 0..CAPACITY - 3 {
             put(n, true);
         }
-        assert!(approvals.get(open).is_some() && approvals.get(looked).is_some());
-        put(0, true);
-        assert!(approvals.get(open).is_some() && approvals.get(looked).is_none());
-        put(0, true);
-        assert!(approvals.get(open).is_none());
         assert_eq!(approvals.history(None).len(), CAPACITY);
+        assert!(approvals.get(looked).is_some());
+        for n in 0..3 {
+            put(n, true);
+        }
+        assert!(approvals.get(looked).is_none());
+        assert!(approvals.get(open).is_some() && approvals.get(today).is_some());
+        assert_eq!(approvals.since(0).len(), CAPACITY + 2);
+        // Nobody would settle what no list shows.
+        let listed = approvals.history(None);
+        assert!(listed.iter().any(|r| r.proposal.id == open));
+        assert_eq!(approvals.history(Some(3)).len(), 3);
+    }
+
+    /// Asking and taking back, over and over, pushes nothing out that was carried out.
+    #[tokio::test]
+    async fn what_was_done_outlives_what_never_happened() {
+        let (approvals, _work) = running();
+        let account = Uuid::new_v4();
+        let booked = auto(&approvals, ask(account, "Geboekt"), technical(), 1);
+        approvals.finish(booked, Ok(&json!({})), 2);
+        for n in 0..CAPACITY + 5 {
+            let (one, _heard) = up(&approvals, ask(account, &format!("Nr {n}")), technical(), 3);
+            approvals.withdraw(one.id, "toch niet".into(), 4).unwrap();
+        }
+        assert!(approvals.get(booked).is_some());
+        assert_eq!(approvals.since(0).len(), CAPACITY);
+    }
+
+    /// A client that goes on asking is stopped long before what waits pushes anything out, and another company goes on.
+    #[tokio::test]
+    async fn so_many_wait_for_one_company_and_no_more() {
+        let (approvals, _work) = running();
+        let (one, other) = (Uuid::new_v4(), Uuid::new_v4());
+        for n in 0..MOST_WAITING {
+            up(&approvals, ask(one, &format!("Nr {n}")), technical(), 1);
+        }
+        let full = approvals.ask(ask(one, "Nog een"), technical(), None, 1);
+        assert_eq!(full.unwrap_err(), NotUp::TooMany);
+        up(&approvals, ask(other, "Van een ander"), technical(), 1);
+        let first = approvals.list()[0].id;
+        assert!(approvals.decide(first, false, 2));
+        up(&approvals, ask(one, "Nu wel"), technical(), 3);
     }
 
     #[cfg(unix)]

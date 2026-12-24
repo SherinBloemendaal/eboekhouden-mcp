@@ -417,6 +417,11 @@ impl Soort {
         self.is_betaling() || matches!(self, Self::GeldOntvangen | Self::GeldUitgegeven)
     }
 
+    /// Whether e-Boekhouden takes a relatie, an invoice number and a term with this kind.
+    fn takes_relatie(self) -> bool {
+        self.is_factuur() || self == Self::Memoriaal
+    }
+
     /// The category of ledger account this kind is booked on, as e-Boekhouden's own form picks it
     /// (`getCategoryBySoort`). Memoriaal takes any account.
     fn categorie(self) -> Option<&'static str> {
@@ -520,11 +525,11 @@ pub struct MutatieToevoegenArgs {
     pub rekening: Option<String>,
     /// Omschrijving van de mutatie.
     pub omschrijving: Option<String>,
-    /// Id van de relatie. Verplicht bij factuur_ontvangen en factuur_verstuurd.
+    /// Id van de relatie. Verplicht bij factuur_ontvangen en factuur_verstuurd, mag bij memoriaal. Niet bij geld_ontvangen en geld_uitgegeven (e-Boekhouden kent daar geen relatie), en niet bij een factuurbetaling: daar staat zij in betalingen.
     pub relatie_id: Option<u64>,
-    /// Factuurnummer. Verplicht bij factuur_ontvangen en factuur_verstuurd.
+    /// Factuurnummer. Verplicht bij factuur_ontvangen en factuur_verstuurd, mag bij memoriaal. Niet bij geld_ontvangen en geld_uitgegeven, en niet bij een factuurbetaling: daar staat het in betalingen.
     pub factuur: Option<String>,
-    /// Betalingstermijn in dagen (facturen).
+    /// Betalingstermijn in dagen. Alleen bij facturen en memoriaal.
     pub termijn: Option<u32>,
     /// Zijn de bedragen incl of excl btw (standaard incl).
     pub bedragen: Option<InEx>,
@@ -560,11 +565,11 @@ pub struct MutatieWijzigenArgs {
     pub rekening: Option<String>,
     /// Nieuwe omschrijving.
     pub omschrijving: Option<String>,
-    /// Nieuwe relatie (id).
+    /// Nieuwe relatie (id). Alleen bij facturen en memoriaal; bij een factuurbetaling staat zij in betalingen.
     pub relatie_id: Option<u64>,
-    /// Nieuw factuurnummer.
+    /// Nieuw factuurnummer. Alleen bij facturen en memoriaal; bij een factuurbetaling staat het in betalingen.
     pub factuur: Option<String>,
-    /// Nieuwe betalingstermijn in dagen.
+    /// Nieuwe betalingstermijn in dagen. Alleen bij facturen en memoriaal.
     pub termijn: Option<u32>,
     /// Bedragen incl of excl btw.
     pub bedragen: Option<InEx>,
@@ -783,7 +788,7 @@ impl Mutatie {
         if !self.soort.is_betaling() {
             mutatie.insert("inEx".into(), json!(self.in_ex.code()));
         }
-        if self.soort.is_factuur() || self.soort == Soort::Memoriaal {
+        if self.soort.takes_relatie() {
             if let Some(relatie) = self.relatie_id.filter(|id| *id > 0) {
                 mutatie.insert("relatieId".into(), json!(relatie));
             }
@@ -844,26 +849,33 @@ impl Mutatie {
         Value::Object(body)
     }
 
-    fn lines(&self, books: &Books, bankregel: Option<&Bankregel>) -> Vec<Line> {
+    /// `whole`: with the text of each line, also when it only repeats that of the mutatie. An edit can take just that away.
+    fn lines(&self, books: &Books, bankregel: Option<&Bankregel>, whole: bool) -> Vec<Line> {
         let mut lines = vec![
             line("Soort", self.soort.naam()),
             line("Datum", dutch(self.datum)),
             line("Rekening", books.label(self.rekening)),
         ];
-        if let Some(relatie) = self.relatie_id.filter(|id| *id > 0) {
-            lines.push(line("Relatie", format!("id {relatie}")));
-        }
-        if let Some(factuur) = self.factuur.as_deref().filter(|f| !f.is_empty()) {
-            lines.push(line("Factuur", factuur));
-        }
-        if let Some(termijn) = self.termijn.filter(|_| self.soort.is_factuur()) {
-            lines.push(line("Betalingstermijn", format!("{termijn} dagen")));
+        // Only what goes along (`body`).
+        if self.soort.takes_relatie() {
+            if let Some(relatie) = self.relatie_id.filter(|id| *id > 0) {
+                lines.push(line("Relatie", format!("id {relatie}")));
+            }
+            if let Some(factuur) = self.factuur.as_deref().filter(|f| !f.is_empty()) {
+                lines.push(line("Factuur", factuur));
+            }
+            if let Some(termijn) = self.termijn {
+                lines.push(line("Betalingstermijn", format!("{termijn} dagen")));
+            }
         }
         if !self.omschrijving.is_empty() {
             lines.push(line("Omschrijving", &self.omschrijving));
         }
         if let Some(boekstuk) = &self.boekstuk {
             lines.push(line("Boekstuk", boekstuk));
+        }
+        if let Some(kenmerk) = &self.betalingskenmerk {
+            lines.push(line("Betalingskenmerk", kenmerk));
         }
         if self.soort.is_betaling() {
             for (i, b) in self.betalingen.iter().enumerate() {
@@ -888,10 +900,17 @@ impl Mutatie {
                     .kostenplaats
                     .map(|id| format!(", kostenplaats {}", books.kostenplaats_label(id)))
                     .unwrap_or_default();
+                // One that only repeats that of the mutatie stands above already.
+                let omschrijving = r
+                    .omschrijving
+                    .as_ref()
+                    .filter(|text| whole || **text != self.omschrijving)
+                    .map(|text| format!(", omschrijving: {text}"))
+                    .unwrap_or_default();
                 lines.push(line(
                     &format!("Regel {}", i + 1),
                     format!(
-                        "{}: {} ({btw}){kostenplaats}",
+                        "{}: {} ({btw}){kostenplaats}{omschrijving}",
                         books.label(r.tegenrekening),
                         euro(r.bedrag)
                     ),
@@ -907,14 +926,11 @@ impl Mutatie {
         lines
     }
 
-    /// What this booking takes off or puts on the bank, as far as that can be told without e-Boekhouden's own
-    /// btw sum: the payments, or the lines when their amounts include btw or carry none.
+    /// The total of this booking, as far as that can be told without e-Boekhouden's own btw sum: the payments, or the lines when
+    /// their amounts include btw or carry none.
     fn bank_total(&self) -> Option<f64> {
         if self.soort.is_betaling() {
             return Some(round2(self.betalingen.iter().map(|b| b.bedrag).sum()));
-        }
-        if !matches!(self.soort, Soort::GeldOntvangen | Soort::GeldUitgegeven) {
-            return None;
         }
         let known = self.in_ex == InEx::Incl || self.regels.iter().all(|r| r.btw == "GEEN");
         known.then(|| round2(self.regels.iter().map(|r| r.bedrag).sum()))
@@ -941,6 +957,18 @@ impl Mutatie {
             _ => None,
         };
         let Some(incoming) = incoming else {
+            // An invoice or a memoriaal uses the line up as well, and says nothing of the way the money went.
+            let of_line = euro(bankregel.bedrag.abs());
+            match self.bank_total() {
+                Some(total) if total.abs() == round2(bankregel.bedrag.abs()) => {}
+                Some(total) => warnings.push(format!(
+                    "het totaal van deze boeking ({}) is niet het bedrag van de bankregel ({of_line}), en de bankregel is daarna wel verwerkt",
+                    euro(total)
+                )),
+                None => warnings.push(format!(
+                    "de bedragen zijn excl. btw, dus EB MCP kan het totaal niet naast de bankregel ({of_line}) leggen"
+                )),
+            }
             return warnings;
         };
         // The line's amount as this kind of booking counts it: an afschrijving is positive for money that goes out.
@@ -1155,12 +1183,55 @@ impl Mutatie {
     }
 }
 
+/// Whether a kind of mutatie, by its number at e-Boekhouden, takes money in or out.
+pub fn moves_money(soort: u64, incoming: bool) -> bool {
+    match Soort::from_nr(soort) {
+        Some(Soort::GeldOntvangen | Soort::FactuurbetalingOntvangen) => incoming,
+        Some(Soort::GeldUitgegeven | Soort::FactuurbetalingVerstuurd) => !incoming,
+        _ => false,
+    }
+}
+
+/// Refuses what this kind of mutatie does not take along: the user would read a relatie that is nowhere in the books.
+fn only_what_goes_along(
+    soort: Soort,
+    relatie_id: Option<u64>,
+    factuur: &Option<String>,
+    termijn: Option<u32>,
+) -> Result<(), String> {
+    if soort.takes_relatie() {
+        return Ok(());
+    }
+    let given: Vec<&str> = [
+        ("relatie_id", relatie_id.is_some_and(|id| id > 0)),
+        ("factuur", text(factuur).is_some()),
+        ("termijn", termijn.is_some_and(|days| days > 0)),
+    ]
+    .into_iter()
+    .filter_map(|(name, given)| given.then_some(name))
+    .collect();
+    if given.is_empty() {
+        return Ok(());
+    }
+    let instead = if soort.is_betaling() {
+        "Laat dat weg: de relatie en het factuurnummer staan bij elke betaling in betalingen."
+    } else {
+        "Laat dat weg en zet het zo nodig in de omschrijving, of boek het als factuur of factuurbetaling."
+    };
+    Err(format!(
+        "{} neemt {} niet mee naar e-Boekhouden. {instead} Er is niets gewijzigd.",
+        soort.naam(),
+        given.join(" en ")
+    ))
+}
+
 pub fn mutatie_nieuw(
     args: &MutatieToevoegenArgs,
     books: &Books,
     bankregel: Option<&Bankregel>,
 ) -> Result<Built, String> {
     let soort = args.soort;
+    only_what_goes_along(soort, args.relatie_id, &args.factuur, args.termijn)?;
     // The bank line is looked up before anything is built: a booking must never go out with the id of a line
     // nobody has seen, and never without the id it was asked to process.
     if args.bankregel_id != bankregel.map(|b| b.id) {
@@ -1220,7 +1291,7 @@ pub fn mutatie_nieuw(
     Ok(Built {
         body: mutatie.body(None, args.bankregel_id),
         title: format!("Mutatie toevoegen: {}", soort.naam()),
-        lines: mutatie.lines(books, bankregel),
+        lines: mutatie.lines(books, bankregel, false),
     })
 }
 
@@ -1462,6 +1533,36 @@ fn betalingen_passen(betalingen: &[Betaling], open: &[OpenPost]) -> Result<Vec<S
     Ok(left)
 }
 
+/// The lines of an edit: what it becomes, and right below each what that was where it was something else. What was there and is not any
+/// more is named as well. A booking line or a payment that is still the same is the same one, also when it moved up; what is left
+/// over is paired in its order.
+fn with_what_it_was(before: Vec<Line>, after: Vec<Line>) -> Vec<Line> {
+    let kind = |line: &Line| line.label.trim_end_matches(char::is_numeric).to_owned();
+    let mut was: Vec<Option<Line>> = before.into_iter().map(Some).collect();
+    let mut take = |fits: &dyn Fn(&Line) -> bool| {
+        was.iter_mut()
+            .find(|line| line.as_ref().is_some_and(fits))
+            .and_then(Option::take)
+    };
+    let same: Vec<bool> = after
+        .iter()
+        .map(|is| take(&|was| was.value == is.value && kind(was) == kind(is)).is_some())
+        .collect();
+    let mut lines = Vec::new();
+    for (is, same) in after.into_iter().zip(same) {
+        let label = is.label.clone();
+        let changed = (!same).then(|| take(&|was| kind(was) == kind(&is)));
+        lines.push(is);
+        if let Some(was) = changed {
+            let was = was.map_or("er niet".to_owned(), |was| was.value);
+            lines.push(line(&format!("{label} was"), was));
+        }
+    }
+    let gone = was.into_iter().flatten();
+    lines.extend(gone.map(|was| line("Vervalt", format!("{}: {}", was.label, was.value))));
+    lines
+}
+
 pub fn mutatie_gewijzigd(
     args: &MutatieWijzigenArgs,
     model: &Value,
@@ -1474,6 +1575,7 @@ pub fn mutatie_gewijzigd(
     if let Some(to) = becomes {
         mutatie.turn_into(to, args, books)?;
     }
+    only_what_goes_along(mutatie.soort, args.relatie_id, &args.factuur, args.termijn)?;
     if let Some(datum) = &args.datum {
         mutatie.datum = parse_date(datum)?;
     }
@@ -1538,10 +1640,19 @@ pub fn mutatie_gewijzigd(
         return Err("Er is niets gewijzigd: geef aan wat er anders moet".into());
     }
     let mut lines = vec![line("Mutatie", format!("nr {}", args.nr))];
-    if becomes.is_some() {
-        lines.push(line("Soort was", before.soort.naam()));
+    lines.extend(with_what_it_was(
+        before.lines(books, None, true),
+        mutatie.lines(books, None, true),
+    ));
+    if let Some(relatie) = before
+        .relatie_id
+        .filter(|_| !before.soort.takes_relatie() && !mutatie.soort.takes_relatie())
+    {
+        lines.push(line(
+            "Let op",
+            format!("bij deze mutatie staat relatie {relatie}, en die gaat niet mee: e-Boekhouden kent er geen bij deze soort"),
+        ));
     }
-    lines.extend(mutatie.lines(books, None));
     if let Some(to) = becomes {
         for warning in before.soort_warnings(to, books) {
             lines.push(line("Let op", warning));
@@ -3970,7 +4081,7 @@ mod tests {
             built
                 .lines
                 .iter()
-                .any(|l| l.label == "Regel 1" && l.value.ends_with("kostenplaats Projecten>Noord")),
+                .any(|l| l.label == "Regel 1" && l.value.contains("kostenplaats Projecten>Noord")),
             "{:?}",
             built.lines
         );
@@ -3980,7 +4091,7 @@ mod tests {
             built
                 .lines
                 .iter()
-                .any(|l| l.label == "Regel 1" && l.value.ends_with("kostenplaats id 502")),
+                .any(|l| l.label == "Regel 1" && l.value.contains("kostenplaats id 502")),
             "{:?}",
             built.lines
         );
@@ -4489,9 +4600,10 @@ mod tests {
                 .map(|l| l.value.as_str())
                 .collect()
         };
-        assert_eq!(shown("Soort was"), ["Geld uitgegeven"]);
         assert_eq!(shown("Soort"), ["Factuur ontvangen"]);
+        assert_eq!(shown("Soort was"), ["Geld uitgegeven"]);
         assert_eq!(shown("Rekening"), ["1700 Crediteuren"]);
+        assert_eq!(shown("Rekening was"), ["1010 Bank"]);
         // The bank no longer has the payment, and nothing books it again by itself.
         assert!(shown("Let op")[0].starts_with("de boeking gaat van 1010 Bank af"));
         // The same kind again is no change.

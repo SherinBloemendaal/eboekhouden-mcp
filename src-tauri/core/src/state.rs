@@ -115,6 +115,9 @@ pub struct AppState {
     client_approval: std::sync::atomic::AtomicU8,
     /// How long after its look a change may still leave (`again::FRESH`), in milliseconds.
     fresh: AtomicU64,
+    /// What happens in a test at the moment the turn of a change has come.
+    #[cfg(test)]
+    pub at_turn: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     /// When EB MCP last signed an account in again by itself after its session expired (`revive`).
     revived: Mutex<HashMap<Uuid, Instant>>,
 }
@@ -191,6 +194,8 @@ impl AppState {
             headless: AtomicBool::new(false),
             client_approval: std::sync::atomic::AtomicU8::new(ClientApproval::Off as u8),
             fresh: AtomicU64::new(crate::again::FRESH.as_millis() as u64),
+            #[cfg(test)]
+            at_turn: Mutex::default(),
             revived: Mutex::default(),
         }
     }

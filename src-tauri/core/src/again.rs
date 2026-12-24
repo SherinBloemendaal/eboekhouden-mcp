@@ -421,13 +421,20 @@ fn by_id(list: &[Value]) -> bool {
 }
 
 /// The mutation in `rows` (a day's list of mutaties) that seems to be the booking of a bank line: the only one with its
-/// amount. With two of them, or none, there is nothing to say.
+/// amount that moves money the same way. With two of them, or none, or a list that does not say of what kind each is, there is
+/// nothing to say.
 pub(crate) fn booked(rows: &[Value], day: &str, amount: &Value) -> Option<Booked> {
     let cents = crate::cents::of(amount)?;
     let mut fits = rows.iter().filter(|row| {
-        row.get("bedrag")
-            .and_then(crate::cents::of)
-            .is_some_and(|c| c.unsigned_abs() == cents.unsigned_abs())
+        let money = row
+            .get("soortValue")
+            .and_then(Value::as_u64)
+            .is_some_and(|soort| crate::write::moves_money(soort, cents > 0));
+        money
+            && row
+                .get("bedrag")
+                .and_then(crate::cents::of)
+                .is_some_and(|c| c.unsigned_abs() == cents.unsigned_abs())
     });
     let (Some(row), None) = (fits.next(), fits.next()) else {
         return None;

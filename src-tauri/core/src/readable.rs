@@ -5,10 +5,10 @@
 fn unseen(c: char) -> bool {
     matches!(c,
         '\u{0}'..='\u{8}' | '\u{b}'..='\u{1f}' | '\u{7f}'..='\u{9f}'
-        | '\u{ad}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{180e}'
+        | '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}'
         | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}'
-        | '\u{2800}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}' | '\u{fff9}'..='\u{fffb}'
-        | '\u{e0000}'..='\u{e01ef}')
+        | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}'
+        | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
 }
 
 /// The text with every character that does not show by its number: "[U+202E]". Line breaks stay.
@@ -17,15 +17,24 @@ pub fn shown(text: &str) -> String {
     if !text.contains(unseen) {
         return text;
     }
+    let mut before = None;
     text.chars()
         .map(|c| {
-            if unseen(c) {
+            let ordinary = c == '\u{fe0f}' && before.is_some_and(is_symbol);
+            before = Some(c);
+            if unseen(c) && !ordinary {
                 format!("[U+{:04X}]", c as u32)
             } else {
                 c.to_string()
             }
         })
         .collect()
+}
+
+/// A sign that has a coloured form, which U+FE0F right behind it asks for: an ordinary emoji. Not a letter, a digit or anything
+/// an amount or an address is written with.
+fn is_symbol(c: char) -> bool {
+    matches!(c, '\u{a9}' | '\u{ae}' | '\u{203c}' | '\u{2049}' | '\u{2122}' | '\u{2139}' | '\u{2190}'..='\u{27bf}' | '\u{2900}'..='\u{2bff}' | '\u{1f000}'..='\u{1faff}')
 }
 
 /// The same on one line, for a title or a name.
@@ -48,9 +57,7 @@ pub fn below(value: &str) -> String {
 /// digits and letters that only look like the plain ones made plain.
 pub fn plain(text: &str) -> String {
     text.chars()
-        .filter(|c| {
-            !unseen(*c) && !matches!(c, '\u{fe00}'..='\u{fe0f}' | '\u{34f}') || *c == '\u{2028}'
-        })
+        .filter(|c| !unseen(*c) || *c == '\u{2028}')
         .map(|c| match c {
             '\n' => '\n',
             c if c.is_whitespace() => ' ',
@@ -324,6 +331,20 @@ pub fn around_the_difference(was: &str, now: &str, max: usize) -> (String, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hidden_mark_is_shown_and_an_emoji_stays() {
+        for (text, is) in [
+            ("De\u{34f} Eik", "De[U+034F] Eik"),
+            ("NL91\u{fe00}", "NL91[U+FE00]"),
+            // Behind a letter or a digit it says nothing and hides.
+            ("Eik\u{fe0f} 1\u{fe0f}", "Eik[U+FE0F] 1[U+FE0F]"),
+            ("Dank \u{2764}\u{fe0f}", "Dank \u{2764}\u{fe0f}"),
+            ("\u{2764}\u{fe0f}\u{fe0f}", "\u{2764}\u{fe0f}[U+FE0F]"),
+        ] {
+            assert_eq!(shown(text), is);
+        }
+    }
 
     #[test]
     fn a_character_that_does_not_show_is_shown_by_its_number() {

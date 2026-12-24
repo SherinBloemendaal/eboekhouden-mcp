@@ -1749,6 +1749,27 @@ impl From<String> for Halt {
     }
 }
 
+/// Whether the account allows this kind of change at this moment. Without a yes of the user that takes more: an account that asks by
+/// now has not been asked for this one.
+pub(crate) fn allowed_now(
+    state: &AppState,
+    account: uuid::Uuid,
+    kind: Kind,
+    had_yes: bool,
+) -> Result<(), String> {
+    match state.accounts.get(account) {
+        None => Err(approvals::REFUSED_ACCOUNT_GONE.into()),
+        Some(account) => match account.rights.level(kind) {
+            Level::Off => Err(approvals::turned_off(account.rights, kind)),
+            Level::Ask if !had_yes => Err(ASKS_BY_NOW.into()),
+            _ => Ok(()),
+        },
+    }
+}
+
+/// Why a change that began without approval did not go.
+const ASKS_BY_NOW: &str = "De gebruiker heeft intussen ingesteld dat dit akkoord vraagt. Er is niets gewijzigd. Doe de aanroep opnieuw, dan legt EB MCP haar voor.";
+
 /// Where the user changes an account's rights: the app's Accounts, or on the gateway (no window) the
 /// rights in EB MCP's accounts.json on the server.
 fn where_rights(headless: bool) -> &'static str {
@@ -2253,6 +2274,11 @@ impl EbMcp {
             let progress = write.progress();
             (progress.sent, progress.line_gone)
         };
+        // It was let go, and the right went down before its turn: nothing left, whatever the tool makes of that.
+        if !sent && let Some(why) = self.held_back(&run) {
+            redo.report(Report::Refused(why));
+            return;
+        }
         let message = match result {
             Err(Halt::Refused(message) | Halt::Error(message)) if !sent => message,
             // It was sent, or the tool found that nothing has to be sent any more.
@@ -2989,6 +3015,13 @@ impl EbMcp {
             Ok(up) => up,
             // Written another way, or twice at one moment: the other one was first.
             Err(approvals::NotUp::Same(first)) => return same(first),
+            Err(approvals::NotUp::TooMany) => {
+                return Err(Halt::Refused(format!(
+                    "Voor {} wachten al {} wijzigingen op akkoord, en meer legt EB MCP niet tegelijk voor. Er is niets gewijzigd. Laat de gebruiker er eerst een aantal beantwoorden, of trek in wat niet meer nodig is.",
+                    run.account.label,
+                    approvals::MOST_WAITING
+                )));
+            }
             Err(approvals::NotUp::NotKept(why)) => {
                 log::error!("a proposal could not be kept on the disk: {why}");
                 return Err(Halt::Error(
@@ -3081,13 +3114,17 @@ impl EbMcp {
 
     /// Whether the account allows this kind of change at this moment; otherwise the refusal.
     fn still_allowed(&self, run: &Run, kind: Kind) -> Result<(), String> {
-        match self.state.accounts.get(run.account.id) {
-            None => Err(approvals::REFUSED_ACCOUNT_GONE.into()),
-            Some(account) if account.rights.level(kind) == Level::Off => {
-                Err(approvals::turned_off(account.rights, kind))
-            }
-            Some(_) => Ok(()),
-        }
+        let had_yes = run.write.as_ref().is_some_and(|w| w.redo.is_some());
+        allowed_now(&self.state, run.account.id, kind, had_yes)
+    }
+
+    /// Why a change that was let go did not leave after all: the right went down before its turn. A tool that cannot tell would call
+    /// that `onbekend`.
+    fn held_back(&self, run: &Run) -> Option<String> {
+        let progress = run.write.as_ref()?.progress();
+        let kind = progress.allowed.filter(|_| !progress.sent)?;
+        drop(progress);
+        self.still_allowed(run, kind).err()
     }
 
     /// The gate every request that changes something passes, whatever way it goes to e-Boekhouden. Nothing
@@ -3170,7 +3207,25 @@ impl EbMcp {
         call: impl Future<Output = crate::ebapi::ApiCall>,
     ) -> Result<crate::ebapi::ApiCall, Halt> {
         let first = run.write.as_ref().is_some_and(|w| !w.progress().sent);
-        let call = match self.let_go(run)? {
+        let by = self.let_go(run)?;
+        let kind = run.write.as_ref().and_then(|w| w.progress().allowed);
+        let still: crate::ebapi::Still = {
+            let (state, account) = (self.state.clone(), run.account.id);
+            let had_yes = run.write.as_ref().is_some_and(|w| w.redo.is_some());
+            Arc::new(move || match kind {
+                // Once more when its turn has come. What goes on after its first request goes on to the end: half of it is worse.
+                Some(kind) if first => {
+                    #[cfg(test)]
+                    if let Some(meanwhile) = &*state.at_turn.lock().unwrap() {
+                        meanwhile();
+                    }
+                    allowed_now(&state, account, kind, had_yes)
+                }
+                _ => Ok(()),
+            })
+        };
+        let call = crate::ebapi::leaving_if(still, call);
+        let call = match by {
             Some(by) => crate::ebapi::leaving_by(by, call).await,
             None => call.await,
         };
@@ -3268,6 +3323,10 @@ impl EbMcp {
         let proposal = run.proposal();
         let now = now_ms();
         let unclear = run.write.as_ref().is_some_and(|w| w.progress().unclear);
+        let result = match self.held_back(run) {
+            Some(why) => Err(Halt::Refused(why)),
+            None => result,
+        };
         let answer = match result {
             Ok(data) => {
                 let mut value = json!({ "account": run.account.label, "administratie": run.account.administration, "gedaan": done, "data": data });
@@ -7385,7 +7444,7 @@ impl EbMcp {
     }
 
     #[tool(
-        description = "Een sjabloon wijzigen, op soort en id. Aanmaan: naam, onderwerp of bericht. Factuur en offerte: naam, actief of inactief, en de opmaak: geef dan het hele document `opmaak` uit de tool sjabloon terug met je wijzigingen (tekst in content, plaats in x en y, grootte in width en height; nieuwe elementen krijgen een nieuw id). De gebruiker ziet per element wat er verandert. Werkt alleen als de gebruiker schrijven voor het account heeft aangezet; de gebruiker keurt de wijziging eerst goed in EB MCP. Vraagt de wijziging akkoord, dan komt er status wacht met een voorstel_id terug: de wijziging gaat door zodra de gebruiker in EB MCP goedkeurt, akkoord_status geeft later de uitkomst, en je kunt intussen verder met ander werk. Doe de aanroep dan niet opnieuw. Heeft de gebruiker wachten in de aanroep aangezet, dan blijft de aanroep eerst hooguit een paar minuten open en geeft hij de uitkomst zelf als de gebruiker in die tijd beslist.",
+        description = "Een sjabloon wijzigen, op soort en id. Aanmaan: naam, onderwerp of bericht. Factuur en offerte: naam, actief of inactief, en de opmaak: geef dan het hele document `opmaak` uit de tool sjabloon terug met je wijzigingen (tekst in content, plaats in x en y, grootte in width en height; nieuwe elementen krijgen een nieuw id). De opmaak wijzigen is een ingrijpende wijziging, want het rekeningnummer op je facturen staat erin: zij vraagt altijd akkoord. De gebruiker ziet per element wat er verandert. Werkt alleen als de gebruiker schrijven voor het account heeft aangezet; de gebruiker keurt de wijziging eerst goed in EB MCP. Vraagt de wijziging akkoord, dan komt er status wacht met een voorstel_id terug: de wijziging gaat door zodra de gebruiker in EB MCP goedkeurt, akkoord_status geeft later de uitkomst, en je kunt intussen verder met ander werk. Doe de aanroep dan niet opnieuw. Heeft de gebruiker wachten in de aanroep aangezet, dan blijft de aanroep eerst hooguit een paar minuten open en geeft hij de uitkomst zelf als de gebruiker in die tijd beslist.",
         annotations(
             title = "Sjabloon wijzigen",
             read_only_hint = false,
@@ -7474,7 +7533,8 @@ impl EbMcp {
             }
             let built = Built { body: sjabloon, title: format!("{} wijzigen: {old_name}", args.soort.naam()), lines };
             run.also("de opmaak", &json!(layout));
-            this.approve(&run, TOOL, &built, false).await?;
+            // The bank account an invoice is paid to stands in its layout, and a mail of an invoice does not show it.
+            this.approve(&run, TOOL, &built, layout.is_some()).await?;
             if meta_changed {
                 this.change_done(&run, "PUT", args.soort.path(), Some(&built.body)).await?;
             }
