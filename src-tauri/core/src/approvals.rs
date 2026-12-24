@@ -2035,18 +2035,29 @@ impl Approvals {
     /// Whether the mutation a booking made is not that any more: it was deleted here after it, so booking it anew is no second
     /// time, or edited into something else, and then the edit says what it is.
     fn overtaken(inner: &Inner, booking: &Detail) -> bool {
+        Self::after_it(inner, booking, |d| {
+            let proposal = &d.record.proposal;
+            proposal.tool == "mutatie_verwijderen"
+                || proposal.tool == "mutatie_wijzigen" && !d.known.concerns.is_empty()
+        })
+    }
+
+    /// Whether it was deleted. For the very same change only that counts: it was carried out, whatever became of it later.
+    fn deleted(inner: &Inner, booking: &Detail) -> bool {
+        Self::after_it(inner, booking, |d| {
+            d.record.proposal.tool == "mutatie_verwijderen"
+        })
+    }
+
+    /// Whether something like that was done here to the mutation of a booking, after it.
+    fn after_it(inner: &Inner, booking: &Detail, which: impl Fn(&Detail) -> bool) -> bool {
         let Some(number) = booking.mutation() else {
             return false;
         };
         let when = |d: &Detail| (d.finished_at, d.record.proposal.id);
         inner.records.iter().any(|d| {
-            let proposal = &d.record.proposal;
-            let over = match proposal.tool.as_str() {
-                "mutatie_verwijderen" => true,
-                "mutatie_wijzigen" => !d.known.concerns.is_empty(),
-                _ => false,
-            };
-            over && proposal.account_id == booking.record.proposal.account_id
+            which(d)
+                && d.record.proposal.account_id == booking.record.proposal.account_id
                 && d.record.status == Status::Done
                 && when(d) > when(booking)
                 && d.args["nr"].as_u64() == Some(number)
@@ -2069,7 +2080,7 @@ impl Approvals {
                 .filter(|_| !Self::overtaken(inner, detail));
             let same = detail.known.is(known)
                 && (!done || detail.finished_at.is_some_and(|at| at >= since))
-                && !Self::overtaken(inner, detail);
+                && !Self::deleted(inner, detail);
             if once.is_none() && !same {
                 continue;
             }
@@ -2250,7 +2261,7 @@ impl Approvals {
     /// The very same changes that went out not long ago without a clear answer.
     fn unknown_same(inner: &Inner, known: &Known, now: u64) -> Vec<(u64, u64)> {
         Self::known_as(inner, known, |d| {
-            Self::recent_unknown(d, now) && !Self::overtaken(inner, d)
+            Self::recent_unknown(d, now) && !Self::deleted(inner, d)
         })
     }
 
@@ -3752,9 +3763,12 @@ impl Approvals {
             .collect();
         if !same.is_empty() {
             // Of the two the later one says so, and a look can have made the first one the later.
+            // One that said that the other runs had said before that it waits.
             let names = |waiting: &Waiting, id: u64| {
-                let waits = waiting.waits.as_ref();
-                waits.is_some_and(|waits| waits.by.iter().any(|(other, _)| *other == id))
+                [&waiting.waits, &waiting.done]
+                    .into_iter()
+                    .flatten()
+                    .any(|others| others.by.iter().any(|(other, _)| *other == id))
             };
             let told = |other: u64| {
                 names(&waiting, other) || inner.pending.get(&other).is_some_and(|w| names(w, id))

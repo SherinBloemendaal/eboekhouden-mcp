@@ -1021,3 +1021,92 @@ impl Fake {
         self.answer("POST mutatie/bulk/delete", json!({"removedIds": [41]}));
     }
 }
+
+/// Two equal ones wait, the one is booked and then edited into something it is not known by any more: it was carried out all the
+/// same, and the other goes on saying so.
+#[tokio::test]
+async fn an_edit_does_not_silence_an_equal_one() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let talk = fake.talk().await;
+    let mut call = booking();
+    call.as_object_mut().unwrap().remove("bankregel_id");
+    let first = talk.call("mutatie_toevoegen", call.clone()).await.id();
+    call["ook_naast_voorstel"] = json!(first);
+    let second = talk.call("mutatie_toevoegen", call).await.id();
+    let approvals = &fake.state.approvals;
+    assert_eq!(approvals.approve_shown(first, 1, now_ms()), Ok(()));
+    fake.ended(first).await;
+    fake.answer(
+        "GET mutatie/nr/3908/model",
+        json!({
+            "mutatie": {"nr": 3908, "soort": 6, "datum": "2026-11-06T00:00:00", "rekening": 11, "omschrijving": "Parkeergarage", "inEx": "IN"},
+            "mutatieRegels": [{"index": 0, "tegenRekening": 45, "btwCode": "GEEN", "bedrag": 2}]
+        }),
+    );
+    fake.answer("PUT mutatie", json!({}));
+    let edit = json!({"nr": 3908, "datum": "2026-11-07"});
+    let edit = talk.call("mutatie_wijzigen", edit).await.id();
+    assert!(approvals.decide(edit, true, now_ms()));
+    assert_eq!(fake.ended(edit).await.status, Status::Done);
+    assert!(done_already(&fake, second).is_some());
+    assert_eq!(revision(&fake, second), 2);
+}
+
+/// Two equal ones, and the program is killed while the first was looked at and the second had heard that it runs: both wait on.
+#[tokio::test]
+async fn a_second_one_that_heard_of_the_first_is_no_copy() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let talk = fake.talk().await;
+    let first = talk.call("mutatie_toevoegen", invoice("Hout")).await.id();
+    let mut call = invoice("Hout");
+    call["ook_naast_voorstel"] = json!(first);
+    let second = talk.call("mutatie_toevoegen", call).await.id();
+    let ledger = fake.answers.lock().unwrap()["GET grootboekrekening/gridtable"].clone();
+    fake.answer("GET grootboekrekening/gridtable", json!({"__wait": true}));
+    let approvals = &fake.state.approvals;
+    assert_eq!(approvals.approve_shown(first, 1, now_ms()), Ok(()));
+    assert!(approvals.approve_shown(second, 1, now_ms()).is_err());
+    fake.answer("GET grootboekrekening/gridtable", ledger);
+    let again = fake.killed_and_started().await;
+    for id in [first, second] {
+        assert_eq!(again.status(id), Status::Waiting);
+    }
+    assert!(fake.sent().is_empty());
+}
+
+/// An edit that waits knows of which bank line its mutation is: after a look and after a restart as well.
+#[tokio::test]
+async fn an_edit_that_waits_keeps_its_bank_line() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let _ = another_booking(&fake);
+    let talk = fake.talk().await;
+    let mut on_line = invoice("Hout");
+    on_line["bankregel_id"] = json!(7);
+    on_line["factuur"] = json!("F1");
+    let booked = talk.call("mutatie_toevoegen", on_line).await.id();
+    let approvals = &fake.state.approvals;
+    assert_eq!(approvals.approve_shown(booked, 1, now_ms()), Ok(()));
+    fake.ended(booked).await;
+    fake.edits("F1");
+    let edit = talk
+        .call("mutatie_wijzigen", json!({"nr": 3908, "factuur": "F2"}))
+        .await
+        .id();
+    // Of another bank line, with the number the edit gives.
+    let mut other = invoice("Hout");
+    other["bankregel_id"] = json!(8);
+    other["factuur"] = json!("F2");
+    approvals.look(edit).unwrap().await.unwrap();
+    let id = talk.call("mutatie_toevoegen", other.clone()).await.id();
+    assert_eq!(waits_too(&fake, id), None, "after a look");
+    talk.call("akkoord_intrekken", json!({"voorstel_id": id}))
+        .await;
+    let again = fake.killed_and_started().await;
+    let id = again
+        .talk()
+        .await
+        .call("mutatie_toevoegen", other)
+        .await
+        .id();
+    assert_eq!(waits_too(&again, id), None, "after a restart");
+}
