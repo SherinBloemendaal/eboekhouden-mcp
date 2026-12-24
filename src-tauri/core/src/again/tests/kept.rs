@@ -79,7 +79,7 @@ async fn after_ninety_days_only_that_it_happened_is_left() {
     let state = &fake.state;
     state
         .approvals
-        .approve_in_chat(mailed, None, how, now_ms())
+        .approve_in_chat(mailed, None, crate::approvals::Place::Chat, how, now_ms())
         .unwrap();
     assert_eq!(fake.ended(mailed).await.status, Status::Done);
     let refused = talk.call("mutatie_toevoegen", booking()).await.id();

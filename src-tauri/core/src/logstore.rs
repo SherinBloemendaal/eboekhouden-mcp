@@ -406,6 +406,7 @@ mod tests {
             query: vec![("q".into(), "bakker".into())],
             went: true,
             unclear: false,
+            no_turn: false,
             status,
             duration_ms: 120,
             bytes: 100,

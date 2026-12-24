@@ -27,7 +27,10 @@ use tokio::sync::oneshot;
 
 use crate::accounts::{Account, Kind, Level, Rights};
 use crate::again::{self, Redo, Report};
-use crate::approvals::{self, Answer, Ask, Line, NotApproved, Shown, Technical, Told, line};
+use crate::approvals::{
+    self, Answer, Ask, Line, NotApproved, NotLeft, Place, Shown, Technical, Told, line,
+};
+use crate::ebapi::Unread;
 use crate::facts::{self, Cents, Facts};
 use crate::reqlog::Outcome;
 use crate::state::{AppEvent, AppState, now_ms};
@@ -1052,7 +1055,7 @@ impl WriteRun {
         self.progress.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn unread(&self) -> Option<String> {
+    fn unread(&self) -> Option<(Unread, String)> {
         self.seen
             .unread
             .lock()
@@ -1117,7 +1120,7 @@ impl Run {
                 .unread
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .get_or_insert_with(|| why.to_owned());
+                .get_or_insert_with(|| (Unread::NoAnswer, why.to_owned()));
         }
     }
 
@@ -1481,9 +1484,6 @@ impl Drop for Unfinished<'_> {
 /// How long the AI client has to answer the question of Akkoord via de client. A gateway in between gives up
 /// sooner; this only ends a question nobody answers at all.
 const CLIENT_ANSWER_WAIT: Duration = Duration::from_secs(5 * 60);
-
-/// Why nothing was changed after the question of Akkoord via de client, in words the AI client reads.
-const CLIENT_DECLINED: &str = "De gebruiker heeft dit geweigerd in de vraag om akkoord. Er is niets gewijzigd. Probeer het niet opnieuw of op een andere manier.";
 
 fn client_name(context: &RequestContext<RoleServer>) -> String {
     context
@@ -2285,6 +2285,7 @@ impl EbMcp {
         };
         if self.state.is_updating() {
             redo.report(Report::NotLooked(
+                Unread::Busy,
                 "EB MCP wordt bijgewerkt en start zo opnieuw".into(),
             ));
             return;
@@ -2356,8 +2357,8 @@ impl EbMcp {
                 return;
             }
         };
-        if let Some(why) = write.unread() {
-            redo.report(Report::NotLooked(why));
+        if let Some((what, why)) = write.unread() {
+            redo.report(Report::NotLooked(what, why));
             return;
         }
         let (why, mutation) = if line_gone {
@@ -2528,7 +2529,7 @@ impl EbMcp {
                 // A yes to this part; the next one is asked, and nothing happens yet.
                 Ok(ElicitationAction::Accept) => continue,
                 Ok(ElicitationAction::Decline) => {
-                    approvals.end(id, Answer::Refused(CLIENT_DECLINED.to_owned()), now_ms());
+                    approvals.end(id, Answer::No(Place::Question), now_ms());
                 }
                 // Nobody said yes and nobody said no.
                 Ok(_) => return self.waiting_answer(id, None),
@@ -2544,7 +2545,7 @@ impl EbMcp {
         }
         if asked_all {
             let how = format!("{} {client}", approvals::BY_QUESTION);
-            match approvals.approve_in_chat(id, Some(revision), how, now_ms()) {
+            match approvals.approve_in_chat(id, Some(revision), Place::Question, how, now_ms()) {
                 Ok(()) => log::info!("proposal {id} approved through the client's question"),
                 Err(NotApproved::Changed(now)) => {
                     return self.waiting(id, None, self.overtaken(id, now));
@@ -3199,8 +3200,8 @@ impl EbMcp {
             Err(Halt::Refused(WENT_UP.into()))
         };
         // A tool may do without something it could not read (a name); then this is no look at what is there now.
-        if let Some(why) = write.unread() {
-            return stop(Report::NotLooked(why));
+        if let Some((what, why)) = write.unread() {
+            return stop(Report::NotLooked(what, why));
         }
         if let Err(message) = self.still_allowed(run, kind) {
             return stop(Report::Refused(message));
@@ -3274,28 +3275,25 @@ impl EbMcp {
         if let Some(why) = &progress.held {
             return Err(Halt::Refused(why.clone()));
         }
-        // The very yes that has it running, asked under the lock of the queue.
-        if let Some(redo) = &write.redo
-            && !self
-                .state
-                .approvals
-                .holds(redo.job.proposal.id, redo.job.turn)
-        {
-            log::error!("a change whose yes was over was held back");
-            return Err(Halt::Error(NOT_APPROVED.into()));
-        }
-        // On the disk before it leaves: whatever stops the program after this, it knows that it does not know.
-        if let Some(id) = progress.proposal
-            && let Err(why) = self.state.approvals.sending(id)
-        {
-            log::error!("proposal {id} was held back: {why}");
-            write
-                .seen
-                .unread
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get_or_insert_with(|| NOT_NOTED.to_owned());
-            return Err(Halt::Error(NOT_NOTED.into()));
+        // Under the lock of the queue, whether the very yes that has it running still counts, and on the disk that it leaves:
+        // whatever stops the program after this, it knows that it does not know.
+        let of = match &write.redo {
+            Some(redo) => Some((redo.job.proposal.id, Some(redo.job.turn))),
+            None => progress.proposal.map(|id| (id, None)),
+        };
+        if let Some((id, turn)) = of {
+            match self.state.approvals.sending(id, turn) {
+                Ok(()) => {}
+                Err(NotLeft::Over) => {
+                    log::info!("proposal {id}: its yes was over before it left, so nothing did");
+                    return Err(Halt::Error(NOT_APPROVED.into()));
+                }
+                Err(NotLeft::NotNoted(why)) => {
+                    log::error!("proposal {id} was held back: {why}");
+                    run.could_not_look(NOT_NOTED);
+                    return Err(Halt::Error(NOT_NOTED.into()));
+                }
+            }
         }
         progress.sent = true;
         let Some(redo) = &write.redo else {
@@ -5299,7 +5297,7 @@ impl EbMcp {
         match self
             .state
             .approvals
-            .approve_in_chat(id, args.versie, how, now)
+            .approve_in_chat(id, args.versie, Place::Chat, how, now)
         {
             Ok(()) => {}
             Err(NotApproved::Gone) => {

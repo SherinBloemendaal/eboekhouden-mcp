@@ -10,7 +10,7 @@ use std::time::Duration;
 use uuid::Uuid;
 
 use crate::accounts::{self, Account, AccountInput, AccountStore, Store};
-use crate::approvals;
+use crate::approvals::{self, Place};
 use crate::connect;
 use crate::creds;
 use crate::ebapi::EbClient;
@@ -639,10 +639,12 @@ impl Service {
     /// so it can make a new proposal from there.
     pub fn approval_return(&self, id: u64, remark: &str) -> Result<(), String> {
         let remark = returned_remark(remark)?;
-        let answered =
-            self.state
-                .approvals
-                .give_back(id, &remark, returned_message, state::now_ms());
+        let answered = self.state.approvals.give_back(
+            id,
+            &remark,
+            |remark, statement| returned_message(Place::Window, remark, statement),
+            state::now_ms(),
+        );
         let _ = self.state.events.send(AppEvent::ApprovalsChanged);
         match answered {
             Some(true) => Ok(()),
@@ -1091,11 +1093,20 @@ fn returned_remark(remark: &str) -> Result<String, String> {
 }
 
 /// What the AI client hears of a proposal the user sent back.
-fn returned_message(remark: &str, statement: Option<&statement::Statement>) -> String {
+fn returned_message(
+    place: Place,
+    remark: &str,
+    statement: Option<&statement::Statement>,
+) -> String {
     let mut message = format!(
-        "De gebruiker heeft dit voorstel in EB MCP teruggestuurd met een opmerking; er is niets gewijzigd in \
+        "De gebruiker heeft dit voorstel in {} teruggestuurd met een opmerking; er is niets gewijzigd in \
          e-Boekhouden. De opmerking van de gebruiker: {remark:?}. Pas het voorstel daarop aan en doe de aanroep \
-         opnieuw; vraag het de gebruiker als de opmerking niet duidelijk is."
+         opnieuw; vraag het de gebruiker als de opmerking niet duidelijk is.",
+        if place == Place::Gideon {
+            "Gideon"
+        } else {
+            "EB MCP"
+        }
     );
     if let Some(statement) = statement {
         message.push_str(&format!(
@@ -1254,7 +1265,7 @@ mod tests {
                 .unwrap_err()
                 .contains("2000")
         );
-        let plain = returned_message("Fout bedrag", None);
+        let plain = returned_message(Place::Window, "Fout bedrag", None);
         assert!(
             plain.contains("\"Fout bedrag\"") && plain.contains("er is niets gewijzigd"),
             "{plain}"
@@ -1268,7 +1279,7 @@ mod tests {
             code: "1820".into(),
             name: "Credit card".into(),
         }];
-        let with = returned_message("Fout bedrag", Some(&read));
+        let with = returned_message(Place::Window, "Fout bedrag", Some(&read));
         assert!(
             with.contains("afschrift_inlezen") && with.contains("\"rekening\":\"1820\""),
             "{with}"

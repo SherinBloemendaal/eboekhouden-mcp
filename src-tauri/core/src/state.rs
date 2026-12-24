@@ -768,7 +768,10 @@ impl AppState {
     /// start. One sign-in at a time per account (signin.rs refuses a second while one runs, and every call that
     /// comes meanwhile waits for that same one), and one try per `REVIVE_EVERY`.
     async fn revive(&self, account_id: Uuid) -> bool {
-        if !self.is_expired(account_id) || self.is_updating() {
+        if !self.is_expired(account_id)
+            || self.is_updating()
+            || NO_SIGN_IN.try_with(|()| ()).is_ok()
+        {
             return false;
         }
         // Listening starts first, so the end of a sign-in that is about to finish is heard.
@@ -1036,6 +1039,16 @@ impl AppState {
     }
 }
 
+tokio::task_local! {
+    /// The running task may not sign in (`without_signing_in`).
+    static NO_SIGN_IN: ();
+}
+
+/// Runs `run`, whose calls use the session that is there. When e-Boekhouden ended it, EB MCP does not open a new one for this.
+pub async fn without_signing_in<T>(run: impl Future<Output = T>) -> T {
+    NO_SIGN_IN.scope((), run).await
+}
+
 /// Where the jar keeps the classic host's cookies of the session under `key`.
 pub fn classic_key(key: &str) -> String {
     format!("{key}#classic")
@@ -1053,6 +1066,7 @@ fn not_signed_in(path: &str, query: &[(String, String)], label: &str, headless: 
         json: None,
         went: false,
         unclear: false,
+        no_turn: false,
         // On a server there is no menu-bar app to point at.
         error: Some(if headless {
             format!("Niet ingelogd bij {label}. Log in met de tool inloggen.")
