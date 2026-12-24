@@ -63,6 +63,30 @@ pub struct SessionView {
     pub expired: bool,
 }
 
+/// How it stands with the sign-in of an account.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SignedIn {
+    Yes,
+    /// It is being tried right now.
+    Busy,
+    /// e-Boekhouden ended the session.
+    Expired,
+    /// The last try failed, with what was said of it.
+    Failed(String),
+    No,
+}
+
+/// Why no sign-in was started for the owner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotStarted {
+    /// One runs, or EB MCP is being updated.
+    Busy,
+    /// The last one failed a moment ago: not before this moment, or e-Boekhouden may close the account.
+    TooSoon(u64),
+    /// Nothing here can start one.
+    Nothing,
+}
+
 /// Things the UI should hear about. lib.rs forwards them as Tauri events.
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -240,6 +264,9 @@ impl AppState {
 
     /// What has to be done every minute as long as the program runs, for what waits and for its files.
     pub fn every_minute(&self) {
+        if let Err(why) = self.read_accounts_again() {
+            log::warn!("the list of accounts could not be read again: {why}");
+        }
         self.minute_at(now_ms());
     }
 
@@ -367,15 +394,99 @@ impl AppState {
         let _ = self.sign_in.set(Box::new(start));
     }
 
-    /// Starts a sign-in of this account; `false` when the app is not there to run one.
-    pub fn start_sign_in(&self, account_id: Uuid) -> bool {
-        match self.sign_in.get() {
-            Some(start) => {
-                start(account_id);
-                true
-            }
-            None => false,
+    /// How it stands with the sign-in of this account, and since when (`Signins::since`).
+    pub fn signed_in(&self, account_id: Uuid) -> SignedIn {
+        use crate::signin::Step;
+        let (running, last) = self.signins.state_of(account_id);
+        if running {
+            return SignedIn::Busy;
         }
+        let expired = match self.sessions.read().unwrap().get(&account_id) {
+            Some(session) if !session.expired => return SignedIn::Yes,
+            session => session.is_some(),
+        };
+        match last {
+            // Also after a session that expired: the end of one that worked would be the last then.
+            Some(end) if matches!(end.step, Step::Failed | Step::Unknown) => {
+                SignedIn::Failed(end.message.unwrap_or_default())
+            }
+            _ if expired => SignedIn::Expired,
+            _ => SignedIn::No,
+        }
+    }
+
+    /// One try to sign in, for the owner. Never a second one beside it. It counts for the one EB MCP makes by itself as well (`revive`),
+    /// so nothing tries again on its own right after it.
+    pub fn sign_in_for_owner(&self, account_id: Uuid) -> Result<(), NotStarted> {
+        if self.is_updating() || self.signins.state_of(account_id).0 {
+            return Err(NotStarted::Busy);
+        }
+        self.start_sign_in(account_id)?;
+        self.revived
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(account_id, Instant::now());
+        Ok(())
+    }
+
+    /// Signs out for the owner, and stops a sign-in that runs: what that would still make is not taken in.
+    pub fn sign_out_for_owner(&self, account_id: Uuid) {
+        self.signins.cancel(account_id);
+        self.sign_out(account_id, "uitgelogd in Gideon");
+    }
+
+    /// Changes the list of accounts, and ends what the list does not allow any more, whoever changed it: this program or another one that
+    /// has the same file. The one way for whatever changes it here.
+    pub fn change_accounts<T>(&self, change: impl FnOnce(&AccountStore) -> T) -> T {
+        let done = change(&self.accounts);
+        self.end_what_is_not_allowed();
+        done
+    }
+
+    /// Takes over what another program wrote in the list. Every minute, and before something that has to be of this moment.
+    pub fn read_accounts_again(&self) -> Result<(), String> {
+        if self.accounts.read_again()? {
+            log::info!("the list of accounts was changed by another program");
+            let _ = self.events.send(AppEvent::SessionsChanged);
+        }
+        // Whether it was something else here says little: whatever changes the list in this program reads it too.
+        self.end_what_is_not_allowed();
+        Ok(())
+    }
+
+    /// What waits of a kind that is off now is refused, and so is all of an account that is gone; other sign-in details let it lapse.
+    /// After the list, since `approve` in tools.rs reads that again once its proposal is up, so none slips through in between.
+    fn end_what_is_not_allowed(&self) {
+        // How what waits is asked is settled when the program starts (`take_up`).
+        let ended = self
+            .approvals
+            .check_accounts(&self.accounts, &|_| false, now_ms());
+        if ended > 0 {
+            let _ = self.events.send(AppEvent::ApprovalsChanged);
+        }
+        let there: Vec<Uuid> = self.accounts.list().iter().map(|a| a.id).collect();
+        let gone: Vec<Uuid> = {
+            let sessions = self.sessions.read().unwrap();
+            sessions
+                .keys()
+                .filter(|id| !there.contains(id))
+                .copied()
+                .collect()
+        };
+        for id in gone {
+            self.sign_out(id, "account verwijderd");
+        }
+    }
+
+    /// Starts a sign-in of this account for whoever is not in a window of EB MCP: an agent, the owner in Gideon, or EB MCP by itself. Not
+    /// within a minute after one that failed, whoever made that.
+    pub fn start_sign_in(&self, account_id: Uuid) -> Result<(), NotStarted> {
+        let start = self.sign_in.get().ok_or(NotStarted::Nothing)?;
+        if let Some(not_before) = self.signins.not_before(account_id) {
+            return Err(NotStarted::TooSoon(not_before));
+        }
+        start(account_id);
+        Ok(())
     }
 
     pub fn sessions(&self) -> Vec<SessionView> {
@@ -419,6 +530,12 @@ impl AppState {
         self.jar.put(key, cookies);
     }
 
+    /// Forgets them again, of a sign-in that was stopped.
+    pub fn jar_drop(&self, key: &str) {
+        self.jar.sign_out(key);
+        self.jar.sign_out(&classic_key(key));
+    }
+
     /// Called by the sign-in once e-Boekhouden accepted the account; its cookies are in the jar under `key`.
     pub fn add_session(&self, account_id: Uuid, label: &str, key: &str) {
         let session = Session {
@@ -443,18 +560,24 @@ impl AppState {
         if let Some(s) = self.sessions.write().unwrap().get_mut(&account_id) {
             s.administration = Some(administration.to_owned());
         }
-        let _ = self.accounts.set_administration(account_id, administration);
+        self.change_accounts(|accounts| {
+            if let Err(why) = accounts.set_administration(account_id, administration) {
+                log::warn!("the name of the administration was not kept: {why}");
+            }
+        });
         let _ = self.events.send(AppEvent::SessionsChanged);
     }
 
     /// Forgets the session and its token. e-Boekhouden's API has no sign-out; the token ends there when it expires.
     /// `why` goes to the log, so a session that is gone can always be traced to what ended it.
     pub fn sign_out(&self, account_id: Uuid, why: &str) -> bool {
+        self.signins.signed_out(account_id);
         let removed = self.sessions.write().unwrap().remove(&account_id);
         if let Some(session) = &removed {
             log::info!("uitgelogd {}: {why}", session.label);
             self.jar.sign_out(&session.key);
             self.jar.sign_out(&classic_key(&session.key));
+            self.signins.turn(account_id);
             let _ = self.events.send(AppEvent::SessionsChanged);
         }
         removed.is_some()
@@ -792,7 +915,7 @@ impl AppState {
                 "sessie verlopen {}: EB MCP logt één keer zelf opnieuw in",
                 self.label_of(account_id)
             );
-            if !self.start_sign_in(account_id) {
+            if self.start_sign_in(account_id).is_err() {
                 return false;
             }
         }
@@ -1005,6 +1128,11 @@ impl AppState {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn expire_for_test(&self, account_id: Uuid) {
+        self.mark_expired(account_id);
+    }
+
     fn mark_expired(&self, account_id: Uuid) {
         let label = {
             let mut sessions = self.sessions.write().unwrap();
@@ -1015,6 +1143,7 @@ impl AppState {
                 return;
             }
             s.expired = true;
+            self.signins.turn(account_id);
             log::info!(
                 "sessie verlopen {}: e-Boekhouden kent hem niet meer",
                 s.label

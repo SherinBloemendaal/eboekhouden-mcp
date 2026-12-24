@@ -234,7 +234,7 @@ impl Harness {
     fn set_write(&self, mode: Rights) {
         self.state
             .accounts
-            .update(self.account, input(mode))
+            .update_as_it_is(self.account, input(mode))
             .unwrap();
     }
 

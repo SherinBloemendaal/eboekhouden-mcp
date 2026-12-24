@@ -267,7 +267,10 @@ async fn a_right_that_goes_down_at_its_turn_refuses() {
     let (state, account) = (Arc::downgrade(&fake.state), fake.account.id);
     *fake.state.after_turn.lock().unwrap() = Some(Box::new(move || {
         let state = state.upgrade().unwrap();
-        state.accounts.update(account, input(Rights::ASK)).unwrap();
+        state
+            .accounts
+            .set_rights(account, |_| Ok(Rights::ASK))
+            .unwrap();
     }));
     assert_eq!(fake.state.approvals.approve_shown(id, 1, now_ms()), Ok(()));
     let ended = fake.ended(id).await;
@@ -294,7 +297,7 @@ fn at_turn(fake: &Fake, rights: Rights) {
     let (state, id) = (Arc::downgrade(&fake.state), fake.account.id);
     *fake.state.at_turn.lock().unwrap() = Some(Box::new(move || {
         if let Some(state) = state.upgrade() {
-            state.accounts.update(id, input(rights)).unwrap();
+            state.accounts.set_rights(id, |_| Ok(rights)).unwrap();
         }
     }));
 }

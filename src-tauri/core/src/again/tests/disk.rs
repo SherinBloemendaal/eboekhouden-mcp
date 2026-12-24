@@ -289,7 +289,7 @@ async fn a_restart_ends_what_the_account_does_not_allow_any_more() {
     let cases: [(Edit, Status, Status); 3] = [
         (
             Box::new(edit(move |a, id| {
-                a.update(id, input(no_mail)).unwrap();
+                a.update_as_it_is(id, input(no_mail)).unwrap();
             })),
             Status::Refused,
             Status::Waiting,
@@ -307,7 +307,7 @@ async fn a_restart_ends_what_the_account_does_not_allow_any_more() {
                     username: "sem@studionoord.example".into(),
                     ..input(Rights::ASK)
                 };
-                a.update(id, other).unwrap();
+                a.update_as_it_is(id, other).unwrap();
             })),
             Status::Lapsed,
             Status::Lapsed,

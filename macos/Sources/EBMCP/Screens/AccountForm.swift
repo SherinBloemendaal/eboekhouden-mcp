@@ -18,6 +18,8 @@ struct AccountForm: View {
     @State private var password = ""
     @State private var showsPassword = false
     @State private var rights: Rights
+    /// The account as this form opened with it. `account` goes on changing, also by what another program sets.
+    @State private var opened: AccountInput?
     @State private var opMode: OpMode
     @State private var pickerOpen = false
     @State private var error: String?
@@ -39,6 +41,17 @@ struct AccountForm: View {
         _pickedUser = State(initialValue: current?.store == .onePassword && current?.username.isEmpty == false ? current?.username : nil)
         _username = State(initialValue: current?.store == .system ? current!.username : "")
         _rights = State(initialValue: current?.rights ?? AccountTexts.presets[0].rights)
+        _opened = State(initialValue: current.map {
+            AccountInput(
+                label: $0.label,
+                username: $0.username,
+                store: $0.store,
+                opRef: $0.opRef,
+                opTitle: $0.opTitle,
+                opVault: $0.opVault,
+                rights: $0.rights
+            )
+        })
         _opMode = State(initialValue: current?.opRef == nil ? .picker : .card)
     }
 
@@ -308,7 +321,7 @@ struct AccountForm: View {
         error = nil
         let input = AccountInput(
             label: label,
-            username: store == .system ? username : (account?.account.username ?? ""),
+            username: store == .system ? username : (opened?.username ?? ""),
             store: store,
             opRef: store == .onePassword ? opRef : nil,
             opTitle: store == .onePassword ? opTitle : nil,
@@ -319,8 +332,8 @@ struct AccountForm: View {
         let id = account?.account.id
         Task {
             do {
-                if let id {
-                    try await app.updateAccount(id, input, password: secret)
+                if let id, let opened {
+                    try await app.updateAccount(id, before: opened, input, password: secret)
                 } else {
                     try await app.addAccount(input, password: secret)
                 }

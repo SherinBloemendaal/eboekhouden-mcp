@@ -977,3 +977,301 @@ async fn a_look_that_was_left_is_not_made() {
     approvals.look(first).unwrap().await.unwrap();
     assert_eq!(asked(), before);
 }
+
+impl Open {
+    /// A call with a body, by any method.
+    async fn send(&self, method: &str, path: &str, body: &Value) -> Answer {
+        let (secret, body) = (self.secret(), body.to_string());
+        let length = body.len();
+        self.raw(format!("{method} /api/v1{path} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {secret}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}")).await
+    }
+
+    async fn company(&self) -> Value {
+        self.get("/companies").await["companies"][0].clone()
+    }
+
+    fn path(&self) -> String {
+        format!("/companies/{}", self.fake.account.id)
+    }
+}
+
+/// A right goes down at once, for what waits and in the file. Up never, and then nothing of the call is done.
+#[tokio::test]
+async fn a_right_goes_down_and_never_up() {
+    let mut start = Rights::ASK;
+    start.change = crate::accounts::Level::Auto;
+    let fake = Fake::new(start).await.serve(false).await;
+    let mailed = fake.talk().await.call("factuur_mailen", mail()).await.id();
+    let open = Open::new(fake).await;
+    let one = open.company().await;
+    same_shape(&one, &example("companies")["companies"][0], "company");
+    let rights = |change, remove, send, heavy| json!({"change": change, "remove": remove, "send": send, "heavy": heavy});
+    assert_eq!(one["rights"], rights("self", "asks", "asks", "asks"));
+    assert_eq!(open.get("/status").await["companies"], json!([one]));
+
+    let path = open.path();
+    let set = async |body: Value| open.send("PATCH", &path, &body).await;
+    for up in [
+        json!({"remove": "self"}),
+        json!({"send": "self"}),
+        json!({"change": "off", "heavy": "self"}),
+    ] {
+        assert_eq!(set(up).await.refused(), is(403, "only_lowered"));
+    }
+    for wrong in [
+        json!({"change": "auto"}),
+        json!({"delete": "off"}),
+        json!([null, null, null, null]),
+        json!("off"),
+    ] {
+        assert_eq!(set(wrong).await.refused(), is(400, "bad_request"));
+    }
+    assert_eq!(
+        open.company().await,
+        one,
+        "nothing of any of these was done"
+    );
+    let said = set(json!({"change": "asks", "remove": null})).await.json();
+    assert_eq!(
+        said["company"]["rights"],
+        rights("asks", "asks", "asks", "asks")
+    );
+    // Said once more is fine, and so is nothing at all.
+    set(json!({"change": "asks"})).await.json();
+    set(json!({})).await.json();
+    assert_eq!(
+        set(json!({"change": "self"})).await.refused(),
+        is(403, "only_lowered")
+    );
+    assert_eq!(open.proposal(mailed).await["state"], "waiting");
+    set(json!({"send": "off"})).await.json();
+    let refused = open.proposal(mailed).await;
+    assert_eq!(refused["state"], "refused");
+    let line = open.get("/history").await["items"][0].clone();
+    assert_eq!(
+        (&line["by"], &line["outcome"]),
+        (&Value::Null, &json!("refused"))
+    );
+    // It is in the file, and an agent hears no.
+    let again = crate::accounts::AccountStore::open(&open.fake.dir).unwrap();
+    let kept = again.get(open.fake.account.id).unwrap().rights;
+    assert_eq!(kept.send, crate::accounts::Level::Off);
+    let talk = open.fake.talk().await;
+    assert!(talk.call("factuur_mailen", mail()).await.error);
+
+    // By what it is in the file at that moment, whatever this program had in memory.
+    let command = crate::accounts::AccountStore::open(&open.fake.dir).unwrap();
+    let id = open.fake.account.id;
+    command.set_rights(id, |_| Ok(Rights::OFF)).unwrap();
+    assert_eq!(
+        set(json!({"change": "asks"})).await.refused(),
+        is(403, "only_lowered")
+    );
+
+    // When the list cannot be read nothing changed, and it says so.
+    let file = open.fake.dir.join("accounts.json");
+    let good = std::fs::read(&file).unwrap();
+    std::fs::write(&file, "[{").unwrap();
+    assert_eq!(
+        set(json!({"heavy": "off"})).await.refused(),
+        is(500, "internal")
+    );
+    std::fs::write(&file, good).unwrap();
+    for none in [Uuid::nil().to_string(), "x".into(), id.simple().to_string()] {
+        let said = open
+            .send("PATCH", &format!("/companies/{none}"), &json!({}))
+            .await;
+        assert_eq!(said.refused(), is(404, "no_company"), "{none}");
+    }
+}
+
+/// Signing in is one try. While it runs, and for a minute after it failed, there is no other.
+#[tokio::test]
+async fn one_try_to_sign_in() {
+    use crate::signin::{SigninEvent, Step};
+    let open = Open::new(Fake::new(Rights::ASK).await).await;
+    let (path, id) = (format!("{}/sign-in", open.path()), open.fake.account.id);
+    let state = open.fake.state.clone();
+    let tries = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let ends = Arc::new(tokio::sync::Semaphore::new(0));
+    let (count, end, weak) = (tries.clone(), ends.clone(), Arc::downgrade(&state));
+    state.on_sign_in(move |id| {
+        count.fetch_add(1, Ordering::SeqCst);
+        let (state, end) = (weak.upgrade().unwrap(), end.clone());
+        state.signins.begin_for_test(id);
+        tokio::spawn(async move {
+            end.acquire().await.unwrap().forget();
+            let message = Some("Gebruikersnaam en/of wachtwoord is onjuist.".to_owned());
+            state.signins.end_for_test(SigninEvent {
+                account_id: id,
+                step: Step::Failed,
+                message,
+            });
+        });
+    });
+    let is_now = async || open.company().await["sign_in"].clone();
+    // It is signed in: there is nothing to try.
+    let said = open.call("POST", &path).await.json();
+    assert_eq!(said["company"]["sign_in"]["state"], "signed_in");
+    assert_eq!(tries.load(Ordering::SeqCst), 0);
+    let out = open.call("DELETE", &path).await.json();
+    same_shape(
+        &out["company"],
+        &example("companies")["companies"][0],
+        "out",
+    );
+    assert_eq!(out["company"]["sign_in"]["state"], "signed_out");
+    assert!(out["company"]["sign_in"]["since"].is_string());
+
+    let said = open.call("POST", &path).await.json();
+    assert_eq!(said["company"]["sign_in"]["state"], "busy");
+    let second = open.call("POST", &path).await;
+    assert_eq!(second.refused(), is(409, "busy"));
+    assert_eq!(second.json()["not_before"], Value::Null);
+    ends.add_permits(1);
+    for _ in 0..500 {
+        if is_now().await["state"] == "failed" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let failed = is_now().await;
+    assert_eq!(failed["state"], "failed");
+    assert_eq!(
+        failed["said"],
+        "Gebruikersnaam en/of wachtwoord is onjuist."
+    );
+    let soon = open.call("POST", &path).await;
+    assert_eq!(soon.refused(), is(409, "busy"));
+    assert!(soon.json()["not_before"].as_str() > failed["since"].as_str());
+    assert_eq!(tries.load(Ordering::SeqCst), 1);
+    // Signing out shows nothing of it any more, and the minute goes on.
+    let out = open.call("DELETE", &path).await.json();
+    assert_eq!(out["company"]["sign_in"]["state"], "signed_out");
+    assert_eq!(open.call("POST", &path).await.refused(), is(409, "busy"));
+    // A minute later he can.
+    state.signins.long_ago_for_test(id);
+    let said = open.call("POST", &path).await.json();
+    assert_eq!(said["company"]["sign_in"]["state"], "busy");
+    assert_eq!(tries.load(Ordering::SeqCst), 2);
+    // This one works. When e-Boekhouden drops the session, EB MCP does not try by itself: the owner's try counts for that.
+    state.add_session(id, "Studio Noord", "sessie");
+    state.signins.end_for_test(SigninEvent {
+        account_id: id,
+        step: Step::Done,
+        message: None,
+    });
+    assert_eq!(is_now().await["state"], "signed_in");
+    let since = is_now().await["since"].clone();
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    open.fake
+        .answer("GET relatie/gridtable", json!({"__status": 401}));
+    let read = state
+        .api_get(id, "relatie/gridtable", &[], None, "test")
+        .await;
+    assert_eq!(read.status, 401);
+    assert_eq!(is_now().await["state"], "expired");
+    assert_ne!(is_now().await["since"], since, "since it expired");
+    assert_eq!(tries.load(Ordering::SeqCst), 2);
+}
+
+/// Another program changed the list. What this one decides with follows, and so does what waits.
+#[tokio::test]
+async fn what_another_program_wrote_counts() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let talk = fake.talk().await;
+    let mailed = talk.call("factuur_mailen", mail()).await.id();
+    let booked = talk.call("mutatie_toevoegen", booking()).await.id();
+    let open = Open::new(fake).await;
+    let (state, id) = (&open.fake.state, open.fake.account.id);
+    let command = crate::accounts::AccountStore::open(&open.fake.dir).unwrap();
+    let set = |rights: Rights| command.set_rights(id, |_| Ok(rights)).unwrap();
+    let mut no_mail = Rights::ASK;
+    no_mail.send = crate::accounts::Level::Off;
+    set(no_mail);
+    state.every_minute();
+    assert_eq!(open.proposal(mailed).await["state"], "refused");
+    assert_eq!(open.proposal(booked).await["state"], "waiting");
+    // A call that is refused learns it as well.
+    set(Rights::OFF);
+    let up = json!({"change": "asks"});
+    let said = open.send("PATCH", &open.path(), &up).await;
+    assert_eq!(said.refused(), is(403, "only_lowered"));
+    assert_eq!(open.company().await["rights"]["change"], "off");
+    assert_eq!(open.proposal(booked).await["state"], "refused");
+    let talk = open.fake.talk().await;
+    assert!(talk.call("mutatie_toevoegen", booking()).await.error);
+    command.remove(id).unwrap();
+    let said = open
+        .send("PATCH", &open.path(), &json!({"change": "off"}))
+        .await;
+    assert_eq!(said.refused(), is(404, "no_company"));
+    assert!(state.sessions().is_empty(), "nor is it signed in any more");
+}
+
+/// This program took the new list over with a change of its own, one of another company. What waits follows all the same.
+#[tokio::test]
+async fn what_another_program_wrote_counts_whoever_read_it() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let mailed = fake.talk().await.call("factuur_mailen", mail()).await.id();
+    let command = crate::accounts::AccountStore::open(&fake.dir).unwrap();
+    command
+        .set_rights(fake.account.id, |_| Ok(Rights::OFF))
+        .unwrap();
+    let mut another = input(Rights::ASK);
+    another.label = "Atelier Zuid".into();
+    fake.state.accounts.add(another).unwrap();
+    let waits = || fake.state.approvals.get(mailed).unwrap().record.status;
+    assert_eq!(waits(), crate::approvals::Status::Waiting);
+    fake.state.every_minute();
+    assert_eq!(waits(), crate::approvals::Status::Refused);
+}
+
+/// The list was read again, or changed, while something waits that may be approved in the chat, since this client shows no questions. It
+/// still may.
+#[tokio::test]
+async fn a_change_of_the_list_takes_no_yes_in_the_chat_away() {
+    let fake = Fake::new(Rights::ASK).await;
+    fake.state.set_headless();
+    fake.state.set_client_approval(ClientApproval::Changes);
+    fake.state.set_chat_approval(true);
+    let fake = fake.serve(false).await;
+    let talk = fake.talk_of(json!({})).await;
+    let id = talk.call("mutatie_toevoegen", booking()).await.id();
+    fake.state
+        .change_accounts(|accounts| accounts.set_administration(fake.account.id, "Noord B.V."))
+        .unwrap();
+    fake.state.every_minute();
+    let yes = json!({"voorstel_id": id, "versie": 1, "antwoord_van_de_gebruiker": "ja"});
+    let said = talk.call("akkoord_geven", yes).await;
+    assert!(!said.error, "{}", said.text);
+    assert_eq!(fake.sent().len(), 1);
+}
+
+/// Another program holds the list. The call that changes it waits for that, and nobody else does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_list_that_is_held_holds_up_nobody_else() {
+    let open = Open::new(Fake::new(Rights::ASK).await).await;
+    let path = open.path();
+    let other = crate::accounts::AccountStore::open(&open.fake.dir).unwrap();
+    let held = other.alone().unwrap();
+    let off = json!({"send": "off"});
+    let changes = async {
+        let all = (0..4).map(|_| open.send("PATCH", &path, &off));
+        futures_util::future::join_all(all).await
+    };
+    let others = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let begun = std::time::Instant::now();
+        for _ in 0..5 {
+            open.get("/status").await;
+            open.get("/companies").await;
+        }
+        let took = begun.elapsed();
+        drop(held);
+        took
+    };
+    let (changed, took) = tokio::join!(changes, others);
+    assert!(took < Duration::from_secs(2), "{took:?}");
+    assert!(changed.iter().all(|one| one.status == 200));
+}

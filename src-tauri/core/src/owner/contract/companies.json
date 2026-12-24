@@ -1,0 +1,84 @@
+{
+  "companies": [
+    {
+      "id": "c-bouw",
+      "name": "Noordduin Bouw",
+      "administration": "Noordduin Bouw B.V.",
+      "sign_in": {
+        "state": "signed_in",
+        "since": "2026-12-23T07:02:00Z",
+        "said": null
+      },
+      "rights": {
+        "change": "self",
+        "remove": "asks",
+        "send": "asks",
+        "heavy": "asks"
+      }
+    },
+    {
+      "id": "c-verhuur",
+      "name": "Noordduin Verhuur",
+      "administration": "Noordduin Verhuur B.V.",
+      "sign_in": {
+        "state": "signed_in",
+        "since": "2026-12-23T07:02:00Z",
+        "said": null
+      },
+      "rights": {
+        "change": "asks",
+        "remove": "asks",
+        "send": "asks",
+        "heavy": "asks"
+      }
+    },
+    {
+      "id": "c-zandhoek",
+      "name": "Zandhoek Vastgoed",
+      "administration": "Zandhoek Vastgoed B.V.",
+      "sign_in": {
+        "state": "failed",
+        "since": "2026-12-23T10:40:00Z",
+        "said": "Gebruikersnaam en/of wachtwoord is onjuist."
+      },
+      "rights": {
+        "change": "asks",
+        "remove": "off",
+        "send": "asks",
+        "heavy": "off"
+      }
+    },
+    {
+      "id": "c-duinzicht",
+      "name": "Duinzicht Beheer",
+      "administration": "Duinzicht Beheer B.V.",
+      "sign_in": {
+        "state": "signed_in",
+        "since": "2026-12-22T07:15:00Z",
+        "said": null
+      },
+      "rights": {
+        "change": "asks",
+        "remove": "off",
+        "send": "off",
+        "heavy": "off"
+      }
+    },
+    {
+      "id": "c-lindehof",
+      "name": "De Lindehof",
+      "administration": "Stichting De Lindehof",
+      "sign_in": {
+        "state": "signed_in",
+        "since": "2026-12-23T07:03:00Z",
+        "said": null
+      },
+      "rights": {
+        "change": "off",
+        "remove": "off",
+        "send": "off",
+        "heavy": "off"
+      }
+    }
+  ]
+}

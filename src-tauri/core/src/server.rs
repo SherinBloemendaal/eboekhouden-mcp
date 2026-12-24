@@ -504,6 +504,7 @@ pub async fn run(config: Config, accounts: AccountStore) -> Result<(), String> {
             signing.clone(),
             signing.signins.clone(),
             id,
+            signin::By::Itself,
         ));
     });
 

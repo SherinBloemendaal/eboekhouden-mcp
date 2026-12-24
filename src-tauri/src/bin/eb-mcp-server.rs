@@ -706,7 +706,7 @@ fn account(env_file: Option<PathBuf>, action: Action) -> Result<i32, String> {
     if !list_changed {
         return Ok(0);
     }
-    // A server that runs holds the list as it read it, and writes that list back after a sign-in.
+    // A server that runs reads the list again within a minute. One of before 0.11 holds the list as it read it, and writes that back.
     match service {
         Some(service) if service.running => match service.runs {
             Some(runs) => {
@@ -714,11 +714,11 @@ fn account(env_file: Option<PathBuf>, action: Action) -> Result<i32, String> {
                 println!("De dienst is opnieuw gestart en leest de nieuwe lijst.");
             }
             None => println!(
-                "Start de dienst opnieuw (eb-mcp-server service on): hij leest de lijst alleen bij de start."
+                "Een server die al draait leest de lijst binnen een minuut. Is hij van voor versie 0.11, start hem dan nu opnieuw (eb-mcp-server service on)."
             ),
         },
         _ => println!(
-            "Draait er een server op deze lijst, start hem dan nu opnieuw: hij leest de lijst alleen bij de start en schrijft tot dan zijn eigen versie terug."
+            "Een server die op deze lijst draait leest haar binnen een minuut. Is hij van voor versie 0.11, start hem dan nu opnieuw: die schrijft anders zijn eigen versie terug."
         ),
     }
     Ok(0)

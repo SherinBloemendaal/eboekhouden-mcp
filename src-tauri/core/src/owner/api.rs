@@ -14,15 +14,16 @@ use axum::extract::{DefaultBodyLimit, Path, RawQuery, Request, State};
 use axum::http::{StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, patch, post};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 
 use super::shapes;
+use crate::accounts::{Kind, Level};
 use crate::approvals::{AsShown, Looked, NotAnswered, Place, Status};
 use crate::ebapi::Unread;
 use crate::service::{returned_message, returned_remark};
-use crate::state::{AppEvent, AppState, ClientApproval, now_ms};
+use crate::state::{AppEvent, AppState, ClientApproval, NotStarted, SignedIn, now_ms};
 
 /// The version of the calls.
 pub const API: u32 = 1;
@@ -61,6 +62,8 @@ pub struct Refused {
     reason: Option<&'static str>,
     /// As it is now, where that is known.
     proposal: Option<Value>,
+    /// From when on it can be tried again.
+    not_before: Option<u64>,
 }
 
 type Answered = Result<Value, Refused>;
@@ -73,6 +76,7 @@ impl Refused {
             message: message.into(),
             reason: None,
             proposal: None,
+            not_before: None,
         }
     }
 
@@ -119,7 +123,7 @@ fn answer(answered: Answered) -> Response {
         Err(refused) => (
             refused.status,
             json!({
-                "code": refused.code, "message": refused.message, "reason": refused.reason, "proposal": refused.proposal, "not_before": null
+                "code": refused.code, "message": refused.message, "reason": refused.reason, "proposal": refused.proposal, "not_before": refused.not_before.map(shapes::moment)
             }),
         ),
     };
@@ -267,8 +271,205 @@ async fn status(State(state): State<Arc<AppState>>, RawQuery(given): RawQuery) -
             .filter(|(_, open)| *open)
             .map(|(way, _)| *way)
             .collect();
-        json!({"waiting": state.approvals.count(), "ways": ways})
+        json!({"companies": all_companies(&state), "waiting": state.approvals.count(), "ways": ways})
     }))
+}
+
+fn all_companies(state: &AppState) -> Vec<Value> {
+    let accounts = state.accounts.list();
+    let of = |account| shapes::company(state, account);
+    accounts.iter().map(of).collect()
+}
+
+async fn companies(State(state): State<Arc<AppState>>, RawQuery(given): RawQuery) -> Response {
+    answer(query(given.as_deref(), []).map(|[]| json!({"companies": all_companies(&state)})))
+}
+
+/// The company of a path.
+fn company_of(
+    state: &AppState,
+    id: Result<Path<String>, PathRejection>,
+) -> Result<uuid::Uuid, Refused> {
+    let id = id.ok().and_then(|Path(id)| {
+        let known = uuid::Uuid::parse_str(&id).ok()?;
+        (known.to_string() == id).then_some(known)
+    });
+    id.filter(|id| state.accounts.get(*id).is_some())
+        .ok_or_else(no_company)
+}
+
+fn no_company() -> Refused {
+    let message = "Dit bedrijf is er niet (meer).";
+    Refused::new(StatusCode::NOT_FOUND, "no_company", message)
+}
+
+fn company_now(state: &AppState, id: uuid::Uuid) -> Answered {
+    let account = state.accounts.get(id).ok_or_else(no_company)?;
+    Ok(json!({"company": shapes::company(state, &account)}))
+}
+
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Freedom {
+    Off,
+    Asks,
+    #[serde(rename = "self")]
+    Alone,
+}
+
+/// Which rights become another. One that is null, or not named, stays as it is.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetRights {
+    #[serde(default)]
+    change: Option<Freedom>,
+    #[serde(default)]
+    remove: Option<Freedom>,
+    #[serde(default)]
+    send: Option<Freedom>,
+    #[serde(default)]
+    heavy: Option<Freedom>,
+}
+
+/// Lowers rights, at once. When one of them would go up, by what they are at that very moment, none of it is done.
+async fn lower(
+    State(state): State<Arc<AppState>>,
+    id: Id,
+    RawQuery(given): RawQuery,
+    bytes: Result<Bytes, BytesRejection>,
+) -> Response {
+    let lower = async {
+        let [] = query(given.as_deref(), [])?;
+        let set: SetRights = body(bytes)?;
+        let id = company_of(&state, id)?;
+        // It can wait for another program that has the list, and that holds up nobody else.
+        let list = state.clone();
+        let done = tokio::task::spawn_blocking(move || lowered(&list, id, &set)).await;
+        done.unwrap_or_else(|_| Err(not_lowered()))?;
+        log::info!("rights of {id} lowered in Gideon");
+        let _ = state.events.send(AppEvent::SessionsChanged);
+        company_now(&state, id)
+    };
+    answer(lower.await)
+}
+
+fn not_lowered() -> Refused {
+    Refused::new(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "internal",
+        "EB MCP kon dit niet opslaan. De rechten zijn niet gewijzigd.",
+    )
+}
+
+fn lowered(state: &AppState, id: uuid::Uuid, set: &SetRights) -> Result<(), Refused> {
+    let levels = [
+        (Kind::Change, set.change),
+        (Kind::Delete, set.remove),
+        (Kind::Send, set.send),
+        (Kind::Heavy, set.heavy),
+    ];
+    let mut raises = false;
+    let done = state.change_accounts(|accounts| {
+        accounts.set_rights(id, |now| {
+            let mut rights = now;
+            for (kind, to) in levels {
+                let Some(to) = to else { continue };
+                let to = match to {
+                    Freedom::Off => Level::Off,
+                    Freedom::Asks => Level::Ask,
+                    Freedom::Alone => Level::Auto,
+                };
+                raises |= to > now.level(kind);
+                *rights.of(kind) = to;
+            }
+            match raises {
+                true => Err(String::new()),
+                false => Ok(rights),
+            }
+        })
+    });
+    match done {
+        Ok(_) => Ok(()),
+        Err(_) if raises => Err(Refused::new(
+            StatusCode::FORBIDDEN,
+            "only_lowered",
+            "Vanuit Gideon kan een recht alleen omlaag. Er is niets gewijzigd.",
+        )),
+        Err(_) if state.accounts.get(id).is_none() => Err(no_company()),
+        Err(why) => {
+            log::error!("the rights of {id} were not lowered: {why}");
+            Err(not_lowered())
+        }
+    }
+}
+
+/// How long a call waits until the sign-in it started shows as one that runs.
+const BEGINS: Duration = Duration::from_secs(2);
+
+/// One try to sign in. It answers at once; what came of it is in `GET /companies`.
+async fn sign_in(
+    State(state): State<Arc<AppState>>,
+    id: Id,
+    RawQuery(given): RawQuery,
+) -> Response {
+    let sign_in = async {
+        let [] = query(given.as_deref(), [])?;
+        let id = company_of(&state, id)?;
+        // It is signed in: another try gains nothing, and each can fail.
+        if state.signed_in(id) == SignedIn::Yes {
+            return company_now(&state, id);
+        }
+        let busy = |not_before, message| Refused {
+            not_before,
+            ..Refused::new(StatusCode::CONFLICT, "busy", message)
+        };
+        let before = state.signins.since(id);
+        match state.sign_in_for_owner(id) {
+            Ok(()) => {}
+            Err(NotStarted::Busy) => {
+                return Err(busy(
+                    None,
+                    "Er wordt al ingelogd. Wacht even op de uitkomst.",
+                ));
+            }
+            Err(NotStarted::TooSoon(not_before)) => {
+                return Err(busy(
+                    Some(not_before),
+                    "Er is net geprobeerd in te loggen. Wacht even voor je het opnieuw doet, anders blokkeert e-Boekhouden het account.",
+                ));
+            }
+            Err(NotStarted::Nothing) => {
+                return Err(Refused::new(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "internal",
+                    "EB MCP kan hier niet inloggen.",
+                ));
+            }
+        }
+        let begun = async {
+            while state.signins.since(id) == before && state.signed_in(id) != SignedIn::Busy {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        let _ = tokio::time::timeout(BEGINS, begun).await;
+        company_now(&state, id)
+    };
+    answer(sign_in.await)
+}
+
+/// Signs out, and stops a sign-in that runs. An agent can sign in again with its own tool.
+async fn sign_out(
+    State(state): State<Arc<AppState>>,
+    id: Id,
+    RawQuery(given): RawQuery,
+) -> Response {
+    let sign_out = || {
+        let [] = query(given.as_deref(), [])?;
+        let id = company_of(&state, id)?;
+        state.sign_out_for_owner(id);
+        company_now(&state, id)
+    };
+    answer(sign_out())
 }
 
 async fn proposals(State(state): State<Arc<AppState>>, RawQuery(given): RawQuery) -> Response {
@@ -543,6 +744,9 @@ pub fn calls(state: Arc<AppState>, secret: Secret) -> Router {
         .route("/proposals/{id}/settle", post(settle))
         .route("/proposals/{id}/look", post(look))
         .route("/proposals/{id}/paper", get(paper))
+        .route("/companies", get(companies))
+        .route("/companies/{id}", patch(lower))
+        .route("/companies/{id}/sign-in", post(sign_in).delete(sign_out))
         .route("/history", get(history))
         .route("/prepare", post(confirm_off))
         .route("/confirm", post(confirm_off));

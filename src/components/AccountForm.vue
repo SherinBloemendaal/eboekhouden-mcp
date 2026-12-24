@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Add or edit an account. Passwords go straight to the system store; the app keeps none.
 import { computed, reactive, ref } from 'vue'
-import { addAccount, KINDS, LEVEL_LABELS, presetOf, PRESETS, updateAccount, type AccountView, type Kind, type Level, type OpItem, type Rights, type StoreKind } from '../lib/accounts'
+import { addAccount, KINDS, LEVEL_LABELS, presetOf, PRESETS, updateAccount, type AccountInput, type AccountView, type Kind, type Level, type OpItem, type Rights, type StoreKind } from '../lib/accounts'
 import { unlockName } from '../lib/server'
 import Avatar from './Avatar.vue'
 import Icon from './Icon.vue'
@@ -10,6 +10,19 @@ import Sheet from './Sheet.vue'
 
 const props = defineProps<{ account?: AccountView }>()
 const emit = defineEmits<{ close: []; saved: [AccountView, boolean]; remove: [AccountView] }>()
+
+/** The account as this form opened with it. The one in the props goes on changing, also by what another program sets. */
+const opened: AccountInput | null = props.account
+  ? {
+      label: props.account.label,
+      username: props.account.username,
+      store: props.account.store,
+      opRef: props.account.opRef ?? null,
+      opTitle: props.account.opTitle ?? null,
+      opVault: props.account.opVault ?? null,
+      rights: { ...props.account.rights },
+    }
+  : null
 
 const editing = computed(() => !!props.account)
 const form = reactive({
@@ -97,7 +110,7 @@ async function save() {
   error.value = null
   const input = {
     label: form.label,
-    username: form.store === 'system' ? form.username : (props.account?.username ?? ''),
+    username: form.store === 'system' ? form.username : (opened?.username ?? ''),
     store: form.store,
     opRef: form.store === 'onePassword' ? form.opRef : null,
     opTitle: form.store === 'onePassword' ? form.opTitle : null,
@@ -106,7 +119,7 @@ async function save() {
   }
   try {
     const password = form.store === 'system' && form.password ? form.password : null
-    const saved = props.account ? await updateAccount(props.account.id, input, password) : await addAccount(input, password)
+    const saved = props.account && opened ? await updateAccount(props.account.id, opened, input, password) : await addAccount(input, password)
     form.password = ''
     emit('saved', saved, !props.account)
   } catch (e) {

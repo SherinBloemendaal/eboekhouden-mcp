@@ -1025,6 +1025,8 @@ describe('the write setting of an account', () => {
     document.querySelector<HTMLFormElement>('#account-form')!.requestSubmit()
     await flushPromises()
     expect(invoke).toHaveBeenCalledWith('account_update', expect.objectContaining({ id: 'a1', input: expect.objectContaining({ rights: ask }) }))
+    // What the form opened with goes along: only what is another than that is changed.
+    expect(invoke).toHaveBeenCalledWith('account_update', expect.objectContaining({ before: expect.objectContaining({ label: account.label, rights: account.rights }) }))
   })
 
   it('sets each kind of change on its own, and never lets sending or a far-reaching change go without approval', async () => {
