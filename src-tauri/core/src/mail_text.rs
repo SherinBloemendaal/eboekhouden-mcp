@@ -307,6 +307,33 @@ thread_local! {
     static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// Whether anything in the message can give a CSS custom property a value: a style of any element, a style sheet wherever it
+/// stands, or one from somewhere else.
+fn sets_a_property(dom: &Html) -> bool {
+    dom.tree.nodes().any(|node| {
+        let Node::Element(element) = node.value() else {
+            return false;
+        };
+        let name = element.name();
+        let has = |key: &str, says: &dyn Fn(&str) -> bool| {
+            element
+                .attrs
+                .iter()
+                .any(|(k, value)| str::eq_ignore_ascii_case(&k.local, key) && says(value))
+        };
+        let sheet = || -> String {
+            let texts = node.descendants().filter_map(|n| n.value().as_text());
+            texts.map(|text| &**text).collect()
+        };
+        has("style", &style::may_set)
+            || name.eq_ignore_ascii_case("style") && style::may_set(&sheet())
+            || name.eq_ignore_ascii_case("link")
+                && has("rel", &|rel| {
+                    rel.to_ascii_lowercase().contains("stylesheet")
+                })
+    })
+}
+
 /// Reads a message as a browser does. An error, before the parser sees any of it, when it is more than `LIMIT`.
 pub fn read(html: &str) -> Result<Message, String> {
     fits(html.len())?;
@@ -314,6 +341,7 @@ pub fn read(html: &str) -> Result<Message, String> {
     READS.set(READS.get() + 1);
     let dom = html5ever::driver::parse_document(HtmlTreeSink::new(Html::new_document()), opts())
         .one(html);
+    let unset = !sets_a_property(&dom);
     let mut message = Message::default();
     let mut out = String::new();
     // What is in an element that is not shown, and which one that is.
@@ -393,9 +421,10 @@ pub fn read(html: &str) -> Result<Message, String> {
                     }
                     for (key, value) in attributes {
                         message.can_hide |= match key.as_str() {
-                            "style" => style::can_hide(value),
-                            "color" | "text" => style::can_hide(&format!("color:{value}")),
-                            "bgcolor" => style::can_hide(&format!("background:{value}")),
+                            "style" => style::can_hide(value, unset),
+                            // No CSS: HTML makes a colour of whatever stands here, also of `var(--ffffff)`.
+                            "color" | "text" => style::can_hide(&format!("color:{value}"), false),
+                            "bgcolor" => style::can_hide(&format!("background:{value}"), false),
                             _ => false,
                         };
                         if POINTS.contains(&key.as_str()) {
@@ -434,7 +463,7 @@ pub fn read(html: &str) -> Result<Message, String> {
                     for url in urls(&text) {
                         add(&mut message.links, &url);
                     }
-                    message.can_hide |= what == "stijl" && style::can_hide(&text);
+                    message.can_hide |= what == "stijl" && style::can_hide(&text, unset);
                     message.apart.push(format!("{what}: {}", one_line(&text)));
                 }
             }

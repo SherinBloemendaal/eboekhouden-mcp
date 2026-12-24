@@ -546,3 +546,64 @@ fn says_that_styling_can_hide_a_text() {
         assert!(!warned(html), "{html}");
     }
 }
+
+/// A template that a signature tool left a colour in, `var(--linkColor)`, without giving it a value anywhere. That is on every
+/// mail of who has it, so there it says nothing; and nobody can use it to hide a text.
+#[test]
+fn a_colour_that_nobody_sets_is_no_warning() {
+    let warned = |html: &str| read(html).can_hide;
+    let link = |more: &str| {
+        format!(
+            "{more}<p>dag <a href=\"https://x.example\" style=\"color:var(--linkColor)\">hier</a></p>"
+        )
+    };
+    for html in [
+        link(""),
+        // The rest of such a template.
+        link(
+            "<table style=\"font-size:9pt;line-height:11px\"><tr><td style=\"color:#808080;font-size:10px\"><span style=\"display:inline !important\">Met vriendelijke groet</span></td></tr></table>",
+        ),
+        // What Word puts around a style, and two dashes that are no property.
+        link(
+            "<style><!-- p {color:#111; -webkit-hyphens:none} --></style><!-- einde -- van -- de brief -->",
+        ),
+        link("<a href=\"https://x.example/a--b:c\">een -- twee</a>"),
+        "<p style=\"color:var(--a, #333)\">dag</p>".to_owned(),
+    ] {
+        assert!(!warned(&html), "{html}");
+    }
+    for html in [
+        // Set in a style sheet, wherever that stands, and by its name in any case.
+        link("<style>:root{--linkColor:#fff}</style>"),
+        link("<STYLE>:ROOT{--LINKCOLOR:WHITE}</STYLE>"),
+        link("<style>@property --linkColor{syntax:'*';inherits:true;initial-value:#fff}</style>"),
+        link("<div style=\"display:none\"><style>*{--linkColor:#fff}</style></div>"),
+        link("<svg><style>*{--linkColor:#fff}</style></svg>"),
+        format!("{}<style>*{{--linkColor:#fff}}</style>", link("")),
+        // Or fetched.
+        link("<style>@import url(https://x.example/a.css);</style>"),
+        link("<link rel=\"StyleSheet\" href=\"https://x.example/a.css\">"),
+        // In an attribute of what it stands in, of itself, and written by number.
+        link("<div style=\"--linkColor:#fff\">"),
+        link("<div STYLE=\"color:red; --linkColor : white\">"),
+        link("<div style=\"&#45;&#x2d;linkColor:#fff\">"),
+        "<a style=\"--linkColor:#fff;color:var(--linkColor)\">hier</a>".to_owned(),
+        // With escapes, and with a comment between or around.
+        link("<style>*{\\2d\\2dlinkColor:#fff}</style>"),
+        link("<style>*{/**/--linkColor/**/:/**/#fff}</style>"),
+        link("<style>*{content:'/*';--linkColor:#fff;x:'*/'}</style>"),
+        link("<style><!----linkColor:#fff}*{--linkColor:#fff--></style>"),
+        // What stands behind the comma is what is seen.
+        "<p style=\"color:var(--a, white)\">dag</p>".to_owned(),
+        "<p style=\"COLOR:VAR(--A,VAR(--B,#FFF))\">dag</p>".to_owned(),
+        "<p style=\"color:var(--a/**/,/**/#fff)\">dag</p>".to_owned(),
+        "<style>p{color:var(--a,#fff)}</style><p>dag</p>".to_owned(),
+        // This is no CSS, and HTML reads a white in it.
+        "<font color=\"var(--ffffffffffffffffffffffffffff)\">dag</font>".to_owned(),
+        // A style that says so itself, beside it.
+        "<p style=\"color:#fff;color:var(--a)\">dag</p>".to_owned(),
+        "<p style=\"font-size:var(--a)\">dag</p>".to_owned(),
+    ] {
+        assert!(warned(&html), "{html}");
+    }
+}
