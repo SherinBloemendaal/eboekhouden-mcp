@@ -160,12 +160,16 @@ async fn an_upload_is_shown_with_the_sum_of_its_own_bytes() {
         danger: false,
         file: Some(Attachment::new(std::path::Path::new(""), "bon.pdf", real)),
         statement: None,
+        facts: None,
+        label: String::new(),
+        batch: None,
     };
     let technical = Technical {
         args: raw.clone(),
         body: Value::Null,
         log_id: None,
         known: crate::approvals::Known::asked(fake.account.id, "archief_uploaden", &raw),
+        conversation: None,
         again: crate::approvals::Again {
             raw,
             source: Some(Source {

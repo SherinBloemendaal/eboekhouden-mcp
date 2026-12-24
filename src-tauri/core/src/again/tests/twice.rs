@@ -1009,7 +1009,7 @@ async fn a_payment_that_was_taken_out_is_not_there() {
 
 impl Fake {
     /// Mutation 3908 as it is, an invoice with this number, so it can be edited and deleted.
-    fn edits(&self, factuur: &str) {
+    pub(super) fn edits(&self, factuur: &str) {
         self.answer(
             "GET mutatie/nr/3908/model",
             json!({

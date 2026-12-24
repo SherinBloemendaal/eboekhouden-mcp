@@ -700,6 +700,9 @@ impl From<approvals::Proposal> for Proposal {
             revision,
             // Its lines say it too.
             stopped: _,
+            // For an app of the owner on a server.
+            label: _,
+            batch: _,
             expires_at,
         } = proposal;
         Self {
@@ -854,6 +857,8 @@ impl From<approvals::Detail> for ApprovalDetail {
             finished_at,
             // Only for the core, to know the same change again.
             known: _,
+            // For an app of the owner on a server.
+            facts: _,
             counts_from: _,
         } = detail;
         Self {

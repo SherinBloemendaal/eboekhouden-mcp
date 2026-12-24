@@ -28,6 +28,7 @@ use tokio::sync::oneshot;
 use crate::accounts::{Account, Kind, Level, Rights};
 use crate::again::{self, Redo, Report};
 use crate::approvals::{self, Answer, Ask, Line, NotApproved, Shown, Technical, Told, line};
+use crate::facts::{self, Cents, Facts};
 use crate::reqlog::Outcome;
 use crate::state::{AppEvent, AppState, now_ms};
 use crate::write::{self, Books, Built};
@@ -1011,6 +1012,11 @@ struct WriteRun {
     source: Mutex<Option<approvals::Source>>,
     /// What decides what happens and is in neither the words nor the request (`Run::also`).
     also: Mutex<Vec<(String, Value)>>,
+    /// The same as facts, for an app that draws them (`Run::facts`).
+    facts: Mutex<Option<Facts>>,
+    /// What the client calls its work, and its word for what belongs together.
+    label: String,
+    batch: Option<String>,
     /// The things this change does something with, each on its own (`Run::concerns`).
     concerns: Mutex<Vec<approvals::Concern>>,
     /// The statement the change reads in: set by the tool before `approve` (`Run::attach_statement`), and
@@ -1071,6 +1077,13 @@ impl Run {
                     &which.to_string(),
                     name,
                 ));
+        }
+    }
+
+    /// The facts of this change, for an app of the owner. Part of what was shown, as its words are.
+    fn facts(&self, facts: Option<Facts>) {
+        if let Some(write) = &self.write {
+            *write.facts.lock().unwrap_or_else(|e| e.into_inner()) = facts;
         }
     }
 
@@ -1237,6 +1250,42 @@ fn conversation(context: &RequestContext<RoleServer>) -> Option<String> {
 struct Called {
     raw: Value,
     beside: Option<u64>,
+    label: String,
+    batch: Option<String>,
+}
+
+/// Two more of these: what the client calls its work, and its word for the changes that belong together. An app of the owner shows the
+/// one and groups by the other. Neither is part of the change: the same one stays the same.
+const LABEL: &str = "label";
+const BATCH: &str = "batch";
+
+/// How long each may be, in characters.
+const LABEL_MAX: usize = 80;
+
+/// Takes one of those two out of the arguments.
+fn word_of(
+    arguments: &mut serde_json::Map<String, Value>,
+    name: &str,
+) -> Result<Option<String>, McpError> {
+    let text = match arguments.remove(name) {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::String(text)) => crate::readable::one_line(&text),
+        Some(_) => {
+            return Err(McpError::invalid_params(
+                format!("{name} is een tekst"),
+                None,
+            ));
+        }
+    };
+    if text.chars().count() > LABEL_MAX {
+        return Err(McpError::invalid_params(
+            format!(
+                "{name} mag hoogstens {LABEL_MAX} tekens zijn. Er is niets gevraagd of gewijzigd."
+            ),
+            None,
+        ));
+    }
+    Ok(Some(text).filter(|text| !text.is_empty()))
 }
 
 /// The argument every tool that changes something takes beside its own: the client means another change next
@@ -2073,6 +2122,10 @@ impl EbMcp {
         };
         let called = context.extensions.get::<Called>().cloned();
         let beside = called.as_ref().and_then(|c| c.beside);
+        let (label, batch) = called
+            .as_ref()
+            .map(|c| (c.label.clone(), c.batch.clone()))
+            .unwrap_or_default();
         let raw = called.map_or(Value::Null, |c| c.raw);
         let known = approvals::Known::asked(run.account.id, tool, &raw);
         if let Some(first) = self.state.approvals.open_as(&known, beside) {
@@ -2091,6 +2144,9 @@ impl EbMcp {
             file: Mutex::new(None),
             source: Mutex::new(None),
             also: Mutex::default(),
+            facts: Mutex::default(),
+            label,
+            batch,
             concerns: Mutex::default(),
             statement: Mutex::new(None),
         });
@@ -2255,6 +2311,9 @@ impl EbMcp {
                 file: Mutex::new(None),
                 source: Mutex::new(None),
                 also: Mutex::default(),
+                facts: Mutex::default(),
+                label: String::new(),
+                batch: None,
                 concerns: Mutex::default(),
                 statement: Mutex::new(None),
             }),
@@ -2859,6 +2918,66 @@ impl EbMcp {
         }
     }
 
+    /// The names of these relaties, for the user to read. Read before what decides the next request (`Run::deciding`). `old`: those
+    /// that what is there already names. One of them that is gone is no reason to stop; any other has to be there, since e-Boekhouden
+    /// answers a booking for one that is not with a bare 500, and then nobody knows what came of it. A company whose relaties this
+    /// user may not see keeps their numbers. Of more than `NAMED` none is read: each is a request, and there are sixty a minute.
+    async fn relatie_namen(
+        &self,
+        run: &Run,
+        ids: &[u64],
+        old: &[u64],
+    ) -> Result<std::collections::BTreeMap<u64, String>, String> {
+        const NAMED: usize = 10;
+        let mut namen = std::collections::BTreeMap::new();
+        if ids.len() > NAMED {
+            return Ok(namen);
+        }
+        for id in ids {
+            let call = self
+                .state
+                .api_get(
+                    run.account.id,
+                    &format!("relatie/{id}"),
+                    &[],
+                    Some(run.id),
+                    &run.client,
+                )
+                .await;
+            if call.status == 403 {
+                continue;
+            }
+            // Mostly an empty answer (204), seen live.
+            if call.status == 404 || (call.ok() && call.json.is_none()) {
+                if old.contains(id) {
+                    continue;
+                }
+                return Err(format!(
+                    "Relatie {id} bestaat niet in deze administratie: zoek haar op met relaties. Er is niets gewijzigd."
+                ));
+            }
+            if let Some(error) = call.error {
+                return Err(error);
+            }
+            if let Some(naam) = relatie_naam(&call.json.unwrap_or(Value::Null)) {
+                namen.insert(*id, naam);
+            }
+        }
+        Ok(namen)
+    }
+
+    /// `books` for a change of an invoice that is there, with the name of its relatie. The invoice itself is read again after this, as
+    /// the last: what goes out is made of all of it, and it can be another relatie's by then.
+    async fn books_of_invoice(&self, run: &Run, id: u64) -> Result<Books, String> {
+        let invoice = self
+            .fetch(run, &format!("factuur/{id}"), Vec::new())
+            .await?;
+        let relatie = invoice["relatieId"].as_u64().unwrap_or(0);
+        let mut books = self.books(run).await?;
+        books.relaties = self.relatie_namen(run, &[relatie], &[relatie]).await?;
+        Ok(books)
+    }
+
     async fn books(&self, run: &Run) -> Result<Books, String> {
         let all = vec![
             ("offset".to_owned(), "0".to_owned()),
@@ -2911,6 +3030,7 @@ impl EbMcp {
                 .iter()
                 .map(|(name, value)| (name.clone(), hashed(value)))
                 .collect(),
+            facts: write.facts.lock().unwrap_or_else(|e| e.into_inner()).take(),
         };
         if let Some(redo) = &write.redo {
             return self.still_as_shown(run, write, redo, shown, kind);
@@ -2960,12 +3080,16 @@ impl EbMcp {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .take(),
+            facts: shown.facts,
+            label: write.label.clone(),
+            batch: write.batch.clone(),
         };
         let mut technical = Technical {
             args: write.args.clone(),
             body: shown.body,
             log_id: Some(run.id),
             known,
+            conversation: run.conversation.clone(),
             again: approvals::Again::default(),
         };
         let same = |first: u64| {
@@ -3010,7 +3134,6 @@ impl EbMcp {
             raw: write.raw.clone(),
             also: shown.also,
             source,
-            conversation: run.conversation.clone(),
             identity: crate::proposals::identity(&run.account),
         };
         let (proposal, told) = match self.state.approvals.ask(ask, technical, write.beside, now) {
@@ -3104,7 +3227,7 @@ impl EbMcp {
             _ => true,
         };
         if moved || !again::differs(&redo.job.kept.shown, &shown).is_empty() {
-            return stop(Report::Differs(shown, made.map(Box::new)));
+            return stop(Report::Differs(Box::new(shown), made.map(Box::new)));
         }
         if !redo.send() {
             return stop(Report::Same);
@@ -4084,6 +4207,57 @@ fn email(value: &str, what: &str) -> Result<String, String> {
     }
 }
 
+/// How a relatie is called: its company, or the person when it has none.
+fn relatie_naam(relatie: &Value) -> Option<String> {
+    ["bedrijf", "contactpersoon"]
+        .iter()
+        .filter_map(|field| relatie[*field].as_str())
+        .map(crate::readable::one_line)
+        .map(|naam| naam.trim().to_owned())
+        .find(|naam| !naam.is_empty())
+}
+
+/// The facts of a mail with an invoice. `letter`: the lines of its message (`message_lines`), its text as the last.
+fn mail_facts(
+    mail: &FactuurMail,
+    whole: &Value,
+    invoice: facts::Invoice,
+    mut letter: Vec<Line>,
+) -> Option<Facts> {
+    let relatie = &whole["relatie"];
+    let naam = relatie_naam(relatie);
+    let address = |address: &String| facts::Address {
+        // Whose address it is, only when e-Boekhouden has it with this relatie.
+        name: naam.clone().filter(|_| {
+            ["emailFactuur", "email"].iter().any(|field| {
+                let known = relatie[*field].as_str().unwrap_or_default().trim();
+                known.eq_ignore_ascii_case(address)
+            })
+        }),
+        address: address.clone(),
+    };
+    let text = letter.pop()?.value;
+    Some(Facts {
+        about: naam.clone(),
+        what: Some(format!("Factuur {} mailen", invoice.number)),
+        total: invoice.total,
+        booking: None,
+        mail: Some(facts::InvoiceMail {
+            from: facts::Address {
+                name: Some(mail.van_naam.clone()),
+                address: mail.van_email.clone(),
+            },
+            to: address(&mail.aan),
+            cc: mail.cc.as_ref().map(address),
+            bcc: mail.bcc.as_ref().map(address),
+            subject: mail.onderwerp.clone(),
+            text,
+            notes: letter,
+            invoice,
+        }),
+    })
+}
+
 /// The lines of a message in a proposal: first where it points (the addresses behind its links and images, and the
 /// links, mail addresses and numbers in its words), since the text can be too long to be read whole, and then the text,
 /// always as the last. An error when it is more than EB MCP reads.
@@ -4793,6 +4967,16 @@ impl EbMcp {
         for route in all.map.values_mut() {
             let mut schema = Value::Object((*route.attr.input_schema).clone());
             if changes_something(&route.attr) {
+                for (name, description) in [
+                    (LABEL, "Naam van dit werk, voor de gebruiker."),
+                    (BATCH, "Zelfde woord bij wijzigingen die bij elkaar horen."),
+                ] {
+                    schema["properties"][name] = json!({
+                        "type": "string",
+                        "maxLength": LABEL_MAX,
+                        "description": description,
+                    });
+                }
                 schema["properties"][BESIDE] = json!({
                     "type": "integer",
                     "minimum": 0,
@@ -4810,6 +4994,11 @@ impl EbMcp {
 
 #[tool_router]
 impl EbMcp {
+    #[cfg(test)]
+    pub fn tools_for_test(&self) -> Vec<rmcp::model::Tool> {
+        self.tool_router.list_all()
+    }
+
     /// The names of the tools this server offers.
     #[cfg(test)]
     pub fn tool_names(&self) -> Vec<String> {
@@ -5860,6 +6049,8 @@ impl EbMcp {
                         false,
                     )
                     .await?;
+                let relaties = write::relaties_van(args.relatie_id, args.betalingen.as_deref(), None);
+                books.relaties = this.relatie_namen(&run, &relaties, &[]).await?;
                 let bankregel = match args.bankregel_id {
                     Some(id) => Some(this.bankregel(&run, id).await?),
                     None => None,
@@ -5886,6 +6077,7 @@ impl EbMcp {
                     }
                 };
                 let mut built = write::mutatie_nieuw(&args, &books, bankregel.as_ref())?;
+                run.facts(write::booking_facts(&built.body, &books, bankregel.as_ref()));
                 if let Some((name, _, size)) = &bijlage {
                     built.lines.push(line(
                         "Bijlage",
@@ -5940,9 +6132,8 @@ impl EbMcp {
             args,
             "Mutatie gewijzigd",
             move |this, run, args| async move {
-                let model = this
-                    .fetch(&run, &format!("mutatie/nr/{}/model", args.nr), Vec::new())
-                    .await?;
+                let path = format!("mutatie/nr/{}/model", args.nr);
+                let model = this.fetch(&run, &path, Vec::new()).await?;
                 let mut books = this.books(&run).await?;
                 books.kostenplaatsen = this
                     .mutatie_kostenplaatsen(
@@ -5951,14 +6142,25 @@ impl EbMcp {
                         write::model_has_kostenplaats(&model),
                     )
                     .await?;
+                let relaties =
+                    write::relaties_van(args.relatie_id, args.betalingen.as_deref(), Some(&model));
+                let old = write::relaties_van(None, None, Some(&model));
+                books.relaties = this.relatie_namen(&run, &relaties, &old).await?;
+                // Once more, and last: the edit writes the whole mutatie, so what somebody else changed while the names were read
+                // would be put back to what it was.
+                run.deciding();
+                let model = this.fetch(&run, &path, Vec::new()).await?;
                 let open = this.open_posten_van(&run, &args, &model).await?;
                 let built = write::mutatie_gewijzigd(&args, &model, &books, open.as_deref())?;
+                run.facts(
+                    write::booking_facts(&built.body, &books, None).map(|facts| Facts {
+                        what: Some(format!("Mutatie {} wijzigen", args.nr)),
+                        ..facts
+                    }),
+                );
                 run.also(THE_MUTATION, &model);
                 run.books_once(TOOL, &built.body, Some(&model));
                 this.approve(&run, TOOL, &built, false).await?;
-                // The invoices may have been paid or changed while the proposal waited.
-                let open = this.open_posten_van(&run, &args, &model).await?;
-                write::mutatie_gewijzigd(&args, &model, &books, open.as_deref())?;
                 this.change(&run, "PUT", "mutatie", Some(&built.body)).await
             },
         )
@@ -6128,11 +6330,17 @@ impl EbMcp {
             args,
             "Factuur toegevoegd; data.id is het id en data.nummer het factuurnummer",
             move |this, run, args| async move {
-                let books = this.books(&run).await?;
+                let mut books = this.books(&run).await?;
+                books.relaties = this.relatie_namen(&run, &[args.relatie_id], &[]).await?;
                 let factuur_context = this.factuur_context(&run).await?;
                 let sjablonen = this.factuur_sjablonen(&run, args.sjabloon_id).await?;
                 let built =
                     write::factuur_nieuw(&args, &factuur_context, &books, sjablonen.as_ref())?;
+                run.facts(Some(Facts {
+                    about: books.relaties.get(&args.relatie_id).cloned(),
+                    what: Some(built.title.clone()),
+                    ..Facts::default()
+                }));
                 this.approve(&run, TOOL, &built, false).await?;
                 this.change(&run, "POST", "factuur/model", Some(&built.body))
                     .await
@@ -6164,11 +6372,17 @@ impl EbMcp {
             args,
             "Factuur gewijzigd",
             move |this, run, args| async move {
-                let (now, items) = this.with_items(&run, "factuur", args.id).await?;
-                let books = this.books(&run).await?;
+                let books = this.books_of_invoice(&run, args.id).await?;
                 let sjablonen = this.factuur_sjablonen(&run, args.sjabloon_id).await?;
+                run.deciding();
+                let (now, items) = this.with_items(&run, "factuur", args.id).await?;
                 let built =
                     write::factuur_gewijzigd(&args, &now, &items, &books, sjablonen.as_ref())?;
+                run.facts(Some(Facts {
+                    about: books.relatie_van(&now),
+                    what: Some(built.title.clone()),
+                    ..Facts::default()
+                }));
                 run.also("de factuur", &now);
                 run.also("de factuurregels", &items);
                 this.approve(&run, TOOL, &built, false).await?;
@@ -6268,10 +6482,16 @@ impl EbMcp {
             args,
             "Creditfactuur gemaakt; data.id is het id en data.nummer het factuurnummer",
             move |this, run, args| async move {
-                let (now, items) = this.with_items(&run, "factuur", args.id).await?;
-                let books = this.books(&run).await?;
+                let books = this.books_of_invoice(&run, args.id).await?;
                 let factuur_context = this.factuur_context(&run).await?;
+                run.deciding();
+                let (now, items) = this.with_items(&run, "factuur", args.id).await?;
                 let built = write::factuur_credit(&args, &now, &items, &factuur_context, &books)?;
+                run.facts(Some(Facts {
+                    about: books.relatie_van(&now),
+                    what: Some(built.title.clone()),
+                    ..Facts::default()
+                }));
                 run.also("de factuur", &now);
                 run.also("de factuurregels", &items);
                 this.approve(&run, TOOL, &built, true).await?;
@@ -6308,6 +6528,15 @@ impl EbMcp {
                 let row = this.factuur_row(&run, args.id).await?;
                 let books = this.books(&run).await?;
                 let built = write::factuur_verwerk(args.id, &row, &books)?;
+                run.facts(Some(Facts {
+                    about: row["relatie"]
+                        .as_str()
+                        .map(|naam| naam.trim().to_owned())
+                        .filter(|naam| !naam.is_empty()),
+                    what: Some(built.title.clone()),
+                    total: Cents::of(&row["bedragIncl"]),
+                    ..Facts::default()
+                }));
                 // The booking is made from the lines of the invoice, and the request names only its id.
                 let (factuur, regels) = this.with_items(&run, "factuur", args.id).await?;
                 run.also("de factuur", &factuur);
@@ -6840,15 +7069,22 @@ impl EbMcp {
             lines.push(line("Onderwerp", &subject));
             lines.push(line("Bijlage", format!("factuur {nummer} als pdf{}; {PDF_LATER}", if ubl { " en als UBL" } else { "" })));
             lines.push(line("Let op", "dit verstuurt echte e-mail en is niet terug te draaien"));
-            lines.extend(message_lines("Bericht", &body)?);
+            let letter = message_lines("Bericht", &body)?;
+            // The mail names only the id of the invoice, and e-Boekhouden makes the pdf while it sends. So the
+            // invoice itself is part of what is approved; it is read last, right before it goes out.
+            let whole = this.whole_invoice(&run, args.id).await?;
+            run.also_factuur("", &whole);
+            let invoice = facts::invoice(&whole);
+            if let Some(total) = invoice.total {
+                lines.push(line("Totaal van de factuur", crate::statement::euro(total.0)));
+            }
+            lines.extend(letter.iter().cloned());
             let built = Built {
                 body: factuur_mail_body(&mail, ubl, args.id),
                 title: format!("Factuur {nummer} mailen naar {aan}"),
                 lines,
             };
-            // The mail names only the id of the invoice, and e-Boekhouden makes the pdf while it sends. So the
-            // invoice itself is part of what is approved; it is read last, right before it goes out.
-            run.also_factuur("", &this.whole_invoice(&run, args.id).await?);
+            run.facts(mail_facts(&mail, &whole, invoice, letter));
             run.concerns(MAILS_INVOICE, args.id, &format!("factuur {nummer}"));
             this.approve(&run, TOOL, &built, true).await?;
             let sent = this.change(&run, "POST", "factuur/mail", Some(&built.body)).await?;
@@ -7905,8 +8141,12 @@ fn server_instructions(chat: bool, client: crate::state::ClientApproval) -> Stri
         (ClientApproval::Off, true) => SERVER_APPROVAL_IN_CHAT.to_owned(),
         (ClientApproval::Off, false) => SERVER_NO_APPROVAL.to_owned(),
     };
-    format!("{SERVER_START} {approval} {SERVER_REST}")
+    format!("{SERVER_START} {approval} {SERVER_REST} {GROUPS}")
 }
+
+/// What `LABEL` and `BATCH` are for. Here and not with each tool, since there are over a hundred.
+const GROUPS: &str = "Elke tool die iets wijzigt kent label en batch, die niet meetellen voor de wijziging: label is hoe je dit werk noemt, in een paar woorden voor de gebruiker (\"Inkoop december\"), \
+     en batch een woord naar keuze dat hetzelfde is bij alle wijzigingen die bij elkaar horen, zodat de gebruiker ze samen ziet.";
 
 /// The server with Akkoord via de client: the AI client puts a change that needs approval to the user itself.
 const SERVER_APPROVAL_IN_CLIENT: &str = "AKKOORD GEEFT DE GEBRUIKER IN EEN VRAAG DIE JE CLIENT TOONT. \
@@ -7974,12 +8214,16 @@ impl ServerHandler for EbMcp {
                     )
                 })?),
             };
+            let label = word_of(arguments, LABEL)?.unwrap_or_default();
+            let batch = word_of(arguments, BATCH)?;
             // The account counts by its id: it may have another name by the time the tool runs again.
             let mut raw = arguments.clone();
             raw.remove("account");
             context.extensions.insert(Called {
                 raw: Value::Object(raw),
                 beside,
+                label,
+                batch,
             });
         } else if let Some(arguments) = request.arguments.as_mut()
             && let Some(route) = self.tool_router.map.get(request.name.as_ref())
@@ -8000,7 +8244,7 @@ impl ServerHandler for EbMcp {
             ));
         }
         config
-            .with_instructions(
+            .with_instructions(format!(
                 "Leest de boekhouding in e-Boekhouden van de accounts die in EB MCP zijn ingelogd. \
                  Wijzigen (relaties, mutaties, bestanden, facturen, offertes, abonnementen, sjablonen, uren en projecten, producten, grootboekrekeningen en kostenplaatsen, importregels, vaste activa, de beginbalans, bedrijfsgegevens) en alles wat e-Boekhouden verlaat (facturen, offertes en aanmaningen mailen, Peppol, het incassobestand) kan alleen voor accounts waar de gebruiker dat heeft aangezet, per soort wijziging: boeken en wijzigen, verwijderen, versturen en ingrijpend; \
                  status zegt per account en per soort of die uit staat, met akkoord of zonder akkoord. Staat een soort uit, dan weigert de tool en zegt hij welke. Met akkoord toont EB MCP elke wijziging eerst aan de gebruiker; \
@@ -8022,8 +8266,8 @@ impl ServerHandler for EbMcp {
                  Wel kan btwaangifte_betaallink de iDEAL-link van een verstuurde aangifte opzoeken: toon die link aan de gebruiker om zelf te openen, open of volg hem nooit zelf. \
                  Zegt een tool dat de uitkomst onbekend is (een mail of bestand dat mogelijk al weg is), probeer het dan niet opnieuw maar laat de gebruiker eerst kijken. \
                  Is een account niet ingelogd of is zijn sessie verlopen, log het dan in met inloggen: EB MCP leest de inloggegevens zelf uit 1Password of de sleutelhanger, de gebruiker bevestigt dat zo nodig met Touch ID, en jij ziet ze nooit. Mislukt dat, probeer het niet telkens opnieuw. \
-                 Staat er meer dan één account in EB MCP, dan moet elke tool de account-parameter meekrijgen; status zegt welke accounts er zijn.",
-            )
+                 Staat er meer dan één account in EB MCP, dan moet elke tool de account-parameter meekrijgen; status zegt welke accounts er zijn. {GROUPS}",
+            ))
     }
 }
 
@@ -8069,6 +8313,9 @@ mod tests {
                 file: Mutex::default(),
                 source: Mutex::default(),
                 also: Mutex::default(),
+                facts: Mutex::default(),
+                label: String::new(),
+                batch: None,
                 concerns: Mutex::default(),
                 statement: Mutex::default(),
             }),

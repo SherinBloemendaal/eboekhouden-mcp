@@ -124,12 +124,13 @@ therefore what is held against the second look.** Five places have to know it, a
 **Which tools.** `mutatie_toevoegen` and `mutatie_wijzigen` (a booking), `factuur_mailen` (a mail, with `totaal` of the invoice), `factuur_verwerken` (who and how much, from the row it
 reads already), `factuur_toevoegen`, `factuur_wijzigen` and `factuur_crediteren` (who). Everything else keeps its words. `for_good` follows from the kind: everything but `change`.
 
-**The name of a relatie** is read (`GET relatie/{id}`) for each relatie in the request, and stands in the words as well: "Houthandel De Eik (id 812)", since those are
+**The name of a relatie** is read (`GET relatie/{id}`) for each relatie in the request, and stands in the words as well: "812 Houthandel De Eik", since those are
 what the question in the client shows today.
 
 - It is read before the bank line, whose reading begins the 10 seconds in which the change has to leave.
-- For a new booking a relatie that is not there ends the call: e-Boekhouden answers that with a bare 500, and then the outcome is `onbekend`. For an edit the number alone stays when e-Boekhouden says there is none (404): an old
-  mutation may name one that is gone. Any other failure is no look.
+- A relatie that is not there ends the call, for a new booking and for one an edit gives: e-Boekhouden answers a booking for it with a bare 500, and then the outcome is `onbekend`. It says so with an empty
+  answer (204). One that the old mutation names keeps its number: it may be gone. So does every relatie where this user may not see them (403), as before there were names. Any other failure is no look.
+- An edit writes the whole mutation or invoice, so that is read once more after the names, as the last: what somebody else changed meanwhile is not put back.
 - A payment of more than ten relaties keeps the numbers: each name is a read, and there are 60 a minute.
 - **What waited since 0.10.0** becomes a new version at its yes, for every tool that has facts or other words now. Nothing is sent and it is asked again, as APPROVAL.md has it for another version of the program. The release notes say so. No special case for it.
 
@@ -138,7 +139,7 @@ what the question in the client shows today.
 | Lines | `vat` | `total` |
 |---|---|---|
 | All `GEEN`, or a payment | 0 | The sum |
-| With vat in the amounts | **Null.** € 1,01 with 21% is 18 cents or 17, by whether the amount without vat is rounded first | The sum |
+| With vat in the amounts | **Null.** € 1,01 with 21% is 18 cents or 17, by whether the amount without vat is rounded first | The sum, and null with a code that does more than add its percentage (a shifted vat): nothing here shows what e-Boekhouden books then |
 | Without vat in the amounts, sure | The sum of each rounded | The sum and the vat |
 | Without vat in the amounts, not sure | Null | Null |
 

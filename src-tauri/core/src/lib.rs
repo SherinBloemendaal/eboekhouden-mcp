@@ -14,6 +14,7 @@ pub mod connect;
 pub mod creds;
 pub mod ebapi;
 pub mod envfile;
+pub mod facts;
 pub mod hidden;
 pub mod hub;
 pub mod lenient;

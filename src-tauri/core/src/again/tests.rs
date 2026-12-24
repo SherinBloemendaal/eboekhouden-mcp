@@ -33,6 +33,8 @@ mod disk;
 /// The folder of what waits when something else than this program wrote in it, and what it says after that.
 mod folder;
 
+/// The facts beside the words, and how a client groups its work.
+mod facts;
 /// What a change is allowed and what is shown of it.
 mod road;
 mod second;
@@ -168,6 +170,14 @@ impl Fake {
             (
                 "GET relatie/3",
                 json!({"id": 3, "bedrijf": "Houthandel De Eik", "email": "info@deeik.example"}),
+            ),
+            (
+                "GET relatie/812",
+                json!({"id": 812, "bedrijf": "Houthandel De Eik", "email": "info@deeik.example"}),
+            ),
+            (
+                "GET relatie/900",
+                json!({"id": 900, "bedrijf": "Bakkerij Jansen"}),
             ),
             (
                 "GET user",
@@ -1711,6 +1721,7 @@ fn says_what_differs_and_nothing_when_nothing_does() {
             "de factuur".into(),
             json!({"regels": [{"prijs": 1.5}], "van": null}),
         )],
+        facts: None,
     };
     assert!(differs(&shown, &shown).is_empty());
     let of = |change: &dyn Fn(&mut Shown)| {
