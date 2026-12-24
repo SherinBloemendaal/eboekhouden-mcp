@@ -168,7 +168,8 @@ and after the yes the period is opened and exactly that is put in it.
   new version it is looked up again whether another one waits, was carried out since this one was asked, or went out without a clear answer, and the new version says so.
   When it became something else than what went out, that warning goes.
 - Two that are the same can both wait. When one of them ends `onbekend`, the other says so at once, as a new version: a yes to what it said
-  before sends nothing. The same for one about one of the same invoices.
+  before sends nothing. The same for one about one of the same invoices, and after a start when EB MCP was killed while the one was on its way. One that had its yes
+  already is not held back: it goes out in its turn.
 
 A conversation is known by its MCP session. A gateway that puts several conversations in one session makes them look like
 one; then the question is put again instead of the number being told, and still nothing goes up twice.
@@ -309,7 +310,8 @@ Two files hold what was in the books, and both forget (`forget_contents` in `app
 - The days are set in the app at Instellingen, Bewaren: 30, 90, 180 or 365 and 7, 14, 30 or 90. On a server they are `EB_MCP_HISTORY_DAYS` (30 or more) and
   `EB_MCP_REQUEST_DAYS` (1 or more). Fewer is refused at the start and never counts.
 - **When the app cannot read what was chosen, it keeps the longest there is**: a `settings.json` that is damaged, or a number that is no choice, gives 365 and 90 days.
-  A banner, Instellingen, the log and `status` say so until it is chosen again. A file from before these could be chosen has 90 and 14.
+  A banner, Instellingen, the log and `status` say so until other days are chosen. When another setting is saved instead, those 365 and 90 are written with it, and count as
+  chosen from the next start on. A file from before these could be chosen has 90 and 14.
 - **At most 2000 changes.** When there are more, what is over goes first, the oldest first. An `onbekend` that nobody looked at goes last of all.
 - **Never twice stays as strong as it was.** That needs two weeks: a proposal waits a week, and is held against what went out in the week before it was
   asked. So the history keeps 30 days at least, whatever a settings file says.
@@ -344,8 +346,8 @@ removed; only encryption of the disk helps against that.
 puts such a copy back has the old contents again; what is too old goes within a minute after the clock is believed.
 
 **The way back** to 0.9 needs nothing. It reads a change that was cut down as one without lines, keeps it, and drops that its contents went and that an `onbekend` one was
-looked at. The newer version cuts it down again; for the second the user has to say it once more. 0.9 itself forgets nothing. It does not know the days that were chosen, and drops them when a setting is changed in it: choose them
-again after coming back, or they are 90 and 14. Tried with the real 0.9.1 (`cut_down_writes`, `cut_down_reads`).
+looked at. The newer version cuts it down again; for the second the user has to say it once more. 0.9 itself forgets nothing. It does not know the days that were chosen, and drops them when a setting is changed in it: after
+coming back they are 90 and 14, and what is older goes within a minute when the clock is believed. So who chose longer makes an export first. Tried with the real 0.9.1 (`cut_down_writes`, `cut_down_reads`).
 
 ## Putting the question again
 
