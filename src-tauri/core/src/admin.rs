@@ -727,7 +727,18 @@ mod tests {
         drop(runs);
         let cleared = history_clear(&dir).unwrap();
         assert!(cleared.starts_with("2 wijzigingen") && cleared.contains("requests clear"));
-        // That one is another file, with the same words in it.
+        // That one is another file, with the same words in it. When it cannot be written it does not say that they are gone.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let may = |mode: u32| {
+                std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap()
+            };
+            may(0o500);
+            let refused = requests_clear(&dir);
+            may(0o700);
+            assert!(refused.unwrap_err().contains("ze staan er nog"));
+        }
         assert!(requests_clear(&dir).unwrap().starts_with("1 verzoeken"));
         let log = crate::reqlog::RequestLog::default();
         log.open(crate::logstore::log_file(&dir));

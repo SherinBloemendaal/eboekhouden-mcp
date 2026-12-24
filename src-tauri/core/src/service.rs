@@ -147,7 +147,7 @@ fn days(days: u32) -> String {
 /// That it is not known how long the user wanted to keep contents.
 fn unsure_words(keep: crate::settings::Keep) -> String {
     format!(
-        "EB MCP kon niet lezen hoelang je gegevens wilt bewaren. Voor de zekerheid bewaart het nu de geschiedenis {} en verzoeken {}. Kies opnieuw bij Instellingen, Bewaren.",
+        "EB MCP kon niet lezen hoelang je gegevens wilt bewaren. Voor de zekerheid bewaart het nu de geschiedenis {} en verzoeken {}. Is dat te lang? Kies dan een kortere tijd bij Instellingen, Bewaren.",
         days(keep.history_days),
         days(keep.request_days)
     )
@@ -1167,6 +1167,44 @@ mod tests {
         }
     }
 
+    /// What the banner and Instellingen say, from the start of the app until the user chose: that his choice could not be read, also
+    /// after another setting was saved, and that old contents will go only when there are any.
+    #[tokio::test]
+    async fn says_that_it_does_not_know_how_long_until_that_is_chosen() {
+        struct NoWindow;
+        impl crate::signin::SigninView for NoWindow {
+            fn step(&self, _: &crate::signin::SigninEvent) {}
+        }
+        impl Shell for NoWindow {
+            fn approvals_arrived(&self, _: &[approvals::Proposal]) {}
+        }
+        let dir = std::env::temp_dir().join(format!("ebmcp-service-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("settings.json"), "{\"historyDays\": 36").unwrap();
+        let config = Config {
+            dir: dir.clone(),
+            downloads: None,
+            port: 0,
+        };
+        let runtime = tokio::runtime::Handle::current();
+        let service = Service::start(config, Arc::new(NoWindow), runtime).unwrap();
+        let said = || service.forgetting_notice().unwrap_or_default();
+        assert!(said().contains("kon niet lezen") && !said().contains("Vanaf"));
+        assert!(service.startup_notice().unwrap().contains("1 jaar"));
+        let args = serde_json::json!({});
+        service.state.log.start_mcp("Claude", "status", args, None);
+        assert!(said().contains("kon niet lezen") && said().contains("Vanaf"));
+        let mut settings = service.settings.get();
+        settings.show_in_dock = !settings.show_in_dock;
+        service.settings_set(settings.clone()).unwrap();
+        assert!(said().contains("kon niet lezen"));
+        settings.history_days = 30;
+        service.settings_set(settings).unwrap();
+        assert!(!service.state.unsure_how_long());
+        assert!(!said().contains("kon niet lezen") && said().contains("ouder dan 30 dagen"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// It says which day, what goes and what can be done, and the days that were chosen.
     #[test]
     fn says_beforehand_what_goes() {
@@ -1185,7 +1223,7 @@ mod tests {
             history_days: 365,
             request_days: 90,
         });
-        for part in ["kon niet lezen", "1 jaar", "90 dagen", "Kies opnieuw"] {
+        for part in ["kon niet lezen", "1 jaar", "90 dagen", "kortere tijd"] {
             assert!(unsure.contains(part), "{unsure}");
         }
         for part in [
