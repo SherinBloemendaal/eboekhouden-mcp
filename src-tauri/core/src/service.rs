@@ -1075,7 +1075,7 @@ async fn save_approvals(app_state: &Arc<AppState>) {
 
 /// The remark of a proposal that goes back, as one tidy text. It has to say something: without a remark the AI
 /// client would not know what to change.
-fn returned_remark(remark: &str) -> Result<String, String> {
+pub(crate) fn returned_remark(remark: &str) -> Result<String, String> {
     const MAX: usize = 2000;
     let remark = remark
         .lines()
@@ -1093,7 +1093,7 @@ fn returned_remark(remark: &str) -> Result<String, String> {
 }
 
 /// What the AI client hears of a proposal the user sent back.
-fn returned_message(
+pub(crate) fn returned_message(
     place: Place,
     remark: &str,
     statement: Option<&statement::Statement>,

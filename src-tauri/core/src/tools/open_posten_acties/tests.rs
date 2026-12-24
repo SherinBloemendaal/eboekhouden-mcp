@@ -154,7 +154,7 @@ fn a_reminder_names_template_recipients_and_amounts() {
         label(&built, "Kopie naar"),
         Some("boekhouding@studio.example")
     );
-    assert!(label(&built, "Let op").unwrap().contains("echte e-mail"));
+    assert!(label(&built, "Gevolg").unwrap().contains("echte e-mail"));
 
     let one = aanmaning(
         &posten[..1],

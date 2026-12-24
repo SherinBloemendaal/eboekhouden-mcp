@@ -1,0 +1,121 @@
+{
+  "id": "4417",
+  "version": 1,
+  "shown": "31c58b68d375769a0ee1d55b0eeb4c0f89de04b9c5771b5c2a3757949f594ec5",
+  "state": "waiting",
+  "company": {
+    "id": "c-verhuur",
+    "name": "Noordduin Verhuur"
+  },
+  "right": "change",
+  "about": "Houthandel De Eik",
+  "what": "Factuur ontvangen",
+  "total": "128429",
+  "client": "Claude",
+  "label": "Inkoop december",
+  "made_at": "2026-12-23T12:31:00Z",
+  "expires_at": "2026-12-30T12:31:00Z",
+  "batch": null,
+  "for_good": false,
+  "warnings": [],
+  "words": [
+    {
+      "label": "Soort",
+      "value": "Factuur ontvangen"
+    },
+    {
+      "label": "Datum",
+      "value": "17-12-2026"
+    },
+    {
+      "label": "Rekening",
+      "value": "1600 Crediteuren"
+    },
+    {
+      "label": "Relatie",
+      "value": "812 Houthandel De Eik"
+    },
+    {
+      "label": "Factuur",
+      "value": "HE-26-4417"
+    },
+    {
+      "label": "Betalingstermijn",
+      "value": "30 dagen"
+    },
+    {
+      "label": "Omschrijving",
+      "value": "Hout voor de schutting aan de Zaagweg"
+    },
+    {
+      "label": "Bedragen",
+      "value": "exclusief btw"
+    },
+    {
+      "label": "Regel 1",
+      "value": "7010 Inkoop materialen: 1011,40 (BTW hoog 21%)"
+    },
+    {
+      "label": "Regel 2",
+      "value": "4610 Vrachtkosten: 50,00 (BTW hoog 21%): Bezorgen op de bouwplaats"
+    },
+    {
+      "label": "Btw",
+      "value": "222,89"
+    },
+    {
+      "label": "Totaal",
+      "value": "1284,29"
+    },
+    {
+      "label": "Bijlage",
+      "value": "De Eik HE-26-4417.pdf (180 kB), komt na de boeking in het digitaal archief en wordt aan de mutatie gekoppeld"
+    }
+  ],
+  "booking": {
+    "day": "2026-12-17",
+    "term_days": 30,
+    "relation": {
+      "id": "812",
+      "name": "Houthandel De Eik"
+    },
+    "invoice": "HE-26-4417",
+    "account": {
+      "code": "1600",
+      "name": "Crediteuren"
+    },
+    "text": "Hout voor de schutting aan de Zaagweg",
+    "with_vat": false,
+    "lines": [
+      {
+        "ledger": {
+          "code": "7010",
+          "name": "Inkoop materialen"
+        },
+        "amount": "101140",
+        "vat": "BTW hoog 21%",
+        "text": null
+      },
+      {
+        "ledger": {
+          "code": "4610",
+          "name": "Vrachtkosten"
+        },
+        "amount": "5000",
+        "vat": "BTW hoog 21%",
+        "text": "Bezorgen op de bouwplaats"
+      }
+    ],
+    "payments": [],
+    "vat": "22289",
+    "bank": null
+  },
+  "mail": null,
+  "paper": {
+    "name": "De Eik HE-26-4417.pdf",
+    "bytes": 184320,
+    "content_type": "application/pdf",
+    "sha256": "df9d69d826562955b9567bb5573926d773476e08b538f92bb24247f4cee0c208"
+  },
+  "stopped": null
+}

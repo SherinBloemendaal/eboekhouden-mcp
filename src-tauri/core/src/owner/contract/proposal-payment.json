@@ -1,0 +1,101 @@
+{
+  "id": "4425",
+  "version": 1,
+  "shown": "bce12cadf8951327baa2a58227e946e2fa26b5a13404d71cea36d74451526cc3",
+  "state": "waiting",
+  "company": {
+    "id": "c-verhuur",
+    "name": "Noordduin Verhuur"
+  },
+  "right": "change",
+  "about": "Houthandel De Eik en 1 andere",
+  "what": "Factuurbetaling verstuurd",
+  "total": "178429",
+  "client": "Claude",
+  "label": "Betalingen december",
+  "made_at": "2026-12-23T12:40:00Z",
+  "expires_at": "2026-12-30T12:40:00Z",
+  "batch": null,
+  "for_good": false,
+  "warnings": [
+    {
+      "kind": "already_done",
+      "text": "Factuur HE-26-4390 is waarschijnlijk al betaald met mutatie 902 van 15-12-2026."
+    }
+  ],
+  "words": [
+    {
+      "label": "Soort",
+      "value": "Factuurbetaling verstuurd"
+    },
+    {
+      "label": "Datum",
+      "value": "22-12-2026"
+    },
+    {
+      "label": "Rekening",
+      "value": "1010 Bank"
+    },
+    {
+      "label": "Bankregel",
+      "value": "21-12-2026, -1784,29: HOUTHANDEL DE EIK 4417 4390 (id 780); deze boeking verwerkt hem"
+    },
+    {
+      "label": "Betaalt",
+      "value": "HE-26-4417 van 812 Houthandel De Eik: 1284,29"
+    },
+    {
+      "label": "Betaalt",
+      "value": "HE-26-4390 van 1093 Houthandel De Eik: 500,00"
+    },
+    {
+      "label": "Totaal",
+      "value": "1784,29"
+    },
+    {
+      "label": "Let op",
+      "value": "Factuur HE-26-4390 is waarschijnlijk al betaald met mutatie 902 van 15-12-2026."
+    }
+  ],
+  "booking": {
+    "day": "2026-12-22",
+    "term_days": null,
+    "relation": null,
+    "invoice": null,
+    "account": {
+      "code": "1010",
+      "name": "Bank"
+    },
+    "text": null,
+    "with_vat": false,
+    "lines": [],
+    "payments": [
+      {
+        "relation": {
+          "id": "812",
+          "name": "Houthandel De Eik"
+        },
+        "invoice": "HE-26-4417",
+        "amount": "128429"
+      },
+      {
+        "relation": {
+          "id": "1093",
+          "name": "Houthandel De Eik"
+        },
+        "invoice": "HE-26-4390",
+        "amount": "50000"
+      }
+    ],
+    "vat": null,
+    "bank": {
+      "id": "780",
+      "day": "2026-12-21",
+      "amount": "-178429",
+      "text": "HOUTHANDEL DE EIK 4417 4390"
+    }
+  },
+  "mail": null,
+  "paper": null,
+  "stopped": null
+}

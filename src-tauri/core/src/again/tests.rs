@@ -44,6 +44,9 @@ mod twice;
 mod kept;
 /// The answers and the looks that come from Gideon.
 mod owner;
+/// The same over the socket for the owner.
+#[cfg(unix)]
+mod socket;
 /// The server and the app as they really start.
 mod starts;
 

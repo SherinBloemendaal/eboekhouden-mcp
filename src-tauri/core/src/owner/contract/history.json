@@ -1,0 +1,195 @@
+{
+  "items": [
+    {
+      "id": "4395",
+      "batch": null,
+      "right": "change",
+      "company": {
+        "id": "c-bouw",
+        "name": "Noordduin Bouw"
+      },
+      "outcome": "done",
+      "by": "nobody",
+      "place": null,
+      "about": "Bouwmarkt Hamerslag",
+      "what": "Geld uitgegeven",
+      "total": "8620",
+      "client": "Claude",
+      "ended_at": "2026-12-23T12:20:00Z",
+      "said": null,
+      "mutation": 2041,
+      "settled_at": null,
+      "forgotten": false
+    },
+    {
+      "id": "4391",
+      "batch": null,
+      "right": "send",
+      "company": {
+        "id": "c-bouw",
+        "name": "Noordduin Bouw"
+      },
+      "outcome": "unknown",
+      "by": "owner",
+      "place": "question",
+      "about": "Zorggroep Het Lage Land",
+      "what": "Factuur 2026-0139 mailen",
+      "total": "151250",
+      "client": "Claude",
+      "ended_at": "2026-12-23T10:48:00Z",
+      "said": "Kijk eerst in e-Boekhouden of hij weg is.",
+      "mutation": null,
+      "settled_at": "2026-12-23T11:05:00Z",
+      "forgotten": false
+    },
+    {
+      "id": "4388",
+      "batch": null,
+      "right": "change",
+      "company": {
+        "id": "c-verhuur",
+        "name": "Noordduin Verhuur"
+      },
+      "outcome": "done",
+      "by": "owner",
+      "place": "chat",
+      "about": "Steigerverhuur Hoog en Droog",
+      "what": "Factuur ontvangen",
+      "total": "96800",
+      "client": "Claude",
+      "ended_at": "2026-12-23T09:31:00Z",
+      "said": null,
+      "mutation": 884,
+      "settled_at": null,
+      "forgotten": false
+    },
+    {
+      "id": "4387",
+      "batch": null,
+      "right": "change",
+      "company": {
+        "id": "c-verhuur",
+        "name": "Noordduin Verhuur"
+      },
+      "outcome": "failed",
+      "by": "owner",
+      "place": "gideon",
+      "about": "Houthandel De Eik",
+      "what": "Factuur ontvangen",
+      "total": "21417",
+      "client": "Claude",
+      "ended_at": "2026-12-23T09:29:00Z",
+      "said": "Onbekend grootboekrekening voor regel.",
+      "mutation": null,
+      "settled_at": null,
+      "forgotten": false
+    },
+    {
+      "id": "4384",
+      "batch": null,
+      "right": "change",
+      "company": {
+        "id": "c-verhuur",
+        "name": "Noordduin Verhuur"
+      },
+      "outcome": "withdrawn",
+      "by": "agent",
+      "place": null,
+      "about": "Drukkerij Inktvis",
+      "what": "Factuur ontvangen",
+      "total": "7260",
+      "client": "Claude",
+      "ended_at": "2026-12-23T08:55:00Z",
+      "said": null,
+      "mutation": null,
+      "settled_at": null,
+      "forgotten": false
+    },
+    {
+      "id": "4380",
+      "batch": null,
+      "right": "change",
+      "company": {
+        "id": "c-duinzicht",
+        "name": "Duinzicht Beheer"
+      },
+      "outcome": "refused",
+      "by": "owner",
+      "place": "gideon",
+      "about": "Kantoorshop Vlinder",
+      "what": "Factuur ontvangen",
+      "total": "124900",
+      "client": "Codex",
+      "ended_at": "2026-12-22T16:05:00Z",
+      "said": null,
+      "mutation": null,
+      "settled_at": null,
+      "forgotten": false
+    },
+    {
+      "id": "4379",
+      "batch": null,
+      "right": "change",
+      "company": {
+        "id": "c-duinzicht",
+        "name": "Duinzicht Beheer"
+      },
+      "outcome": "done",
+      "by": "owner",
+      "place": "gideon",
+      "about": "Garage Van Loon",
+      "what": "Geld uitgegeven",
+      "total": "41261",
+      "client": "Claude",
+      "ended_at": "2026-12-22T15:10:00Z",
+      "said": null,
+      "mutation": 1187,
+      "settled_at": null,
+      "forgotten": false
+    },
+    {
+      "id": "2210",
+      "batch": null,
+      "right": "change",
+      "company": {
+        "id": "c-duinzicht",
+        "name": "Duinzicht Beheer"
+      },
+      "outcome": "done",
+      "by": "owner",
+      "place": "window",
+      "about": "",
+      "what": "Mutatie toevoegen",
+      "total": null,
+      "client": "",
+      "ended_at": "2026-09-14T08:12:00Z",
+      "said": null,
+      "mutation": null,
+      "settled_at": null,
+      "forgotten": true
+    }
+  ],
+  "next": "2026-09-14T08:12:00Z_2210",
+  "failed_calls": [
+    {
+      "company": {
+        "id": "c-zandhoek",
+        "name": "Zandhoek Vastgoed"
+      },
+      "count": 6,
+      "said": "Niet ingelogd.",
+      "last_at": "2026-12-23T12:55:00Z",
+      "sign_in": true
+    },
+    {
+      "company": {
+        "id": "c-bouw",
+        "name": "Noordduin Bouw"
+      },
+      "count": 1,
+      "said": "e-Boekhouden antwoordde niet op tijd.",
+      "last_at": "2026-12-23T08:14:00Z",
+      "sign_in": false
+    }
+  ]
+}

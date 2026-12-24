@@ -42,6 +42,10 @@ ego-tree = "0.11"
 # Reads the payment file e-Boekhouden made.
 roxmltree = "0.21"
 
+[target.'cfg(unix)'.dependencies]
+# Which user the other side of the socket for the owner is (owner/door.rs).
+libc = "0.2"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 # Touch ID (creds.rs).
 objc2 = "0.6.5"
