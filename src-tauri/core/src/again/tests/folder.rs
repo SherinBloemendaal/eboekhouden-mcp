@@ -282,12 +282,12 @@ async fn no_words_of_a_file_are_put_before_the_change() {
         {
             differs["text"] = json!("Dit is maar een proef");
         }
-        for told in ["tried", "beside"] {
-            assert_eq!(saved["waiting"][told], false);
-            saved["waiting"][told] = json!(true);
+        assert_eq!(saved["waiting"]["tried"], false);
+        saved["waiting"]["tried"] = json!(true);
+        for told in ["waits", "triedBefore"] {
+            assert_eq!(saved["waiting"][told], json!([]));
+            saved["waiting"][told] = json!([[99, true]]);
         }
-        assert_eq!(saved["waiting"]["triedBefore"], json!([]));
-        saved["waiting"]["triedBefore"] = json!([[99, true]]);
     });
     let again = fake.started_from(dir).await;
     let now = again.state.approvals.list().remove(0);

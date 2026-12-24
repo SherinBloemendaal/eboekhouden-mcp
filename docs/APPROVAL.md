@@ -158,7 +158,7 @@ and after the yes the period is opened and exactly that is put in it.
   EB MCP stopped is `onbekend` too.
 - **What is booked is there once, whatever its words are** (`write::once_only`, from the request itself). Three things make two bookings the same: the relatie with the
   invoice number and whether it came in or went out, the bank line, and the relatie (or the account, when none goes along) with the kind, the amount and the day. Two different bank lines are always two things. A booking of something that was booked,
-  is being booked or ended `onbekend` says so with the number and the day of that mutation ("Let op, al gedaan"). Of two that wait the later one names the other, and the first one does from its next version on. This goes as far back as the history has contents:
+  is being booked or ended `onbekend` says so with the number and the day of that mutation ("Let op, al gedaan"). Of two that wait the later one names the other, and the first one does from its next version on; when one that was named does not wait any more that is a new version too. This goes as far back as the history has contents:
   not to what was cleared, or went after its days (90, unless set otherwise). A proposal that said it already goes on saying it. A booking of 0.9 is known by its request.
   Where the account needs no approval it is asked. It is a warning and forbids nothing: two real invoices can have the same amount and day, and a yes to the version that says it books it.
   Where nobody can approve it is refused then, and the user does it in e-Boekhouden. A mutation that was deleted here again does not count, and an edited mutation is known by what it became and not by what it was.

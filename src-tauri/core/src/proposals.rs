@@ -68,18 +68,20 @@ pub struct Again {
     pub shown: Shown,
     pub source: Option<SavedSource>,
     pub statement: Option<SavedStatement>,
-    /// The user was told that the same waits already, that a look could not be made, and that the same may have gone out
-    /// before (`tried_before`). Not in which words: those would be words of the file.
-    pub beside: bool,
+    /// Which others the user was told of that wait for the same. Here and below not in which words: those would be words of the
+    /// file.
+    #[serde(default)]
+    pub waits: Vec<(u64, bool)>,
     /// Which others did the same, and whether each was done or still ran when this was written.
     #[serde(default)]
     pub done: Vec<(u64, bool)>,
+    /// The user was told that a look could not be made.
     pub tried: bool,
     pub blocked: bool,
     pub by_question: bool,
     /// Whose sign-in it was asked for (`identity`), without naming it.
     pub identity: String,
-    /// The same, or a part of it, went out before without a clear answer.
+    /// Which others went out before without a clear answer, and are the same or do a part of it.
     #[serde(default)]
     pub tried_before: Vec<(u64, bool)>,
     /// What the user last said yes to, and whether there was such a yes: a difference is told against it.
