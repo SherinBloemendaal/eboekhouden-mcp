@@ -308,12 +308,18 @@ Two files hold what was in the books, and both forget (`forget_contents` in `app
 
 - The days are set in the app at Instellingen, Bewaren: 30, 90, 180 or 365 and 7, 14, 30 or 90. On a server they are `EB_MCP_HISTORY_DAYS` (30 or more) and
   `EB_MCP_REQUEST_DAYS` (1 or more). Fewer is refused at the start and never counts.
+- **When the app cannot read what was chosen, it keeps the longest there is**: a `settings.json` that is damaged, or a number that is no choice, gives 365 and 90 days.
+  A banner, Instellingen, the log and `status` say so until it is chosen again. A file from before these could be chosen has 90 and 14.
+- **At most 2000 changes.** When there are more, what is over goes first, the oldest first. An `onbekend` that nobody looked at goes last of all.
 - **Never twice stays as strong as it was.** That needs two weeks: a proposal waits a week, and is held against what went out in the week before it was
   asked. So the history keeps 30 days at least, whatever a settings file says.
 - **What is open stays whole**, however old: what waits, what runs, and an `onbekend` until the user says that he looked ("Ik heb het nagekeken" in the app,
   `eb-mcp-server history settle <number>` on a server that is off). It stays `onbekend` and goes on warning for its week; only from then on its 90 days count.
 - **Leegmaken** takes away at once what is over. What waits, runs or is `onbekend` stays, and so does, without its contents, that a change was
-  carried out while another one waited: that other one may turn out to be the same. On a server that is off: `eb-mcp-server history clear`.
+  carried out while another one waited: that other one may turn out to be the same. On a server that is off: `eb-mcp-server history clear`. **The same texts are in the request log**, which has a
+  Leegmaken of its own (Verzoeken, or `eb-mcp-server requests clear`); the question says so.
+- **A number that is gone is not one that never was.** `akkoord_status` says of it that the history was cleared or that it was too long ago, that the change
+  may have been carried out, and that it must not simply be asked again.
 - The program does this every minute, so it does not need a restart.
 
 **It is said before it begins.** The first time a version with this starts, nothing goes for a week. In that week the app shows a banner at each start
@@ -321,8 +327,14 @@ with the day it begins and what can be done, and so does Instellingen; a server 
 
 **A clock that runs ahead throws nothing away** (`core/src/clock.rs`). What goes does not come back, so the time has to be one that can be believed: it goes on from
 the last one that was, by a week at most. After a larger jump, also one back, the clock has to go on from there for a week and on several days before anything goes. `clock.json` in the
-data folder has what is known of it. So a computer that was off for a month cleans up a week late. A change that was decided by a wrong clock counts from when that is seen. What
-this does not catch: a clock that stays wrong for a week. By then signing in at e-Boekhouden does not work either.
+data folder has what is known of it; with a number in it that cannot be, it counts for nothing and the first week begins again.
+
+- The clock is held against how long the program really ran. A step that does not follow from that is a jump, or a computer that slept or was off. One such step is taken, and the next only
+  after the program ran for half an hour: many jumps at once prove nothing.
+- A computer that was off for more than a week cleans up later, and so does one on which EB MCP is only open for a few minutes a day.
+- **What was decided while the clock was wrong**: a date in the future, or from before 2026, counts from when it is seen. A date that can be is believed, also when the clock was behind at that
+  moment. So a change decided while the clock was 100 days behind loses its contents as soon as the clock is right again.
+- **What this does not catch**: a clock that is wrong and goes on for a week, also in jumps with half an hour of running between them. By then signing in at e-Boekhouden does not work either.
 
 **The old text leaves the disk.** Both files are written anew and renamed over the old one. What was half written when the program was killed (`.approvals.json.gz.<uuid>.tmp`) goes at the next
 start. A file that could not be read is set aside as `.damaged` and goes after a week, or with Leegmaken. A disk can still have parts of a file that was
@@ -332,7 +344,8 @@ removed; only encryption of the disk helps against that.
 puts such a copy back has the old contents again; what is too old goes within a minute after the clock is believed.
 
 **The way back** to 0.9 needs nothing. It reads a change that was cut down as one without lines, keeps it, and drops that its contents went and that an `onbekend` one was
-looked at. The newer version cuts it down again; for the second the user has to say it once more. 0.9 itself forgets nothing. Tried with the real 0.9.1 (`cut_down_writes`, `cut_down_reads`).
+looked at. The newer version cuts it down again; for the second the user has to say it once more. 0.9 itself forgets nothing. It does not know the days that were chosen, and drops them when a setting is changed in it: choose them
+again after coming back, or they are 90 and 14. Tried with the real 0.9.1 (`cut_down_writes`, `cut_down_reads`).
 
 ## Putting the question again
 
