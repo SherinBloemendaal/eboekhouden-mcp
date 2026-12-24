@@ -207,30 +207,40 @@ stay in `words` as well.
   can sign in again with `inloggen`, as now.
 - No call takes or gives a password.
 
+`GET /status` has the companies with their sign-in as well from then on: Gideon does not understand an answer without them, so this step is in before the two are switched on together.
+
 ## Step D: the yes
 
-By `contract/yes/` of G1, to the letter. This adds two actions there, with an example file and a vector: `booking` and `right`, both of server `books`.
+By `contract/yes/README.md` of gideon-app, to the letter: the statement, the ticket, the check, the stop, the outcome and how it is written down. `src/yes.rs` of mail-mcp is the example. This adds two actions there, both of server `books`, each with
+its form in the table, an example file, its form in `tests/yes.rs`, vectors, and vectors of `same`. The app draws them first, then the server gives them.
 
-1. `prepare` takes ids with their versions and gives a statement. In `about` for each proposal: company with its administration, kind, version, all words, warnings, facts, name and SHA-256 of its file. `mark`: a hash over the requests and what
-   the tools named (`Shown`). It reads nothing at e-Boekhouden, so it answers at once: what has to be looked at is looked at after the yes, and nothing goes out that is something else. One that is not in the version that was asked for is not in the statement, and the answer says which.
-2. `confirm` takes `ticket`, `device` and `signature`. The checks are those of the contract, with `aws-lc-rs`, which is here already for TLS. The list of keys is read at each yes.
-3. The ticket is used up, whatever comes after. **The statement is made anew under the lock of the queue** and has to be the same bytes, but for the ticket and its time. All of it or nothing, as the contract has it: when one proposal is another by then, none gets a yes, and the answer names it.
-4. Under that same lock each gets its yes for its version, and from there on it is the road of every yes: the tool runs again, and only the same goes out. So one that turns out to be different in e-Boekhouden waits again by itself, and the others go.
-5. The outcomes come one by one, and one that may have gone is `unknown`. When the program stops, tickets and yeses are gone: what had not left waits again.
+**This server checks no signature.** It starts `/usr/local/libexec/gideon-yes/gideon-yes check`, that belongs to root as the list of keys does, with the statement it kept itself, and hears yes or why not. Anything but its one good line is no. The place of that program
+is fixed in the code: a setting that moves it would be a yes.
 
-**At most 20 proposals in a yes.** A booking takes about five calls, and there are 60 a minute. So reads after a yes wait a whole window for their turn, as a change does (75 seconds, now 45, after which the yes is used up). **A yes that has not left within 10 minutes is used up**, and what it was for waits again.
-A statement above the limit of the contract is not made: nothing is cut.
+**`booking`**, for each of one or more proposals (10 at most: one takes about five calls, there are 60 a minute, and a statement lives five minutes).
 
-Money in a statement is whole cents with `EUR` beside it, as the contract has it, and not the text of the calls.
+1. `prepare` takes the proposals, each with its version and `shown`. `about` has for each all that Gideon shows of it: company, kind, version, all words, warnings, facts, the name and SHA-256 of its file. Each has a `mark` of its own: over the request and what the tool named
+   (`Shown`), which no person can read. It reads nothing at e-Boekhouden. What does not fit in a statement gets none: nothing is cut.
+2. `confirm`: once the check is good the ticket is gone. Then the statement is made anew under the lock of the queue. A proposal that is not the same any more is left out as `not_done`, `changed`, and **the others go**. (An earlier plan had all or nothing.)
+3. Each that goes gets its yes for its version, under that same lock, and from there on it is the road of every yes: the tool runs again, and only the same goes out. What turns out to be different at e-Boekhouden waits again by itself, and is `changed` as well.
+4. That a try begins is on the disk with its moment, the device and the ticket before the request leaves, where `sending` writes today that it leaves. When `expires` is over by then it does not begin: `not_done`, `expired`. That takes the place of a limit of our own. Reads after a yes wait a
+   whole window for their turn (75 seconds, now 45), or a yes for ten would be used up by waiting.
+5. The outcome has `parts`, one for each. One that may have gone is `not_known`, as `onbekend` is here, and is never tried again by itself. One that could not be looked at is
+   `not_done`, `not_looked`, and goes on waiting. Ten can take minutes, so the answer can get lost: Gideon waits 300 seconds, and then asks after the ticket. A yes that is for no one thing in the path stands in a list, `last_tries`, for 7 days. Each booking is written down as it goes; in the list `outcome` and
+   `parts` are both null until the last one ended, and then both are there.
 
-`right`, a pull request of its own: the company, the kind, `from` and `to`. It counts only when the level is still `from`. `send` and `heavy` never above `ask`, as everywhere. A key needs `right` in its `may` for it, apart from `booking`.
+**`right`**, a pull request of its own: one company, and for each kind that goes up `from` and `to`, for all of them or for none. It counts only when each level is still `from`. `send` and `heavy` never above `asks`, as everywhere. **`mark` is over how often agents were given less in that
+company**, also when a level was only said once more: when the owner takes a right back, a yes to give more that is still on its way is worth nothing. So each lowering is counted, in the file with the rights, under the lock of step C, whatever way it came: the window, `account rights` or Gideon.
 
-**Off** means: no setting, no variable and no file turns it on in this step. The checker is there and tested with the vectors, `confirm` says `confirm_off`, and a test holds that. What turns it on is step E.
+**The stop.** `POST /stop` throws every ticket away, and from then on nothing leaves by any way: no yes in a question or in the chat, and no change without a yes. It is on the disk before it is answered, and is asked once more right before the first request. Only `resume` undoes it, or
+`eb-mcp-server resume` when it cannot be read.
+
+**Off** means: no setting and no file of this server turns it on. `prepare` works, `confirm` says `confirm_off` before it looks at anything, and a test holds that. What turns it on is step E.
 
 ## Step E: its own user, and the switch
 
 - `EB_MCP_PASSWORDS=bestand`: the passwords in `secrets.json` in the data folder, also on a Mac.
-- `EB_MCP_OWNER_APPROVAL=ja`: a change that needs a yes goes up and waits, whatever the client can show, and only a signature approves it. The server does not start with this together with one of the other two ways, nor when its program, its settings file, the
+- `serve --owner-approval`, an option in the LaunchDaemon of root and in no file of the server, as `contract/yes` has it: a change that needs a yes goes up and waits, whatever the client can show, and only a signature approves it. The server does not start with this together with one of the other two ways, nor when its program, its settings file, the
   list of keys or a folder above them can be written by another than root, or its data folder by another than itself.
 - `account rights` refuses to raise a level then: that is a yes too. Root, who installs it, can, as the user of the server: a list that root writes for itself the server could not read.
 - **Files.** `EB_MCP_FILES` is now a folder of the daily user, closed to everybody else. As `_ebmcp` the server needs one that both can use, and it may not lie in or above the data folder. Made by root in the installation; without it a file comes through the upload service, as it can now.
@@ -249,7 +259,8 @@ No test calls e-Boekhouden: `EbClient` is made with an address of the test itsel
 - **B:** the real door on a real socket: another secret, another user, an `Origin`, a folder others can write, a second server. Of every call that no request reaches e-Boekhouden, and of all but the look no read either. A no for an older version does nothing; one after the yes stops it before its request, and never after it. A look does not sign in. No route of the
   owner on the TCP port. The answers against the files of `contract/books/` of gideon-app.
 - **C:** down, up, both in one call, two at once, and one of another process between reading and writing; a full disk; what waits of a kind that goes off; one attempt is one.
-- **D:** the vectors of G1, copied with their commit; one bit changed in anything; a ticket twice, twice at once, too late, of another server; a key that may not book; a list others can write; a proposal that changed after `prepare`; fourteen of which the fifth fails and the sixth gets no answer.
+- **D:** the vectors of `contract/yes`, copied with their commit: `checks` against a made-up checker, `statements` and `same`. A checker that is not there, takes too long, says two lines or ends with another code. A ticket twice, twice at once, too late, of another proposal; one
+  that `expires` while it waits for its turn; a proposal that changed after `prepare` while the others go; ten of which the fifth fails and the sixth gets no answer; a stop at every moment, also for the chat and for a change without a yes; a right taken back while the yes to raise it is on its way.
 - Each guard has a test that falls when the guard is taken out.
 
 ## What can go wrong
@@ -276,6 +287,7 @@ No test calls e-Boekhouden: `EbClient` is made with an address of the test itsel
 - **The layout of an invoice among what a mail depends on:** it opens an editor session at e-Boekhouden for each mail. That it never changes without a yes closes the same hole.
 - **The calls of the owner on the TCP port with another token:** every agent behind Hando reaches that port.
 - **A yes by the secret of the socket:** whoever takes over Gideon could then book.
+- **Checking the signature here:** one program of root does it for every server, so there is one place where it can be wrong.
 
 ## For the owner
 
