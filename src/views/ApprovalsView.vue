@@ -902,7 +902,8 @@ h3 { margin: 0; }
 .icon-btn:hover { background: var(--hover); color: var(--text); }
 .icon-btn:active { transform: scale(0.92); }
 .alert-danger { font-weight: 600; color: var(--danger); }
-.confirm-list { margin: 0; padding: 8px 10px; list-style: none; max-height: max(168px, min(280px, calc(100vh - 420px))); overflow: auto; border-radius: 8px; background: var(--sunken); text-align: left; font-size: 12px; line-height: 18px; }
+.confirm-list { margin: 0; padding: 8px 10px; list-style: none; min-height: 52px; max-height: 280px; overflow: auto; border-radius: 8px; background: var(--sunken); text-align: left; font-size: 12px; line-height: 18px; }
+.confirm-list:focus-visible { outline-offset: -2px; }
 .confirm-list li { overflow-wrap: anywhere; }
 .confirm-list li.danger { color: var(--danger); }
 .confirm-warning { display: block; margin: 2px 0 6px; color: var(--text); white-space: pre-line; }

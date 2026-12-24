@@ -35,7 +35,7 @@ useDialogLayer(panel, () => emit('close'), (el) =>
 .scrim.modal-leave-active { animation: fade-out 140ms cubic-bezier(0.4, 0, 1, 1) both; pointer-events: none; }
 .modal-leave-active .alert { animation: shrink 120ms cubic-bezier(0.4, 0, 1, 1) both; }
 .alert {
-  width: 300px; box-sizing: border-box; padding: 20px 16px 16px; border-radius: 22px; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center;
+  width: 300px; max-height: calc(100vh - 24px); box-sizing: border-box; padding: 20px 16px 16px; border-radius: 22px; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center;
   background: var(--glass-pop); -webkit-backdrop-filter: blur(40px) saturate(190%); backdrop-filter: blur(40px) saturate(190%); box-shadow: var(--pop-shadow);
   animation: show 240ms var(--ease) both; outline: none;
 }
@@ -45,7 +45,9 @@ useDialogLayer(panel, () => emit('close'), (el) =>
 .badge.danger { background: #d93025; }
 .badge.warn { background: #ff9f0a; }
 h2 { font-size: 13px; font-weight: 700; }
-.text { font-size: 11px; line-height: 15px; display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.icon, h2, .buttons { flex: none; }
+/* In a low window the text gives way and scrolls, and the buttons stay. */
+.text { min-height: 0; overflow: auto; font-size: 11px; line-height: 15px; display: flex; flex-direction: column; gap: 8px; width: 100%; }
 .buttons { width: 100%; margin-top: 6px; display: flex; gap: 8px; }
 .buttons :deep(.btn) { flex: 1; }
 @keyframes show { from { opacity: 0; transform: scale(0.96); } to { opacity: 1; transform: none; } }
