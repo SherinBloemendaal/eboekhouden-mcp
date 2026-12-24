@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import App from '../App.vue'
 import { store } from '../lib/accounts'
 import {
-  approvalState, decisionLabel, dutchDate, euroCents, filterRows, outReason, proposalKind, statusOf, testHits,
+  approvalState, decisionLabel, dutchDate, euroCents, filterRows, outReason, proposalKind, refreshApprovals, statusOf, testHits,
   type ApprovalRecord, type Proposal, type StatementEdit, type StatementRow, type StatementRule, type StatementView,
 } from '../lib/approvals'
 import { router } from '../router'
@@ -198,6 +198,43 @@ describe('a statement on Akkoord', () => {
     await flushPromises()
     expect(sheet()!.querySelector('[role="alert"]')?.textContent).toBe('Datum, omschrijving en bedrag moeten elk een eigen kolom hebben')
     expect(button(sheet()!, 'Inlezen (2)')).toBeTruthy()
+  })
+
+  it('shows a warning that comes up while the sheet is open, and says yes to no other version than it shows', async () => {
+    await openSheet()
+    expect(sheet()!.querySelector('.warnings')).toBeNull()
+    // The core has version 5 now, and the sheet did not load that yet.
+    let answer!: (view: StatementView) => void
+    waiting = [proposal({ revision: 5, lines: [{ label: 'Let op, al eerder verstuurd', value: 'kijk eerst' }, { label: 'Gaat mee', value: '2 regels' }] })]
+    const before = invoke.getMockImplementation()!
+    invoke.mockImplementation((command: string, args?: Record<string, unknown>) =>
+      command === 'approval_statement' ? new Promise((yes) => (answer = yes)) : before(command, args))
+    await refreshApprovals()
+    await flushPromises()
+    expect(sheet()!.querySelector('.warnings')!.textContent).toBe('Let op, al eerder verstuurd: kijk eerst')
+    expect(button(sheet()!, 'Inlezen (2)')!.disabled).toBe(true)
+    answer(statement({ revision: 5, totals: { ...statement().totals, included: 1 } }))
+    await flushPromises()
+    expect(calls('approval_statement')).toHaveLength(2)
+    button(sheet()!, 'Inlezen (1)')!.click()
+    await flushPromises()
+    expect(calls('approval_decide')).toEqual([{ id: 21, approve: true, revision: 5 }])
+  })
+
+  it('loads once for each version, and says on the sheet why an answer was refused', async () => {
+    await openSheet()
+    // The app gives an older version than the queue says: no loop, and the yes names what stands here.
+    waiting = [proposal({ revision: 9 })]
+    await refreshApprovals()
+    await flushPromises()
+    expect(calls('approval_statement')).toHaveLength(2)
+    const before = invoke.getMockImplementation()!
+    invoke.mockImplementation((command: string, args?: Record<string, unknown>) =>
+      command === 'approval_decide' ? Promise.reject('Dit voorstel is intussen veranderd') : before(command, args))
+    button(sheet()!, 'Inlezen (2)')!.click()
+    await flushPromises()
+    expect(calls('approval_decide')).toEqual([{ id: 21, approve: true, revision: 4 }])
+    expect(sheet()!.querySelector('[role="alert"]')!.textContent).toContain('Dit voorstel is intussen veranderd')
   })
 
   it('reads in only on Inlezen, and the sheet leaves with its proposal', async () => {

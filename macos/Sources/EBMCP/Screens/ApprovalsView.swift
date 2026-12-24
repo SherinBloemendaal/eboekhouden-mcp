@@ -156,7 +156,7 @@ struct QueuePane: View {
                 StatementSheet(
                     app: app, proposal: proposal, busy: busy[proposal.id],
                     failure: feedback?.tone == .bad ? feedback?.text : nil,
-                    decide: { decide(proposal, approve: $0) },
+                    decide: { decide(proposal, approve: $0, shown: $1) },
                     giveBack: { giveBack(proposal, remark: $0) },
                     close: { checking = nil }
                 )
@@ -194,13 +194,13 @@ struct QueuePane: View {
         .accessibilityLabel("Wachtrij")
     }
 
-    private func decide(_ proposal: Proposal, approve: Bool) {
+    private func decide(_ proposal: Proposal, approve: Bool, shown: UInt64? = nil) {
         guard busy[proposal.id] == nil, bulk == nil else { return }
         busy[proposal.id] = approve ? .approve : .refuse
         feedback = nil
         Task {
             do {
-                try await app.decide(proposal, approve: approve)
+                try await app.decide(proposal, approve: approve, shown: shown)
             } catch {
                 feedback = (.bad, "\(proposal.title): \(message(of: error))")
             }
@@ -425,6 +425,24 @@ struct ProposalLines: View {
                 }
             }
         }
+    }
+}
+
+/// The warnings above a proposal, for where its other lines are not shown.
+struct WarningLines: View {
+    let proposal: Proposal
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(Array(ApprovalTexts.warnings(proposal).enumerated()), id: \.offset) { _, line in
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(line.label).fontWeight(.semibold).foregroundStyle(StatusColor.warn.color)
+                    Text(line.value).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .font(.callout)
+        .textSelection(.enabled)
     }
 }
 
@@ -869,12 +887,19 @@ private struct ApproveAllSheet: View {
                 Button("Annuleren", action: cancel)
                     .keyboardShortcut(pending.careful ? .defaultAction : .cancelAction)
                     .disabled(busy)
-                Button(action: approve) { BusyLabel(title: "Goedkeuren", busy: busy) }
-                    .buttonStyle(.borderedProminent)
-                    .tint(pending.danger > 0 ? .red : .accentColor)
-                    .keyboardShortcut(pending.careful ? nil : .defaultAction)
-                    .disabled(busy)
-                    .accessibilityValue(busy ? "Bezig" : "")
+                Group {
+                    // One button looks like the default, and that is the one Return presses.
+                    if pending.careful, pending.danger == 0 {
+                        Button(action: approve) { BusyLabel(title: "Goedkeuren", busy: busy) }
+                    } else {
+                        Button(action: approve) { BusyLabel(title: "Goedkeuren", busy: busy) }
+                            .buttonStyle(.borderedProminent)
+                            .tint(pending.danger > 0 ? .red : .accentColor)
+                            .keyboardShortcut(pending.careful ? nil : .defaultAction)
+                    }
+                }
+                .disabled(busy)
+                .accessibilityValue(busy ? "Bezig" : "")
             }
             .padding(16)
         }
@@ -918,14 +943,7 @@ private struct ApproveAllSheet: View {
                     .foregroundStyle(proposal.danger ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
                     .fixedSize(horizontal: false, vertical: true)
                 Text(proposal.account).font(.callout).foregroundStyle(.secondary)
-                ForEach(Array(ApprovalTexts.warnings(proposal).enumerated()), id: \.offset) { _, line in
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(line.label).fontWeight(.semibold).foregroundStyle(StatusColor.warn.color)
-                        Text(line.value).fixedSize(horizontal: false, vertical: true)
-                    }
-                    .font(.callout)
-                    .padding(.top, 4)
-                }
+                WarningLines(proposal: proposal).padding(.top, 4)
             }
             Spacer(minLength: 8)
             if proposal.danger {

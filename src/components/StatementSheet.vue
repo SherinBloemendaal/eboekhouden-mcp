@@ -10,10 +10,11 @@ import ReturnBox from './ReturnBox.vue'
 import { useDialogLayer } from './Sheet.vue'
 import {
   approvalStatement, dutchDate, editStatement, euroCents, filterRows, outReason, testHits,
-  type Proposal, type StatementEdit, type StatementMapping, type StatementRow, type StatementTest, type StatementView, type Ymd,
+  warningsOf, type Proposal, type StatementEdit, type StatementMapping, type StatementRow, type StatementTest, type StatementView, type Ymd,
 } from '../lib/approvals'
 
-const props = defineProps<{ proposal: Proposal; busy: 'approve' | 'refuse' | 'return' | null }>()
+/** `failure`: why an answer was refused, shown here because the sheet covers the notice of the queue. */
+const props = defineProps<{ proposal: Proposal; busy: 'approve' | 'refuse' | 'return' | null; failure?: string | null }>()
 const emit = defineEmits<{ close: []; decide: [approve: boolean, revision?: number]; giveBack: [remark: string] }>()
 
 const panel = ref<HTMLElement | null>(null)
@@ -31,12 +32,26 @@ const shown = ref(PAGE)
 const adding = ref(false)
 const returning = ref(false)
 
-onMounted(async () => {
+/** The version of the proposal it was loaded for: once for each, also when that failed. */
+let loadedFor = 0
+
+async function load() {
+  saving.value = true
+  loadedFor = props.proposal.revision
   try {
     view.value = await approvalStatement(props.proposal.id)
+    error.value = null
   } catch (e) {
     error.value = String(e)
+  } finally {
+    saving.value = false
   }
+}
+onMounted(load)
+
+// The proposal changed under the sheet, so what stands here is not what waits any more. A yes names the version of the sheet.
+watch([() => props.proposal.revision, saving], ([revision]) => {
+  if (!saving.value && view.value && revision > Math.max(view.value.revision, loadedFor)) void load()
 })
 
 async function edit(change: StatementEdit): Promise<boolean> {
@@ -169,6 +184,9 @@ const period = computed(() => {
         <button type="button" class="icon-btn close" aria-label="Sluiten" title="Sluiten" @click="emit('close')"><Icon name="x" :size="14" /></button>
       </header>
 
+      <div v-if="warningsOf(props.proposal).length" class="note warn inline selectable warnings" role="status" tabindex="0">
+        <p v-for="(line, i) in warningsOf(props.proposal)" :key="i"><strong>{{ line.label }}:</strong> {{ line.value }}</p>
+      </div>
       <Transition name="fade" mode="out-in">
         <p v-if="!view && error" key="error" class="state note bad selectable" role="alert">{{ error }}</p>
         <p v-else-if="!view" key="loading" class="state loading" aria-busy="true">Afschrift laden…</p>
@@ -279,8 +297,8 @@ const period = computed(() => {
               <input v-model="query" class="search" type="search" placeholder="Zoek in de regels" aria-label="Zoek in de regels" />
             </div>
             <Transition name="accordion">
-              <div v-if="error" class="accordion">
-                <div><p class="note bad inline selectable" role="alert">{{ error }}</p></div>
+              <div v-if="error || props.failure" class="accordion">
+                <div><p class="note bad inline selectable" role="alert">{{ error || props.failure }}</p></div>
               </div>
             </Transition>
             <div class="table" role="table" aria-label="Regels van het afschrift" :aria-busy="saving">
@@ -438,6 +456,9 @@ h2 { margin: 0; font-size: 15px; font-weight: 700; }
 .note { margin: 0; padding: 9px 11px; border-radius: 10px; font-size: 12px; line-height: 16px; }
 .note.bad { background: var(--danger-soft); color: var(--danger); }
 .note.inline { margin: 0 14px 10px; }
+.note.warn { background: var(--warn-soft); color: var(--text); }
+.note.warnings { flex: none; margin: 12px 14px; max-height: 120px; overflow: auto; white-space: pre-line; overflow-wrap: anywhere; }
+.note.warnings strong { color: var(--warn); font-weight: 600; }
 
 .table { flex: 1; min-height: 0; display: flex; flex-direction: column; transition: opacity 150ms ease; }
 .table[aria-busy='true'] { opacity: 0.7; }

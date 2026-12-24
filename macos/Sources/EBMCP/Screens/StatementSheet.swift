@@ -13,7 +13,8 @@ struct StatementSheet: View {
     let busy: QueuePane.Busy?
     /// A failed answer, shown here because the sheet covers the queue's own notice.
     let failure: String?
-    let decide: (Bool) -> Void
+    /// The answer, with the version of the statement this sheet shows.
+    let decide: (Bool, UInt64?) -> Void
     let giveBack: (String) -> Void
     let close: () -> Void
 
@@ -21,6 +22,8 @@ struct StatementSheet: View {
     @State private var error: String?
     /// The edit on its way to the core: the controls wait, and no second edit starts.
     @State private var saving = false
+    /// The version of the proposal it was loaded for: once for each, also when that failed.
+    @State private var loadedFor: UInt64 = 0
     @State private var tab: StatementTexts.Tab = .all
     @State private var query = ""
     @State private var adding = false
@@ -37,6 +40,18 @@ struct StatementSheet: View {
         VStack(spacing: 0) {
             header
             Divider()
+            if !ApprovalTexts.warnings(proposal).isEmpty {
+                ScrollView {
+                    WarningLines(proposal: proposal)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 10)
+                }
+                .frame(maxHeight: 120)
+                .fixedSize(horizontal: false, vertical: true)
+                .background(StatusColor.warn.color.opacity(0.1))
+                Divider()
+            }
             ZStack {
                 if let view {
                     HStack(spacing: 0) {
@@ -68,15 +83,28 @@ struct StatementSheet: View {
         }
         .onChange(of: tab) { shown = StatementTexts.page }
         .onChange(of: query) { shown = StatementTexts.page }
-        .task {
-            do {
-                let loaded = try await app.statement(proposal.id)
-                view = loaded
-                start = Int(loaded.mapping.start)
-            } catch {
-                self.error = message(of: error)
-            }
+        .task { await load() }
+        // The proposal changed under the sheet, so what stands here is not what waits any more. A yes names the version of the sheet.
+        .onChange(of: stale) { _, stale in if stale { Task { await load() } } }
+    }
+
+    private var stale: Bool {
+        guard let view, !saving else { return false }
+        return proposal.revision > max(view.revision, loadedFor)
+    }
+
+    private func load() async {
+        saving = true
+        loadedFor = proposal.revision
+        do {
+            let loaded = try await app.statement(proposal.id)
+            view = loaded
+            start = Int(loaded.mapping.start)
+            error = nil
+        } catch {
+            self.error = message(of: error)
         }
+        saving = false
     }
 
     // MARK: Header and footer
@@ -127,7 +155,7 @@ struct StatementSheet: View {
                     .animation(.easeOut(duration: 0.2), value: totals.included)
                 }
                 Spacer()
-                Button(role: .destructive) { decide(false) } label: { BusyLabel(title: "Weigeren", busy: busy == .refuse) }
+                Button(role: .destructive) { decide(false, view?.revision) } label: { BusyLabel(title: "Weigeren", busy: busy == .refuse) }
                     .disabled(busy != nil)
                 Button {
                     adding = false
@@ -136,7 +164,7 @@ struct StatementSheet: View {
                     Label("Terug naar \(client)", systemImage: "arrowshape.turn.up.left")
                 }
                 .disabled(busy != nil || returning)
-                Button { decide(true) } label: {
+                Button { decide(true, view?.revision) } label: {
                     BusyLabel(title: "Inlezen (\(view?.totals.included ?? 0))", busy: busy == .approve)
                 }
                 .buttonStyle(.borderedProminent)

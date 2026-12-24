@@ -535,6 +535,23 @@ describe('Alles goedkeuren', () => {
     expect(decideCalls()[0]![1]).toMatchObject({ ids: Array.from({ length: 11 }, (_, i) => 20 + i) })
   })
 
+  it('says yes to the version that stood in the question, and not to a later one', async () => {
+    waiting = [proposal({ revision: 3 }), proposal({ id: 8 })]
+    await mountAt('/akkoord')
+    buttons(document, 'Alles goedkeuren (2)')[0]!.click()
+    await flushPromises()
+    waiting = [proposal({ revision: 4, lines: [{ label: 'Let op, veranderd', value: 'was 2,00, is nu 3,00' }] }), proposal({ id: 8 })]
+    await refreshApprovals()
+    await flushPromises()
+    // The list can be read with the keyboard, and the whole question is what a screen reader says.
+    const dialog = alertDialog()!
+    expect(dialog.querySelector<HTMLElement>('.confirm-list')!.tabIndex).toBe(0)
+    expect(document.getElementById(dialog.getAttribute('aria-describedby')!)!.contains(dialog.querySelector('.confirm-list'))).toBe(true)
+    buttons(dialog, 'Goedkeuren')[0]!.click()
+    await flushPromises()
+    expect(decideCalls()[0]![1]).toEqual({ ids: [7, 8], revisions: [3, 1], approve: true })
+  })
+
   it('never counts a change with a warning among the rest', async () => {
     const lines = [{ label: 'Let op, al eerder verstuurd', value: 'kijk eerst in e-Boekhouden' }]
     waiting = Array.from({ length: 11 }, (_, i) => proposal({ id: 20 + i, lines: i ? lines : [] }))

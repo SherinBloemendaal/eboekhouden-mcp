@@ -223,9 +223,10 @@ final class AppModel {
 
     /// Approves or refuses one proposal; EB MCP then runs it in e-Boekhouden by itself.
     /// A yes is for the proposal as it was shown (`revision`): one that changed meanwhile is not approved.
-    func decide(_ proposal: Proposal, approve: Bool) async throws {
+    /// `shown`: the version the user saw, when that is not the one of `proposal`.
+    func decide(_ proposal: Proposal, approve: Bool, shown: UInt64? = nil) async throws {
         let core = core
-        let (id, revision) = (proposal.id, proposal.revision)
+        let (id, revision) = (proposal.id, shown ?? proposal.revision)
         try await Task.detached {
             if approve {
                 try core.approvalApprove(id: id, revision: revision)

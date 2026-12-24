@@ -1208,6 +1208,8 @@ pub struct StatementView {
     pub ledger: u64,
     pub rows: Vec<StatementRow>,
     pub totals: StatementTotals,
+    /// Which version of its proposal this is (`Proposal::revision`): a yes on the sheet names it, and not a later one.
+    pub revision: u64,
 }
 
 impl From<statement::View> for StatementView {
@@ -1224,8 +1226,7 @@ impl From<statement::View> for StatementView {
             ledger,
             rows,
             totals,
-            // The proposal has it too, and follows every change on the sheet.
-            revision: _,
+            revision,
         } = view;
         Self {
             file_name,
@@ -1239,6 +1240,7 @@ impl From<statement::View> for StatementView {
             ledger: n(ledger),
             rows: rows.into_iter().map(Into::into).collect(),
             totals: totals.into(),
+            revision,
         }
     }
 }
