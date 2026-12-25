@@ -300,11 +300,13 @@ function kindOfTool(tool: string): ProposalKind {
 }
 
 /**
- * A title as "what happens: subject" in two parts, split on the first ": ", as most tools write it
- * ("Relatie verwijderen: EB MCP proef wachtrij"). Without one, or with an empty side, the whole title is what happens.
+ * A title as "what happens: subject" in two parts, split on the first ": " of our own, as most tools write it
+ * ("Relatie verwijderen: «EB MCP proef wachtrij»"). What stands between « and » is of somebody else (words.rs), who can write one too.
+ * Without one, or with an empty side, the whole title is what happens.
  */
 export function splitTitle(title: string): { what: string; subject: string | null } {
-  const at = title.indexOf(': ')
+  // Blanked out, so the places stay the same.
+  const at = title.replace(/«[^»]*(»|$)/g, (theirs) => '·'.repeat(theirs.length)).indexOf(': ')
   if (at < 0) return { what: title, subject: null }
   const what = title.slice(0, at).trim()
   const subject = title.slice(at + 2).trim()

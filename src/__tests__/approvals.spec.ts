@@ -411,6 +411,9 @@ describe('the queue', () => {
     expect(splitTitle('Factuur F00012 verwijderen')).toEqual({ what: 'Factuur F00012 verwijderen', subject: null })
     expect(splitTitle('Tijd 10:30')).toEqual({ what: 'Tijd 10:30', subject: null })
     expect(splitTitle('Leeg: ')).toEqual({ what: 'Leeg: ', subject: null })
+    // Only at a colon of our own: a name can hold one as well.
+    expect(splitTitle('Factuur «F: 1» mailen naar «a: b»')).toEqual({ what: 'Factuur «F: 1» mailen naar «a: b»', subject: null })
+    expect(splitTitle('Factuur «F: 1» wijzigen: «Eik: Zn»')).toEqual({ what: 'Factuur «F: 1» wijzigen', subject: '«Eik: Zn»' })
   })
 
   it('shows a title without a subject on one line', async () => {

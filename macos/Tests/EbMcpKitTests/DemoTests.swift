@@ -202,6 +202,9 @@ import Testing
     @Test func titlesNamesAndSizesRead() {
         #expect(ApprovalTexts.split("Relatie verwijderen: Papierwerk").what == "Relatie verwijderen")
         #expect(ApprovalTexts.split("Geen dubbele punt").subject == nil)
+        // Only at a colon of our own: a name can hold one as well, and begin with a mark.
+        #expect(ApprovalTexts.split("Factuur «F: 1» mailen naar «a: b»").subject == nil)
+        #expect(ApprovalTexts.split("Factuur «\u{301}F: 1» wijzigen: «Eik: Zn»").subject == "«Eik: Zn»")
         #expect(ApprovalTexts.names(["A", "B", "A", "C"]) == "A, B en C")
         #expect(ApprovalTexts.size(3_482) == "3,4 kB")
         #expect(ApprovalTexts.report(DecideAll(decided: [41, 42], gone: [43]), approve: false).text
