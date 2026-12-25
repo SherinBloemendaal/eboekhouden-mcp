@@ -203,7 +203,10 @@ fn land(
         .iter()
         .find(|l| text_of(l, "code").eq_ignore_ascii_case(&code))
         .ok_or_else(|| {
-            format!("Onbekende landcode {code:?}; de ICP-opgave kent alleen landen van de EU")
+            format!(
+                "Onbekende landcode {code}; de ICP-opgave kent alleen landen van de EU",
+                code = theirs(&code)
+            )
         })?;
     if rubriek == IcpRubriek::R4
         && let Some(einde) = found
@@ -214,7 +217,8 @@ fn land(
     {
         return Err(format!(
             "{code} hoort sinds {} niet meer bij de A-B-C-leveringen van de ICP-opgave",
-            dashed(einde)
+            dashed(einde),
+            code = theirs(&code)
         ));
     }
     Ok((code.clone(), format!("{} ({code})", text_of(found, "land"))))
@@ -306,9 +310,9 @@ fn regel_body(
 fn rubriek_line(rubriek: IcpRubriek) -> approvals::Line {
     line(
         "Rubriek",
-        format!(
+        ours!(
             "{} {}",
-            rubriek.code().to_ascii_lowercase(),
+            words::field(&rubriek.code().to_ascii_lowercase()),
             icp_rubriek_naam(rubriek.code())
         ),
     )
@@ -370,14 +374,7 @@ fn opgave_velden(args: &IcpOpgaveWijzigenArgs) -> Result<Vec<Veld>, String> {
 fn opgave_wijzigen(periode: IcpPeriode, velden: &[Veld]) -> Built {
     let mut lines = vec![line("ICP-opgave", periode.naam())];
     for (_, label, new) in velden {
-        lines.push(line(
-            &format!("{label} wordt"),
-            if new.is_empty() {
-                "(leeg)".to_owned()
-            } else {
-                new.clone()
-            },
-        ));
+        lines.push(line(ours!("{} wordt", label), theirs(new)));
     }
     lines.push(line(
         "Let op",
@@ -389,7 +386,7 @@ fn opgave_wijzigen(periode: IcpPeriode, velden: &[Veld]) -> Built {
     ));
     Built {
         body: Value::Null,
-        title: format!("ICP-opgave wijzigen: {}", periode.naam()),
+        title: ours!("ICP-opgave wijzigen: {}", periode.naam()),
         lines,
     }
 }
@@ -667,7 +664,7 @@ impl EbMcp {
                 let periode = IcpPeriode::opgave(args.jaar, Some(args.periode_type), args.periode)?;
                 let built = Built {
                     body: Value::Null,
-                    title: format!("ICP-opgave openen: {}", periode.naam()),
+                    title: ours!("ICP-opgave openen: {}", periode.naam()),
                     lines: vec![
                         line("ICP-opgave", periode.naam()),
                         line(
@@ -763,8 +760,8 @@ impl EbMcp {
                 let mut lines = vec![
                     line("ICP-opgave", periode.naam()),
                     rubriek_line(args.rubriek),
-                    line("Land", &land_naam),
-                    line("Btw-nummer afnemer", &btw_nummer),
+                    line("Land", theirs(&land_naam)),
+                    line("Btw-nummer afnemer", theirs(&btw_nummer)),
                     line("Bedrag", euro_whole(bedrag)),
                 ];
                 if let Some(p) = gecorrigeerd {
@@ -773,7 +770,7 @@ impl EbMcp {
                 lines.push(line("Gevolg", "de regel komt in de ICP-opgave in e-Boekhouden. Is er voor dit tijdvak nog geen opgave, dan maakt e-Boekhouden die mogelijk aan. Er gaat niets naar de Belastingdienst."));
                 let built = Built {
                     body: Value::Null,
-                    title: format!("ICP-regel toevoegen: {} {}", land_naam, euro_whole(bedrag)),
+                    title: ours!("ICP-regel toevoegen: {} voor {}", euro_whole(bedrag), theirs(&land_naam)),
                     lines,
                 };
                 this.approve(&run, TOOL, &built, true).await?;
@@ -841,19 +838,19 @@ impl EbMcp {
                 let (code, land_naam) = land(&landen, args.land.as_deref().unwrap_or(&was_land), rubriek, periode.start())?;
 
                 let mut lines = vec![line("ICP-opgave", periode.naam()), rubriek_line(rubriek)];
-                let mut toon = |label: &str, before: String, after: String| {
+                let mut toon = |label: &'static str, before: Words, after: Words| {
                     if before != after {
-                        lines.push(line(&format!("{label} was"), known(before)));
-                        lines.push(line(&format!("{label} wordt"), after));
+                        lines.push(line(ours!("{} was", label), before));
+                        lines.push(line(ours!("{} wordt", label), after));
                     }
                 };
-                toon("Land", was_land.to_ascii_uppercase(), code.clone());
-                toon("Btw-nummer afnemer", was_nummer, btw_nummer.clone());
+                toon("Land", known(was_land.to_ascii_uppercase()), theirs(&code));
+                toon("Btw-nummer afnemer", known(&was_nummer), theirs(&btw_nummer));
                 toon("Bedrag", euro_whole(was_bedrag.round() as i64), euro_whole(bedrag));
                 toon(
                     "Gecorrigeerd tijdvak",
-                    was_tijdvak.filter(|_| rubriek.corrigeert()).map(IcpPeriode::naam).unwrap_or_default(),
-                    gecorrigeerd.map(IcpPeriode::naam).unwrap_or_default(),
+                    was_tijdvak.filter(|_| rubriek.corrigeert()).map_or("onbekend".words(), IcpPeriode::naam),
+                    gecorrigeerd.map_or("onbekend".words(), IcpPeriode::naam),
                 );
                 if lines.len() == 2 {
                     return Err(Halt::Error("Er is niets gewijzigd: geef aan wat er anders moet".into()));
@@ -861,7 +858,7 @@ impl EbMcp {
                 lines.push(line("Gevolg", "de regel verandert in de ICP-opgave in e-Boekhouden. Er gaat niets naar de Belastingdienst."));
                 let built = Built {
                     body: regel_body(Some(args.id), rubriek, &opgave.ea_periode, &code, &btw_nummer, bedrag, gecorrigeerd),
-                    title: format!("ICP-regel wijzigen: {land_naam}"),
+                    title: ours!("ICP-regel wijzigen: {}", theirs(&land_naam)),
                     lines,
                 };
                 run.also("de regel", &regel);
@@ -918,7 +915,7 @@ impl EbMcp {
                 lines.push(line("Gevolg", "de regel verdwijnt uit de ICP-opgave; dit is niet terug te draaien. Er gaat niets naar de Belastingdienst."));
                 let built = Built {
                     body: Value::Null,
-                    title: format!("ICP-regel verwijderen: {}", periode.naam()),
+                    title: ours!("ICP-regel verwijderen: {}", periode.naam()),
                     lines,
                 };
                 run.also("de regel", &regel);
@@ -932,7 +929,7 @@ impl EbMcp {
 }
 
 /// Whole euros for the approval window.
-fn euro_whole(bedrag: i64) -> String {
+fn euro_whole(bedrag: i64) -> Words {
     write::euro(bedrag as f64)
 }
 
@@ -1128,8 +1125,8 @@ mod tests {
             labels.contains(&("ICP-opgave", "3e kwartaal 2026")),
             "{labels:?}"
         );
-        assert!(labels.contains(&("OB-nummer wordt", "NL001234567B02")));
-        assert!(labels.contains(&("Telefoon wordt", "0612345678")));
+        assert!(labels.contains(&("OB-nummer wordt", "«NL001234567B02»")));
+        assert!(labels.contains(&("Telefoon wordt", "«0612345678»")));
         assert!(
             labels
                 .iter()
@@ -1198,7 +1195,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             (jaar.naam(), jaar.path()),
-            ("jaar 2025".to_owned(), "icpopgave/2025/J/2025".to_owned())
+            ("jaar 2025".words(), "icpopgave/2025/J/2025".to_owned())
         );
         let maand = IcpPeriode::from_record(
             &json!({"jaar": "2026", "periodType": "M", "periodId": "12"}),

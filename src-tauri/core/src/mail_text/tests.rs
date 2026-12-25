@@ -198,16 +198,16 @@ fn what_is_not_shown_stands_apart() {
     assert_eq!(
         said,
         [
-            ("Bericht, links en afbeeldingen", "/vier"),
+            ("Bericht, links en afbeeldingen", "«/vier»"),
             (
                 "Bericht, mogelijk niet te zien in een mailprogramma",
-                "opmerking: een"
+                "«opmerking: een»"
             ),
             (
                 "Bericht, let op, staat in de bron en is hier niet te plaatsen",
-                "drie"
+                "«drie»"
             ),
-            ("Bericht", "twee\nx"),
+            ("Bericht", "«twee\nx»"),
         ]
     );
 }
@@ -425,7 +425,7 @@ fn what_some_readers_see_is_not_called_unseen() {
                 .value
                 .clone()
         };
-        assert_eq!(value("Bericht"), "dag", "{html}");
+        assert_eq!(value("Bericht"), "«dag»", "{html}");
         let apart = value("Bericht, mogelijk niet te zien in een mailprogramma");
         assert!(apart.contains(&pay), "{html}: {apart}");
         let named = value("Bericht, adressen en nummers");

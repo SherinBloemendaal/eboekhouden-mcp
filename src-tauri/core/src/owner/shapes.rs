@@ -12,6 +12,7 @@ use crate::approvals::{
 use crate::readable;
 use crate::reqlog::FailedReads;
 use crate::state::{AppState, ClientApproval, SignedIn, now_ms};
+use crate::words::Words;
 
 /// A moment in whole seconds.
 pub fn moment(ms: u64) -> String {
@@ -272,11 +273,11 @@ pub fn change(detail: &Detail) -> Value {
 pub fn holds(detail: &Detail, words: &[String]) -> bool {
     let proposal = &detail.record.proposal;
     let facts = detail.facts.as_ref();
-    let mut text = vec![proposal.id.to_string(), proposal.title.clone()];
+    let mut text = vec![proposal.id.to_string(), proposal.title.to_string()];
     text.extend([&proposal.account, &proposal.client, &proposal.label].map(String::clone));
     text.extend(facts.and_then(|f| f.about.clone()));
     text.extend(facts.and_then(|f| f.what.clone()));
-    text.extend(proposal.lines.iter().map(|l| l.value.clone()));
+    text.extend(proposal.lines.iter().map(|l| l.value.to_string()));
     let text = readable::plain(&text.join("\n")).to_lowercase();
     words.iter().all(|word| text.contains(word))
 }
@@ -334,12 +335,12 @@ fn stopped(stopped: &Stopped, before: bool) -> Value {
 
 fn differs(one: &Differs) -> Value {
     // Both, or neither: half of it as cents would not be read right.
-    let cents = |text: &Option<String>| match text {
+    let cents = |text: &Option<Words>| match text {
         Some(text) => cents(text).map(Some),
         None => Some(None),
     };
     let amounts = one.amounts.then(|| cents(&one.was).zip(cents(&one.now)));
-    let text = |text: &Option<String>| text.as_deref().map(readable::shown);
+    let text = |text: &Option<Words>| text.as_ref().map(|text| text.alone().to_owned());
     let (was, now, amounts) = match amounts.flatten() {
         Some((was, now)) => (json!(was), json!(now), true),
         None => (json!(text(&one.was)), json!(text(&one.now)), false),
@@ -382,10 +383,8 @@ fn field(label: &str) -> &'static str {
 }
 
 /// "de factuurregels, regel 2, prijsExcl" from the inside out: "PrijsExcl van regel 2 van de factuurregels".
-fn called(label: &str) -> String {
-    let mut way: Vec<&str> = label.split(", ").collect();
-    way.reverse();
-    let name = way.join(" van ");
+fn called(label: &Words) -> String {
+    let name = label.from_the_inside_out();
     let mut letters = name.chars();
     letters.next().map_or(String::new(), |first| {
         first.to_uppercase().chain(letters).collect()
@@ -422,13 +421,13 @@ mod tests {
             assert_eq!(field(label), is, "{label}");
         }
         assert_eq!(
-            called("de factuurregels, regel 2, prijsExcl"),
+            called(&"de factuurregels, regel 2, prijsExcl".into()),
             "PrijsExcl van regel 2 van de factuurregels"
         );
         let one = |was: &str, now: Option<&str>| Differs {
             label: "de factuur, totaal".into(),
-            was: Some(was.into()),
-            now: now.map(str::to_owned),
+            was: Some(crate::words::figures(was.to_owned())),
+            now: now.map(|now| crate::words::figures(now.to_owned())),
             text: None,
             amounts: true,
         };

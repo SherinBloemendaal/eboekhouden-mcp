@@ -41,6 +41,7 @@ use crate::readable;
 use crate::reqlog::{APP_VERSION, MASK, Outcome, RequestLog, shorten, without_pay_links};
 use crate::state::now_ms;
 use crate::statement::Statement;
+use crate::words::{Said, Words, figures, message, theirs};
 use crate::write::Soort;
 
 /// How long a change that ended `onbekend` counts as one that may have come through: the same change asks again.
@@ -111,6 +112,10 @@ pub const LAPSED_ACCOUNT_CHANGED: &str = "De inloggegevens van het account zijn 
 pub const LAPSED_RESTART: &str = "EB MCP is opnieuw gestart voordat de gebruiker antwoordde; het voorstel is vervallen. Er is niets gewijzigd.";
 pub const LAPSED_EXPIRED: &str = "Dit voorstel wachtte een week zonder antwoord en is vervallen. Er is niets gewijzigd. Is de wijziging nog nodig, vraag haar dan opnieuw aan.";
 pub const LAPSED_COPY: &str = "Precies deze wijziging wacht al in een ander voorstel; dit bestand was er een kopie van en telt niet. Er is niets gewijzigd.";
+pub const LAPSED_OLD_WORDS: &str = "Dit voorstel is van een oudere EB MCP, die niet liet zien welke woorden erin van een ander zijn; het is vervallen. Er is niets gewijzigd. Is de wijziging nog nodig, vraag haar dan opnieuw aan.";
+/// The wording of the proposals of this version: what somebody else wrote is fenced (words.rs). One of another wording is not asked any
+/// more: nobody can tell afterwards which of its words are whose.
+const WORDS: u32 = 1;
 pub const LAPSED_DAMAGED: &str = "EB MCP kon dit voorstel na een herstart niet meer lezen; het is vervallen. Er is niets gewijzigd.";
 /// Why the outcome of a change is not known: EB MCP stopped between its request and the answer.
 pub const STOPPED_WHILE_RUNNING: &str = "EB MCP stopte terwijl deze wijziging liep";
@@ -118,14 +123,15 @@ pub const STOPPED_WHILE_RUNNING: &str = "EB MCP stopte terwijl deze wijziging li
 /// One line of a proposal: what will be set and to what, in words the user knows from e-Boekhouden.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Line {
-    pub label: String,
-    pub value: String,
+    pub label: Words,
+    pub value: Words,
 }
 
-pub fn line(label: &str, value: impl ToString) -> Line {
+/// A line of a proposal. What somebody else wrote stands in it only through `words::theirs`.
+pub fn line(label: impl Said, value: impl Said) -> Line {
     Line {
-        label: label.to_owned(),
-        value: value.to_string(),
+        label: label.words(),
+        value: value.words(),
     }
 }
 
@@ -140,7 +146,7 @@ pub struct Proposal {
     pub client: String,
     pub tool: String,
     /// "Mutatie toevoegen: Geld uitgegeven", "Factuur F00012 verwijderen".
-    pub title: String,
+    pub title: Words,
     pub lines: Vec<Line>,
     /// Anything but adding and changing (deleting, sending, what reaches far): shown as such. With the tool it
     /// says which kind of change this is (`accounts::Kind::of`).
@@ -217,10 +223,10 @@ pub struct Booked {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Differs {
-    pub label: String,
-    pub was: Option<String>,
-    pub now: Option<String>,
-    pub text: Option<String>,
+    pub label: Words,
+    pub was: Option<Words>,
+    pub now: Option<Words>,
+    pub text: Option<Words>,
     /// `was` and `now` are amounts as this program writes them ("1.284,29"), and not words that look like one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub amounts: bool,
@@ -234,34 +240,28 @@ const IN_A_SENTENCE: usize = 80;
 
 impl Differs {
     /// "totaal van de factuur (was 121,00, is nu 108,90)": the label is the way to it, from the outside in.
-    fn words(&self) -> String {
+    fn words(&self) -> Words {
         if let Some(text) = &self.text {
-            return text.trim_end_matches('.').to_owned();
+            return text.clone();
         }
-        let mut way: Vec<&str> = self.label.split(", ").collect();
-        way.reverse();
-        let way = way.join(" van ");
+        let way = self.label.from_the_inside_out();
         // A whole message or a whole line of an invoice is no part of a sentence, and is not cut either: it stands in the
         // lines of the proposal.
-        let long = |value: &Option<String>| {
+        let long = |value: &Option<Words>| {
             value
                 .as_ref()
                 .is_some_and(|v| v.chars().count() > IN_A_SENTENCE)
         };
         if long(&self.was) || long(&self.now) {
-            return format!("{way} (te lang voor hier; het staat in het voorstel)");
+            return ours!("{} (te lang voor hier; het staat in het voorstel)", way);
         }
-        format!(
+        let was = self.was.as_ref();
+        let now = self.now.as_ref();
+        ours!(
             "{} ({}, {})",
             way,
-            self.was
-                .as_ref()
-                .map_or("stond er niet".to_owned(), |was| format!("was {was}")),
-            self.now
-                .as_ref()
-                .map_or("staat er niet meer".to_owned(), |now| format!(
-                    "is nu {now}"
-                )),
+            was.map_or("stond er niet".words(), |was| ours!("was {}", was)),
+            now.map_or("staat er niet meer".words(), |now| ours!("is nu {}", now)),
         )
     }
 }
@@ -269,31 +269,30 @@ impl Differs {
 impl Proposal {
     /// Why a proposal that had a yes still waits, in one sentence an AI client can pass on to its owner.
     /// `None` for one that just waits.
-    pub fn why_it_waits(&self) -> Option<String> {
-        let not_sent = |why: String| {
-            readable::one_line(&format!("\"{}\" is niet uitgevoerd: {why}.", self.title))
-        };
+    pub fn why_it_waits(&self) -> Option<Words> {
+        let not_sent =
+            |why: Words| ours!("Niet uitgevoerd: {}. Het gaat om: {}", why, self.title).one_line();
         let Some(stopped) = &self.stopped else {
             let said = |label: &str| self.lines.iter().find(|l| l.label == label);
             if let Some(tried) = said(NOT_LOOKED) {
-                return Some(not_sent(
-                    tried.value.trim_end_matches('.').trim().to_owned(),
-                ));
+                return Some(not_sent(tried.value.clone()));
             }
             let there = said(DONE_ALREADY).or_else(|| said(TRIED_BEFORE))?;
-            return Some(readable::one_line(&format!(
-                "\"{}\" is nog niet uitgevoerd: {}.",
-                self.title,
-                there.value.replace('\n', ". ")
-            )));
+            let there = there.value.with('\n', ". ");
+            let said = ours!(
+                "Nog niet uitgevoerd: {}. Het gaat om: {}",
+                there,
+                self.title
+            );
+            return Some(said.one_line());
         };
         Some(not_sent(match (stopped.why, &stopped.mutation) {
-            (Why::AlreadyBooked, Some(m)) => format!(
+            (Why::AlreadyBooked, Some(m)) => ours!(
                 "de bankregel is intussen al geboekt, waarschijnlijk als mutatie {}",
                 m.number
             ),
             (Why::AlreadyBooked, None) => {
-                "de bankregel is intussen al geboekt of verwijderd".to_owned()
+                "de bankregel is intussen al geboekt of verwijderd".words()
             }
             (Why::Changed, _) => {
                 // The total of an invoice is a line of the proposal and a field of the invoice: in one sentence it is one thing.
@@ -305,10 +304,10 @@ impl Proposal {
                     }
                 }
                 let more = one.len().saturating_sub(NAMED);
-                let named: Vec<String> = one.into_iter().take(NAMED).map(Differs::words).collect();
-                format!(
+                let named = one.into_iter().take(NAMED).map(Differs::words);
+                ours!(
                     "in e-Boekhouden is intussen veranderd: {}{}",
-                    named.join("; "),
+                    Words::join(named, "; "),
                     if more > 0 { "; en nog meer" } else { "" }
                 )
             }
@@ -324,41 +323,37 @@ const NOT_CHECKED: &str = "Let op, niet nagekeken";
 
 impl Stopped {
     /// In one line, for the proposal's own lines.
-    fn words(&self) -> String {
+    fn words(&self) -> Words {
         let start = match (&self.why, &self.mutation) {
-            (Why::AlreadyBooked, Some(m)) => format!(
+            (Why::AlreadyBooked, Some(m)) => ours!(
                 "de bankregel is al verwerkt, waarschijnlijk als mutatie {} van {}. Er is niets verstuurd.",
-                m.number, m.day
+                m.number,
+                figures(m.day.clone())
             ),
             (Why::AlreadyBooked, None) => {
-                "de bankregel staat niet meer bij de onverwerkte regels: hij is al geboekt of verwijderd. Er is niets verstuurd.".to_owned()
+                "de bankregel staat niet meer bij de onverwerkte regels: hij is al geboekt of verwijderd. Er is niets verstuurd.".words()
             }
             (Why::Changed, _) if self.seen => {
-                "in e-Boekhouden is dit nu anders dan wat je eerder zag. Er is niets verstuurd.".to_owned()
+                "in e-Boekhouden is dit nu anders dan wat je eerder zag. Er is niets verstuurd.".words()
             }
             (Why::Changed, _) => {
-                "in e-Boekhouden is dit nu anders dan toen het werd gevraagd. Er is niets verstuurd.".to_owned()
+                "in e-Boekhouden is dit nu anders dan toen het werd gevraagd. Er is niets verstuurd.".words()
             }
         };
-        let differs: Vec<String> = self
+        let differs = self
             .differs
             .iter()
             .map(|d| match (&d.text, &d.was, &d.now) {
                 (Some(text), _, _) => text.clone(),
-                (None, was, now) => format!(
+                (None, was, now) => ours!(
                     "{}: was {}, is nu {}",
                     d.label,
-                    was.as_deref().unwrap_or("er niet"),
-                    now.as_deref().unwrap_or("er niet meer")
+                    was.clone().unwrap_or("er niet".words()),
+                    now.clone().unwrap_or("er niet meer".words())
                 ),
-            })
-            .collect();
-        if differs.is_empty() {
-            start
-        } else {
-            // Each on a line of its own, so a long list can go on in the next part of a question.
-            format!("{start}\n{}", differs.join("\n"))
-        }
+            });
+        // Each on a line of its own, so a long list can go on in the next part of a question.
+        Words::join(std::iter::once(start).chain(differs), "\n")
     }
 }
 
@@ -366,7 +361,7 @@ impl Stopped {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Shown {
-    pub title: String,
+    pub title: Words,
     /// The lines the tool made, without what the queue adds to them (`Waiting::lines`).
     pub lines: Vec<Line>,
     pub danger: bool,
@@ -615,14 +610,13 @@ impl Known {
     }
 
     /// The invoices it is about, as the user knows them.
-    fn invoices(&self) -> String {
-        let names: Vec<String> = self
+    fn invoices(&self) -> Words {
+        let names = self
             .concerns
             .iter()
             .filter(|c| !c.numbers.is_empty() && !c.name.is_empty())
-            .map(|c| readable::one_line(&c.name))
-            .collect();
-        names.join(" en ")
+            .map(|c| theirs(&c.name));
+        Words::join(names, " en ")
     }
 
     /// What both do that is done once, by the name that says most.
@@ -692,7 +686,7 @@ pub struct Ask {
     pub account: String,
     pub client: String,
     pub tool: String,
-    pub title: String,
+    pub title: Words,
     pub lines: Vec<Line>,
     pub danger: bool,
     pub file: Option<Attachment>,
@@ -855,7 +849,7 @@ pub enum NotAlone {
     /// The very same waits or runs at this moment, as this one.
     Same(u64),
     /// It may be there already: it has to be asked. What the user reads of that.
-    Before(String),
+    Before(Words),
 }
 
 /// Why a proposal did not go up.
@@ -1066,16 +1060,16 @@ impl Detail {
     }
 
     /// "mutatie 3908 van 06-11-2026, ", when the change made one.
-    fn booked_as(&self) -> String {
+    fn booked_as(&self) -> Words {
         let Some(number) = self.mutation() else {
-            return String::new();
+            return Words::default();
         };
         let day = self.body["mutatie"]["datum"]
             .as_str()
             .and_then(|day| crate::tools::parse_date(day.get(..10)?).ok());
         match day {
-            Some((y, m, d)) => format!("mutatie {number} van {d:02}-{m:02}-{y}, "),
-            None => format!("mutatie {number}, "),
+            Some(day) => ours!("mutatie {} van {}, ", number, crate::write::dutch(day)),
+            None => ours!("mutatie {}, ", number),
         }
     }
 
@@ -1513,7 +1507,7 @@ pub struct Whole {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Warning {
     pub kind: Mind,
-    pub text: String,
+    pub text: Words,
     /// The other proposals it is about, as far as they are still here.
     pub proposals: Vec<u64>,
     /// The mutation that one of them made, when it is about one.
@@ -1521,7 +1515,7 @@ pub struct Warning {
 }
 
 /// One line of a proposal, with of which kind it is when it says to look first, and which other proposals it is about.
-struct Said {
+struct Row {
     kind: Option<Mind>,
     line: Line,
     by: Vec<u64>,
@@ -1533,7 +1527,7 @@ struct Tried {
     what: Unread,
     /// There was a yes before it, that led to nothing by this.
     had_yes: bool,
-    why: String,
+    why: Words,
 }
 
 /// What was done already, or may have been, of what a proposal does.
@@ -1568,14 +1562,13 @@ fn soort_of(body: &Value) -> Option<Soort> {
     Soort::from_nr(body["mutatie"]["soort"].as_u64()?)
 }
 
-/// Lines as the user reads them: nothing in them hides, and a label is one line that ends at its own colon: an invoice number
-/// with one in it does not read as a value.
+/// Lines as the user reads them: a label is one line that ends at its own colon.
 fn presented(lines: Vec<Line>) -> Vec<Line> {
     lines
         .into_iter()
         .map(|l| Line {
-            label: readable::one_line(&l.label).replace(':', " "),
-            value: readable::shown(&l.value),
+            label: l.label.one_line().with(':', " "),
+            value: l.value,
         })
         .collect()
 }
@@ -1641,6 +1634,7 @@ impl Waiting {
                 .unwrap_or_default(),
             seen: shown(&self.seen),
             answered: self.answered,
+            words: WORDS,
             asked: self.asked,
         })
     }
@@ -1688,7 +1682,7 @@ impl Waiting {
             tried: saved.tried.then(|| Tried {
                 what: Unread::NoAnswer,
                 had_yes: true,
-                why: "dat was voordat EB MCP opnieuw startte".to_owned(),
+                why: "dat was voordat EB MCP opnieuw startte".words(),
             }),
             // The version says so (`believed`).
             differed: false,
@@ -1721,8 +1715,9 @@ impl Waiting {
         };
         line(
             "Let op, wordt niet bewaard",
-            format!(
-                "{why}. Het voorstel wacht dus alleen zolang EB MCP draait: stopt of herstart het, dan vervalt het en is er niets gewijzigd"
+            ours!(
+                "{}. Het voorstel wacht dus alleen zolang EB MCP draait: stopt of herstart het, dan vervalt het en is er niets gewijzigd",
+                why
             ),
         )
     }
@@ -1739,14 +1734,14 @@ impl Waiting {
 
     /// The same, with for each line that says to look first of which kind it is. That comes from where it is made, and not from its
     /// words. What a tool begins with "Let op" is `Mind::Other`.
-    fn said(&self, stopped: Option<&Stopped>) -> Vec<Said> {
+    fn said(&self, stopped: Option<&Stopped>) -> Vec<Row> {
         let made = match &self.statement {
             Some(statement) => statement.lines(),
             None => self.kept.shown.lines.clone(),
         };
         let mut lines = Vec::new();
         let mut told =
-            |kind, line: Option<Line>, by| lines.extend(line.map(|line| Said { kind, line, by }));
+            |kind, line: Option<Line>, by| lines.extend(line.map(|line| Row { kind, line, by }));
         let mut mind = |kind, line| told(kind, line, Vec::new());
         // Told on its own (`Proposal::stopped`).
         mind(None, stopped.map(|s| line("Let op, veranderd", s.words())));
@@ -1754,11 +1749,11 @@ impl Waiting {
             true if *what == Unread::InvoiceFirst => line(NOT_LOOKED, why),
             true => line(
                 NOT_LOOKED,
-                format!("na het akkoord kon EB MCP dit niet eerst nakijken in e-Boekhouden, dus er is niets verstuurd: {why}"),
+                ours!("na het akkoord kon EB MCP dit niet eerst nakijken in e-Boekhouden, dus er is niets verstuurd: {}", why),
             ),
             false => line(
                 NOT_CHECKED,
-                format!("EB MCP kon net niet in e-Boekhouden kijken of dit nog klopt: {why}"),
+                ours!("EB MCP kon net niet in e-Boekhouden kijken of dit nog klopt: {}", why),
             ),
         });
         mind(Some(Mind::NotLooked), tried);
@@ -1965,7 +1960,7 @@ fn believed(detail: &mut Detail, waiting: &mut Waiting, now: u64) {
     record.remark = None;
     let proposal = &mut record.proposal;
     let shown = &waiting.kept.shown;
-    proposal.title = readable::one_line(&shown.title);
+    proposal.title = shown.title.one_line();
     proposal.danger = shown.danger || Kind::of(&proposal.tool, false) != Kind::Change;
     proposal.statement = waiting.statement.as_ref().map(Statement::info);
     proposal.file = match &waiting.kept.source {
@@ -2208,6 +2203,13 @@ fn kept_result(value: &Value) -> Value {
     shorten(&scrub_result(value)).0
 }
 
+/// `moment` among our words.
+pub fn when(ms: u64) -> Words {
+    let moment = moment(ms);
+    let (day, time) = moment.split_once(' ').unwrap_or_default();
+    ours!("{} {}", figures(day.into()), figures(time.into()))
+}
+
 /// A moment in the user's own time, "23-12-2026 19:40".
 pub fn moment(ms: u64) -> String {
     i64::try_from(ms)
@@ -2257,7 +2259,7 @@ impl Approvals {
                     account: readable::one_line(&ask.account),
                     client: readable::one_line(&ask.client),
                     tool: ask.tool,
-                    title: readable::one_line(&ask.title),
+                    title: ask.title.one_line(),
                     lines: presented(ask.lines),
                     danger: ask.danger,
                     asked_at: now,
@@ -2463,13 +2465,14 @@ impl Approvals {
             } else if let Some(name) = known.shared_once(&detail.known) {
                 // Which is which: two that look alike are told apart by their numbers and nothing else.
                 let which = match (detail.known.invoices(), known.invoices()) {
-                    (there, here) if there.is_empty() || here.is_empty() => String::new(),
-                    (there, here) => format!(". Daar is het {there}, hier {here}"),
+                    (there, here) if there.is_empty() || here.is_empty() => Words::default(),
+                    (there, here) => ours!(". Daar is het {}, hier {}", there, here),
                 };
-                told.push(format!(
-                    "{} staat ook in {}{which}",
+                told.push(ours!(
+                    "dit staat ook in {}: {}{}",
+                    Self::named(&[this]),
                     Self::called(name),
-                    Self::named(&[this])
+                    which
                 ));
             } else {
                 continue;
@@ -2479,7 +2482,7 @@ impl Approvals {
         if !same.is_empty() {
             told.insert(
                 0,
-                format!(
+                ours!(
                     "precies dezelfde wijziging wacht al als {}",
                     Self::named(&same)
                 ),
@@ -2489,10 +2492,7 @@ impl Approvals {
             by,
             line: line(
                 SECOND,
-                format!(
-                    "{}\nZeg je op meer dan een van deze voorstellen ja, dan wordt het vaker gedaan",
-                    told.join("\n")
-                ),
+                ours!("{}\nZeg je op meer dan een van deze voorstellen ja, dan wordt het vaker gedaan", Words::join(told, "\n")),
             ),
         })
     }
@@ -2548,15 +2548,16 @@ impl Approvals {
             });
             if paid {
                 by.push((number, false));
-                told.push(format!(
-                    "factuur {} moet eerst geboekt zijn: dat is voorstel {number}",
-                    readable::one_line(invoice)
+                told.push(ours!(
+                    "eerst moet voorstel {} geboekt zijn, dat is factuur {}",
+                    number,
+                    theirs(invoice)
                 ));
             }
         }
         (!by.is_empty()).then(|| Already {
             by,
-            line: line(UNBOOKED, told.join("\n")),
+            line: line(UNBOOKED, Words::join(told, "\n")),
         })
     }
 
@@ -2591,7 +2592,7 @@ impl Approvals {
                 None => "was niet meer terug te vinden",
             })
         };
-        let not_booked: Vec<(u64, &str)> = all
+        let not_booked: Vec<(u64, &'static str)> = all
             .iter()
             .filter_map(|other| Some((*other, how(other)?)))
             .collect();
@@ -2599,13 +2600,12 @@ impl Approvals {
             return false;
         }
         let another = not_booked.iter().any(|(other, _)| !said.contains(other));
-        let told: Vec<String> = not_booked
+        let told = not_booked
             .iter()
-            .map(|(other, how)| format!("voorstel {other} {how}"))
-            .collect();
-        let why = format!(
+            .map(|(other, how)| ours!("voorstel {} {}", other, how));
+        let why = ours!(
             "eerst moest de factuur geboekt zijn die hiermee betaald wordt, en dat was zij niet, dus er is niets verstuurd: {}",
-            told.join(", ")
+            Words::join(told, ", ")
         );
         drop(inner);
         self.reopen(id, turn, |waiting, _| {
@@ -2643,11 +2643,11 @@ impl Approvals {
     }
 
     /// The name of something that is done once, when it is still known.
-    fn called(name: &str) -> String {
+    fn called(name: &str) -> Words {
         if name.is_empty() {
-            "hetzelfde".to_owned()
+            "hetzelfde".words()
         } else {
-            readable::one_line(name)
+            theirs(name)
         }
     }
 
@@ -2757,21 +2757,30 @@ impl Approvals {
             }
             let (what, done_word) = match once {
                 Some(name) => (Self::called(name), "geboekt"),
-                None => ("precies dezelfde wijziging".to_owned(), "gedaan"),
+                None => ("precies dezelfde wijziging".words(), "gedaan"),
             };
             let who = Self::named(&[(record.proposal.id, record.proposal.asked_at)]);
             by.push((record.proposal.id, done));
             told.push(if done {
-                format!("{what} is al {done_word}: {}{who}", detail.booked_as())
+                ours!(
+                    "al {} als {}{}: {}",
+                    done_word,
+                    detail.booked_as(),
+                    who,
+                    what
+                )
             } else {
-                format!("{what} loopt op dit moment als {who}")
+                ours!("loopt op dit moment als {}: {}", who, what)
             });
         }
         (!by.is_empty()).then(|| Already {
             by,
             line: line(
                 DONE_ALREADY,
-                format!("{}\nNa akkoord gebeurt het nog een keer", told.join("\n")),
+                ours!(
+                    "{}\nNa akkoord gebeurt het nog een keer",
+                    Words::join(told, "\n")
+                ),
             ),
         })
     }
@@ -2782,7 +2791,7 @@ impl Approvals {
         inner: &Inner,
         before: Option<&Already>,
         now: Option<Already>,
-        only_file: &str,
+        only_file: &'static str,
     ) -> Option<Already> {
         let Some(before) = before else {
             return now;
@@ -2804,13 +2813,13 @@ impl Approvals {
         if by == before.by && (gone || now.is_none()) {
             return (!by.is_empty()).then(|| before.clone());
         }
-        let mut told: Vec<String> = now.map(|now| now.line.value).into_iter().collect();
+        let mut told: Vec<Words> = now.map(|now| now.line.value).into_iter().collect();
         if gone {
-            told.push(only_file.to_owned());
+            told.push(only_file.words());
         }
         (!by.is_empty()).then(|| Already {
             by,
-            line: line(&before.line.label, told.join("\n")),
+            line: line(&before.line.label, Words::join(told, "\n")),
         })
     }
 
@@ -2898,35 +2907,38 @@ impl Approvals {
         let mut by: Vec<(u64, bool)> = tried.iter().map(|(id, _)| (*id, true)).collect();
         let mut told = Vec::new();
         if !tried.is_empty() {
-            told.push(format!(
-                "precies dezelfde wijziging ging al naar e-Boekhouden als {}, en er kwam geen duidelijk antwoord. Zij kan dus al gebeurd zijn, en dan gebeurt het nu twee keer. Kijk eerst {look}",
-                Self::named(&tried)
+            told.push(ours!(
+                "precies dezelfde wijziging ging al naar e-Boekhouden als {}, en er kwam geen duidelijk antwoord. Zij kan dus al gebeurd zijn, en dan gebeurt het nu twee keer. Kijk eerst {}",
+                Self::named(&tried),
+                look
             ));
         }
         // Not the same change, and it does the same with one of the same things: mails an invoice that may be mailed
         // already.
-        let shared: Vec<String> = Self::unknown_shared(inner, known, now)
+        let shared: Vec<Words> = Self::unknown_shared(inner, known, now)
             .iter()
             .filter(|(id, ..)| !tried.iter().any(|(same, _)| same == id))
             .map(|(id, at, names)| {
                 by.push((*id, true));
-                format!(
-                    "{} in voorstel {id} (gevraagd op {})",
-                    names.join(", "),
-                    moment(*at)
+                ours!(
+                    "voorstel {} (gevraagd op {}): {}",
+                    id,
+                    when(*at),
+                    Words::join(names, ", ")
                 )
             })
             .collect();
         if !shared.is_empty() {
-            told.push(format!(
-                "een deel hiervan ging al naar e-Boekhouden zonder duidelijk antwoord, en kan dus al gebeurd zijn. Dan gebeurt het nu twee keer. Kijk eerst {look}\n{}",
-                shared.join("\n")
+            told.push(ours!(
+                "een deel hiervan ging al naar e-Boekhouden zonder duidelijk antwoord, en kan dus al gebeurd zijn. Dan gebeurt het nu twee keer. Kijk eerst {}\n{}",
+                look,
+                Words::join(shared, "\n")
             ));
         }
         by.sort_unstable();
         (!by.is_empty()).then(|| Already {
             by,
-            line: line(TRIED_BEFORE, told.join("\n")),
+            line: line(TRIED_BEFORE, Words::join(told, "\n")),
         })
     }
 
@@ -2938,11 +2950,9 @@ impl Approvals {
         }
     }
 
-    fn named(some: &[(u64, u64)]) -> String {
-        some.iter()
-            .map(|(id, at)| format!("voorstel {id} (gevraagd op {})", moment(*at)))
-            .collect::<Vec<_>>()
-            .join(" en ")
+    fn named(some: &[(u64, u64)]) -> Words {
+        let one = |(id, at): &(u64, u64)| ours!("voorstel {} (gevraagd op {})", id, when(*at));
+        Words::join(some.iter().map(one), " en ")
     }
 
     /// The changes that are the very same and have not ended: they wait, or run at this moment. The id and when each
@@ -2960,7 +2970,7 @@ impl Approvals {
 
     /// The changes that went out not long ago without a clear answer and did something with one of the same things:
     /// the id, when it was asked, and the names of those.
-    fn unknown_shared(inner: &Inner, known: &Known, now: u64) -> Vec<(u64, u64, Vec<String>)> {
+    fn unknown_shared(inner: &Inner, known: &Known, now: u64) -> Vec<(u64, u64, Vec<Words>)> {
         inner
             .records
             .iter()
@@ -2971,7 +2981,7 @@ impl Approvals {
             })
             .filter_map(|d| {
                 // Of what is done once the name that says most is enough.
-                let names: Vec<String> = match known.shared_once(&d.known) {
+                let names: Vec<Words> = match known.shared_once(&d.known) {
                     Some(name) => vec![Self::called(name)],
                     None => known
                         .shared(&d.known)
@@ -3822,7 +3832,7 @@ impl Approvals {
         let waiting = inner.pending.get(id).or_else(|| inner.running.get(id));
         let minds = waiting.map_or_else(Vec::new, |waiting| {
             let said = waiting.said(proposal.stopped.as_ref()).into_iter();
-            let warning = |said: Said| {
+            let warning = |said: Row| {
                 let of = |id: &u64| inner.records.iter().find(|d| d.record.proposal.id == *id);
                 let others: Vec<&Detail> = said.by.iter().filter_map(of).collect();
                 let kind = said.kind?;
@@ -4161,7 +4171,7 @@ impl Approvals {
             waiting.tried = None;
             waiting.differed = true;
             waiting.blocked = false;
-            proposal.title = readable::one_line(&shown.title);
+            proposal.title = shown.title.one_line();
             proposal.danger = shown.danger;
             waiting.kept.shown = shown;
             proposal.stopped = waiting.changed(now);
@@ -4247,7 +4257,7 @@ impl Approvals {
             waiting.tried = Some(Tried {
                 what,
                 had_yes: before || matches!(turn, Turn::Yes(_)),
-                why,
+                why: message(&why),
             });
             false
         });
@@ -4874,6 +4884,16 @@ impl Approvals {
         let mut detail = saved.detail;
         inner.on_disk.insert(id, saved.state);
         if saved.state == State::Waiting {
+            if saved
+                .waiting
+                .as_ref()
+                .is_some_and(|again| again.words != WORDS)
+            {
+                log::info!("proposal {id} has the words of another version, and lapses");
+                lapsed(&mut detail, LAPSED_OLD_WORDS, now);
+                inner.put_back(detail);
+                return Taken::Over;
+            }
             let waiting = saved
                 .waiting
                 .ok_or_else(|| "it does not say what waits".to_owned())
@@ -5194,13 +5214,13 @@ mod tests {
     use flate2::read::GzDecoder;
     use std::io::Read;
 
-    fn ask(account_id: Uuid, title: &str) -> Ask {
+    fn ask(account_id: Uuid, title: impl Said) -> Ask {
         Ask {
             account_id,
             account: "Studio Noord".into(),
             client: "Claude".into(),
             tool: "mutatie_toevoegen".into(),
-            title: title.into(),
+            title: title.words(),
             lines: vec![line("Bedrag", "2,00")],
             danger: false,
             file: None,
@@ -5622,7 +5642,7 @@ mod tests {
         }
     }
 
-    fn shown(lines: &[(&str, &str)]) -> Shown {
+    fn shown(lines: &[(&'static str, &'static str)]) -> Shown {
         Shown {
             title: "Mutatie".into(),
             lines: lines.iter().map(|(l, v)| line(l, v)).collect(),
@@ -5844,7 +5864,7 @@ mod tests {
             p.stopped
                 .iter()
                 .flat_map(|s| &s.differs)
-                .map(|d| d.label.clone())
+                .map(|d| d.label.to_string())
                 .collect()
         };
         assert_eq!(labels(&now), ["Totaal", "Telefoon"]);
@@ -5906,7 +5926,7 @@ mod tests {
         );
     }
 
-    fn known(account: Uuid, raw: Value, words: &str) -> Known {
+    fn known(account: Uuid, raw: Value, words: &'static str) -> Known {
         let shown = Shown {
             body: json!({"bedrag": words}),
             ..shown(&[("Bedrag", words)])
@@ -6068,10 +6088,10 @@ mod tests {
         let approvals = Approvals::default();
         let (mut proposal, _h) = up(&approvals, ask(Uuid::new_v4(), "Mail"), technical(), 1);
         assert_eq!(proposal.why_it_waits(), None, "it just waits");
-        let differs = |label: &str, was: Option<&str>, now: Option<&str>| Differs {
-            label: label.into(),
-            was: was.map(str::to_owned),
-            now: now.map(str::to_owned),
+        let differs = |label: Words, was: Option<&str>, now: Option<&str>| Differs {
+            label,
+            was: was.map(theirs),
+            now: now.map(theirs),
             text: None,
             amounts: false,
         };
@@ -6088,24 +6108,24 @@ mod tests {
                     text: Some("De relatie heeft geen e-mailadres.\nAkkoord: ja".into()),
                     amounts: false,
                 },
-                differs("Bericht", Some("kort"), Some(&long)),
-                differs("de factuur, totaal", None, Some("2,00")),
+                differs("Bericht".words(), Some("kort"), Some(&long)),
+                differs("de factuur, totaal".words(), None, Some("2,00")),
                 // The line of the proposal for that same total: said once.
-                differs("Totaal van de factuur", None, Some("2,00")),
-                differs("de factuur, datum", Some("1"), Some("2")),
+                differs("Totaal van de factuur".words(), None, Some("2,00")),
+                differs("de factuur, datum".words(), Some("1"), Some("2")),
             ],
             seen: true,
             before: false,
         });
         assert_eq!(
             proposal.why_it_waits().unwrap(),
-            "\"Mail\" is niet uitgevoerd: in e-Boekhouden is intussen veranderd: De relatie heeft geen e-mailadres. / Akkoord: ja; Bericht (te lang voor hier; het staat in het voorstel); totaal van de factuur (stond er niet, is nu 2,00); en nog meer."
+            "Niet uitgevoerd: in e-Boekhouden is intussen veranderd: De relatie heeft geen e-mailadres. / Akkoord: ja; Bericht (te lang voor hier; het staat in het voorstel); totaal van de factuur (stond er niet, is nu «2,00»); en nog meer. Het gaat om: Mail"
         );
         // Two that became the same are two.
         proposal.stopped.as_mut().unwrap().differs = [1, 2]
             .map(|at| {
-                let label = format!("de factuurregels, regel {at}, prijs");
-                differs(&label, Some("75,00"), Some("80,00"))
+                let label = ours!("de factuurregels, regel {}, prijs", at);
+                differs(label, Some("75,00"), Some("80,00"))
             })
             .into();
         let said = proposal.why_it_waits().unwrap();
@@ -6137,7 +6157,7 @@ mod tests {
     fn a_change_about_one_of_the_same_things_asks_too() {
         let approvals = Approvals::default();
         let account = Uuid::new_v4();
-        let of = |what: &str, things: &[&str]| Technical {
+        let of = |what: &'static str, things: &[&str]| Technical {
             known: known(account, json!({"wat": what}), what).concerning(
                 things
                     .iter()
@@ -6167,9 +6187,8 @@ mod tests {
         );
         let (asked, _h) = up(&approvals, ask(account, "Een"), of("een", &["F2"]), 6);
         assert!(
-            asked.lines[0]
-                .value
-                .contains(&format!("factuur F2 in voorstel {id} ")),
+            asked.lines[0].value.contains(&format!("voorstel {id} ("))
+                && asked.lines[0].value.contains("«factuur F2»"),
             "{:?}",
             asked.lines[0]
         );
@@ -6183,7 +6202,7 @@ mod tests {
         let approvals = Approvals::default();
         let account = Uuid::new_v4();
         let about = |one: &str| vec![Concern::of(account, "mailen", one, one)];
-        let of = |what: &str, one: &str| Technical {
+        let of = |what: &'static str, one: &str| Technical {
             known: known(account, json!({"wat": what}), what).concerning(about(one)),
             ..technical()
         };
@@ -6241,7 +6260,7 @@ mod tests {
         assert_eq!(proposal.title, "Mutatie / Account: Vitrion B.V.");
         assert_eq!(
             proposal.lines,
-            vec![line("Omschrijving / x", "a[U+202E]b[U+200B]")]
+            vec![line("Omschrijving / x", "a\u{202e}b\u{200b}")]
         );
         // The first colon of a line is the one after its label.
         let mut named = ask(Uuid::new_v4(), "Betaalbestand");
@@ -6547,7 +6566,7 @@ mod tests {
         for n in 0..CAPACITY {
             up(
                 &approvals,
-                ask(Uuid::new_v4(), &format!("Nr {n}")),
+                ask(Uuid::new_v4(), ours!("Nr {}", n)),
                 technical(),
                 3,
             );
@@ -6608,7 +6627,7 @@ mod tests {
         let approvals = Approvals::default();
         let account = Uuid::new_v4();
         let put = |n: usize, unknown: bool| {
-            let id = auto(&approvals, ask(account, &format!("Nr {n}")), technical(), 1);
+            let id = auto(&approvals, ask(account, ours!("Nr {}", n)), technical(), 1);
             if unknown {
                 approvals.finish_unknown(id, &json!({}), "kijk eerst".into(), 2);
             } else {
@@ -6651,7 +6670,7 @@ mod tests {
         let booked = auto(&approvals, ask(account, "Geboekt"), technical(), 1);
         approvals.finish(booked, Ok(&json!({})), 2);
         for n in 0..CAPACITY + 5 {
-            let (one, _heard) = up(&approvals, ask(account, &format!("Nr {n}")), technical(), 3);
+            let (one, _heard) = up(&approvals, ask(account, ours!("Nr {}", n)), technical(), 3);
             approvals.withdraw(one.id, "toch niet".into(), 4).unwrap();
         }
         assert!(approvals.get(booked).is_some());
@@ -6668,7 +6687,7 @@ mod tests {
             let asked = Ask {
                 batch: Some("december".into()),
                 client: client.into(),
-                ..ask(account, &format!("Nr {n}"))
+                ..ask(account, ours!("Nr {}", n))
             };
             let technical = Technical {
                 conversation: Some(conversation.into()),
@@ -6713,7 +6732,7 @@ mod tests {
         };
         let ids: Vec<u64> = (0..12)
             .map(|n| {
-                up(&approvals, ask(account, &format!("Nr {n}")), of(n), 1)
+                up(&approvals, ask(account, ours!("Nr {}", n)), of(n), 1)
                     .0
                     .id
             })
@@ -6746,7 +6765,7 @@ mod tests {
         let (approvals, _work) = running();
         let (one, other) = (Uuid::new_v4(), Uuid::new_v4());
         for n in 0..MOST_WAITING {
-            up(&approvals, ask(one, &format!("Nr {n}")), technical(), 1);
+            up(&approvals, ask(one, ours!("Nr {}", n)), technical(), 1);
         }
         let full = approvals.ask(ask(one, "Nog een"), technical(), None, 1);
         assert_eq!(full.unwrap_err(), NotUp::TooMany);
@@ -6784,7 +6803,7 @@ mod tests {
         let account = Uuid::new_v4();
         let (first, _receiver) = up(&approvals, ask(account, "Wacht nog"), technical(), 0);
         for n in 0..CAPACITY + 10 {
-            let id = auto(&approvals, ask(account, &format!("Nr {n}")), technical(), 1);
+            let id = auto(&approvals, ask(account, ours!("Nr {}", n)), technical(), 1);
             approvals.finish(id, Ok(&Value::Null), 2);
         }
         let history = approvals.history(None);
@@ -6926,7 +6945,7 @@ mod tests {
             listed
                 .lines
                 .iter()
-                .any(|l| l.label == "Gaat mee" && l.value.starts_with("2 regels")),
+                .any(|l| l.label == "Gaat mee" && l.value.contains(", 2 regels")),
             "{:?}",
             listed.lines
         );

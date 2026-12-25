@@ -15,6 +15,7 @@
 //! and btw codes, dates and amounts.
 
 use super::*;
+use crate::write::dutch;
 
 mod beginbalans;
 mod importregels;
@@ -169,7 +170,10 @@ fn kies<'a>(list: &'a [Keuze], code: &str, what: &str) -> Result<&'a Keuze, Stri
         return Err(format!("Geef de code van de {what}"));
     }
     list.iter().find(|k| k.code == code).ok_or_else(|| {
-        format!("Geen actieve grootboekrekening met code {code:?} die als {what} te kiezen is")
+        format!(
+            "Geen actieve grootboekrekening met code {} die als {what} te kiezen is",
+            theirs(code)
+        )
     })
 }
 
@@ -302,11 +306,6 @@ fn date_object((y, m, d): Date) -> Value {
     json!({"day": d, "month": m, "year": y})
 }
 
-/// "06-11-2026", as e-Boekhouden shows dates.
-fn dutch((y, m, d): Date) -> String {
-    format!("{d:02}-{m:02}-{y}")
-}
-
 fn round2(amount: f64) -> f64 {
     (amount * 100.0).round() / 100.0
 }
@@ -353,25 +352,24 @@ fn rows_of(grid: Value) -> Vec<Value> {
 
 /// What changed between the fields of a record before and after, as approval lines ("X was", "X wordt").
 fn changes(
-    before: &[(&'static str, String)],
-    after: &[(&'static str, String)],
+    before: &[(&'static str, Words)],
+    after: &[(&'static str, Words)],
 ) -> Vec<approvals::Line> {
     let mut lines = Vec::new();
     for (label, new) in after {
         let old = before
             .iter()
             .find(|(l, _)| l == label)
-            .map(|(_, v)| v.as_str())
-            .unwrap_or("(leeg)");
-        if old != new {
-            lines.push(line(&format!("{label} was"), old));
-            lines.push(line(&format!("{label} wordt"), new));
+            .map_or("(leeg)".words(), |(_, v)| v.clone());
+        if old != *new {
+            lines.push(line(ours!("{} was", label), old));
+            lines.push(line(ours!("{} wordt", label), new));
         }
     }
     for (label, old) in before {
         if !after.iter().any(|(l, _)| l == label) {
-            lines.push(line(&format!("{label} was"), old));
-            lines.push(line(&format!("{label} wordt"), "(leeg)"));
+            lines.push(line(ours!("{} was", label), old));
+            lines.push(line(ours!("{} wordt", label), "(leeg)"));
         }
     }
     lines
@@ -477,8 +475,8 @@ mod tests {
 
     #[test]
     fn says_what_changed_between_two_records() {
-        let before = vec![("Naam", "Oud".to_owned()), ("Weg", "x".to_owned())];
-        let after = vec![("Naam", "Nieuw".to_owned()), ("Erbij", "y".to_owned())];
+        let before = vec![("Naam", theirs("Oud")), ("Weg", theirs("x"))];
+        let after = vec![("Naam", theirs("Nieuw")), ("Erbij", theirs("y"))];
         let lines = changes(&before, &after);
         let pairs: Vec<(&str, &str)> = lines
             .iter()
@@ -487,11 +485,11 @@ mod tests {
         assert_eq!(
             pairs,
             vec![
-                ("Naam was", "Oud"),
-                ("Naam wordt", "Nieuw"),
+                ("Naam was", "«Oud»"),
+                ("Naam wordt", "«Nieuw»"),
                 ("Erbij was", "(leeg)"),
-                ("Erbij wordt", "y"),
-                ("Weg was", "x"),
+                ("Erbij wordt", "«y»"),
+                ("Weg was", "«x»"),
                 ("Weg wordt", "(leeg)"),
             ]
         );

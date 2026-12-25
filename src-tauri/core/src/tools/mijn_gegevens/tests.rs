@@ -71,15 +71,15 @@ fn changes_only_the_named_fields_and_sends_the_rest_back_as_read() {
     let shown: Vec<(String, String)> = merged
         .lines
         .iter()
-        .map(|l| (l.label.clone(), l.value.clone()))
+        .map(|l| (l.label.to_string(), l.value.to_string()))
         .collect();
     assert_eq!(
         shown,
         [
-            ("Adres was".to_owned(), "Oude Gracht 1".to_owned()),
-            ("Adres wordt".to_owned(), "Nieuwe Gracht 12".to_owned()),
-            ("Postcode was".to_owned(), "3511 AA".to_owned()),
-            ("Postcode wordt".to_owned(), "3512 AB".to_owned()),
+            ("Adres was".to_owned(), "«Oude Gracht 1»".to_owned()),
+            ("Adres wordt".to_owned(), "«Nieuwe Gracht 12»".to_owned()),
+            ("Postcode was".to_owned(), "«3511 AA»".to_owned()),
+            ("Postcode wordt".to_owned(), "«3512 AB»".to_owned()),
         ]
     );
 }
@@ -126,9 +126,9 @@ fn shows_empty_and_unknown_values_as_such() {
         values,
         [
             "(leeg)",
-            "06 1234 5678",
+            "«06 1234 5678»",
             "onbekend",
-            "a.nl",
+            "«a.nl»",
             "man",
             "afdeling"
         ]
@@ -215,7 +215,7 @@ fn checks_new_values_as_the_form_does() {
     assert!(check("bic", "RABO").is_err());
     assert_eq!(
         check("email", "lisa@").unwrap_err(),
-        "lisa@ is geen geldig e-mailadres"
+        "«lisa@» is geen geldig e-mailadres"
     );
     assert!(
         check("email", "")
@@ -577,7 +577,7 @@ async fn changing_the_own_details_always_asks_and_sends_only_after_approval() {
         proposal
             .lines
             .iter()
-            .map(|l| (l.label.clone(), l.value.clone()))
+            .map(|l| (l.label.to_string(), l.value.to_string()))
             .collect()
     };
 
@@ -632,16 +632,16 @@ async fn changing_the_own_details_always_asks_and_sends_only_after_approval() {
     let (is_error, text, _) = call("bedrijfsgegevens_wijzigen", change.clone()).await;
     assert!(!is_error, "{text}");
     assert!(text.contains("\"status\":\"wacht\""), "{text}");
-    let proposal = proposal_up("Bedrijfsgegevens wijzigen: Studio Noord B.V.");
+    let proposal = proposal_up("Bedrijfsgegevens wijzigen: «Studio Noord B.V.»");
     let shown = lines(&proposal);
     for want in [
-        ("Adres was", "Oude Gracht 1"),
-        ("Adres wordt", "Nieuwe Gracht 12"),
-        ("Postcode wordt", "3512 AB"),
-        ("IBAN was", "NL91ABNA0417164300"),
-        ("IBAN wordt", "NL18RABO0123459876"),
-        ("BIC was", "ABNANL2A"),
-        ("BIC wordt", "RABONL2U (opgezocht bij het nieuwe IBAN)"),
+        ("Adres was", "«Oude Gracht 1»"),
+        ("Adres wordt", "«Nieuwe Gracht 12»"),
+        ("Postcode wordt", "«3512 AB»"),
+        ("IBAN was", "«NL91ABNA0417164300»"),
+        ("IBAN wordt", "«NL18RABO0123459876»"),
+        ("BIC was", "«ABNANL2A»"),
+        ("BIC wordt", "«RABONL2U» (opgezocht bij het nieuwe IBAN)"),
     ] {
         assert!(
             shown.contains(&(want.0.to_owned(), want.1.to_owned())),
@@ -658,7 +658,7 @@ async fn changing_the_own_details_always_asks_and_sends_only_after_approval() {
     // The user approves: exactly the form's fields go out, with the query of the edit screen.
     let (_, text, _) = call("bedrijfsgegevens_wijzigen", change).await;
     assert!(text.contains("\"status\":\"wacht\""), "{text}");
-    let proposal = proposal_up("Bedrijfsgegevens wijzigen: Studio Noord B.V.");
+    let proposal = proposal_up("Bedrijfsgegevens wijzigen: «Studio Noord B.V.»");
     assert!(made().is_empty(), "nothing goes out before the answer");
     assert!(state.approvals.decide(proposal.id, true, 2));
     let record = settled(&state, proposal.id).await;
@@ -687,14 +687,14 @@ async fn changing_the_own_details_always_asks_and_sends_only_after_approval() {
     for want in [
         (
             "E-mailadres voor facturen was",
-            "factuur@studionoord.example",
+            "«factuur@studionoord.example»",
         ),
         (
             "E-mailadres voor facturen wordt",
-            "boekhouding@studionoord.example",
+            "«boekhouding@studionoord.example»",
         ),
         ("Mobiel was", "(leeg)"),
-        ("Mobiel wordt", "06 1234 5678"),
+        ("Mobiel wordt", "«06 1234 5678»"),
     ] {
         assert!(
             shown.contains(&(want.0.to_owned(), want.1.to_owned())),
@@ -764,23 +764,23 @@ async fn changing_the_own_details_always_asks_and_sends_only_after_approval() {
         (
             BicAnswer::Known,
             "NL20INGB0001234567",
-            "e-Boekhouden vond geen BIC bij het nieuwe IBAN; de BIC blijft ABNANL2A",
+            "e-Boekhouden vond geen BIC bij het nieuwe IBAN; de BIC blijft «ABNANL2A»",
         ),
         (
             BicAnswer::Invalid,
             "NL18RABO0123459876",
-            "e-Boekhouden gaf bij het nieuwe IBAN geen geldige BIC (RABO-NL); de BIC blijft ABNANL2A",
+            "e-Boekhouden gaf bij het nieuwe IBAN geen geldige BIC («RABO-NL»); de BIC blijft «ABNANL2A»",
         ),
         (
             BicAnswer::Fails,
             "NL18RABO0123459876",
-            "EB MCP kon de BIC bij het nieuwe IBAN niet opzoeken; de BIC blijft ABNANL2A",
+            "EB MCP kon de BIC bij het nieuwe IBAN niet opzoeken; de BIC blijft «ABNANL2A»",
         ),
     ] {
         *stub.bic.lock().unwrap() = answer;
         let (_, text, _) = call("bedrijfsgegevens_wijzigen", json!({"iban": iban})).await;
         assert!(text.contains("\"status\":\"wacht\""), "{text}");
-        let proposal = proposal_up("Bedrijfsgegevens wijzigen: Studio Noord B.V.");
+        let proposal = proposal_up("Bedrijfsgegevens wijzigen: «Studio Noord B.V.»");
         let shown = lines(&proposal);
         assert!(
             shown
@@ -809,14 +809,14 @@ async fn changing_the_own_details_always_asks_and_sends_only_after_approval() {
     )
     .await;
     assert!(text.contains("\"status\":\"wacht\""), "{text}");
-    let proposal = proposal_up("Bedrijfsgegevens wijzigen: Studio Noord B.V.");
+    let proposal = proposal_up("Bedrijfsgegevens wijzigen: «Studio Noord B.V.»");
     stub.administratie.lock().unwrap()["telefoon"] = json!("030 765 4321");
     assert!(state.approvals.decide(proposal.id, true, 6));
     let now = crate::state::testing::stopped(&state, proposal.id).await;
     let differs = &now.stopped.as_ref().unwrap().differs;
     assert_eq!(differs.len(), 1, "{differs:?}");
     assert_eq!(differs[0].label, "Het verzoek, telefoon");
-    assert_eq!(differs[0].now.as_deref(), Some("030 765 4321"));
+    assert_eq!(differs[0].now.as_deref(), Some("«030 765 4321»"));
     assert_eq!(made().len(), 2);
 
     // The very field changed meanwhile: what it was is not what the user saw, so that is shown again, and the
@@ -828,12 +828,12 @@ async fn changing_the_own_details_always_asks_and_sends_only_after_approval() {
     )
     .await;
     assert!(text.contains("\"status\":\"wacht\""), "{text}");
-    let proposal = proposal_up("Bedrijfsgegevens wijzigen: Studio Noord B.V.");
+    let proposal = proposal_up("Bedrijfsgegevens wijzigen: «Studio Noord B.V.»");
     stub.administratie.lock().unwrap()["website"] = json!("iets-anders.example");
     assert!(state.approvals.decide(proposal.id, true, 7));
     let now = crate::state::testing::waits_again(&state, proposal.id).await;
     assert!(
-        lines(&now).contains(&("Website was".to_owned(), "iets-anders.example".to_owned())),
+        lines(&now).contains(&("Website was".to_owned(), "«iets-anders.example»".to_owned())),
         "{now:?}"
     );
     assert_eq!(made().len(), 2);

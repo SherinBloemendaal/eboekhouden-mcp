@@ -982,22 +982,26 @@ impl EbMcp {
                             .fetch(&run, &format!("bericht/{id}"), Vec::new())
                             .await?;
                         let subject = text(&original, "onderwerp");
-                        let mut about = format!(
-                            "bericht {id}: {}",
-                            if subject.is_empty() {
-                                "zonder onderwerp"
-                            } else {
-                                &subject
-                            }
-                        );
-                        let van = text(&original, "van");
-                        if !van.is_empty() {
-                            about.push_str(&format!(", van {van}"));
-                        }
+                        let of = |label: &'static str, value: Words| match value.is_empty() {
+                            true => value,
+                            false => ours!("{}{}", label, value),
+                        };
+                        let or_nothing = |value: String| match value.is_empty() {
+                            true => Words::default(),
+                            false => theirs(value),
+                        };
                         let datum = text(&original, "datum");
-                        if !datum.is_empty() {
-                            about.push_str(&format!(", {}", moment(&datum)));
-                        }
+                        let datum = match datum.is_empty() {
+                            true => Words::default(),
+                            false => moment(&datum),
+                        };
+                        let about = ours!(
+                            "bericht {}{}{}: {}",
+                            id,
+                            of(" van ", datum),
+                            of(" van ", or_nothing(text(&original, "van"))),
+                            theirs_or(&subject, "zonder onderwerp")
+                        );
                         (
                             given.unwrap_or_else(|| antwoord_onderwerp(&subject)),
                             Some(about),
@@ -1005,7 +1009,7 @@ impl EbMcp {
                     }
                     None => (given.unwrap_or_default(), None),
                 };
-                let built = built::bericht(&aan, &onderwerp, &args.bericht, original.as_deref())?;
+                let built = built::bericht(&aan, &onderwerp, &args.bericht, original)?;
                 this.approve(&run, TOOL, &built, true).await?;
                 this.change(&run, "POST", "bericht", Some(&built.body))
                     .await

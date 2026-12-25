@@ -55,22 +55,22 @@ fn a_quote_mail_takes_the_template_then_the_relatie_and_the_user() {
     );
     assert_eq!(
         built.title,
-        "Offerte OF-00007 mailen naar jan@studionoord.example"
+        "Offerte «OF-00007» mailen naar «jan@studionoord.example»"
     );
     let shown = |label: &str| {
         built
             .lines
             .iter()
             .find(|l| l.label == label)
-            .map(|l| l.value.clone())
+            .map(|l| l.value.to_string())
     };
     assert_eq!(
         shown("Bijlage").as_deref(),
-        Some("offerte OF-00007 als pdf")
+        Some("offerte «OF-00007» als pdf")
     );
     assert_eq!(
         shown("Bericht, links en afbeeldingen").as_deref(),
-        Some("https://x.example")
+        Some("«https://x.example»")
     );
     assert!(shown("Gevolg").unwrap().contains("echte e-mail"));
     assert!(
@@ -125,7 +125,7 @@ fn a_quote_mail_takes_the_template_then_the_relatie_and_the_user() {
     assert_eq!(mail_failed(&json!({"sendCount": 1, "errorCount": 0})), None);
     assert_eq!(
         mail_failed(&json!({"sendCount": 0, "errorCount": 1, "errorMessage": "SMTP"})).as_deref(),
-        Some("SMTP")
+        Some("«SMTP»")
     );
     assert!(mail_failed(&json!({"sendCount": 0})).is_some());
 }
@@ -209,22 +209,24 @@ fn invoicing_a_quote_copies_its_lines_as_the_web_app_does() {
             "verwerk": {"grootboekrekeningId": 13}
         })
     );
-    assert_eq!(built.title, "Factuur F00009 maken van offerte OF-00007");
+    assert_eq!(built.title, "Factuur «F00009» maken van offerte «OF-00007»");
     let shown = |b: &Built, label: &str| {
         b.lines
             .iter()
             .find(|l| l.label == label)
-            .map(|l| l.value.clone())
+            .map(|l| l.value.to_string())
             .unwrap_or_default()
     };
-    assert_eq!(shown(&built, "Relatie"), "Studio Noord");
+    assert_eq!(shown(&built, "Relatie"), "«Studio Noord»");
     // Totals from the leading price (excl.) with btw on top: 100 + 21 and 50 + 4,50.
     assert_eq!(shown(&built, "Totaal excl. btw"), "150,00");
-    assert_eq!(shown(&built, "Btw"), "25,50");
-    assert_eq!(shown(&built, "Totaal incl. btw"), "175,50");
+    assert_eq!(
+        shown(&built, "Totaal incl. btw"),
+        "175,50, op de afronding na"
+    );
     assert_eq!(
         shown(&built, "Regel 1"),
-        "2 x Ontwerp: 50,00 per stuk excl. btw (HOOG_VERK_21), op 8000 Omzet ontwerp"
+        "2 x voor 50,00 per stuk excl. btw (btw «HOOG_VERK_21»), op «8000 Omzet ontwerp»: «Ontwerp»"
     );
     assert!(shown(&built, "Meteen boeken").starts_with("ja, de factuur wordt meteen geboekt"));
 
@@ -249,7 +251,10 @@ fn invoicing_a_quote_copies_its_lines_as_the_web_app_does() {
     )
     .unwrap();
     assert_eq!(shown(&built, "Totaal excl. btw"), "1000,00");
-    assert_eq!(shown(&built, "Totaal incl. btw"), "1210,00");
+    assert_eq!(
+        shown(&built, "Totaal incl. btw"),
+        "1210,00, op de afronding na"
+    );
     // A line's discount shows in its words, and the total follows the discounted amount.
     let built = offerte_factuur(
         &factureren(8),
@@ -261,9 +266,12 @@ fn invoicing_a_quote_copies_its_lines_as_the_web_app_does() {
     .unwrap();
     assert_eq!(
         shown(&built, "Regel 1"),
-        "1 x Ontwerp: 2000,00 per stuk excl. btw, korting 10% (HOOG_VERK_21), op 8000 Omzet ontwerp"
+        "1 x voor 2000,00 per stuk excl. btw, korting 10% (btw «HOOG_VERK_21»), op «8000 Omzet ontwerp»: «Ontwerp»"
     );
-    assert_eq!(shown(&built, "Totaal incl. btw"), "2178,00");
+    assert_eq!(
+        shown(&built, "Totaal incl. btw"),
+        "2178,00, op de afronding na"
+    );
     // Incl. leads on a quote incl. btw: the btw is taken out.
     let incl = json!({"id": 9, "nummer": "OF-00009", "relatieId": 3, "inEx": "IN"});
     let regel = json!([{"id": 91, "aantal": 1, "omschrijving": "Boek", "prijsExcl": 3.21, "prijsIncl": 3.5, "btwCode": "LAAG_VERK_9", "grootboekId": 81}]);
@@ -286,7 +294,7 @@ fn invoicing_a_quote_copies_its_lines_as_the_web_app_does() {
             shown(&built, "Totaal excl. btw").as_str(),
             shown(&built, "Totaal incl. btw").as_str()
         ),
-        ("3,21", "3,50")
+        ("3,21, op de afronding na", "3,50")
     );
     // An unknown btw code is refused, not guessed.
     let vreemd = json!([{"id": 92, "aantal": 1, "omschrijving": "X", "prijsExcl": 1, "prijsIncl": 1, "btwCode": "ONBEKEND", "grootboekId": 81}]);
@@ -481,12 +489,12 @@ fn progress_entries_name_their_kind() {
     );
     assert_eq!(
         built.title,
-        "Voortgang toevoegen aan offerte OF-00007: Akkoord"
+        "Voortgang toevoegen aan offerte «OF-00007»: «Akkoord»"
     );
     assert!(
         voortgang_soort(Some("Afgewezen"), None, &soorten())
             .unwrap_err()
-            .contains("Telefoon (1), Akkoord (2)")
+            .contains("«Telefoon» (1), «Akkoord» (2)")
     );
     assert!(voortgang_soort(Some("x"), Some(1), &soorten()).is_err());
     assert!(
@@ -519,7 +527,7 @@ fn progress_entries_name_their_kind() {
         built
             .lines
             .iter()
-            .any(|l| l.label == "Soort wordt" && l.value == "Akkoord (was Telefoon)")
+            .any(|l| l.label == "Soort wordt" && l.value == "«Akkoord» (was «Telefoon»)")
     );
     wijzig.soort_id = Some(1);
     assert!(
@@ -568,7 +576,7 @@ fn agenda_moments_are_wall_clock_times_as_the_form_writes_them() {
         built
             .lines
             .iter()
-            .any(|l| l.label == "Medewerker" && l.value == "Lisa de Vries")
+            .any(|l| l.label == "Medewerker" && l.value == "«Lisa de Vries»")
     );
     let klaar = OfferteAgendaToevoegenArgs {
         afgehandeld: Some("2026-11-21".into()),
@@ -589,7 +597,7 @@ fn agenda_moments_are_wall_clock_times_as_the_form_writes_them() {
     assert!(
         agenda_nieuw(&fout, "OF-00007", &users(), Some(5))
             .unwrap_err()
-            .contains("Lisa de Vries (5)")
+            .contains("«Lisa de Vries» (5)")
     );
     assert!(parse_time("24:00").is_err() && parse_time("9.30").is_err());
     assert!(
@@ -680,7 +688,7 @@ fn an_incasso_file_lists_every_invoice_and_uses_the_settings_as_they_are() {
         built
             .lines
             .iter()
-            .any(|l| l.label == "Factuur F00011" && l.value == "Bakkerij Oost: 60,50")
+            .any(|l| l.label == "Factuur «F00011»" && l.value == "60,50 van «Bakkerij Oost»")
     );
     assert!(
         built
@@ -711,7 +719,7 @@ fn an_incasso_file_lists_every_invoice_and_uses_the_settings_as_they_are() {
             &problem
         )
         .unwrap_err()
-        .contains("F00010: Machtiging ontbreekt")
+        .contains("«F00010»: «Machtiging ontbreekt»")
     );
     assert!(
         incasso_plan(
@@ -796,13 +804,13 @@ fn peppol_goes_once_and_only_to_a_relatie_with_a_peppol_id() {
     assert_eq!(built.body, json!(12));
     assert_eq!(
         built.title,
-        "Factuur F00012 via Peppol versturen naar Studio Noord"
+        "Factuur «F00012» via Peppol versturen naar «Studio Noord»"
     );
     assert!(
         built
             .lines
             .iter()
-            .any(|l| l.label == "Aan" && l.value == "Studio Noord (Peppol-ID 0106:12345678)")
+            .any(|l| l.label == "Aan" && l.value == "«Studio Noord» (Peppol-ID «0106:12345678»)")
     );
     assert!(
         peppol_plan(12, &factuur, &relatie(), &json!(true))
@@ -856,7 +864,8 @@ fn ontvanger(id: u64, nummer: &str, relatie: &str, aan: &str, filled: &Value) ->
     Ontvanger {
         factuur_id: id,
         nummer: nummer.into(),
-        relatie: relatie.into(),
+        relatie: theirs(relatie),
+        totaal: Some(crate::facts::Cents(12100)),
         mail,
     }
 }
@@ -1027,23 +1036,23 @@ fn a_bulk_mail_shows_every_recipient_and_text_as_it_is_sent() {
             .lines
             .iter()
             .find(|l| l.label == label)
-            .map(|l| l.value.clone())
+            .map(|l| l.value.to_string())
     };
     assert_eq!(
-        shown("Factuur F00012").as_deref(),
-        Some("aan facturen@studionoord.example (Studio Noord)")
+        shown("Factuur «F00012»").as_deref(),
+        Some("121,00 aan «facturen@studionoord.example», van «Studio Noord»")
     );
     assert_eq!(
-        shown("Factuur F00013, onderwerp").as_deref(),
-        Some("Factuur F00013")
+        shown("Onderwerp van factuur «F00013»").as_deref(),
+        Some("«Factuur F00013»")
     );
     assert_eq!(
-        shown("Factuur F00013, bericht").as_deref(),
-        Some("Hierbij F00013")
+        shown("Bericht van factuur «F00013»").as_deref(),
+        Some("«Hierbij F00013»")
     );
     assert_eq!(
         shown("Van bij elke mail").as_deref(),
-        Some("Atelier Zuid <f@atelierzuid.example>")
+        Some("«Atelier Zuid <f@atelierzuid.example>»")
     );
     assert!(shown("Gevolg").unwrap().contains("2 echte e-mails"));
     assert!(
@@ -1077,12 +1086,12 @@ fn a_bulk_mail_shows_every_recipient_and_text_as_it_is_sent() {
     let certain = bulk_mail_stopped(&three, 1, "Mailbox vol", true);
     assert_eq!(
         certain,
-        "Factuur F00013 is niet verstuurd: Mailbox vol. Verstuurd: F00012. Niet geprobeerd: F00014."
+        "Factuur «F00013» is niet verstuurd: Mailbox vol. Verstuurd: «F00012». Niet geprobeerd: «F00014»."
     );
     let unknown = bulk_mail_stopped(&three, 0, "e-Boekhouden antwoordde niet binnen 30 s", false);
     assert!(
-        unknown.starts_with("Factuur F00012: onbekend, mogelijk verstuurd")
-            && unknown.ends_with("Verstuurd: geen. Niet geprobeerd: F00013, F00014."),
+        unknown.starts_with("Factuur «F00012»: onbekend, mogelijk verstuurd")
+            && unknown.ends_with("Verstuurd: geen. Niet geprobeerd: «F00013», «F00014»."),
         "{unknown}"
     );
     assert!(
@@ -1115,12 +1124,12 @@ fn unlinking_names_each_link_and_keeps_the_file() {
     let (built, ids, danger) = ontkoppel_plan("bon.pdf", &links(), Some(16), false).unwrap();
     assert!(!danger, "a mutatie link comes back with archief_koppelen");
     assert_eq!(ids, vec![901]);
-    assert_eq!(built.title, "Bestand ontkoppelen: bon.pdf");
+    assert_eq!(built.title, "Bestand ontkoppelen: «bon.pdf»");
     assert!(
         built
             .lines
             .iter()
-            .any(|l| l.label == "Ontkoppelen van" && l.value == "mutatie 16")
+            .any(|l| l.label == "Ontkoppelen van" && l.value == "mutatie «16»")
     );
     assert!(
         built
@@ -1144,12 +1153,12 @@ fn unlinking_names_each_link_and_keeps_the_file() {
         built
             .lines
             .iter()
-            .any(|l| l.value == "bankregel van 2026-11-10 (-2,42)")
+            .any(|l| l.value == "bankregel van «2026-11-10» (-2,42)")
     );
-    assert!(built.lines.iter().any(|l| l.value == "offerte OF-00007"));
+    assert!(built.lines.iter().any(|l| l.value == "offerte «OF-00007»"));
     let other = ontkoppel_plan("bon.pdf", &links(), Some(17), false).unwrap_err();
     assert!(
-        other.contains("niet gekoppeld aan mutatie 17") && other.contains("mutatie 16"),
+        other.contains("niet gekoppeld aan mutatie 17") && other.contains("mutatie «16»"),
         "{other}"
     );
     assert!(ontkoppel_plan("bon.pdf", &links(), Some(16), true).is_err());
@@ -1560,7 +1569,7 @@ fn shown(proposal: &crate::approvals::Proposal, label: &str) -> String {
         .lines
         .iter()
         .find(|l| l.label == label)
-        .map(|l| l.value.clone())
+        .map(|l| l.value.to_string())
         .unwrap_or_default()
 }
 
@@ -1594,9 +1603,9 @@ async fn following_up_a_quote_goes_out_only_after_approval() {
     assert!(proposal.danger);
     assert_eq!(
         proposal.title,
-        "Offerte OF-00007 mailen naar jan@studionoord.example"
+        "Offerte «OF-00007» mailen naar «jan@studionoord.example»"
     );
-    assert_eq!(shown(&proposal, "Onderwerp"), "Offerte OF-00007");
+    assert_eq!(shown(&proposal, "Onderwerp"), "«Offerte OF-00007»");
     assert_eq!(h.decide(proposal.id, false).await.status, Status::Refused);
     assert!(h.changes().is_empty());
     // Approved: exactly the form's request, with the text that was shown.
@@ -1668,9 +1677,15 @@ async fn following_up_a_quote_goes_out_only_after_approval() {
         .waits("offerte_factureren", json!({"id": 7, "regel_ids": [71]}))
         .await;
     assert!(!proposal.danger);
-    assert_eq!(proposal.title, "Factuur F00009 maken van offerte OF-00007");
+    assert_eq!(
+        proposal.title,
+        "Factuur «F00009» maken van offerte «OF-00007»"
+    );
     assert!(shown(&proposal, "Meteen boeken").starts_with("ja"));
-    assert_eq!(shown(&proposal, "Totaal incl. btw"), "121,00");
+    assert_eq!(
+        shown(&proposal, "Totaal incl. btw"),
+        "121,00, op de afronding na"
+    );
     assert_eq!(h.decide(proposal.id, false).await.status, Status::Refused);
     assert_eq!(h.changes().len(), 4);
     let proposal = h
@@ -1730,7 +1745,7 @@ async fn the_agenda_of_a_quote_end_to_end() {
     let proposal = h
         .waits("offerte_agenda_toevoegen", json!({"offerte_id": 7, "datum": "2026-11-27", "tijd": "10:00", "onderwerp": "Terugbellen", "medewerker_id": 6}))
         .await;
-    assert_eq!(shown(&proposal, "Medewerker"), "Jan Bakker");
+    assert_eq!(shown(&proposal, "Medewerker"), "«Jan Bakker»");
     assert!(h.changes().is_empty());
     assert_eq!(h.decide(proposal.id, true).await.status, Status::Done);
     assert_eq!(
@@ -1817,9 +1832,9 @@ async fn invoice_mail_sends_the_filled_text_that_was_shown() {
     let proposal = h
         .waits("factuur_mailen", json!({"id": 12, "sjabloon_id": 6}))
         .await;
-    assert_eq!(shown(&proposal, "Onderwerp"), "Factuur nummer 12");
-    assert_eq!(shown(&proposal, "Bericht"), "Hierbij factuur 12");
-    assert_eq!(shown(&proposal, "Aan"), "facturen@studionoord.example");
+    assert_eq!(shown(&proposal, "Onderwerp"), "«Factuur nummer 12»");
+    assert_eq!(shown(&proposal, "Bericht"), "«Hierbij factuur 12»");
+    assert_eq!(shown(&proposal, "Aan"), "«facturen@studionoord.example»");
     assert!(h.changes().is_empty());
     assert_eq!(h.decide(proposal.id, true).await.status, Status::Done);
     let (_, path, body) = h.changes()[0].clone();
@@ -1841,7 +1856,7 @@ async fn invoice_mail_sends_the_filled_text_that_was_shown() {
         )
         .await;
     assert!(
-        is_error && text.contains("F00013 (Bakkerij Oost)"),
+        is_error && text.contains("«F00013» («Bakkerij Oost»)"),
         "a relatie without address: {text}"
     );
     let (is_error, text) = h
@@ -1863,12 +1878,12 @@ async fn invoice_mail_sends_the_filled_text_that_was_shown() {
         .await;
     assert!(proposal.danger);
     assert_eq!(
-        shown(&proposal, "Factuur F00014"),
-        "aan info@drukkerijwest.example (Drukkerij West)"
+        shown(&proposal, "Factuur «F00014»"),
+        "68,50 aan «info@drukkerijwest.example», van «Drukkerij West»"
     );
     assert_eq!(
-        shown(&proposal, "Factuur F00014, onderwerp"),
-        "Factuur nummer 14"
+        shown(&proposal, "Onderwerp van factuur «F00014»"),
+        "«Factuur nummer 14»"
     );
     assert_eq!(h.decide(proposal.id, false).await.status, Status::Refused);
     assert_eq!(h.changes().len(), 1);
@@ -1905,7 +1920,7 @@ async fn invoice_mail_sends_the_filled_text_that_was_shown() {
     let record = h.decide(proposal.id, true).await;
     assert_eq!(record.status, Status::Failed);
     let error = record.error.unwrap_or_default();
-    assert!(error.contains("Factuur F00015 is niet verstuurd: Mailbox vol. Verstuurd: F00012. Niet geprobeerd: F00014."), "{error}");
+    assert!(error.contains("Factuur «F00015» is niet verstuurd: «Mailbox vol». Verstuurd: «F00012». Niet geprobeerd: «F00014»."), "{error}");
     assert_eq!(h.changes().len(), 5, "12 and 15 went out, 14 was not tried");
     // A gateway timeout for invoice 16: unknown, maybe sent.
     let proposal = h
@@ -1918,8 +1933,8 @@ async fn invoice_mail_sends_the_filled_text_that_was_shown() {
     assert_eq!(record.status, Status::Unknown);
     let error = record.note.unwrap_or_default();
     assert!(
-        error.contains("Factuur F00016: onbekend, mogelijk verstuurd")
-            && error.contains("Niet geprobeerd: F00014."),
+        error.contains("Factuur «F00016»: onbekend, mogelijk verstuurd")
+            && error.contains("Niet geprobeerd: «F00014»."),
         "{error}"
     );
 }
@@ -2054,7 +2069,12 @@ async fn unlinking_printing_and_the_codes() {
         )
         .await;
     assert!(proposal.danger);
-    assert!(proposal.lines.iter().any(|l| l.value == "offerte OF-00007"));
+    assert!(
+        proposal
+            .lines
+            .iter()
+            .any(|l| l.value == "offerte «OF-00007»")
+    );
     assert_eq!(h.decide(proposal.id, true).await.status, Status::Done);
     let paths: Vec<String> = h.changes().iter().skip(1).map(|c| c.1.clone()).collect();
     assert_eq!(

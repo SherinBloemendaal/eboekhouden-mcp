@@ -16,7 +16,7 @@ pub(super) fn invoice(text: &str) -> Value {
 fn done_already(fake: &Fake, id: u64) -> Option<String> {
     let lines = fake.state.approvals.get(id).unwrap().record.proposal.lines;
     let line = lines.into_iter().find(|l| l.label == "Let op, al gedaan");
-    line.map(|line| line.value)
+    line.map(|line| line.value.to_string())
 }
 
 fn revision(fake: &Fake, id: u64) -> u64 {
@@ -858,7 +858,7 @@ async fn an_amount_is_the_same_with_and_without_btw() {
 fn waits_too(fake: &Fake, id: u64) -> Option<String> {
     let lines = fake.state.approvals.get(id).unwrap().record.proposal.lines;
     let line = lines.into_iter().find(|l| l.label == "Let op, een tweede");
-    line.map(|line| line.value)
+    line.map(|line| line.value.to_string())
 }
 
 /// What a proposal says of others that wait is of its version: a restart changes nothing, and one that is taken back makes a new
@@ -952,7 +952,7 @@ async fn an_unknown_edit_keeps_its_line_and_goes_with_its_mutation() {
         proposal
             .lines
             .into_iter()
-            .map(|l| l.label)
+            .map(|l| l.label.to_string())
             .collect::<Vec<_>>()
     };
     assert!(told(waits).contains(&"Let op, al eerder verstuurd".to_owned()));
@@ -1352,7 +1352,7 @@ async fn a_number_written_another_way_does_not_go_along() {
         let second = talk.call("mutatie_toevoegen", call).await.id();
         let words = waits_too(&fake, second).unwrap();
         assert!(
-            words.contains("Daar is het factuur 2026-0141 van relatie 812, hier factuur "),
+            words.contains("Daar is het «factuur 2026-0141 van relatie 812», hier «factuur "),
             "{words}"
         );
         let all = [(first, Some(1)), (second, Some(1))];

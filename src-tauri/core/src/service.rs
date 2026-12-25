@@ -1139,7 +1139,7 @@ pub fn notification_text(fresh: &[approvals::Proposal]) -> (String, String) {
 mod tests {
     use super::*;
 
-    fn proposal(id: u64, title: &str) -> approvals::Proposal {
+    fn proposal(id: u64, title: impl crate::words::Said) -> approvals::Proposal {
         approvals::Proposal {
             revision: 1,
             stopped: None,
@@ -1151,7 +1151,7 @@ mod tests {
             account: "Studio Noord".into(),
             client: "Claude".into(),
             tool: "mutatie_toevoegen".into(),
-            title: title.into(),
+            title: title.words(),
             lines: Vec::new(),
             danger: false,
             asked_at: 1,
@@ -1348,7 +1348,7 @@ mod tests {
                 "Derde (Studio Noord)".to_owned()
             )
         );
-        let many: Vec<_> = (10..15).map(|n| proposal(n, &format!("Nr {n}"))).collect();
+        let many: Vec<_> = (10..15).map(|n| proposal(n, ours!("Nr {}", n))).collect();
         assert_eq!(
             notification_text(&many).1,
             "Nr 10 (Studio Noord)\nNr 11 (Studio Noord)\nNr 12 (Studio Noord)\nen nog 2"

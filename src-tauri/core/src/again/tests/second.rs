@@ -45,7 +45,7 @@ fn value_of(proposal: &crate::approvals::Proposal, label: &str) -> String {
     let line = proposal.lines.iter().find(|l| l.label == label);
     line.unwrap_or_else(|| panic!("no {label} in {:?}", proposal.lines))
         .value
-        .clone()
+        .to_string()
 }
 
 /// The lines of a statement go to an account by its id, and the user reads its number and its name: all three are held against
@@ -54,12 +54,12 @@ fn value_of(proposal: &crate::approvals::Proposal, label: &str) -> String {
 async fn a_statement_goes_to_the_account_that_was_read() {
     let (fake, id) = with_a_statement().await;
     let real = fake.state.approvals.list().remove(0);
-    assert_eq!(value_of(&real, "Rekening"), "1010 Bank");
+    assert_eq!(value_of(&real, "Rekening"), "«1010 Bank»");
     for (what, now) in [
-        ("id", "1020 Spaarrekening"),
-        ("name", "1010 Bank"),
-        ("gone", "1010 Bank"),
-        ("file", "1010 Bank"),
+        ("id", "«1020 Spaarrekening»"),
+        ("name", "«1010 Bank»"),
+        ("gone", "«1010 Bank»"),
+        ("file", "«1010 Bank»"),
     ] {
         let dir = copied(&fake.dir);
         rewritten(&dir, id, 1, |saved| {
@@ -78,7 +78,7 @@ async fn a_statement_goes_to_the_account_that_was_read() {
         assert!(again.sent().is_empty(), "{what}");
         assert_eq!(shown.revision, 2, "{what}");
         assert_eq!(value_of(&shown, "Rekening"), now, "{what}");
-        assert_eq!(value_of(&shown, "Bestand"), "kaart.csv", "{what}");
+        assert_eq!(value_of(&shown, "Bestand"), "«kaart.csv»", "{what}");
         if what != "file" {
             let changed = value_of(&shown, "Let op, veranderd");
             assert!(changed.contains(&format!("is nu {now}")), "{changed}");
@@ -94,7 +94,7 @@ async fn a_statement_goes_to_the_account_that_was_read() {
             .unwrap();
         let chosen = &statement.ledgers[statement.ledger];
         assert_eq!(
-            (chosen.id, chosen.label()),
+            (chosen.id, format!("«{}»", chosen.label())),
             (if what == "id" { 12 } else { 11 }, now.to_owned())
         );
         again
@@ -113,7 +113,7 @@ async fn a_statement_goes_to_the_account_that_was_read() {
     );
     assert!(fake.state.approvals.decide(id, true, now_ms()));
     let shown = waits_again(&fake.state, id).await;
-    assert_eq!(value_of(&shown, "Rekening"), "1011 Betaalrekening");
+    assert_eq!(value_of(&shown, "Rekening"), "«1011 Betaalrekening»");
     assert!(fake.sent().is_empty());
 }
 
@@ -140,11 +140,15 @@ async fn an_upload_is_shown_with_the_sum_of_its_own_bytes() {
     let lines = [
         (
             "Bestand",
-            format!("via de uploaddienst, up_1 (sha256 {})", sum(real)),
+            ours!(
+                "via de uploaddienst, {} (sha256 {})",
+                theirs("up_1"),
+                theirs(sum(real))
+            ),
         ),
-        ("Naam in het archief", "bon.pdf".to_owned()),
-        ("Grootte", "1 kB".to_owned()),
-        ("Map", "Basismap".to_owned()),
+        ("Naam in het archief", theirs("bon.pdf")),
+        ("Grootte", "1 kB".into()),
+        ("Map", "Basismap".into()),
     ];
     // As the tool puts it up when the upload service gave the file.
     let ask = Ask {
@@ -152,7 +156,7 @@ async fn an_upload_is_shown_with_the_sum_of_its_own_bytes() {
         account: fake.account.label.clone(),
         client: "test".into(),
         tool: "archief_uploaden".into(),
-        title: "Bestand uploaden: bon.pdf".into(),
+        title: ours!("Bestand uploaden: {}", theirs("bon.pdf")),
         lines: lines
             .into_iter()
             .map(|(label, value)| crate::approvals::line(label, value))
@@ -280,7 +284,7 @@ async fn a_file_from_the_call_is_held_against_the_call() {
     assert_eq!(preview.unwrap().name, "bon.pdf");
     assert!(again.state.approvals.decide(id, true, now_ms()));
     let shown = waits_again(&again.state, id).await;
-    assert_eq!(value_of(&shown, "Naam in het archief"), "bon.pdf");
+    assert_eq!(value_of(&shown, "Naam in het archief"), "«bon.pdf»");
     assert!(again.sent().is_empty());
 }
 
@@ -526,7 +530,7 @@ async fn what_is_not_kept_says_so() {
         lines
             .iter()
             .find(|l| l.label == "Let op, wordt niet bewaard")
-            .map(|l| l.value.clone())
+            .map(|l| l.value.to_string())
     };
     assert_eq!(not_kept(&fake.state.approvals.list()[0].lines), None);
 
@@ -722,7 +726,7 @@ fn warned(fake: &Fake, id: u64) -> Option<String> {
     let line = lines
         .into_iter()
         .find(|l| l.label == "Let op, al eerder verstuurd");
-    line.map(|line| line.value)
+    line.map(|line| line.value.to_string())
 }
 
 /// A look makes a proposal the very same as a change that went out without a clear answer: its new version says that it may have

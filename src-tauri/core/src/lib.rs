@@ -3,6 +3,10 @@
 //! `eb-mcp-server` (`server.rs`) runs it headless, behind an MCP gateway. What a window shows goes out on
 //! `state::AppState::events`, a broadcast channel each shell subscribes to.
 
+// First, for its macro `ours!`.
+#[macro_use]
+pub mod words;
+
 pub mod accounts;
 pub mod admin;
 pub mod again;
@@ -16,6 +20,8 @@ pub mod ebapi;
 pub mod envfile;
 pub mod facts;
 pub mod hidden;
+#[cfg(test)]
+mod hostile;
 pub mod hub;
 pub mod lenient;
 pub mod links;

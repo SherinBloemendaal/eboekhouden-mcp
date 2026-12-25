@@ -378,9 +378,9 @@ impl EbMcp {
             let now = this.fetch(&run, &format!("offertevoortgang/getordefault/{}", args.id), Vec::new()).await?;
             let built = Built {
                 body: Value::Null,
-                title: format!("Voortgang van offerte {nummer} verwijderen"),
+                title: ours!("Voortgang van offerte {} verwijderen", theirs(&nummer)),
                 lines: vec![
-                    line("Offerte", &nummer),
+                    line("Offerte", theirs(&nummer)),
                     line("Voortgang", known(s(&now, "onderwerp"))),
                     line("Gevolg", "de regel verdwijnt uit de voortgang van de offerte; niet terug te draaien"),
                 ],
@@ -526,11 +526,11 @@ impl EbMcp {
             let now = this.fetch(&run, &format!("offerteagenda/getordefault/{}", args.id), Vec::new()).await?;
             let built = Built {
                 body: Value::Null,
-                title: format!("Afspraak bij offerte {nummer} verwijderen"),
+                title: ours!("Afspraak bij offerte {} verwijderen", theirs(&nummer)),
                 lines: vec![
-                    line("Offerte", &nummer),
+                    line("Offerte", theirs(&nummer)),
                     line("Afspraak", known(s(&now, "onderwerp"))),
-                    line("Op", known(s(&now, "datum").replace('T', " ").chars().take(16).collect())),
+                    line("Op", known(s(&now, "datum").replace('T', " ").chars().take(16).collect::<String>())),
                     line("Gevolg", "de afspraak verdwijnt uit de agenda van de offerte; niet terug te draaien"),
                 ],
             };
@@ -652,8 +652,9 @@ impl EbMcp {
             let verstuurd = this.fetch(&run, &format!("factuur/haspeppolverzending/{}", args.id), Vec::new()).await?;
             if verstuurd.as_bool() != Some(false) {
                 return Err(Halt::Error(format!(
-                    "Factuur {} is niet verstuurd: hij is intussen al via Peppol verstuurd, of e-Boekhouden zegt dat niet duidelijk ({verstuurd}).",
-                    s(&factuur, "nummer")
+                    "Factuur {} is niet verstuurd: hij is intussen al via Peppol verstuurd, of e-Boekhouden zegt dat niet duidelijk ({}).",
+                    theirs(s(&factuur, "nummer")),
+                    theirs(verstuurd.to_string())
                 )));
             }
             this.change(&run, "POST", "peppol/send", Some(&built.body)).await?;
@@ -699,7 +700,7 @@ impl EbMcp {
                 }
                 let relatie = &relaties[&relatie_id];
                 let Some(aan) = factuur_adres(relatie) else {
-                    zonder.push(format!("{nummer} ({})", known(s(relatie, "bedrijf"))));
+                    zonder.push(format!("{} ({})", theirs(&nummer), known(s(relatie, "bedrijf"))));
                     continue;
                 };
                 // The template's text as e-Boekhouden fills it for this invoice: what is shown is what is sent.
@@ -708,8 +709,8 @@ impl EbMcp {
                     None => None,
                 };
                 let mail = factuur_mail(&eigen, filled.as_ref(), &aan, &user, run.account.administration.as_deref())
-                    .map_err(|e| Halt::Error(format!("Factuur {nummer}: {e}")))?;
-                ontvangers.push(Ontvanger { factuur_id: *id, nummer, relatie: known(s(relatie, "bedrijf")), mail });
+                    .map_err(|e| Halt::Error(format!("Factuur {}: {e}", theirs(&nummer))))?;
+                ontvangers.push(Ontvanger { factuur_id: *id, nummer, relatie: known(s(relatie, "bedrijf")), totaal: crate::facts::total_of(&factuur), mail });
             }
             if !zonder.is_empty() {
                 return Err(Halt::Error(format!(
@@ -740,7 +741,7 @@ impl EbMcp {
                 }
                 let stopped = match this.change(&run, "POST", "factuur/mail", Some(mail)).await {
                     // e-Boekhouden answered and said it did not send: certain.
-                    Ok(sent) => mail_failed(&sent).map(|why| (run.said_no(&sent, why).text(), !some_was_done(&sent))),
+                    Ok(sent) => mail_failed(&sent).map(|why| (run.said_no(&sent, why.to_string()).text(), !some_was_done(&sent))),
                     // A timeout or lost connection can come after the mail went out.
                     Err(halt) => {
                         let certain = halt.nothing_happened();

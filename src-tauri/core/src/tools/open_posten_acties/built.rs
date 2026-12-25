@@ -3,7 +3,8 @@
 
 use super::super::{email, message_lines};
 use crate::approvals::line;
-use crate::write::{Built, euro};
+use crate::words::{Said, Words, figures, theirs, theirs_or};
+use crate::write::{Built, dutch, euro};
 use serde_json::{Value, json};
 
 /// The most open posten e-Boekhouden's own screen takes in one go (reminders and writing off).
@@ -56,32 +57,25 @@ pub(super) fn round2(amount: f64) -> f64 {
     (amount * 100.0).round() / 100.0
 }
 
-pub(super) fn money(amount: f64) -> String {
-    format!("€ {}", euro(amount))
+pub(super) fn money(amount: f64) -> Words {
+    ours!("€ {}", euro(amount))
 }
 
-/// "2026-11-06T00:00:00" -> "06-11-2026", "2026-11-06T14:03:12" -> "06-11-2026 14:03"; other text unchanged.
-pub(super) fn moment(value: &str) -> String {
+/// "2026-11-06T00:00:00" -> "06-11-2026", "2026-11-06T14:03:12" -> "06-11-2026 14:03"; other text as it is, and not ours.
+pub(super) fn moment(value: &str) -> Words {
     let value = value.trim();
     let (date, time) = match value.split_once('T') {
         Some((date, time)) => (date, Some(time)),
         None => (value, None),
     };
-    let parts: Vec<&str> = date.split('-').collect();
-    let [y, m, d] = parts.as_slice() else {
-        return value.to_owned();
+    let Ok(day) = crate::tools::parse_date(date) else {
+        return theirs(value);
     };
-    if y.len() != 4 || m.len() != 2 || d.len() != 2 {
-        return value.to_owned();
-    }
+    let day = dutch(day);
     match time.map(|t| t.get(..5).unwrap_or(t)) {
-        Some(hm) if hm != "00:00" => format!("{d}-{m}-{y} {hm}"),
-        _ => format!("{d}-{m}-{y}"),
+        Some(hm) if hm != "00:00" => ours!("{} {}", day, figures(hm.to_owned())),
+        _ => day,
     }
-}
-
-fn dutch_date((y, m, d): (i32, u32, u32)) -> String {
-    format!("{d:02}-{m:02}-{y}")
 }
 
 // ---------------------------------------------------------------- open posten
@@ -152,24 +146,23 @@ impl Post {
         })
     }
 
-    fn summary(&self) -> String {
-        let mut out = format!("{}: nog open {}", known(&self.relatie), money(self.open));
-        if let Some(bedrag) = self.bedrag.filter(|b| round2(*b) != round2(self.open)) {
-            out.push_str(&format!(" van {}", money(bedrag)));
-        }
-        if !self.vervaldatum.is_empty() {
-            out.push_str(&format!(", vervaldatum {}", moment(&self.vervaldatum)));
-        }
-        out
+    fn summary(&self) -> Words {
+        let whole = self.bedrag.filter(|b| round2(*b) != round2(self.open));
+        let whole = whole.map(|bedrag| ours!(" van {}", money(bedrag)));
+        let due = (!self.vervaldatum.is_empty())
+            .then(|| ours!(", vervaldatum {}", moment(&self.vervaldatum)));
+        ours!(
+            "nog open {}{}{}: {}",
+            money(self.open),
+            whole.unwrap_or_default(),
+            due.unwrap_or_default(),
+            known(&self.relatie)
+        )
     }
 }
 
-fn known(value: &str) -> String {
-    if value.trim().is_empty() {
-        "onbekend".to_owned()
-    } else {
-        value.trim().to_owned()
-    }
+fn known(value: impl AsRef<str>) -> Words {
+    theirs_or(value, "onbekend")
 }
 
 /// Whether a list of open posten can be asked for at all: one or more, at most `MAX_POSTEN`, each with an
@@ -192,7 +185,10 @@ pub(super) fn check_wanted(wanted: &[(String, u64)]) -> Result<(), String> {
             .iter()
             .any(|(f, r)| r == relatie_id && f.trim().eq_ignore_ascii_case(factuur))
         {
-            return Err(format!("Factuur {factuur} staat er twee keer in"));
+            return Err(format!(
+                "Factuur {factuur} staat er twee keer in",
+                factuur = theirs(factuur)
+            ));
         }
     }
     Ok(())
@@ -229,7 +225,7 @@ pub(super) fn find_posten(
             })
             .ok_or_else(|| {
                 format!(
-                    "Factuur {factuur} van relatie {relatie_id} staat niet open; zoek de open posten op met open_posten"
+                    "Factuur {} van relatie {relatie_id} staat niet open; zoek de open posten op met open_posten", theirs(factuur)
                 )
             })?;
         found.push(post.clone());
@@ -300,7 +296,7 @@ pub(super) fn aanmaning(
     if let Some(post) = posten.iter().find(|p| round2(p.open) <= 0.0) {
         return Err(format!(
             "Factuur {} staat niet meer te ontvangen (nog open {}); daar gaat geen herinnering voor",
-            post.factuur,
+            theirs(&post.factuur),
             money(post.open)
         ));
     }
@@ -311,8 +307,8 @@ pub(super) fn aanmaning(
     }
     let mut lines = vec![
         line("Verzendwijze", "per e-mail, vanuit e-Boekhouden"),
-        line("Sjabloon", &sjabloon.naam),
-        line("Onderwerp", &sjabloon.onderwerp),
+        line("Sjabloon", theirs(&sjabloon.naam)),
+        line("Onderwerp", theirs(&sjabloon.onderwerp)),
     ];
     lines.extend(message_lines("Tekst", &sjabloon.tekst)?);
     lines.push(line(
@@ -327,16 +323,19 @@ pub(super) fn aanmaning(
     ));
     for ontvanger in ontvangers {
         let adressen = match ontvanger.adressen() {
-            Some(adressen) => format!("bekende e-mailadressen: {adressen}"),
-            None => "EB MCP kent geen e-mailadres van deze relatie; e-Boekhouden verstuurt dan niets aan haar".to_owned(),
+            Some(adressen) => ours!("bekende e-mailadressen {}", theirs(adressen)),
+            None => "EB MCP kent geen e-mailadres van deze relatie; e-Boekhouden verstuurt dan niets aan haar".words(),
         };
         lines.push(line(
             "Relatie",
-            format!("{}: {adressen}", known(&ontvanger.naam)),
+            ours!("{}: {}", known(&ontvanger.naam), adressen),
         ));
     }
     for post in posten {
-        lines.push(line(&format!("Factuur {}", post.factuur), post.summary()));
+        lines.push(line(
+            ours!("Factuur {}", theirs(&post.factuur)),
+            post.summary(),
+        ));
     }
     let totaal: f64 = posten.iter().map(|p| p.open).sum();
     lines.push(line("Totaal openstaand", money(totaal)));
@@ -349,19 +348,19 @@ pub(super) fn aanmaning(
         },
     ));
     if let Some(kopie) = &kopie {
-        lines.push(line("Kopie naar", kopie));
+        lines.push(line("Kopie naar", theirs(kopie)));
     }
     lines.push(line(
         "Gevolg",
         "dit verstuurt echte e-mail naar de relaties en is niet terug te draaien",
     ));
     let title = match posten {
-        [post] => format!(
+        [post] => ours!(
             "Herinnering versturen: factuur {} aan {}",
-            post.factuur,
+            theirs(&post.factuur),
             known(&post.relatie)
         ),
-        _ => format!("Herinneringen versturen voor {} facturen", posten.len()),
+        _ => ours!("Herinneringen versturen voor {} facturen", posten.len()),
     };
     Ok(Built {
         body: json!({
@@ -410,7 +409,7 @@ pub(super) fn pick_tegenrekening(
             .cloned()
             .ok_or_else(|| {
                 format!(
-                    "Grootboekrekening {code} is geen actieve balans- of resultatenrekening; kies er een uit grootboek"
+                    "Grootboekrekening {} is geen actieve balans- of resultatenrekening; kies er een uit grootboek", theirs(code)
                 )
             }),
         None => choices
@@ -452,7 +451,7 @@ pub(super) fn afboeken(
         {
             return Err(format!(
                 "Factuur {}: het bedrag {} past niet bij wat er open staat ({}); geef een bedrag met hetzelfde teken, hoogstens het openstaande bedrag",
-                post.factuur,
+                theirs(&post.factuur),
                 money(amount),
                 money(post.open)
             ));
@@ -460,28 +459,32 @@ pub(super) fn afboeken(
         if !amount.is_finite() || amount == 0.0 {
             return Err(format!(
                 "Factuur {}: er is niets af te boeken (bedrag {})",
-                post.factuur,
+                theirs(&post.factuur),
                 money(amount)
             ));
         }
         if !(-999_999_999.0..=9_999_999_999.0).contains(&amount) {
             return Err(format!(
                 "Factuur {}: het bedrag valt buiten wat e-Boekhouden aanneemt",
-                post.factuur
+                theirs(&post.factuur)
             ));
         }
         totaal += amount;
         let rest = round2(post.open - amount);
-        let mut summary = format!(
-            "{}: nog open {}, afgeboekt {}",
-            known(&post.relatie),
-            money(post.open),
-            money(amount)
-        );
-        if rest != 0.0 {
-            summary.push_str(&format!(", blijft open {}", money(rest)));
-        }
-        lines.push(line(&format!("Factuur {}", post.factuur), summary));
+        let left = match rest == 0.0 {
+            true => "".words(),
+            false => ours!(", blijft open {}", money(rest)),
+        };
+        lines.push(line(
+            ours!("Factuur {}", theirs(&post.factuur)),
+            ours!(
+                "afgeboekt {}, nog open {}{}, van {}",
+                money(amount),
+                money(post.open),
+                left,
+                known(&post.relatie)
+            ),
+        ));
         items.push(json!({
             "datum": {"day": datum.2, "month": datum.1, "year": datum.0},
             "bedrag": amount,
@@ -494,24 +497,28 @@ pub(super) fn afboeken(
     }
     lines.push(line(
         "Tegenrekening",
-        format!("{} {}", tegenrekening.code, tegenrekening.omschrijving),
+        ours!(
+            "{}",
+            theirs(format!(
+                "{} {}",
+                tegenrekening.code, tegenrekening.omschrijving
+            ))
+        ),
     ));
-    lines.push(line("Datum", dutch_date(datum)));
-    lines.push(line("Omschrijving", omschrijving));
-    if posten.len() > 1 {
-        lines.push(line("Totaal afgeboekt", money(round2(totaal))));
-    }
+    lines.push(line("Datum", dutch(datum)));
+    lines.push(line("Omschrijving", theirs(omschrijving)));
+    lines.push(line("Totaal afgeboekt", money(round2(totaal))));
     lines.push(line(
         "Gevolg",
         "e-Boekhouden boekt het bedrag van de open post naar de tegenrekening; de factuur staat daarna niet meer (of voor het restbedrag) open. De vordering of schuld wordt zo afgeschreven.",
     ));
     let title = match posten {
-        [post] => format!(
+        [post] => ours!(
             "Open post afboeken: factuur {} van {}",
-            post.factuur,
+            theirs(&post.factuur),
             known(&post.relatie)
         ),
-        _ => format!("{} open posten afboeken", posten.len()),
+        _ => ours!("{} open posten afboeken", posten.len()),
     };
     Ok(Built {
         body: Value::Array(items),
@@ -535,11 +542,12 @@ pub(super) fn afgeboekt(answer: &Value) -> Result<Value, String> {
             errors
                 .iter()
                 .map(|e| {
-                    format!(
+                    ours!(
                         "factuur {}: {}",
-                        text(e, "factuur"),
-                        text(e, "errorMessage")
+                        theirs(text(e, "factuur")),
+                        theirs(text(e, "errorMessage"))
                     )
+                    .to_string()
                 })
                 .collect()
         })
@@ -577,8 +585,8 @@ pub(super) fn verrekenen(
     if a.relatie_id != b.relatie_id {
         return Err(format!(
             "Factuur {} en factuur {} zijn van verschillende relaties ({} en {}); EB MCP verrekent alleen twee open posten van dezelfde relatie",
-            a.factuur,
-            b.factuur,
+            theirs(&a.factuur),
+            theirs(&b.factuur),
             known(&a.relatie),
             known(&b.relatie)
         ));
@@ -587,9 +595,9 @@ pub(super) fn verrekenen(
     if !open_a.is_finite() || !open_b.is_finite() || open_a * open_b >= 0.0 {
         return Err(format!(
             "Factuur {} (nog open {}) en factuur {} (nog open {}) vallen niet tegen elkaar weg: verrekenen kan alleen met een post die nog te ontvangen is en een die nog terug moet, zoals een factuur en haar creditfactuur",
-            a.factuur,
+            theirs(&a.factuur),
             money(open_a),
-            b.factuur,
+            theirs(&b.factuur),
             money(open_b)
         ));
     }
@@ -597,9 +605,9 @@ pub(super) fn verrekenen(
     if verschil != 0.0 && !verschil_toestaan {
         return Err(format!(
             "Factuur {} (nog open {}) en factuur {} (nog open {}) vallen niet helemaal tegen elkaar weg: het verschil is {}. Geef verschil_toestaan mee om toch te verrekenen; e-Boekhouden bepaalt dan zelf wat er open blijft",
-            a.factuur,
+            theirs(&a.factuur),
             money(open_a),
-            b.factuur,
+            theirs(&b.factuur),
             money(open_b),
             money(verschil)
         ));
@@ -609,13 +617,16 @@ pub(super) fn verrekenen(
         numbers[n] = post.mut_nr.ok_or_else(|| {
             format!(
                 "e-Boekhouden gaf geen mutatienummer bij factuur {}; zonder dat nummer kan EB MCP niet verrekenen",
-                post.factuur
+                theirs(&post.factuur)
             )
         })?;
     }
     let mut lines = vec![line("Soort", kant.naam())];
     for post in posten {
-        lines.push(line(&format!("Factuur {}", post.factuur), post.summary()));
+        lines.push(line(
+            ours!("Factuur {}", theirs(&post.factuur)),
+            post.summary(),
+        ));
     }
     lines.push(line("Verschil", money(verschil)));
     lines.push(line(
@@ -629,10 +640,7 @@ pub(super) fn verrekenen(
     if verschil != 0.0 {
         lines.push(line(
             "Let op",
-            format!(
-                "de bedragen vallen niet helemaal tegen elkaar weg (verschil {}). e-Boekhouden bepaalt zelf wat er daarna nog open staat; EB MCP leest dat na het verrekenen terug",
-                money(verschil)
-            ),
+            ours!("de bedragen vallen niet helemaal tegen elkaar weg (verschil {}). e-Boekhouden bepaalt zelf wat er daarna nog open staat; EB MCP leest dat na het verrekenen terug", money(verschil)),
         ));
     }
     Ok(Built {
@@ -645,10 +653,10 @@ pub(super) fn verrekenen(
             "RelatieId2": b.relatie_id,
             "mutnummer2": numbers[1],
         }),
-        title: format!(
+        title: ours!(
             "Open posten verrekenen: factuur {} met {} van {}",
-            a.factuur,
-            b.factuur,
+            theirs(&a.factuur),
+            theirs(&b.factuur),
             known(&a.relatie)
         ),
         lines,
@@ -667,9 +675,9 @@ pub(super) fn nog_zoals_voorgesteld(voorgesteld: &[Post], nu: &[Post]) -> Result
         if open != Some(round2(post.open)) {
             return Err(format!(
                 "Factuur {} stond in het voorstel open voor {} en nu voor {}: de open posten zijn veranderd terwijl het voorstel wachtte. Er is niets verrekend; bekijk open_posten en doe de aanroep opnieuw",
-                post.factuur,
+                theirs(&post.factuur),
                 money(round2(post.open)),
-                open.map_or("niets meer".to_owned(), money)
+                open.map_or("niets meer".words(), money)
             ));
         }
     }
@@ -829,16 +837,19 @@ pub(super) fn betaalbestand(
         return Err("Er is geen eigen IBAN bekend om van te betalen: geef iban mee, of vul hem in e-Boekhouden in bij de bedrijfsgegevens".into());
     }
     if !iban_geldig(&eigen) {
-        return Err(format!("{eigen} is geen geldig IBAN om van te betalen"));
+        return Err(format!(
+            "{} is geen geldig IBAN om van te betalen",
+            theirs(&eigen)
+        ));
     }
-    let mut lines = vec![line("Betalen van", &eigen)];
+    let mut lines = vec![line("Betalen van", theirs(&eigen))];
     let mut totaal = 0.0;
-    for post in posten {
+    for (nth, post) in posten.iter().enumerate() {
         let open = round2(post.open);
         if !open.is_finite() || open <= 0.0 {
             return Err(format!(
                 "Factuur {} van {} heeft niets te betalen (nog open {}). Een creditfactuur gaat niet in dit betaalbestand",
-                post.factuur,
+                theirs(&post.factuur),
                 known(&post.relatie),
                 money(open)
             ));
@@ -856,31 +867,37 @@ pub(super) fn betaalbestand(
                 "Relatie {} (id {}) heeft geen IBAN, dus factuur {} kan niet in het betaalbestand. Vul het IBAN in bij de relatie (relatie_wijzigen) of laat deze factuur weg. Er is niets gemaakt",
                 known(naam),
                 post.relatie_id,
-                post.factuur
+                theirs(&post.factuur)
             ));
         }
         if !iban_geldig(iban) {
             return Err(format!(
-                "Het IBAN van relatie {} (id {}) is niet geldig: {iban}. Er is niets gemaakt",
+                "Het IBAN van relatie {} (id {}) is niet geldig: {}. Er is niets gemaakt",
                 known(naam),
-                post.relatie_id
+                post.relatie_id,
+                theirs(iban)
             ));
         }
         totaal += open;
         lines.push(line(
-            &format!("Factuur {}", post.factuur),
-            format!("{} naar {}, {iban}", money(open), known(naam)),
+            match posten.len() {
+                1 => "Naar".words(),
+                _ => ours!("Betaling {}", nth + 1),
+            },
+            ours!(
+                "{} naar {} van {}, factuur {}",
+                money(open),
+                theirs(iban),
+                known(naam),
+                theirs(&post.factuur)
+            ),
         ));
         if !post.betaalopdracht.is_empty() {
             // e-Boekhouden itself only shows an icon for this; a second file for the same invoice pays it twice.
             // The label has its comma, so the apps show it in the question of Alles goedkeuren as well.
             lines.push(line(
                 "Let op, al een betaalopdracht",
-                format!(
-                    "voor factuur {} is op {} al een betaalopdracht gemaakt. Kijk of die al bij de bank staat of is betaald voordat je dit goedkeurt",
-                    post.factuur,
-                    moment(&post.betaalopdracht)
-                ),
+                ours!("voor factuur {} is op {} al een betaalopdracht gemaakt. Kijk of die al bij de bank staat of is betaald voordat je dit goedkeurt", theirs(&post.factuur), moment(&post.betaalopdracht)),
             ));
         }
     }
@@ -916,7 +933,7 @@ pub(super) fn betaalbestand(
             "iban": eigen,
             "openPosten": posten.iter().map(|p| json!({"factuur": p.factuur, "relatieId": p.relatie_id})).collect::<Vec<_>>(),
         }),
-        title: format!(
+        title: ours!(
             "Betaalbestand maken{}: {} {} voor {}",
             if naar_bank {
                 " en naar de bank sturen"
@@ -1101,21 +1118,15 @@ pub(super) fn file_pays(bytes: &[u8], eigen: &str, payments: &[Payment]) -> Resu
 /// in, or its errors, with which nothing was exported (the web app says so in those words).
 pub(super) fn betaalbestand_gemaakt(answer: &Value) -> Result<(u64, u64), String> {
     if let Some(errors) = field(answer, "errors").filter(|e| !e.is_null()) {
-        let details: Vec<String> = match errors {
-            Value::Array(list) => list
-                .iter()
-                .map(|e| e.as_str().map_or_else(|| e.to_string(), str::to_owned))
-                .collect(),
-            other => vec![
-                other
-                    .as_str()
-                    .map_or_else(|| other.to_string(), str::to_owned),
-            ],
+        let one = |e: &Value| theirs(e.as_str().map_or_else(|| e.to_string(), str::to_owned));
+        let details: Vec<Words> = match errors {
+            Value::Array(list) => list.iter().map(one).collect(),
+            other => vec![one(other)],
         };
         if !details.is_empty() {
             return Err(format!(
                 "e-Boekhouden heeft geen betaalopdrachten geëxporteerd: {}",
-                details.join("; ")
+                Words::join(details, "; ")
             ));
         }
     }
@@ -1287,23 +1298,25 @@ pub(super) fn berichten_actie(
             .ok_or_else(|| {
                 format!("Bericht {id} staat niet in het postvak; alleen berichten in het postvak kunnen dit")
             })?;
-        let mut summary = known(&text(row, "onderwerp"));
+        let mut summary = known(text(row, "onderwerp"));
         let van = text(row, "van");
         if !van.is_empty() {
-            summary = format!("van {van}: {summary}");
+            summary = ours!("van {}: {}", theirs(&van), summary);
         }
         let datum = text(row, "datum");
         if !datum.is_empty() {
-            summary = format!("{} {summary}", moment(&datum));
+            summary = ours!("{}, {}", moment(&datum), summary);
         }
-        lines.push(line(&format!("Bericht {id}"), summary));
+        lines.push(line(ours!("Bericht {}", id), summary));
     }
-    let (title, gevolg) = match actie {
+    let (one, title, gevolg) = match actie {
         BerichtActie::Gelezen => (
+            "Bericht markeren als gelezen",
             "Berichten markeren als gelezen",
             "de berichten blijven in het postvak, als gelezen",
         ),
         BerichtActie::Archiveren => (
+            "Bericht naar het archief",
             "Berichten naar het archief",
             "de berichten gaan van het postvak naar het archief; ze zijn daar nog te lezen",
         ),
@@ -1312,9 +1325,9 @@ pub(super) fn berichten_actie(
     Ok(Built {
         body: json!(ids),
         title: if ids.len() == 1 {
-            title.replace("Berichten", "Bericht")
+            one.words()
         } else {
-            format!("{title} ({})", ids.len())
+            ours!("{} ({})", title, ids.len())
         },
         lines,
     })
@@ -1350,7 +1363,7 @@ pub(super) fn bericht(
     aan: &str,
     onderwerp: &str,
     tekst: &str,
-    antwoord_op: Option<&str>,
+    antwoord_op: Option<Words>,
 ) -> Result<Built, String> {
     let onderwerp = onderwerp.trim();
     if onderwerp.is_empty() || onderwerp.chars().count() > 100 {
@@ -1361,12 +1374,12 @@ pub(super) fn bericht(
     }
     let mut lines = vec![line(
         "Aan",
-        format!("{aan} (de accountant van deze administratie)"),
+        ours!("de accountant van deze administratie, {}", theirs(aan)),
     )];
     if let Some(original) = antwoord_op {
         lines.push(line("Antwoord op", original));
     }
-    lines.push(line("Onderwerp", onderwerp));
+    lines.push(line("Onderwerp", theirs(onderwerp)));
     lines.push(line(
         "Gevolg",
         "dit verstuurt een bericht aan de accountant via e-Boekhouden en is niet terug te draaien",
@@ -1376,13 +1389,17 @@ pub(super) fn bericht(
     if !points.is_empty() {
         lines.push(line(
             "Bericht, adressen en nummers in de tekst",
-            points.join("\n"),
+            theirs(points.join("\n")),
         ));
     }
-    lines.push(line("Bericht", tekst.trim()));
+    lines.push(line("Bericht", theirs(tekst.trim())));
     Ok(Built {
         body: json!({"onderwerp": onderwerp, "body": tekst.trim()}),
-        title: format!("Bericht versturen aan {aan}: {onderwerp}"),
+        title: ours!(
+            "Bericht versturen aan de accountant {}: {}",
+            theirs(aan),
+            theirs(onderwerp)
+        ),
         lines,
     })
 }
@@ -1448,12 +1465,12 @@ pub(super) fn controle_aanvraag(
     let mut lines = vec![
         line(
             "Aan",
-            format!("{aan} (de accountant van deze administratie)"),
+            ours!("de accountant van deze administratie, {}", theirs(aan)),
         ),
-        line("Periode", &periode),
+        line("Periode", theirs(&periode)),
     ];
     if !opmerking.trim().is_empty() {
-        lines.push(line("Opmerking", opmerking.trim()));
+        lines.push(line("Opmerking", theirs(opmerking.trim())));
     }
     lines.push(line(
         "Gevolg",
@@ -1467,7 +1484,7 @@ pub(super) fn controle_aanvraag(
             "kwartaal": kwartaal_value,
             "opmerking": opmerking.trim(),
         }),
-        title: format!("Controle-opdracht aanvragen: {periode}"),
+        title: ours!("Controle-opdracht aanvragen: {}", theirs(&periode)),
         lines,
     })
 }
@@ -1482,7 +1499,7 @@ pub(super) fn controle_beoordeling(
     if opmerking.chars().count() > 8000 {
         return Err("De opmerking is langer dan 8000 tekens".into());
     }
-    let periode = known(&text(opdracht, "periode"));
+    let periode = known(text(opdracht, "periode"));
     let mut lines = vec![line("Periode", &periode)];
     let datum = text(opdracht, "datum");
     if !datum.is_empty() {
@@ -1490,14 +1507,14 @@ pub(super) fn controle_beoordeling(
     }
     let gevraagd = text(opdracht, "opmerkingen");
     if !gevraagd.is_empty() {
-        lines.push(line("Opmerkingen van de klant", gevraagd));
+        lines.push(line("Opmerkingen van de klant", theirs(&gevraagd)));
     }
     lines.push(line(
         "Besluit",
         if goedkeuren { "goedkeuren" } else { "afkeuren" },
     ));
     if !opmerking.trim().is_empty() {
-        lines.push(line("Opmerking aan de klant", opmerking.trim()));
+        lines.push(line("Opmerking aan de klant", theirs(opmerking.trim())));
     }
     lines.push(line(
         "Gevolg",
@@ -1505,9 +1522,10 @@ pub(super) fn controle_beoordeling(
     ));
     Ok(Built {
         body: json!({"id": id, "accept": goedkeuren, "opmerking": opmerking.trim()}),
-        title: format!(
-            "Controle-opdracht {}: {periode}",
-            if goedkeuren { "goedkeuren" } else { "afkeuren" }
+        title: ours!(
+            "Controle-opdracht {}: {}",
+            if goedkeuren { "goedkeuren" } else { "afkeuren" },
+            &periode
         ),
         lines,
     })

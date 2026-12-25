@@ -366,8 +366,8 @@ pub(super) fn datum_of(value: &Value) -> Option<Date> {
     parse_date(&format!("{y:04}-{m:02}-{d:02}")).ok()
 }
 
-pub(super) fn nl_datum((y, m, d): Date) -> String {
-    format!("{d:02}-{m:02}-{y}")
+pub(super) fn nl_datum(day: Date) -> Words {
+    write::dutch(day)
 }
 
 /// The last day of a month.
@@ -380,10 +380,10 @@ pub(super) fn laatste_dag(y: i32, m: u32) -> Date {
 }
 
 /// A number for the approval window, the way e-Boekhouden writes one: "1,5", "8".
-pub(super) fn getal(value: f64) -> String {
+pub(super) fn getal(value: f64) -> Words {
     let text = format!("{:.2}", (value * 100.0).round() / 100.0);
     let text = text.trim_end_matches('0').trim_end_matches('.');
-    text.replace('.', ",")
+    figures(text.replace('.', ","))
 }
 
 pub(super) fn ja_nee(value: bool) -> &'static str {
@@ -427,24 +427,24 @@ fn tekst(value: Option<&str>, what: &str, max: usize) -> Result<Option<String>, 
 }
 
 /// A value of a record as text for the approval window: "(leeg)" for nothing.
-fn shown(value: Option<&Value>) -> String {
+fn shown(value: Option<&Value>) -> Words {
     match value {
-        None | Some(Value::Null) => "(leeg)".to_owned(),
-        Some(Value::String(text)) if text.trim().is_empty() => "(leeg)".to_owned(),
-        Some(Value::String(text)) => text.clone(),
-        Some(Value::Bool(b)) => ja_nee(*b).to_owned(),
-        Some(Value::Number(n)) => n.as_f64().map(getal).unwrap_or_else(|| n.to_string()),
-        Some(other) => other.to_string(),
+        None | Some(Value::Null) => "(leeg)".words(),
+        Some(Value::String(text)) => theirs(text),
+        Some(Value::Bool(b)) => ja_nee(*b).words(),
+        Some(Value::Number(n)) => n.as_f64().map_or_else(|| theirs(n.to_string()), getal),
+        Some(other) => theirs(other.to_string()),
     }
 }
 
 /// Adds "X was" and "X wordt" when the two differ. Says whether they did.
-fn wijziging(lines: &mut Vec<Line>, label: &str, was: String, wordt: String) -> bool {
+fn wijziging(lines: &mut Vec<Line>, label: &'static str, was: impl Said, wordt: impl Said) -> bool {
+    let (was, wordt) = (was.words(), wordt.words());
     if was == wordt {
         return false;
     }
-    lines.push(line(&format!("{label} was"), was));
-    lines.push(line(&format!("{label} wordt"), wordt));
+    lines.push(line(ours!("{} was", label), was));
+    lines.push(line(ours!("{} wordt", label), wordt));
     true
 }
 
@@ -489,26 +489,25 @@ pub(super) struct Namen {
 }
 
 impl Namen {
-    pub(super) fn project(&self, id: Option<u64>) -> String {
+    pub(super) fn project(&self, id: Option<u64>) -> Words {
         Self::named(&self.projecten, id, "project")
     }
 
-    pub(super) fn activiteit(&self, id: Option<u64>) -> String {
+    pub(super) fn activiteit(&self, id: Option<u64>) -> Words {
         Self::named(&self.activiteiten, id, "activiteit")
     }
 
-    fn medewerker(&self, id: Option<u64>) -> String {
+    fn medewerker(&self, id: Option<u64>) -> Words {
         Self::named(&self.medewerkers, id, "medewerker")
     }
 
-    fn named(map: &HashMap<u64, String>, id: Option<u64>, what: &str) -> String {
+    fn named(map: &HashMap<u64, String>, id: Option<u64>, what: &'static str) -> Words {
         match id {
-            None => "(leeg)".to_owned(),
+            None => "(leeg)".words(),
             Some(id) => map
                 .get(&id)
                 .filter(|n| !n.is_empty())
-                .cloned()
-                .unwrap_or_else(|| format!("{what} {id}")),
+                .map_or_else(|| ours!("{} {}", what, id), theirs),
         }
     }
 }
@@ -564,11 +563,11 @@ pub(super) fn uur_nieuw(args: &UurToevoegenArgs, namen: &Namen) -> Result<Built,
         lines.push(line("Kilometers", getal(km)));
     }
     if let Some(opmerkingen) = &opmerkingen {
-        lines.push(line("Opmerkingen", opmerkingen));
+        lines.push(line("Opmerkingen", theirs(opmerkingen)));
     }
     Ok(Built {
         body: Value::Object(body),
-        title: format!(
+        title: ours!(
             "Uren toevoegen: {} op {}",
             namen.project(Some(args.project_id)),
             nl_datum(datum)
@@ -625,7 +624,7 @@ pub(super) fn uur_gewijzigd(
 
     let mut lines = vec![line(
         "Urenregel",
-        format!(
+        ours!(
             "{}, {}, {}",
             nl_datum(datum_nu),
             namen.project(project_nu),
@@ -653,7 +652,7 @@ pub(super) fn uur_gewijzigd(
         namen.activiteit(activiteit_nu),
         namen.activiteit(Some(activiteit)),
     );
-    let amount = |value: Option<f64>| value.map_or("(leeg)".to_owned(), getal);
+    let amount = |value: Option<f64>| value.map_or("(leeg)".words(), getal);
     changed |= wijziging(
         &mut lines,
         "Uren",
@@ -695,7 +694,7 @@ pub(super) fn uur_gewijzigd(
     body.insert("id".into(), json!(args.id));
     Ok(Built {
         body: Value::Object(body),
-        title: format!("Urenregel van {} wijzigen", nl_datum(datum_nu)),
+        title: ours!("Urenregel van {} wijzigen", nl_datum(datum_nu)),
         lines,
     })
 }
@@ -705,18 +704,18 @@ pub(super) fn uur_weg(id: u64, now: &Value, namen: &Namen) -> Built {
     let datum = now
         .get("datum")
         .and_then(datum_of)
-        .map_or("onbekend".to_owned(), nl_datum);
+        .map_or("onbekend".words(), nl_datum);
     let amount = |key: &str| {
         now.get(key)
             .and_then(Value::as_f64)
-            .map_or("(leeg)".to_owned(), getal)
+            .map_or("(leeg)".words(), getal)
     };
     Built {
         body: Value::Null,
-        title: format!("Urenregel van {datum} verwijderen"),
+        title: ours!("Urenregel van {} verwijderen", datum),
         lines: vec![
-            line("Urenregel", format!("id {id}")),
-            line("Datum", &datum),
+            line("Urenregel", ours!("id {}", id)),
+            line("Datum", datum),
             line("Project", namen.project(id_of(now, "projectId"))),
             line("Activiteit", namen.activiteit(id_of(now, "activiteitId"))),
             line("Uren", amount("aantalUren")),
@@ -759,7 +758,7 @@ fn gebruikers_kiezen(ids: &[u64], gebruikers: &[(u64, String)]) -> Result<Vec<u6
                 "Geen gebruiker met id {id} in deze administratie. Kies uit: {}",
                 gebruikers
                     .iter()
-                    .map(|(id, naam)| format!("{id} {naam}"))
+                    .map(|(id, naam)| format!("{id} {}", theirs(naam)))
                     .collect::<Vec<_>>()
                     .join(", ")
             ));
@@ -771,21 +770,22 @@ fn gebruikers_kiezen(ids: &[u64], gebruikers: &[(u64, String)]) -> Result<Vec<u6
     Ok(chosen)
 }
 
-fn gebruikers_tekst(ids: &[u64], gebruikers: &[(u64, String)]) -> String {
+fn gebruikers_tekst(ids: &[u64], gebruikers: &[(u64, String)]) -> Words {
     if ids.is_empty() {
-        return "(geen)".to_owned();
+        return "(geen)".words();
     }
-    ids.iter()
-        .map(|id| naam_bij(gebruikers, *id, "gebruiker"))
-        .collect::<Vec<_>>()
-        .join(", ")
+    Words::join(
+        ids.iter()
+            .map(|id| theirs(naam_bij(gebruikers, *id, "gebruiker"))),
+        ", ",
+    )
 }
 
 /// A new project, as the project form sends it: `{project: {relatieId, naam, facturabel, actief, omschrijving},
 /// users: [ids]}`. A new project starts with every user ticked, as in the form.
 pub(super) fn project_nieuw(
     args: &ProjectToevoegenArgs,
-    relatie: &str,
+    relatie: Words,
     gebruikers: &[(u64, String)],
 ) -> Result<Built, String> {
     let naam = naam(&args.naam, "De naam van het project", 50)?;
@@ -798,21 +798,21 @@ pub(super) fn project_nieuw(
         None => gebruikers.iter().map(|(id, _)| *id).collect(),
     };
     let mut lines = vec![
-        line("Project", &naam),
+        line("Project", theirs(&naam)),
         line("Relatie", relatie),
         line("Facturabel", ja_nee(facturabel)),
         line("Actief", ja_nee(actief)),
         line("Gebruikers", gebruikers_tekst(&users, gebruikers)),
     ];
     if !omschrijving.is_empty() {
-        lines.insert(2, line("Omschrijving", &omschrijving));
+        lines.insert(2, line("Omschrijving", theirs(&omschrijving)));
     }
     Ok(Built {
         body: json!({
             "project": {"relatieId": args.relatie_id, "naam": naam, "facturabel": facturabel, "actief": actief, "omschrijving": omschrijving},
             "users": users,
         }),
-        title: format!("Project toevoegen: {naam}"),
+        title: ours!("Project toevoegen: {}", theirs(&naam)),
         lines,
     })
 }
@@ -853,16 +853,20 @@ pub(super) fn project_gewijzigd(
         None => users_nu.clone(),
     };
     let relatie_naam = |id: Option<u64>| match id {
-        None => "(leeg)".to_owned(),
+        None => "(leeg)".words(),
         Some(id) => relaties
             .get(&id)
             .filter(|n| !n.is_empty())
-            .cloned()
-            .unwrap_or_else(|| format!("relatie {id}")),
+            .map_or_else(|| ours!("relatie {}", id), theirs),
     };
 
-    let mut lines = vec![line("Project", &naam_nu)];
-    let mut changed = wijziging(&mut lines, "Naam", naam_nu.clone(), naam.clone());
+    let mut lines = vec![line("Project", theirs(&naam_nu))];
+    let mut changed = wijziging(
+        &mut lines,
+        "Naam",
+        theirs(naam_nu.clone()),
+        theirs(naam.clone()),
+    );
     changed |= wijziging(
         &mut lines,
         "Relatie",
@@ -879,13 +883,13 @@ pub(super) fn project_gewijzigd(
         &mut lines,
         "Facturabel",
         shown(project.get("facturabel")),
-        ja_nee(facturabel).to_owned(),
+        ja_nee(facturabel),
     );
     changed |= wijziging(
         &mut lines,
         "Actief",
         shown(project.get("actief")),
-        ja_nee(actief).to_owned(),
+        ja_nee(actief),
     );
     let mut sorted_now = users_nu.clone();
     sorted_now.sort_unstable();
@@ -910,7 +914,7 @@ pub(super) fn project_gewijzigd(
             "project": {"relatieId": relatie, "naam": naam, "facturabel": facturabel, "actief": actief, "omschrijving": omschrijving, "id": args.id},
             "users": users,
         }),
-        title: format!("Project wijzigen: {naam_nu}"),
+        title: ours!("Project wijzigen: {}", theirs(&naam_nu)),
         lines,
     })
 }
@@ -1006,20 +1010,21 @@ impl Verkoop {
             .map(|(id, _, _)| *id)
             .ok_or_else(|| {
                 format!(
-                    "Geen actieve omzetrekening (winst en verlies of balans) met code {code:?} in deze administratie"
-                )
+                    "Geen actieve omzetrekening (winst en verlies of balans) met code {code} in deze administratie", code = theirs(code))
             })
     }
 
-    fn rekening_label(&self, id: Option<u64>) -> String {
+    fn rekening_label(&self, id: Option<u64>) -> Words {
         match id {
-            None => "(leeg)".to_owned(),
+            None => "(leeg)".words(),
             Some(id) => self
                 .rekeningen
                 .iter()
                 .find(|(i, _, _)| *i == id)
-                .map(|(_, code, naam)| format!("{code} {naam}"))
-                .unwrap_or_else(|| format!("rekening {id}")),
+                .map_or_else(
+                    || ours!("rekening {}", id),
+                    |(_, code, naam)| theirs(format!("{code} {naam}")),
+                ),
         }
     }
 
@@ -1031,25 +1036,25 @@ impl Verkoop {
             .map(|(c, _)| c.clone())
             .ok_or_else(|| {
                 format!(
-                    "Onbekende btw-code {code:?} voor de verkoop. Kies uit: {}",
+                    "Onbekende btw-code {code} voor de verkoop. Kies uit: {}",
                     self.btw
                         .iter()
-                        .map(|(c, _)| c.as_str())
+                        .map(|(c, _)| theirs(c).to_string())
                         .collect::<Vec<_>>()
-                        .join(", ")
+                        .join(", "),
+                    code = theirs(code)
                 )
             })
     }
 
-    fn btw_label(&self, code: Option<&str>) -> String {
+    fn btw_label(&self, code: Option<&str>) -> Words {
         match code.filter(|c| !c.is_empty()) {
-            None => "(leeg)".to_owned(),
+            None => "(leeg)".words(),
             Some(code) => self
                 .btw
                 .iter()
                 .find(|(c, _)| c == code)
-                .map(|(c, naam)| format!("{c} ({naam})"))
-                .unwrap_or_else(|| code.to_owned()),
+                .map_or_else(|| theirs(code), |(c, naam)| theirs(format!("{c} ({naam})"))),
         }
     }
 }
@@ -1135,10 +1140,10 @@ pub(super) fn activiteit_nieuw(
 
     let mut body = Map::new();
     body.insert("naam".into(), json!(naam));
-    let mut lines = vec![line("Activiteit", &naam)];
+    let mut lines = vec![line("Activiteit", theirs(&naam))];
     if let Some(o) = &omschrijving {
         body.insert("omschrijving".into(), json!(o));
-        lines.push(line("Omschrijving", o));
+        lines.push(line("Omschrijving", theirs(o)));
     }
     if let Some(t) = uurtarief {
         body.insert("uurtarief".into(), json!(t));
@@ -1152,7 +1157,7 @@ pub(super) fn activiteit_nieuw(
     lines.push(line("Facturabel", ja_nee(facturabel)));
     if let Some(o) = &factuur_omschrijving {
         body.insert("factuurOmschrijving".into(), json!(o));
-        lines.push(line("Factuuromschrijving", o));
+        lines.push(line("Factuuromschrijving", theirs(o)));
     }
     if let Some(code) = &btw {
         body.insert("btwCode".into(), json!(code));
@@ -1166,7 +1171,7 @@ pub(super) fn activiteit_nieuw(
     lines.push(line("Actief", ja_nee(actief)));
     Ok(Built {
         body: Value::Object(body),
-        title: format!("Activiteit toevoegen: {naam}"),
+        title: ours!("Activiteit toevoegen: {}", theirs(&naam)),
         lines,
     })
 }
@@ -1243,8 +1248,13 @@ pub(super) fn activiteit_gewijzigd(
         )?;
     }
 
-    let mut lines = vec![line("Activiteit", &naam_nu)];
-    let mut changed = wijziging(&mut lines, "Naam", naam_nu.clone(), naam.clone());
+    let mut lines = vec![line("Activiteit", theirs(&naam_nu))];
+    let mut changed = wijziging(
+        &mut lines,
+        "Naam",
+        theirs(naam_nu.clone()),
+        theirs(naam.clone()),
+    );
     changed |= wijziging(
         &mut lines,
         "Omschrijving",
@@ -1254,7 +1264,7 @@ pub(super) fn activiteit_gewijzigd(
     let bedrag = |value: Option<&Value>| {
         value
             .and_then(Value::as_f64)
-            .map_or("(leeg)".to_owned(), write::euro)
+            .map_or("(leeg)".words(), write::euro)
     };
     changed |= wijziging(
         &mut lines,
@@ -1272,7 +1282,7 @@ pub(super) fn activiteit_gewijzigd(
         &mut lines,
         "Facturabel",
         shown(now.get("facturabel")),
-        ja_nee(facturabel).to_owned(),
+        ja_nee(facturabel),
     );
     changed |= wijziging(
         &mut lines,
@@ -1296,7 +1306,7 @@ pub(super) fn activiteit_gewijzigd(
         &mut lines,
         "Actief",
         shown(now.get("actief")),
-        ja_nee(actief).to_owned(),
+        ja_nee(actief),
     );
     if !changed {
         return Err("Er is niets gewijzigd: geef aan wat er anders moet".into());
@@ -1322,7 +1332,7 @@ pub(super) fn activiteit_gewijzigd(
     body.insert("id".into(), json!(args.id));
     Ok(Built {
         body: Value::Object(body),
-        title: format!("Activiteit wijzigen: {naam_nu}"),
+        title: ours!("Activiteit wijzigen: {}", theirs(&naam_nu)),
         lines,
     })
 }
@@ -1346,7 +1356,7 @@ pub(super) fn instellingen_gewijzigd(
                 Some(id) => Err(format!(
                     "Geen {what} met id {id}. Kies uit: {}",
                     list.iter()
-                        .map(|(id, naam)| format!("{id} {naam}"))
+                        .map(|(id, naam)| format!("{id} {}", theirs(naam)))
                         .collect::<Vec<_>>()
                         .join(", ")
                 )),
@@ -1419,8 +1429,8 @@ pub(super) fn instellingen_gewijzigd(
 
     let named =
         |list: &[(u64, String)], v: Option<&Value>, what: &str| match v.and_then(Value::as_u64) {
-            None | Some(0) => "(leeg)".to_owned(),
-            Some(id) => naam_bij(list, id, what),
+            None | Some(0) => "(leeg)".words(),
+            Some(id) => theirs(naam_bij(list, id, what)),
         };
     let labels: [(&str, &str); 9] = [
         ("uurEenheidId", "Eenheid voor uren"),
@@ -1438,9 +1448,11 @@ pub(super) fn instellingen_gewijzigd(
         let shown_as = |v: Option<&Value>| match key {
             "uurEenheidId" | "kmEenheidId" => named(eenheden, v, "eenheid"),
             "factuurSjabloonId" => named(sjablonen, v, "sjabloon"),
-            "perPost" | "perEmail" | "incasseren" | "verwerken" => {
-                ja_nee(v.and_then(Value::as_bool).unwrap_or(false)).to_owned()
-            }
+            // What was never set goes out as a no, and that is something else.
+            "perPost" | "perEmail" | "incasseren" | "verwerken" => v
+                .and_then(Value::as_bool)
+                .map_or("niet ingesteld", ja_nee)
+                .words(),
             _ => shown(v),
         };
         wijziging(

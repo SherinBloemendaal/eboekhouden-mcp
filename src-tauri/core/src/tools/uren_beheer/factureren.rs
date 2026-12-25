@@ -137,34 +137,27 @@ pub(super) fn kies_rijen(rows: Vec<Value>, ids: Option<&[u64]>) -> Result<Vec<Va
         .collect())
 }
 
-/// One row of the invoicing list as the user knows it: when, who, what, how much and at which tariff.
-fn urenregel(row: &Value) -> String {
+/// One row of the invoicing list as the user knows it: how much at which tariff, when, and then who and what.
+fn urenregel(row: &Value) -> Words {
     let number = |key: &str| row.get(key).and_then(Value::as_f64).unwrap_or(0.0);
-    let mut parts = vec![
-        row.get("datum")
-            .and_then(datum_of)
-            .map_or("onbekend".to_owned(), nl_datum),
-    ];
-    parts.extend(
-        ["medewerker", "project", "activiteit", "opmerkingen"]
-            .iter()
-            .map(|key| text_of(row, key))
-            .filter(|text| !text.is_empty()),
-    );
-    let mut text = parts.join(", ");
-    for (many, tariff, unit) in [
+    let much = [
         ("aantalUren", "uurtarief", "uur"),
         ("aantalKilometers", "kilometertarief", "km"),
-    ] {
-        if number(many) != 0.0 {
-            text.push_str(&format!(
-                ", {} {unit} à {}",
-                getal(number(many)),
-                write::euro(number(tariff))
-            ));
-        }
-    }
-    text
+    ]
+    .into_iter()
+    .filter(|(many, ..)| number(many) != 0.0)
+    .map(|(many, tariff, unit)| {
+        let (many, tariff) = (getal(number(many)), write::euro(number(tariff)));
+        ours!("{} {} à {}", many, unit, tariff)
+    });
+    let day = row.get("datum").and_then(datum_of);
+    let what = ["medewerker", "project", "activiteit", "opmerkingen"]
+        .iter()
+        .map(|key| text_of(row, key))
+        .filter(|text| !text.is_empty())
+        .map(theirs);
+    let day = day.map_or("onbekend".words(), nl_datum);
+    Words::join(much.chain([day]).chain(what), ", ")
 }
 
 /// Making the invoices of the hours screen (`POST uur/factureren` with the ids of the chosen lines): one
@@ -216,23 +209,24 @@ pub(super) fn uren_factureren(
     let aantal_facturen = groepen.len();
     let mut lines = vec![line(
         "Facturen",
-        format!(
-            "{aantal_facturen} (één per relatie), met {} urenregels",
+        ours!(
+            "{} (één per relatie), met {} urenregels",
+            aantal_facturen,
             ids.len()
         ),
     )];
     let totaal: f64 = groepen.iter().map(|g| g.bedrag).sum();
     for (at, g) in groepen.iter().enumerate() {
         lines.push(line(
-            &format!("Factuur {}", at + 1),
-            format!(
-                "aan {}: {} uur en {} km op {} factuurregel{}, {} volgens tarief",
-                known(g.relatie.clone()),
+            ours!("Factuur {}", at + 1),
+            ours!(
+                "{} volgens tarief: {} uur en {} km op {} factuurregel{}, aan {}",
+                write::euro(g.bedrag),
                 getal(g.uren),
                 getal(g.kilometers),
                 g.factuurregels,
                 if g.factuurregels == 1 { "" } else { "s" },
-                write::euro(g.bedrag)
+                known(g.relatie.clone())
             ),
         ));
         for row in rows
@@ -240,7 +234,7 @@ pub(super) fn uren_factureren(
             .filter(|r| id_of(r, "id").is_some_and(|id| g.uur_ids.contains(&id)))
         {
             lines.push(line(
-                &format!("Urenregel {}", id_of(row, "id").unwrap_or_default()),
+                ours!("Urenregel {}", id_of(row, "id").unwrap_or_default()),
                 urenregel(row),
             ));
         }
@@ -250,13 +244,13 @@ pub(super) fn uren_factureren(
         "Bedragen",
         "aantal maal het uur- of kilometertarief uit de lijst, zonder btw; e-Boekhouden rekent de factuur zelf uit",
     ));
-    lines.push(line("Factuursjabloon", known(sjabloon.to_owned())));
+    lines.push(line("Factuursjabloon", known(sjabloon)));
     lines.push(line(
         "Betalingstermijn",
         instellingen
             .get("betalingsTermijn")
             .and_then(Value::as_u64)
-            .map_or("onbekend".to_owned(), |t| format!("{t} dagen")),
+            .map_or("onbekend".words(), |t| ours!("{} dagen", t)),
     ));
     lines.push(line("Verwerken in de boekhouding", flag("verwerken")));
     lines.push(line(
@@ -275,9 +269,12 @@ pub(super) fn uren_factureren(
     Ok(Built {
         body: json!(ids),
         title: if aantal_facturen == 1 {
-            format!("Uren factureren: 1 factuur aan {}", groepen[0].relatie)
+            ours!(
+                "Uren factureren: 1 factuur aan {}",
+                theirs(&groepen[0].relatie)
+            )
         } else {
-            format!("Uren factureren: {aantal_facturen} facturen")
+            ours!("Uren factureren: {} facturen", aantal_facturen)
         },
         lines,
     })
@@ -331,7 +328,12 @@ pub(super) fn factuur_bij_nummer(list: &Value, nummer: &str) -> Result<Value, St
         })
         .filter(|f| id_of(f, "factuurId").is_some())
         .cloned()
-        .ok_or_else(|| format!("Geen bestaande factuur met nummer {nummer:?} gevonden"))
+        .ok_or_else(|| {
+            format!(
+                "Geen bestaande factuur met nummer {nummer} gevonden",
+                nummer = theirs(nummer)
+            )
+        })
 }
 
 /// Hours added to an invoice that exists (`POST uur/bestaand/factureren` with `{uren, factuurId}`). Every hour
@@ -360,7 +362,7 @@ pub(super) fn uren_bij_factuur(
             niet_open.join(", ")
         ));
     }
-    let mut relaties: Vec<String> = Vec::new();
+    let mut relaties: Vec<Words> = Vec::new();
     for (id, uur) in uren {
         let relatie = id_of(uur, "projectId").and_then(|p| projecten.get(&p));
         match relatie {
@@ -374,7 +376,7 @@ pub(super) fn uren_bij_factuur(
                 return Err(format!(
                     "Urenregel {id} hoort bij een project van {}, niet bij de relatie van factuur {}",
                     known(r.relatie.clone()),
-                    text_of(factuur, "factuurNummer")
+                    theirs(text_of(factuur, "factuurNummer"))
                 ));
             }
             None => {
@@ -388,12 +390,12 @@ pub(super) fn uren_bij_factuur(
     let datum = factuur
         .get("factuurDatum")
         .and_then(datum_of)
-        .map_or("onbekend".to_owned(), nl_datum);
+        .map_or("onbekend".words(), nl_datum);
     let mut lines = vec![
-        line("Factuur", &nummer),
+        line("Factuur", theirs(&nummer)),
         line("Relatie", known(text_of(factuur, "relatieBedrijf"))),
         line("Factuurdatum", datum),
-        line("Relatie van de uren", relaties.join(", ")),
+        line("Relatie van de uren", Words::join(relaties, ", ")),
     ];
     let (mut totaal_uren, mut totaal_km) = (0.0, 0.0);
     for (id, uur) in uren {
@@ -401,31 +403,31 @@ pub(super) fn uren_bij_factuur(
         totaal_uren += number("aantalUren");
         totaal_km += number("aantalKilometers");
         lines.push(line(
-            &format!("Urenregel {id}"),
-            format!(
-                "{}, {}, {}: {} uur, {} km",
+            ours!("Urenregel {}", id),
+            ours!(
+                "{} uur, {} km op {}: {}, {}",
+                getal(number("aantalUren")),
+                getal(number("aantalKilometers")),
                 uur.get("datum")
                     .and_then(datum_of)
-                    .map_or("onbekend".to_owned(), nl_datum),
+                    .map_or("onbekend".words(), nl_datum),
                 namen.project(id_of(uur, "projectId")),
-                namen.activiteit(id_of(uur, "activiteitId")),
-                getal(number("aantalUren")),
-                getal(number("aantalKilometers"))
+                namen.activiteit(id_of(uur, "activiteitId"))
             ),
         ));
     }
     lines.push(line(
         "Samen",
-        format!("{} uur en {} km", getal(totaal_uren), getal(totaal_km)),
+        ours!("{} uur en {} km", getal(totaal_uren), getal(totaal_km)),
     ));
     lines.push(line(
         "Gevolg",
-        format!("de uren komen als regels op de bestaande factuur {nummer}, die daardoor verandert. Dit is niet terug te draaien."),
+        ours!("de uren komen als regels op de bestaande factuur {}, die daardoor verandert. Dit is niet terug te draaien.", theirs(&nummer)),
     ));
     let ids: Vec<u64> = uren.iter().map(|(id, _)| *id).collect();
     Ok(Built {
         body: json!({"uren": ids, "factuurId": factuur_id}),
-        title: format!("Uren op factuur {nummer} zetten"),
+        title: ours!("Uren op factuur {} zetten", theirs(&nummer)),
         lines,
     })
 }

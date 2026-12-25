@@ -266,7 +266,7 @@ async fn proposals_have_the_shapes_of_the_contract() {
         (&mail["right"], &mail["for_good"]),
         (&json!("send"), &json!(true))
     );
-    assert_eq!(mail["what"], "Factuur F00012 mailen");
+    assert_eq!(mail["what"], "Factuur «F00012» mailen");
     assert_eq!(
         mail["warnings"],
         json!([]),

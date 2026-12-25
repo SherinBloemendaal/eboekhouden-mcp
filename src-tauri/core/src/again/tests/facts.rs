@@ -83,7 +83,7 @@ async fn a_booking_as_facts() {
     );
     let words = words(&fake, id);
     for line in [
-        "Relatie: 812 Houthandel De Eik",
+        "Relatie: 812 «Houthandel De Eik»",
         "Btw: 222,89",
         "Totaal: 1284,29",
     ] {
@@ -168,7 +168,9 @@ async fn a_btw_that_is_not_sure_is_not_said() {
             "{regels}"
         );
         assert_eq!(
-            words(&fake, id).iter().any(|w| w.starts_with("Totaal: ")),
+            words(&fake, id)
+                .iter()
+                .any(|w| w.starts_with("Totaal: ") && !w.contains("rekent e-Boekhouden uit")),
             !total.is_null()
         );
     }
@@ -227,7 +229,7 @@ async fn what_is_sent_stands_in_the_words() {
                     let day = day.as_str().unwrap();
                     format!("{}-{}-{}", &day[8..], &day[5..7], &day[..4])
                 }
-                ("bedrag", amount) => crate::write::euro(amount.as_f64().unwrap()),
+                ("bedrag", amount) => crate::write::euro(amount.as_f64().unwrap()).to_string(),
                 (_, Value::String(text)) => text.clone(),
                 (_, other) => other.to_string(),
             };
@@ -309,7 +311,7 @@ async fn a_mail_as_facts() {
         (&made["about"], &made["what"], &made["total"]),
         (
             &json!("Houthandel De Eik"),
-            &json!("Factuur F00012 mailen"),
+            &json!("Factuur «F00012» mailen"),
             &json!("12100")
         )
     );
@@ -367,7 +369,7 @@ async fn another_name_is_another_version() {
     assert!(
         now.lines[0]
             .value
-            .contains("Relatie: was 812 Houthandel De Eik, is nu 812 Houthandel De Beuk"),
+            .contains("Relatie: was 812 «Houthandel De Eik», is nu 812 «Houthandel De Beuk»"),
         "{:?}",
         now.lines[0]
     );
@@ -606,7 +608,9 @@ async fn an_edit_is_made_of_what_was_read_last() {
     let now = waits_again(&fake.state, id).await;
     assert!(fake.sent().is_empty(), "{:?}", fake.sent());
     assert!(
-        now.lines.iter().any(|l| l.value == "Hout, tweede levering"),
+        now.lines
+            .iter()
+            .any(|l| l.value == "«Hout, tweede levering»"),
         "{:?}",
         now.lines
     );
@@ -645,7 +649,7 @@ async fn an_edit_does_not_take_the_btw_away() {
             vec![
                 "Btw: rekent e-Boekhouden uit",
                 "Btw was: 21,00",
-                "Totaal: rekent e-Boekhouden uit",
+                "Totaal: 103,50 excl. btw; de btw rekent e-Boekhouden uit",
                 "Totaal was: 121,00",
             ],
             false,
@@ -825,7 +829,7 @@ async fn an_invoice_that_is_changed_or_processed_says_who_it_is_for() {
         assert_eq!(facts["about"], "Houthandel De Eik", "{tool}");
         assert_eq!(facts["total"].as_str(), total, "{tool}");
         let title = fake.state.approvals.get(id).unwrap().record.proposal.title;
-        assert_eq!(facts["what"], title, "{tool}");
+        assert_eq!(facts["what"], title.as_str(), "{tool}");
     }
     // e-Boekhouden took it and does not say whether it did it: that is not failed, for nobody knows.
     for answer in [json!({"verwerkt": 0}), json!({"verwerkt": 2})] {
@@ -842,7 +846,7 @@ async fn an_invoice_that_is_changed_or_processed_says_who_it_is_for() {
         let record = fake.ended(id).await;
         assert_eq!(record.status, Status::Unknown, "{record:?}");
         let note = record.note.unwrap();
-        assert!(note.contains("zei niet of factuur F00012"), "{note}");
+        assert!(note.contains("zei niet of factuur «F00012»"), "{note}");
         assert!(note.contains("bij de facturen, op nummer"), "{note}");
     }
 }
@@ -908,7 +912,7 @@ async fn an_invoice_that_went_to_another_relatie_is_not_named_after_the_first() 
         let title = fake.state.approvals.get(id).unwrap().record.proposal.title;
         let facts = facts(&fake, id);
         assert!(facts["about"].is_null(), "{tool}: {facts}");
-        assert_eq!(facts["what"], title);
+        assert_eq!(facts["what"], title.as_str());
     }
 }
 

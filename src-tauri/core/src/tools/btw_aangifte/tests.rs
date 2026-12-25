@@ -617,7 +617,7 @@ impl Harness {
             .unwrap()
             .lines
             .iter()
-            .map(|l| (l.label.clone(), l.value.clone()))
+            .map(|l| (l.label.to_string(), l.value.to_string()))
             .collect()
     }
 
@@ -1106,7 +1106,7 @@ async fn shows_a_pay_link_after_approval_and_never_pays_opens_or_files() {
     assert!(proposal.danger);
     assert_eq!(
         proposal.title,
-        "Betaallink opvragen: btw-aangifte 3e kwartaal 2026"
+        "Betaallink opvragen: btw-aangifte «3e kwartaal 2026»"
     );
     let lines = eb.lines_of(id);
     assert!(

@@ -13,6 +13,7 @@ use super::{
     KostenplaatsWijzigenArgs, RekeninggroepToevoegenArgs, RekeninggroepWijzigenArgs,
 };
 use crate::approvals::{Line, line};
+use crate::words::{Said, Words, theirs};
 use crate::write::{Built, Kostenplaats};
 
 /// The form's limits: a code of at most 10 characters, an omschrijving of at most 100.
@@ -147,15 +148,11 @@ fn in_groep<'a>(rekeningen: &'a [GridRekening], groep: &Groep) -> Vec<&'a GridRe
 fn in_groep_line(rekeningen: &[GridRekening], groep: &Groep) -> Line {
     let found = in_groep(rekeningen, groep);
     let value = match found.len() {
-        0 => "geen".to_owned(),
-        n => format!(
-            "{n}: {}",
-            found
-                .iter()
-                .map(|r| format!("{} {}", r.code, r.omschrijving))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
+        0 => "geen".words(),
+        n => {
+            let each = |r: &&GridRekening| theirs(format!("{} {}", r.code, r.omschrijving));
+            ours!("{}: {}", n, Words::join(found.iter().map(each), ", "))
+        }
     };
     line("Rekeningen in deze groep", value)
 }
@@ -197,7 +194,10 @@ pub(super) fn which_rekening(
             .find(|r| r.code == code)
             .map(|r| r.id)
             .ok_or_else(|| {
-                format!("Geen grootboekrekening met code {code:?} in deze administratie")
+                format!(
+                    "Geen grootboekrekening met code {code} in deze administratie",
+                    code = theirs(code)
+                )
             }),
         (None, None) => Err("Geef id of code van de grootboekrekening".into()),
     }
@@ -228,16 +228,17 @@ fn pick_categorie<'a>(categorieen: &'a [Categorie], wanted: &str) -> Result<&'a 
         Some(c) if !c.restricted => Ok(c),
         Some(c) => Err(format!(
             "De categorie {} is in e-Boekhouden niet te kiezen voor een rekening",
-            categorie_label(c)
+            theirs(categorie_label(c))
         )),
         None => Err(format!(
-            "Onbekende categorie {wanted:?}. Kies uit: {}",
+            "Onbekende categorie {wanted}. Kies uit: {}",
             categorieen
                 .iter()
                 .filter(|c| !c.restricted)
-                .map(categorie_label)
+                .map(|c| theirs(categorie_label(c)).to_string())
                 .collect::<Vec<_>>()
-                .join(", ")
+                .join(", "),
+            wanted = theirs(wanted)
         )),
     }
 }
@@ -275,9 +276,8 @@ fn pick_groep<'a>(groepen: &'a [Groep], wanted: &str) -> Result<Option<&'a Groep
                     .to_owned()
             } else {
                 format!(
-                    "Onbekende rekeninggroep {wanted:?}. Kies uit: {}",
-                    groepen.iter().map(groep_label).collect::<Vec<_>>().join(", ")
-                )
+                    "Onbekende rekeninggroep {wanted}. Kies uit: {}",
+                    groepen.iter().map(|g| theirs(groep_label(g)).to_string()).collect::<Vec<_>>().join(", "), wanted = theirs(wanted))
             }
         })
 }
@@ -286,15 +286,14 @@ fn groep_label(g: &Groep) -> String {
     format!("{} {}", g.code, g.naam)
 }
 
-fn groep_naam(groepen: &[Groep], code: &str) -> String {
+fn groep_naam(groepen: &[Groep], code: &str) -> Words {
     if code.is_empty() {
-        return "(geen)".to_owned();
+        return "(geen)".words();
     }
     groepen
         .iter()
         .find(|g| g.code == code)
-        .map(groep_label)
-        .unwrap_or_else(|| code.to_owned())
+        .map_or_else(|| theirs(code), |g| theirs(groep_label(g)))
 }
 
 fn text_of(value: &Value, key: &str) -> String {
@@ -325,7 +324,8 @@ pub(super) fn grootboekrekening_nieuw(
     if let Some(taken) = rekeningen.iter().find(|r| r.code == code) {
         return Err(format!(
             "Er is al een grootboekrekening met code {code}: {}",
-            taken.omschrijving
+            theirs(&taken.omschrijving),
+            code = theirs(&code)
         ));
     }
     // The form starts on Winst en Verlies (VW).
@@ -337,17 +337,20 @@ pub(super) fn grootboekrekening_nieuw(
     body.insert("rekeningCategorie".into(), json!(categorie.code));
     body.insert("inactief".into(), json!(false));
     let mut lines = vec![
-        line("Code", &code),
-        line("Omschrijving", &omschrijving),
-        line("Categorie", categorie_label(categorie)),
+        line("Code", theirs(&code)),
+        line("Omschrijving", theirs(&omschrijving)),
+        line("Categorie", theirs(categorie_label(categorie))),
     ];
     if let Some(groep) = groep {
         body.insert("rekeningGroepCode".into(), json!(groep.code));
-        lines.push(line("Groep", groep_label(groep)));
+        lines.push(line("Groep", theirs(groep_label(groep))));
     }
     Ok(Built {
         body: Value::Object(body),
-        title: format!("Grootboekrekening toevoegen: {code} {omschrijving}"),
+        title: ours!(
+            "Grootboekrekening toevoegen: {}",
+            theirs(format!("{} {}", code, omschrijving))
+        ),
         lines,
     })
 }
@@ -376,10 +379,13 @@ pub(super) fn grootboekrekening_gewijzigd(
         .and_then(Value::as_bool)
         .unwrap_or(false);
 
-    let mut lines = vec![line("Rekening", format!("{code_was} {omschrijving_was}"))];
-    let mut change = |label: &str, was: String, wordt: String| {
-        lines.push(line(&format!("{label} was"), was));
-        lines.push(line(&format!("{label} wordt"), wordt));
+    let mut lines = vec![line(
+        "Rekening",
+        theirs(format!("{} {}", code_was, omschrijving_was)),
+    )];
+    let mut change = |label: &'static str, was: Words, wordt: Words| {
+        lines.push(line(ours!("{} was", label), was));
+        lines.push(line(ours!("{} wordt", label), wordt));
     };
     let mut serious = false;
 
@@ -389,11 +395,12 @@ pub(super) fn grootboekrekening_gewijzigd(
         if nieuw != code_was {
             if let Some(taken) = rekeningen.iter().find(|r| r.code == nieuw && r.id != id) {
                 return Err(format!(
-                    "Er is al een grootboekrekening met code {nieuw}: {}",
-                    taken.omschrijving
+                    "Er is al een grootboekrekening met code {}: {}",
+                    theirs(&nieuw),
+                    theirs(&taken.omschrijving)
                 ));
             }
-            change("Code", code_was.clone(), nieuw.clone());
+            change("Code", theirs(&code_was), theirs(&nieuw));
             serious = true;
             code = nieuw;
         }
@@ -402,7 +409,7 @@ pub(super) fn grootboekrekening_gewijzigd(
     if let Some(nieuw) = &args.omschrijving {
         let nieuw = required(nieuw, "De omschrijving", OMSCHRIJVING_MAX)?;
         if nieuw != omschrijving_was {
-            change("Omschrijving", omschrijving_was.clone(), nieuw.clone());
+            change("Omschrijving", theirs(&omschrijving_was), theirs(&nieuw));
             omschrijving = nieuw;
         }
     }
@@ -429,8 +436,8 @@ pub(super) fn grootboekrekening_gewijzigd(
             }
             change(
                 "Categorie",
-                categorie_naam(categorieen, &categorie_was),
-                categorie_label(nieuw),
+                theirs(categorie_naam(categorieen, &categorie_was)),
+                theirs(categorie_label(nieuw)),
             );
             serious = true;
             categorie = nieuw.code.clone();
@@ -456,8 +463,8 @@ pub(super) fn grootboekrekening_gewijzigd(
     {
         change(
             "Inactief",
-            ja_nee(inactief_was).to_owned(),
-            ja_nee(nieuw).to_owned(),
+            ja_nee(inactief_was).words(),
+            ja_nee(nieuw).words(),
         );
         inactief = nieuw;
     }
@@ -467,9 +474,7 @@ pub(super) fn grootboekrekening_gewijzigd(
     if serious {
         lines.push(line(
             "Let op",
-            format!(
-                "een andere code of categorie geldt ook voor alle boekingen die al op deze rekening staan; balans en winst-en-verliesrekening veranderen daardoor mee. Het is een ingrijpende wijziging, {ALTIJD}."
-            ),
+            ours!("een andere code of categorie geldt ook voor alle boekingen die al op deze rekening staan; balans en winst-en-verliesrekening veranderen daardoor mee. Het is een ingrijpende wijziging, {}.", ALTIJD),
         ));
     }
 
@@ -493,7 +498,10 @@ pub(super) fn grootboekrekening_gewijzigd(
     Ok((
         Built {
             body: Value::Object(body),
-            title: format!("Grootboekrekening wijzigen: {code_was} {omschrijving_was}"),
+            title: ours!(
+                "Grootboekrekening wijzigen: {}",
+                theirs(format!("{} {}", code_was, omschrijving_was))
+            ),
             lines,
         },
         serious,
@@ -506,12 +514,18 @@ pub(super) fn grootboekrekening_weg(now: &Value, categorieen: &[Categorie]) -> B
     let omschrijving = text_of(now, "omschrijving");
     Built {
         body: Value::Null,
-        title: format!("Grootboekrekening verwijderen: {code} {omschrijving}"),
+        title: ours!(
+            "Grootboekrekening verwijderen: {}",
+            theirs(format!("{} {}", code, omschrijving))
+        ),
         lines: vec![
-            line("Rekening", format!("{code} {omschrijving}")),
+            line("Rekening", theirs(format!("{} {}", code, omschrijving))),
             line(
                 "Categorie",
-                categorie_naam(categorieen, &text_of(now, "rekeningCategorie")),
+                theirs(categorie_naam(
+                    categorieen,
+                    &text_of(now, "rekeningCategorie"),
+                )),
             ),
             line(
                 "Gevolg",
@@ -533,13 +547,17 @@ pub(super) fn rekeninggroep_nieuw(
     if let Some(taken) = groepen.iter().find(|g| g.code == code) {
         return Err(format!(
             "Er is al een rekeninggroep met code {code}: {}",
-            taken.naam
+            theirs(&taken.naam),
+            code = theirs(&code)
         ));
     }
     Ok(Built {
         body: json!({"code": code, "naam": naam}),
-        title: format!("Rekeninggroep toevoegen: {code} {naam}"),
-        lines: vec![line("Code", &code), line("Naam", &naam)],
+        title: ours!(
+            "Rekeninggroep toevoegen: {}",
+            theirs(format!("{} {}", code, naam))
+        ),
+        lines: vec![line("Code", theirs(&code)), line("Naam", theirs(&naam))],
     })
 }
 
@@ -552,7 +570,7 @@ pub(super) fn rekeninggroep_gewijzigd(
     rekeningen: &[GridRekening],
 ) -> Result<(Built, bool), String> {
     let was = groep_of(now, args.id)?;
-    let mut lines = vec![line("Groep", groep_label(&was))];
+    let mut lines = vec![line("Groep", theirs(groep_label(&was)))];
     let mut serious = false;
     let mut code = was.code.clone();
     if let Some(nieuw) = &args.code {
@@ -560,12 +578,13 @@ pub(super) fn rekeninggroep_gewijzigd(
         if nieuw != was.code {
             if let Some(taken) = groepen.iter().find(|g| g.code == nieuw && g.id != args.id) {
                 return Err(format!(
-                    "Er is al een rekeninggroep met code {nieuw}: {}",
-                    taken.naam
+                    "Er is al een rekeninggroep met code {}: {}",
+                    theirs(&nieuw),
+                    theirs(&taken.naam)
                 ));
             }
-            lines.push(line("Code was", &was.code));
-            lines.push(line("Code wordt", &nieuw));
+            lines.push(line("Code was", theirs(&was.code)));
+            lines.push(line("Code wordt", theirs(&nieuw)));
             serious = true;
             code = nieuw;
         }
@@ -574,8 +593,8 @@ pub(super) fn rekeninggroep_gewijzigd(
     if let Some(nieuw) = &args.naam {
         let nieuw = required(nieuw, "De naam", GROEP_MAX)?;
         if nieuw != was.naam {
-            lines.push(line("Naam was", &was.naam));
-            lines.push(line("Naam wordt", &nieuw));
+            lines.push(line("Naam was", theirs(&was.naam)));
+            lines.push(line("Naam wordt", theirs(&nieuw)));
             naam = nieuw;
         }
     }
@@ -586,15 +605,13 @@ pub(super) fn rekeninggroep_gewijzigd(
         lines.push(in_groep_line(rekeningen, &was));
         lines.push(line(
             "Let op",
-            format!(
-                "de rekeningen van deze groep verwijzen naar de groep met zijn code, en de overzichten per groep tonen de nieuwe code; {ALTIJD}."
-            ),
+            ours!("de rekeningen van deze groep verwijzen naar de groep met zijn code, en de overzichten per groep tonen de nieuwe code; {}.", ALTIJD),
         ));
     }
     Ok((
         Built {
             body: json!({"code": code, "naam": naam, "id": args.id}),
-            title: format!("Rekeninggroep wijzigen: {}", groep_label(&was)),
+            title: ours!("Rekeninggroep wijzigen: {}", theirs(groep_label(&was))),
             lines,
         },
         serious,
@@ -610,9 +627,9 @@ pub(super) fn rekeninggroep_weg(
     let groep = groep_of(now, id)?;
     Ok(Built {
         body: Value::Null,
-        title: format!("Rekeninggroep verwijderen: {}", groep_label(&groep)),
+        title: ours!("Rekeninggroep verwijderen: {}", theirs(groep_label(&groep))),
         lines: vec![
-            line("Groep", groep_label(&groep)),
+            line("Groep", theirs(groep_label(&groep))),
             in_groep_line(rekeningen, &groep),
             line(
                 "Gevolg",
@@ -712,13 +729,13 @@ pub(super) fn kostenplaats_nieuw(
         None => (0, String::new()),
     };
     let pad = pad_onder(&parent_pad, &omschrijving)?;
-    let mut lines = vec![line("Kostenplaats", &pad)];
+    let mut lines = vec![line("Kostenplaats", theirs(&pad))];
     if parent_id != 0 {
-        lines.push(line("Onder", &parent_pad));
+        lines.push(line("Onder", theirs(&parent_pad)));
     }
     Ok(Built {
         body: json!({"omschrijving": omschrijving, "actief": true, "volledigPad": pad, "parentKostenplaatsId": parent_id}),
-        title: format!("Kostenplaats toevoegen: {pad}"),
+        title: ours!("Kostenplaats toevoegen: {}", theirs(&pad)),
         lines,
     })
 }
@@ -740,13 +757,13 @@ pub(super) fn kostenplaats_gewijzigd(
             .map(|p| p.pad.clone())
             .unwrap_or_else(|| pad_van(lijst, now.parent))
     };
-    let mut lines = vec![line("Kostenplaats", &pad_was)];
+    let mut lines = vec![line("Kostenplaats", theirs(&pad_was))];
     let mut omschrijving = now.omschrijving.clone();
     if let Some(nieuw) = &args.omschrijving {
         let nieuw = kostenplaats_omschrijving(nieuw)?;
         if nieuw != now.omschrijving {
-            lines.push(line("Omschrijving was", &now.omschrijving));
-            lines.push(line("Omschrijving wordt", &nieuw));
+            lines.push(line("Omschrijving was", theirs(&now.omschrijving)));
+            lines.push(line("Omschrijving wordt", theirs(&nieuw)));
             omschrijving = nieuw;
         }
     }
@@ -766,12 +783,15 @@ pub(super) fn kostenplaats_gewijzigd(
     if !onder.is_empty() && omschrijving != now.omschrijving {
         lines.push(line(
             "Onderliggend",
-            format!("hun pad begint met deze omschrijving: {}", onder.join(", ")),
+            ours!(
+                "hun pad begint met deze omschrijving: {}",
+                Words::join(onder.iter().map(theirs), ", ")
+            ),
         ));
     }
     Ok(Built {
         body: json!({"omschrijving": omschrijving, "actief": actief, "volledigPad": pad, "id": now.id}),
-        title: format!("Kostenplaats wijzigen: {pad_was}"),
+        title: ours!("Kostenplaats wijzigen: {}", theirs(&pad_was)),
         lines,
     })
 }
@@ -780,7 +800,7 @@ pub(super) fn kostenplaats_gewijzigd(
 pub(super) fn kostenplaats_weg(id: u64, lijst: &[Kostenplaats]) -> Result<Built, String> {
     let now = find_kostenplaats(lijst, id)?;
     let pad = now.pad.clone();
-    let mut lines: Vec<Line> = vec![line("Kostenplaats", &pad)];
+    let mut lines: Vec<Line> = vec![line("Kostenplaats", theirs(&pad))];
     let onder: Vec<String> = onder(lijst, now).iter().map(|k| k.pad.clone()).collect();
     if onder.is_empty() {
         lines.push(line(
@@ -788,7 +808,7 @@ pub(super) fn kostenplaats_weg(id: u64, lijst: &[Kostenplaats]) -> Result<Built,
             "de kostenplaats verdwijnt; dit is niet terug te draaien",
         ));
     } else {
-        lines.push(line("Eronder", onder.join(", ")));
+        lines.push(line("Eronder", Words::join(onder.iter().map(theirs), ", ")));
         lines.push(line(
             "Gevolg",
             "de kostenplaats en alles eronder worden verwijderd; dit is niet terug te draaien",
@@ -796,7 +816,7 @@ pub(super) fn kostenplaats_weg(id: u64, lijst: &[Kostenplaats]) -> Result<Built,
     }
     Ok(Built {
         body: Value::Null,
-        title: format!("Kostenplaats verwijderen: {pad}"),
+        title: ours!("Kostenplaats verwijderen: {}", theirs(&pad)),
         lines,
     })
 }
@@ -910,9 +930,9 @@ mod tests {
         );
         assert_eq!(
             built.title,
-            "Grootboekrekening toevoegen: 4560 Telefoonkosten"
+            "Grootboekrekening toevoegen: «4560 Telefoonkosten»"
         );
-        assert!(shown(&built).contains(&"Categorie: VW (Winst & verlies)".to_owned()));
+        assert!(shown(&built).contains(&"Categorie: «VW (Winst & verlies)»".to_owned()));
         let mut args = toevoegen();
         args.categorie = Some("balans".into());
         args.groep = Some("Kosten".into());
@@ -920,7 +940,7 @@ mod tests {
             grootboekrekening_nieuw(&args, &rekeningen(), &categorieen(), &groepen()).unwrap();
         assert_eq!(built.body["rekeningCategorie"], "BAL");
         assert_eq!(built.body["rekeningGroepCode"], "KOST");
-        assert!(shown(&built).contains(&"Groep: KOST Kosten".to_owned()));
+        assert!(shown(&built).contains(&"Groep: «KOST Kosten»".to_owned()));
     }
 
     #[test]
@@ -1003,13 +1023,13 @@ mod tests {
             grootboekrekening_gewijzigd(&args, 45, &bankkosten(), &r, &c, &g, false).unwrap();
         assert!(built.body.get("rgscodeId").is_none(), "no RGS, no RGS code");
         assert!(built.body.get("inkoopklasse").is_none());
-        assert_eq!(built.title, "Grootboekrekening wijzigen: 4550 Bankkosten");
+        assert_eq!(built.title, "Grootboekrekening wijzigen: «4550 Bankkosten»");
         assert_eq!(
             shown(&built),
             [
-                "Rekening: 4550 Bankkosten",
-                "Omschrijving was: Bankkosten",
-                "Omschrijving wordt: Bank- en betaalkosten"
+                "Rekening: «4550 Bankkosten»",
+                "Omschrijving was: «Bankkosten»",
+                "Omschrijving wordt: «Bank- en betaalkosten»"
             ]
         );
         // Out of its group, and inactive.
@@ -1036,8 +1056,8 @@ mod tests {
         assert_eq!(built.body["code"], "4551");
         let lines = shown(&built);
         assert!(
-            lines.contains(&"Code was: 4550".to_owned())
-                && lines.contains(&"Code wordt: 4551".to_owned())
+            lines.contains(&"Code was: «4550»".to_owned())
+                && lines.contains(&"Code wordt: «4551»".to_owned())
         );
         assert!(
             lines
@@ -1060,7 +1080,7 @@ mod tests {
             grootboekrekening_gewijzigd(&args, 45, &bankkosten(), &r, &c, &g, false).unwrap();
         assert!(serious);
         assert_eq!(built.body["rekeningCategorie"], "BAL");
-        assert!(shown(&built).contains(&"Categorie was: VW (Winst & verlies)".to_owned()));
+        assert!(shown(&built).contains(&"Categorie was: «VW (Winst & verlies)»".to_owned()));
         // A rekening in a category the form keeps fixed cannot move out of it.
         let bank = json!({"id": 11, "code": "1010", "omschrijving": "Bank", "rekeningCategorie": "FIN", "inactief": false});
         assert!(
@@ -1091,14 +1111,14 @@ mod tests {
         let built = grootboekrekening_weg(&bankkosten(), &categorieen());
         assert_eq!(
             built.title,
-            "Grootboekrekening verwijderen: 4550 Bankkosten"
+            "Grootboekrekening verwijderen: «4550 Bankkosten»"
         );
         assert!(
             shown(&built)
                 .iter()
                 .any(|l| l.contains("niet terug te draaien"))
         );
-        assert!(shown(&built).contains(&"Categorie: VW (Winst & verlies)".to_owned()));
+        assert!(shown(&built).contains(&"Categorie: «VW (Winst & verlies)»".to_owned()));
     }
 
     #[test]
@@ -1110,7 +1130,7 @@ mod tests {
         };
         let built = rekeninggroep_nieuw(&args, &groepen()).unwrap();
         assert_eq!(built.body, json!({"code": "REIS", "naam": "Reiskosten"}));
-        assert_eq!(built.title, "Rekeninggroep toevoegen: REIS Reiskosten");
+        assert_eq!(built.title, "Rekeninggroep toevoegen: «REIS Reiskosten»");
         let taken = RekeninggroepToevoegenArgs {
             code: "KOST".into(),
             naam: "x".into(),
@@ -1161,13 +1181,15 @@ mod tests {
         assert_eq!(built.body["code"], "ALG");
         assert!(shown(&built).iter().any(|l| l.starts_with("Let op:")));
         assert!(
-            shown(&built).contains(&"Rekeningen in deze groep: 1: 4550 Bankkosten".to_owned()),
+            shown(&built).contains(&"Rekeningen in deze groep: 1: «4550 Bankkosten»".to_owned()),
             "{:?}",
             shown(&built)
         );
         let gone = rekeninggroep_weg(7, &now, &rekeningen()).unwrap();
-        assert_eq!(gone.title, "Rekeninggroep verwijderen: KOST Kosten");
-        assert!(shown(&gone).contains(&"Rekeningen in deze groep: 1: 4550 Bankkosten".to_owned()));
+        assert_eq!(gone.title, "Rekeninggroep verwijderen: «KOST Kosten»");
+        assert!(
+            shown(&gone).contains(&"Rekeningen in deze groep: 1: «4550 Bankkosten»".to_owned())
+        );
         let omzet = json!({"id": 8, "code": "OMZ", "naam": "Omzet"});
         let empty = rekeninggroep_weg(8, &omzet, &rekeningen()).unwrap();
         assert!(shown(&empty).contains(&"Rekeningen in deze groep: geen".to_owned()));
@@ -1250,9 +1272,9 @@ mod tests {
         );
         assert_eq!(
             built.title,
-            "Kostenplaats toevoegen: Projecten>Noord>Groningen"
+            "Kostenplaats toevoegen: «Projecten>Noord>Groningen»"
         );
-        assert!(shown(&built).contains(&"Onder: Projecten>Noord".to_owned()));
+        assert!(shown(&built).contains(&"Onder: «Projecten>Noord»".to_owned()));
         let inactive = KostenplaatsToevoegenArgs {
             omschrijving: "X".into(),
             onder_id: Some(503),
@@ -1329,7 +1351,7 @@ mod tests {
             built.body,
             json!({"omschrijving": "Noord-Nederland", "actief": true, "volledigPad": "Projecten>Noord-Nederland", "id": 502})
         );
-        assert_eq!(built.title, "Kostenplaats wijzigen: Projecten>Noord");
+        assert_eq!(built.title, "Kostenplaats wijzigen: «Projecten>Noord»");
         let top = KostenplaatsWijzigenArgs {
             id: 501,
             omschrijving: Some("Werk".into()),
@@ -1377,17 +1399,17 @@ mod tests {
         };
         let built = kostenplaats_gewijzigd(&args, &lijst).unwrap();
         assert_eq!(built.body["volledigPad"], "Werk>Projecten>Zuid");
-        assert_eq!(built.title, "Kostenplaats wijzigen: Werk>Projecten>Noord");
+        assert_eq!(built.title, "Kostenplaats wijzigen: «Werk>Projecten>Noord»");
     }
 
     #[test]
     fn deleting_a_kostenplaats_names_what_is_under_it() {
         let built = kostenplaats_weg(501, &lijst()).unwrap();
-        assert_eq!(built.title, "Kostenplaats verwijderen: Projecten");
+        assert_eq!(built.title, "Kostenplaats verwijderen: «Projecten»");
         // Every level below, not only the first.
         assert!(
             shown(&built)
-                .contains(&"Eronder: Projecten>Noord, Projecten>Noord>Groningen".to_owned()),
+                .contains(&"Eronder: «Projecten>Noord», «Projecten>Noord>Groningen»".to_owned()),
             "{:?}",
             shown(&built)
         );

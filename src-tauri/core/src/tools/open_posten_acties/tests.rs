@@ -57,7 +57,7 @@ fn reads_grid_rows_whatever_the_case_of_their_names() {
     assert_eq!(rows(&json!({"data": [{"id": 1}]})).len(), 1);
     assert_eq!(moment("2026-11-06T00:00:00"), "06-11-2026");
     assert_eq!(moment("2026-11-06T14:03:12"), "06-11-2026 14:03");
-    assert_eq!(moment("gisteren"), "gisteren");
+    assert_eq!(moment("gisteren"), "«gisteren»");
 }
 
 #[test]
@@ -116,19 +116,19 @@ fn a_reminder_names_template_recipients_and_amounts() {
         })
     );
     assert_eq!(built.title, "Herinneringen versturen voor 2 facturen");
-    assert_eq!(label(&built, "Sjabloon"), Some("Eerste herinnering"));
+    assert_eq!(label(&built, "Sjabloon"), Some("«Eerste herinnering»"));
     assert_eq!(
         label(&built, "Onderwerp"),
-        Some("Herinnering factuur [FACTNUMMER]")
+        Some("«Herinnering factuur [FACTNUMMER]»")
     );
     assert_eq!(
         label(&built, "Tekst"),
-        Some("Beste [NAAM],\nFactuur [FACTNUMMER] staat nog open: [OPENSTAAND].")
+        Some("«Beste [NAAM],\nFactuur [FACTNUMMER] staat nog open: [OPENSTAAND].»")
     );
     assert_eq!(
         label(&built, "Relatie"),
         Some(
-            "Bakkerij Jansen: bekende e-mailadressen: debiteuren@jansen.example (herinneringen), info@jansen.example (algemeen)"
+            "«Bakkerij Jansen»: bekende e-mailadressen «debiteuren@jansen.example (herinneringen), info@jansen.example (algemeen)»"
         )
     );
     assert!(
@@ -142,8 +142,8 @@ fn a_reminder_names_template_recipients_and_amounts() {
         built.lines
     );
     assert_eq!(
-        label(&built, "Factuur F001"),
-        Some("Bakkerij Jansen: nog open € 100,00 van € 121,00, vervaldatum 01-10-2026")
+        label(&built, "Factuur «F001»"),
+        Some("nog open € 100,00 van € 121,00, vervaldatum 01-10-2026: «Bakkerij Jansen»")
     );
     assert_eq!(label(&built, "Totaal openstaand"), Some("€ 150,00"));
     assert_eq!(
@@ -152,7 +152,7 @@ fn a_reminder_names_template_recipients_and_amounts() {
     );
     assert_eq!(
         label(&built, "Kopie naar"),
-        Some("boekhouding@studio.example")
+        Some("«boekhouding@studio.example»")
     );
     assert!(label(&built, "Gevolg").unwrap().contains("echte e-mail"));
 
@@ -166,7 +166,7 @@ fn a_reminder_names_template_recipients_and_amounts() {
     .unwrap();
     assert_eq!(
         one.title,
-        "Herinnering versturen: factuur F001 aan Bakkerij Jansen"
+        "Herinnering versturen: factuur «F001» aan «Bakkerij Jansen»"
     );
     assert_eq!(one.body["KopieSturenNaar"], Value::Null);
     assert_eq!(one.body["FactuurAlsBijlage"], false);
@@ -214,7 +214,7 @@ fn a_reminder_without_address_or_debt_is_refused() {
         built
             .lines
             .iter()
-            .any(|l| l.value.starts_with("Slagerij Pietersen: ")
+            .any(|l| l.value.starts_with("«Slagerij Pietersen»")
                 && l.value.contains("verstuurt dan niets")),
         "{:?}",
         built.lines
@@ -273,15 +273,15 @@ fn writing_off_sends_one_item_per_post_and_shows_what_stays_open() {
     );
     assert_eq!(
         built.title,
-        "Open post afboeken: factuur F001 van Bakkerij Jansen"
+        "Open post afboeken: factuur «F001» van «Bakkerij Jansen»"
     );
     assert_eq!(
-        label(&built, "Factuur F001"),
-        Some("Bakkerij Jansen: nog open € 100,00, afgeboekt € 0,23, blijft open € 99,77")
+        label(&built, "Factuur «F001»"),
+        Some("afgeboekt € 0,23, nog open € 100,00, blijft open € 99,77, van «Bakkerij Jansen»")
     );
     assert_eq!(
         label(&built, "Tegenrekening"),
-        Some("8990 Betalingsverschillen")
+        Some("«8990 Betalingsverschillen»")
     );
     assert_eq!(label(&built, "Datum"), Some("12-11-2026"));
 
@@ -426,7 +426,7 @@ fn an_own_amount_stays_within_what_is_open_and_in_its_direction() {
 fn reads_what_was_written_off() {
     assert_eq!(
         afgeboekt(&json!({"successIds": ["F1"], "errorIds": [{"factuur": "F2", "errorMessage": "Periode is afgesloten"}]})).unwrap(),
-        json!({"afgeboekt": ["F1"], "fouten": ["factuur F2: Periode is afgesloten"]})
+        json!({"afgeboekt": ["F1"], "fouten": ["factuur «F2»: «Periode is afgesloten»"]})
     );
     let none = afgeboekt(&json!({"successIds": [], "errorIds": [{"factuur": "F2", "errorMessage": "Periode is afgesloten"}]})).unwrap_err();
     assert!(none.contains("niets afgeboekt") && none.contains("afgesloten"));
@@ -481,17 +481,17 @@ fn builds_a_payment_file_only_for_posten_that_can_be_paid() {
             .find(|l| l.label == label)
             .map(|l| l.value.as_str())
     };
-    assert_eq!(shown("Betalen van"), Some("NL20INGB0001234567"));
+    assert_eq!(shown("Betalen van"), Some("«NL20INGB0001234567»"));
     assert_eq!(
-        shown("Factuur INK-2"),
-        Some("€ 20,50 naar Bakkerij Jansen, NL91ABNA0417164300")
+        shown("Betaling 2"),
+        Some("€ 20,50 naar «NL91ABNA0417164300» van «Bakkerij Jansen», factuur «INK-2»")
     );
     assert_eq!(shown("Totaal"), Some("€ 120,50"));
     assert_eq!(shown("Op het afschrift"), Some("elke betaling apart"));
     // No IBAN, a wrong IBAN, nothing to pay, no own IBAN: each refused in words, nothing skipped.
     let none = betaalbestand(&posten, &[], "NL20INGB0001234567", false, false).unwrap_err();
     assert!(
-        none.contains("Bakkerij Jansen") && none.contains("geen IBAN"),
+        none.contains("«Bakkerij Jansen»") && none.contains("geen IBAN"),
         "{none}"
     );
     let wrong = Begunstigde {
@@ -530,7 +530,7 @@ fn builds_a_payment_file_only_for_posten_that_can_be_paid() {
             .lines
             .iter()
             .any(|l| l.label == "Let op, al een betaalopdracht"
-                && l.value.contains("INK-1")
+                && l.value.contains("«INK-1»")
                 && l.value.contains("al een betaalopdracht")),
         "{:?}",
         warned.lines
@@ -659,19 +659,19 @@ fn settles_an_invoice_against_its_credit_note() {
     );
     assert_eq!(
         built.title,
-        "Open posten verrekenen: factuur F01195 met F01228 van Bakkerij Jansen"
+        "Open posten verrekenen: factuur «F01195» met «F01228» van «Bakkerij Jansen»"
     );
     assert_eq!(
         label(&built, "Soort"),
         Some("open posten debiteuren (te ontvangen)")
     );
     assert_eq!(
-        label(&built, "Factuur F01195"),
-        Some("Bakkerij Jansen: nog open € 12,10 van € 121,00, vervaldatum 01-10-2026")
+        label(&built, "Factuur «F01195»"),
+        Some("nog open € 12,10 van € 121,00, vervaldatum 01-10-2026: «Bakkerij Jansen»")
     );
     assert_eq!(
-        label(&built, "Factuur F01228"),
-        Some("Bakkerij Jansen: nog open € -12,10, vervaldatum 01-10-2026")
+        label(&built, "Factuur «F01228»"),
+        Some("nog open € -12,10, vervaldatum 01-10-2026: «Bakkerij Jansen»")
     );
     assert_eq!(label(&built, "Verschil"), Some("€ 0,00"));
     assert!(
@@ -755,7 +755,7 @@ fn settles_an_invoice_against_its_credit_note() {
     )
     .unwrap_err();
     assert!(
-        no_number.contains("geen mutatienummer bij factuur F01228"),
+        no_number.contains("geen mutatienummer bij factuur «F01228»"),
         "{no_number}"
     );
 }
@@ -820,9 +820,9 @@ fn marks_or_archives_only_messages_in_the_inbox() {
     assert_eq!(built.title, "Berichten markeren als gelezen (2)");
     assert_eq!(
         label(&built, "Bericht 31"),
-        Some("10-11-2026 09:15 van Cijfers & Co: Btw Q3")
+        Some("10-11-2026 09:15, van «Cijfers & Co»: «Btw Q3»")
     );
-    assert_eq!(label(&built, "Bericht 32"), Some("11-11-2026 Welkom"));
+    assert_eq!(label(&built, "Bericht 32"), Some("11-11-2026, «Welkom»"));
     let one = berichten_actie(BerichtActie::Archiveren, &[32], &inbox).unwrap();
     assert_eq!(one.title, "Bericht naar het archief");
     assert_eq!(BerichtActie::Archiveren.path(), "bericht/archive");
@@ -854,7 +854,7 @@ fn a_message_goes_to_the_accountant() {
         "Cijfers & Co te Utrecht",
         " Re: Btw Q3 ",
         "Klopt, dank je.\n",
-        Some("bericht 31: Btw Q3"),
+        Some(ours!("bericht {}: {}", 31, crate::words::theirs("Btw Q3"))),
     )
     .unwrap();
     assert_eq!(
@@ -863,9 +863,9 @@ fn a_message_goes_to_the_accountant() {
     );
     assert_eq!(
         label(&built, "Aan"),
-        Some("Cijfers & Co te Utrecht (de accountant van deze administratie)")
+        Some("de accountant van deze administratie, «Cijfers & Co te Utrecht»")
     );
-    assert_eq!(label(&built, "Antwoord op"), Some("bericht 31: Btw Q3"));
+    assert_eq!(label(&built, "Antwoord op"), Some("bericht 31: «Btw Q3»"));
     assert!(bericht("A", "", "x", None).is_err());
     assert!(bericht("A", &"o".repeat(101), "x", None).is_err());
     assert!(bericht("A", "o", "  ", None).is_err());
@@ -887,13 +887,13 @@ fn a_check_request_names_its_period() {
         maand.body,
         json!({"periodeType": "M", "jaar": 2026, "maand": 3, "kwartaal": 4, "opmerking": "Graag"})
     );
-    assert_eq!(maand.title, "Controle-opdracht aanvragen: maart 2026");
+    assert_eq!(maand.title, "Controle-opdracht aanvragen: «maart 2026»");
     let kwartaal = controle_aanvraag("A", true, 2025, None, Some(2), "", (2026, 11, 12)).unwrap();
     assert_eq!(
         kwartaal.body,
         json!({"periodeType": "K", "jaar": 2025, "maand": 11, "kwartaal": 2, "opmerking": ""})
     );
-    assert_eq!(label(&kwartaal, "Periode"), Some("2e kwartaal 2025"));
+    assert_eq!(label(&kwartaal, "Periode"), Some("«2e kwartaal 2025»"));
     assert_eq!(label(&kwartaal, "Opmerking"), None);
     assert!(controle_aanvraag("A", false, 2017, None, None, "", (2026, 11, 12)).is_err());
     assert!(controle_aanvraag("A", false, 2030, None, None, "", (2026, 11, 12)).is_err());
@@ -911,10 +911,10 @@ fn an_accountant_approves_or_rejects_a_period() {
         built.body,
         json!({"id": 12, "accept": false, "opmerking": "De bank sluit niet aan"})
     );
-    assert_eq!(built.title, "Controle-opdracht afkeuren: Oktober 2026");
+    assert_eq!(built.title, "Controle-opdracht afkeuren: «Oktober 2026»");
     assert_eq!(
         label(&built, "Opmerkingen van de klant"),
-        Some("Graag voor de 15e")
+        Some("«Graag voor de 15e»")
     );
     assert!(controle_beoordeling(12, &opdracht, true, &"x".repeat(8001)).is_err());
 }
@@ -1314,7 +1314,7 @@ mod end_to_end {
         );
         let (is_error, text) = client.call("betaalbestand_maken", betalen(&dir)).await;
         assert!(
-            is_error && text.contains("Bakkerij Jansen") && text.contains("geen IBAN"),
+            is_error && text.contains("«Bakkerij Jansen»") && text.contains("geen IBAN"),
             "{text}"
         );
         assert!(
@@ -1351,8 +1351,9 @@ mod end_to_end {
             "Betaalbestand maken: 1 factuur voor € 100,00"
         );
         assert!(
-            proposal.lines.iter().any(|l| l.label == "Factuur F001"
-                && l.value == "€ 100,00 naar Bakkerij Jansen, NL91ABNA0417164300"),
+            proposal.lines.iter().any(|l| l.label == "Naar"
+                && l.value
+                    == "€ 100,00 naar «NL91ABNA0417164300» van «Bakkerij Jansen», factuur «F001»"),
             "{:?}",
             proposal.lines
         );
@@ -1368,7 +1369,7 @@ mod end_to_end {
         assert!(
             now.lines[0]
                 .value
-                .contains("is nu € 100,00 naar Bakkerij Jansen, NL02ABNA0123456789"),
+                .contains("is nu € 100,00 naar «NL02ABNA0123456789» van «Bakkerij Jansen»"),
             "{:?}",
             now.lines[0]
         );
@@ -1602,9 +1603,8 @@ mod end_to_end {
             warned
                 .iter()
                 .any(|l| l.label == "Let op, al eerder verstuurd"
-                    && l.value.contains(&format!(
-                        "factuur F001 van Bakkerij Jansen in voorstel {id} "
-                    ))),
+                    && l.value.contains(&format!("\nvoorstel {id} (gevraagd op "))
+                    && l.value.ends_with("«factuur F001 van Bakkerij Jansen»")),
             "{warned:?}"
         );
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1754,7 +1754,7 @@ mod end_to_end {
         assert!(proposal.danger);
         assert_eq!(
             proposal.title,
-            "Herinnering versturen: factuur F001 aan Bakkerij Jansen"
+            "Herinnering versturen: factuur «F001» aan «Bakkerij Jansen»"
         );
         let line = |label: &str| {
             proposal
@@ -1765,13 +1765,13 @@ mod end_to_end {
         };
         assert_eq!(
             line("Relatie").as_deref(),
-            Some("Bakkerij Jansen: bekende e-mailadressen: info@jansen.example (algemeen)")
+            Some("«Bakkerij Jansen»: bekende e-mailadressen «info@jansen.example (algemeen)»")
         );
         assert_eq!(
-            line("Factuur F001").as_deref(),
-            Some("Bakkerij Jansen: nog open € 100,00 van € 121,00, vervaldatum 01-10-2026")
+            line("Factuur «F001»").as_deref(),
+            Some("nog open € 100,00 van € 121,00, vervaldatum 01-10-2026: «Bakkerij Jansen»")
         );
-        assert_eq!(line("Sjabloon").as_deref(), Some("Eerste herinnering"));
+        assert_eq!(line("Sjabloon").as_deref(), Some("«Eerste herinnering»"));
         assert!(
             reads()
                 .iter()
@@ -1825,7 +1825,7 @@ mod end_to_end {
             proposal
                 .lines
                 .iter()
-                .any(|l| l.label == "Tegenrekening" && l.value == "8990 Betalingsverschillen"),
+                .any(|l| l.label == "Tegenrekening" && l.value == "«8990 Betalingsverschillen»"),
             "{:?}",
             proposal.lines
         );
@@ -1888,7 +1888,7 @@ mod end_to_end {
         assert!(proposal.danger);
         assert_eq!(
             proposal.title,
-            "Open posten verrekenen: factuur F001 met C001 van Bakkerij Jansen"
+            "Open posten verrekenen: factuur «F001» met «C001» van «Bakkerij Jansen»"
         );
         assert!(
             proposal
@@ -2011,7 +2011,7 @@ mod end_to_end {
         assert!(proposal.danger);
         assert_eq!(
             proposal.title,
-            "Bericht versturen aan Cijfers & Co te Utrecht: Re: Btw Q3"
+            "Bericht versturen aan de accountant «Cijfers & Co te Utrecht»: «Re: Btw Q3»"
         );
         assert!(changes().is_empty());
         assert!(state.approvals.decide(id, true, 1));
@@ -2178,7 +2178,7 @@ mod end_to_end {
         let id = waiting_id(&text);
         let proposal = up();
         assert!(proposal.danger);
-        assert_eq!(proposal.title, "Controle-opdracht afkeuren: Oktober 2026");
+        assert_eq!(proposal.title, "Controle-opdracht afkeuren: «Oktober 2026»");
         assert!(changes().is_empty(), "nothing is sent before the answer");
         assert!(state.approvals.decide(id, true, 1));
         assert_eq!(settled(&state, id).await, Status::Done);

@@ -167,10 +167,14 @@ pub fn invoice(whole: &Value) -> Invoice {
             .as_u64()
             .and_then(|days| u32::try_from(days).ok()),
         with_vat,
-        // e-Boekhouden's own form writes 0 there, so a 0 says nothing.
-        total: Cents::of(&factuur["totaal"]).filter(|total| total.0 != 0),
+        total: total_of(factuur),
         lines,
     }
+}
+
+/// What an invoice comes to. e-Boekhouden's own form writes 0 there, so a 0 says nothing.
+pub fn total_of(factuur: &Value) -> Option<Cents> {
+    Cents::of(&factuur["totaal"]).filter(|total| total.0 != 0)
 }
 
 /// The btw codes by the name e-Boekhouden's screens give them; another one by its code.

@@ -602,17 +602,15 @@ mod tests {
             assert_eq!(proposal.client, "Claude");
             assert!(!proposal.danger);
             assert!(
-                proposal
-                    .lines
-                    .iter()
-                    .any(|l| l.label == "Regel 1" && l.value == "4550 Bankkosten: 2,00 (Geen btw)"),
+                proposal.lines.iter().any(|l| l.label == "Regel 1"
+                    && l.value == "2,00 op «4550 Bankkosten», btw «Geen btw»"),
                 "{:?}",
                 proposal.lines
             );
             // The bank line was read from e-Boekhouden and is shown as the statement has it; it matches the booking.
             assert!(
                 proposal.lines.iter().any(|l| l.label == "Bankregel"
-                    && l.value == "06-11-2026, -2,00: BCK*Parkeergarage Dams Groningen (id 465233844); deze boeking verwerkt hem"),
+                    && l.value == "deze boeking verwerkt hem: -2,00 van 06-11-2026 (id 465233844): «BCK*Parkeergarage Dams Groningen»"),
                 "{:?}",
                 proposal.lines
             );
@@ -1049,7 +1047,7 @@ mod tests {
         assert!(!is_error, "{text}");
         let id = waiting_id(&text);
         // What the AI client shows the user, and the one way on.
-        assert!(text.contains("4550 Bankkosten: 2,00"), "{text}");
+        assert!(text.contains("2,00 op «4550 Bankkosten»"), "{text}");
         assert!(text.contains("akkoord_geven"), "{text}");
         assert!(
             seen.lock().unwrap().is_empty(),
@@ -1083,7 +1081,7 @@ mod tests {
         assert_eq!(value["resultaat"]["data"]["mutNr"], 3908);
         assert_eq!(
             value["akkoord_in_de_chat"],
-            "Akkoord in de chat via Claude: \"Ja, boek maar\""
+            "Akkoord in de chat via Claude: «Ja, boek maar»"
         );
         assert_eq!(seen.lock().unwrap().len(), 1);
         let record = settled(&state, id).await;
@@ -1376,9 +1374,9 @@ mod tests {
         let (question, _, is_error, text) =
             asked(2, session.clone(), booking.clone(), "decline").await;
         let message = question["message"].as_str().unwrap();
-        assert!(message.starts_with("EB MCP vraagt je akkoord"), "{message}");
-        assert!(message.contains("Account: Studio Noord"), "{message}");
-        assert!(message.contains("4550 Bankkosten: 2,00"), "{message}");
+        assert!(message.starts_with("▸ Met ja: "), "{message}");
+        assert!(message.contains("▸ Bedrijf: «Studio Noord»"), "{message}");
+        assert!(message.contains("2,00 op «4550 Bankkosten»"), "{message}");
         assert_eq!(
             question["requestedSchema"]["properties"],
             serde_json::json!({}),
@@ -2075,9 +2073,11 @@ mod tests {
         let id = waiting_id(&text);
         let proposal = state.approvals.list().into_iter().next().unwrap();
         assert!(
-            proposal.lines.iter().any(
-                |l| l.label == "Bijlage" && l.value.starts_with("factuur-2026-0042.pdf (1 kB)")
-            ),
+            proposal
+                .lines
+                .iter()
+                .any(|l| l.label == "Bijlage"
+                    && l.value.starts_with("«factuur-2026-0042.pdf» (1 kB)")),
             "{:?}",
             proposal.lines
         );
@@ -2323,7 +2323,7 @@ mod tests {
         // Processed already, or not an invoice of this administration: refused before the user is asked.
         let (is_error, text) = process(2, 74).await;
         assert!(
-            is_error && text.contains("Factuur F00074 is al verwerkt op 20-11-2026"),
+            is_error && text.contains("Factuur «F00074» is al verwerkt op 20-11-2026"),
             "{text}"
         );
         let (is_error, text) = process(3, 99).await;
@@ -2340,12 +2340,12 @@ mod tests {
         let (_, text) = process(4, 73).await;
         let id = waiting_id(&text);
         let proposal = state.approvals.list().into_iter().next().unwrap();
-        assert_eq!(proposal.title, "Factuur F00073 verwerken");
+        assert_eq!(proposal.title, "Factuur «F00073» verwerken");
         assert!(
             proposal
                 .lines
                 .iter()
-                .any(|l| l.label == "Debiteurenrekening" && l.value == "1300 Debiteuren"),
+                .any(|l| l.label == "Debiteurenrekening" && l.value == "«1300 Debiteuren»"),
             "{:?}",
             proposal.lines
         );
@@ -2369,7 +2369,7 @@ mod tests {
         );
         let (is_error, text) = process(5, 73).await;
         assert!(
-            is_error && text.contains("Factuur F00073 is al verwerkt"),
+            is_error && text.contains("Factuur «F00073» is al verwerkt"),
             "{text}"
         );
 
@@ -2584,7 +2584,7 @@ mod tests {
         // An account e-Boekhouden does not offer for a statement: refused before the user is asked.
         let (is_error, text) = read_in(2, "4550").await;
         assert!(
-            is_error && text.contains("Het biedt aan: 1010 Bank, 1820 Credit card"),
+            is_error && text.contains("Het biedt aan: «1010 Bank», «1820 Credit card»"),
             "{text}"
         );
         assert!(
@@ -2596,7 +2596,7 @@ mod tests {
         let (_, text) = read_in(3, "1820").await;
         let id = waiting_id(&text);
         let proposal = state.approvals.list().into_iter().next().unwrap();
-        assert_eq!(proposal.title, "Afschrift inlezen: kaart.csv");
+        assert_eq!(proposal.title, "Afschrift inlezen: «kaart.csv»");
         assert!(proposal.danger, "a statement is never a plain change");
         assert_eq!(
             proposal.statement,
@@ -2700,7 +2700,7 @@ mod tests {
                 .proposal
                 .lines
                 .iter()
-                .any(|l| l.label == "Gaat mee" && l.value.starts_with("2 regels")),
+                .any(|l| l.label == "Gaat mee" && l.value.contains(", 2 regels")),
             "{:?}",
             detail.record.proposal.lines
         );
@@ -3335,7 +3335,7 @@ mod tests {
             call("archief_verwijderen", serde_json::json!({"bestand_id": 2})).await;
         assert!(!is_error, "{text}");
         let id = waiting_id(&text);
-        let proposal = decide(false, "Bestand verwijderen: bon-2.pdf").await;
+        let proposal = decide(false, "Bestand verwijderen: «bon-2.pdf»").await;
         assert_eq!(proposal.id, id);
         let (_, status) = call("akkoord_status", serde_json::json!({"voorstel_id": id})).await;
         assert!(status.contains("\"status\":\"geweigerd\""), "{status}");
@@ -3343,7 +3343,7 @@ mod tests {
             proposal
                 .lines
                 .iter()
-                .any(|l| l.value.contains("mutatie 16")),
+                .any(|l| l.value.contains("mutatie «16»")),
             "{:?}",
             proposal.lines
         );
@@ -3352,7 +3352,7 @@ mod tests {
         let (is_error, text) =
             call("archief_verwijderen", serde_json::json!({"bestand_id": 4})).await;
         assert!(
-            is_error && text.contains("waaraan bon-4.pdf is gekoppeld"),
+            is_error && text.contains("waaraan «bon-4.pdf» is gekoppeld"),
             "{text}"
         );
         // A file that is in the bin already is left alone.
@@ -3417,7 +3417,7 @@ mod tests {
             proposal
                 .lines
                 .iter()
-                .any(|l| l.label == "Tekst van text 1 was" && l.value == "FACTUUR"),
+                .any(|l| l.label == "Tekst van «text 1» was" && l.value.contains("FACTUUR")),
             "{:?}",
             proposal.lines
         );
@@ -3425,7 +3425,7 @@ mod tests {
             proposal
                 .lines
                 .iter()
-                .any(|l| l.label == "Tekst van text 1 wordt" && l.value == "FACTUUR 2"),
+                .any(|l| l.label == "Tekst van «text 1» wordt" && l.value == "«FACTUUR 2»"),
             "{:?}",
             proposal.lines
         );

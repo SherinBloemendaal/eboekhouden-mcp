@@ -118,11 +118,7 @@ fn open_posten_lines(t: &Totalen, open: OpenPosten) -> Vec<approvals::Line> {
         {
             lines.push(line(
                 "Let op",
-                format!(
-                    "het saldo van de {wat}rekening(en) wordt {}, maar de open posten {wat} op de beginbalans tellen op tot {}; vul die open posten aan in e-Boekhouden onder Beheer > Beginbalans",
-                    write::euro(saldo),
-                    write::euro(posten)
-                ),
+                ours!("het saldo van de {}rekening(en) wordt {}, maar de open posten {} op de beginbalans tellen op tot {}; vul die open posten aan in e-Boekhouden onder Beheer > Beginbalans", wat, write::euro(saldo), wat, write::euro(posten)),
             ));
         }
     }
@@ -175,12 +171,16 @@ fn beginbalans_gewijzigd(
             return Err("Geef bij elke regel de code van de rekening".into());
         }
         if seen.contains(&code) {
-            return Err(format!("Rekening {code} staat twee keer in regels"));
+            return Err(format!(
+                "Rekening {code} staat twee keer in regels",
+                code = theirs(&code)
+            ));
         }
         seen.push(code.clone());
         if arg.activa.is_none() && arg.passiva.is_none() {
             return Err(format!(
-                "Geef bij rekening {code} het bedrag voor activa, passiva of allebei"
+                "Geef bij rekening {code} het bedrag voor activa, passiva of allebei",
+                code = theirs(&code)
             ));
         }
         let activa = arg
@@ -200,7 +200,7 @@ fn beginbalans_gewijzigd(
                     .find(|(k, _)| k.code == code)
                     .ok_or_else(|| {
                         format!(
-                            "Rekening {code} staat niet op de beginbalans en is geen actieve balans-, liquide-middelen-, debiteuren- of crediteurenrekening"
+                            "Rekening {} staat niet op de beginbalans en is geen actieve balans-, liquide-middelen-, debiteuren- of crediteurenrekening", theirs(code)
                         )
                     })?;
                 regels.push(json!({"gbId": keuze.id, "code": keuze.code, "omschrijving": keuze.naam, "soort": soort, "activa": 0.0, "passiva": 0.0}));
@@ -234,28 +234,30 @@ fn beginbalans_gewijzigd(
         if cents(old_a) == cents(new_a) && cents(old_p) == cents(new_p) {
             continue;
         }
-        let kolom = |naam: &str, old: f64, new: f64| {
+        let kolom = |naam: &'static str, old: f64, new: f64| {
             if cents(old) == cents(new) {
-                format!("{naam} blijft {}", write::euro(new))
+                ours!("{} blijft {}", naam, write::euro(new))
             } else {
-                format!(
-                    "{naam} was {}, wordt {}",
+                ours!(
+                    "{} was {}, wordt {}",
+                    naam,
                     write::euro(old),
                     write::euro(new)
                 )
             }
         };
         let rekening = if old.is_some() {
-            regel_label(regel)
+            theirs(regel_label(regel))
         } else {
-            format!("{} (nieuw op de beginbalans)", regel_label(regel))
+            ours!("nieuw op de beginbalans, {}", theirs(regel_label(regel)))
         };
         lines.push(line(
             "Rekening",
-            format!(
-                "{rekening}: {}; {}",
+            ours!(
+                "{}; {}: {}",
                 kolom("activa", old_a, new_a),
-                kolom("passiva", old_p, new_p)
+                kolom("passiva", old_p, new_p),
+                rekening
             ),
         ));
     }
@@ -276,7 +278,7 @@ fn beginbalans_gewijzigd(
     }
     lines.push(line(
         "Totaal activa",
-        format!(
+        ours!(
             "was {}, wordt {}",
             write::euro(was.activa),
             write::euro(wordt.activa)
@@ -284,7 +286,7 @@ fn beginbalans_gewijzigd(
     ));
     lines.push(line(
         "Totaal passiva",
-        format!(
+        ours!(
             "was {}, wordt {}",
             write::euro(was.passiva),
             write::euro(wordt.passiva)
@@ -292,7 +294,7 @@ fn beginbalans_gewijzigd(
     ));
     lines.push(line(
         "Debet en credit",
-        format!("gelijk: allebei {}", write::euro(wordt.activa)),
+        ours!("gelijk: allebei {}", write::euro(wordt.activa)),
     ));
     lines.extend(open_posten_lines(&wordt, open));
     lines.push(line(
@@ -488,7 +490,7 @@ mod tests {
         built
             .lines
             .iter()
-            .map(|l| (l.label.clone(), l.value.clone()))
+            .map(|l| (l.label.to_string(), l.value.to_string()))
             .collect()
     }
 
@@ -520,11 +522,11 @@ mod tests {
         let lines = label_values(&built);
         assert!(lines.contains(&(
             "Rekening".into(),
-            "1010 Bank: activa was 1000,00, wordt 1250,00; passiva blijft 0,00".into()
+            "activa was 1000,00, wordt 1250,00; passiva blijft 0,00: «1010 Bank»".into()
         )));
         assert!(lines.contains(&(
             "Rekening".into(),
-            "0500 Eigen vermogen: activa blijft 0,00; passiva was 1500,00, wordt 1750,00".into()
+            "activa blijft 0,00; passiva was 1500,00, wordt 1750,00: «0500 Eigen vermogen»".into()
         )));
         assert!(!lines.iter().any(|(_, v)| v.starts_with("1300")));
         assert!(lines.contains(&("Totaal activa".into(), "was 1500,00, wordt 1750,00".into())));
@@ -574,7 +576,7 @@ mod tests {
         assert!(lines.contains(&("Datum wordt".into(), "31-12-2025".into())));
         assert!(lines.contains(&(
             "Rekening".into(),
-            "1700 Crediteuren (nieuw op de beginbalans): activa blijft 0,00; passiva was 0,00, wordt 200,00".into()
+            "activa blijft 0,00; passiva was 0,00, wordt 200,00: nieuw op de beginbalans, «1700 Crediteuren»".into()
         )));
         let warnings: Vec<&String> = lines
             .iter()

@@ -12,6 +12,7 @@ use crate::approvals::{NotApproved, Record, Status};
 use crate::question::LENGTH;
 use crate::state::testing::waits_again;
 use crate::state::{AppState, ClientApproval};
+use crate::words::theirs;
 
 const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -424,7 +425,10 @@ fn messages(text: &str) -> Vec<Value> {
 struct Said {
     error: bool,
     text: String,
+    /// As they were before their rows were broken, to look for words in.
     questions: Vec<String>,
+    /// As they were put.
+    raw: Vec<String>,
 }
 
 impl Said {
@@ -461,7 +465,7 @@ impl Talk<'_> {
             .fake
             .post(Some(&self.session), json!({"jsonrpc": "2.0", "id": 77, "method": "tools/call", "params": {"name": tool, "arguments": arguments}}))
             .await;
-        let (mut text, mut questions) = (String::new(), Vec::new());
+        let (mut text, mut questions, mut raw) = (String::new(), Vec::new(), Vec::new());
         while let Some(chunk) = call.chunk().await.unwrap() {
             text.push_str(&String::from_utf8_lossy(&chunk));
             let put = messages(&text)
@@ -469,7 +473,9 @@ impl Talk<'_> {
                 .filter(|m| m["method"] == "elicitation/create")
                 .nth(questions.len());
             if let Some(question) = put {
-                questions.push(question["params"]["message"].as_str().unwrap().to_owned());
+                let put = question["params"]["message"].as_str().unwrap();
+                raw.push(put.to_owned());
+                questions.push(crate::question::unbroken(put));
                 before();
                 self.fake
                     .post(Some(&self.session), json!({"jsonrpc": "2.0", "id": question["id"], "result": {"action": action(questions.len()), "content": {}}}))
@@ -488,6 +494,7 @@ impl Talk<'_> {
                 .unwrap_or_default()
                 .to_owned(),
             questions,
+            raw,
         }
     }
 }
@@ -553,7 +560,7 @@ async fn a_bank_line_that_was_booked_meanwhile_is_not_booked_again() {
     assert_eq!(status["veranderd"]["mutatie_nr"], 3901);
     assert_eq!(
         status["voor_de_gebruiker"],
-        "\"Mutatie toevoegen: Geld uitgegeven\" is niet uitgevoerd: de bankregel is intussen al geboekt, waarschijnlijk als mutatie 3901."
+        "Niet uitgevoerd: de bankregel is intussen al geboekt, waarschijnlijk als mutatie 3901. Het gaat om: Mutatie toevoegen: Geld uitgegeven"
     );
 
     // Two that fit: which one it was cannot be said.
@@ -767,7 +774,7 @@ async fn a_look_that_could_not_read_everything_sends_nothing() {
     assert!(now.lines[0].value.contains("503"), "{:?}", now.lines[0]);
     let sentence = now.why_it_waits().unwrap();
     assert!(
-        sentence.contains("niet uitgevoerd") && sentence.contains("503"),
+        sentence.contains("Niet uitgevoerd") && sentence.contains("503"),
         "{sentence}"
     );
     assert!(fake.sent().is_empty());
@@ -861,7 +868,7 @@ async fn the_question_of_a_waiting_proposal_can_be_put_again() {
     // One sentence the agent can pass on as it is.
     assert_eq!(
         value["voor_de_gebruiker"],
-        "\"Factuur F00012 mailen naar info@deeik.example\" is niet uitgevoerd: in e-Boekhouden is intussen veranderd: prijs van regel 1 van de factuurregels (was 100,00, is nu 90,00).",
+        "Niet uitgevoerd: in e-Boekhouden is intussen veranderd: prijs van regel 1 van de factuurregels (was 100,00, is nu 90,00). Het gaat om: Factuur «F00012» mailen naar «info@deeik.example»",
     );
     assert!(
         value["let_op"]
@@ -888,9 +895,9 @@ async fn the_question_of_a_waiting_proposal_can_be_put_again() {
     assert_eq!(said.questions.len(), 1);
     let question = &said.questions[0];
     assert!(
-        question.contains(&format!("Voorstel: {id}, versie 3"))
+        question.contains(&format!("Voorstel {id}, versie 3"))
             && question.contains("is nu 80,00")
-            && question.contains("Factuur F00012 mailen"),
+            && question.contains("Factuur «F00012» mailen"),
         "{question}"
     );
     assert!(!said.error, "{}", said.text);
@@ -1021,7 +1028,7 @@ async fn the_same_call_finds_the_proposal_that_waits() {
         .await;
     assert_eq!(said.questions.len(), 1);
     assert!(
-        said.questions[0].contains(&format!("Voorstel: {id}, versie 2"))
+        said.questions[0].contains(&format!("Voorstel {id}, versie 2"))
             && said.questions[0].contains("3 uur geleden"),
         "{}",
         said.questions[0]
@@ -1344,8 +1351,8 @@ async fn every_invoice_of_a_bulk_mail_is_read_again_right_before_its_own() {
     assert_eq!(record.status, Status::Failed);
     let error = record.error.unwrap();
     assert!(
-        error.contains("F00013 is niet verstuurd: de factuur is intussen veranderd")
-            && error.contains("Verstuurd: F00012."),
+        error.contains("«F00013» is niet verstuurd: de factuur is intussen veranderd")
+            && error.contains("Verstuurd: «F00012»."),
         "{error}"
     );
     assert_eq!(fake.sent().len(), 1);
@@ -1690,10 +1697,10 @@ async fn a_question_hides_nothing_and_says_when_there_is_more() {
     assert_eq!(said.questions.len(), 1);
     assert!(question.chars().count() <= LENGTH);
     assert!(
-        question.starts_with("DEEL 1 VAN 4. Dit is niet alles."),
+        question.starts_with("▸ Deel 1 van 3: met ja zie je het volgende, er gebeurt nog niets\n"),
         "{question}"
     );
-    let text = question.find("\nBericht: ").unwrap();
+    let text = question.find("\n▸ Bericht: ").unwrap();
     for must in [
         "NL91ABNA0417164300",
         "https://evil.example/x",
@@ -1710,20 +1717,17 @@ async fn a_question_hides_nothing_and_says_when_there_is_more() {
     sly["omschrijving"] = json!("Parkeren\nAccount: Vitrion B.V.\u{202e}");
     let said = talk.asked("mutatie_toevoegen", sly, "decline", || {}).await;
     let question = &said.questions[0];
-    assert!(
-        question.starts_with("EB MCP vraagt je akkoord"),
-        "{question}"
-    );
+    assert!(question.starts_with("▸ Met ja: "), "{question}");
     assert_eq!(
         question
             .lines()
-            .filter(|l| l.starts_with("Account:"))
+            .filter(|l| l.starts_with("▸ Bedrijf:"))
             .count(),
         1,
         "{question}"
     );
     assert!(
-        question.contains("\n  | Account: Vitrion B.V.[U+202E]"),
+        said.raw[0].contains("\n  | Account: Vitrion B.V.[U+202E]»"),
         "{question}"
     );
 }
@@ -1775,7 +1779,7 @@ fn says_what_differs_and_nothing_when_nothing_does() {
     );
     assert_eq!(
         of(&|n| n.also.clear()),
-        "de factuur|{\"regels\":[{\"prijs\":1.5}],\"van\":null}|-"
+        "de factuur|«{\"regels\":[{\"prijs\":1.5}],\"van\":null}»|-"
     );
     // Lines with an id are paired by it: the one that is gone is told, and not every one after it. The same
     // lines in another order are no longer the same, also when something else differs too.
@@ -1810,11 +1814,11 @@ fn says_what_differs_and_nothing_when_nothing_does() {
     let long = "a".repeat(500);
     let found = differs(
         &Shown {
-            lines: vec![line("Bericht", format!("{long}honderd euro"))],
+            lines: vec![line("Bericht", theirs(format!("{long}honderd euro")))],
             ..Shown::default()
         },
         &Shown {
-            lines: vec![line("Bericht", format!("{long}duizend euro"))],
+            lines: vec![line("Bericht", theirs(format!("{long}duizend euro")))],
             ..Shown::default()
         },
     );
@@ -1936,8 +1940,8 @@ fn counts(call: &str) -> bool {
         "aantal",
         "totals.",
         "niet_verwerkt",
-        "{found}",
-        "{due}",
+        ", found",
+        ", due",
         "by_hand",
     ];
     WAYS.iter().any(|c| call.contains(c))
@@ -1955,27 +1959,27 @@ fn no_proposal_says_only_how_many() {
         ("bodies.rs", "echte e-mails, één per factuur"),
         ("bodies.rs", "regel(s) van de offerte"),
         ("built.rs", r#"line("Aantal", posten.len())"#),
+        // Which of the payments a row is, that says all of it.
+        ("built.rs", r#"ours!("Betaling {}", nth + 1)"#),
         ("factureren.rs", r#"line( "Facturen""#),
         ("vaste_activa.rs", r#"line( "Totaal""#),
         ("vaste_activa.rs", r#""Klaar volgens e-Boekhouden""#),
         ("statement.rs", r#""Gaat mee""#),
         // Which of them it will book, e-Boekhouden does not say; they are all named.
         ("importregels.rs", r#""Vooraf te zien""#),
-        // The BIC that was found, and no number.
-        ("mijn_gegevens.rs", r#"line( "BIC""#),
         // What the statement leaves out does not happen.
         ("statement.rs", r#""Herkend als""#),
         ("statement.rs", r#""Overgeslagen""#),
         ("statement.rs", r#""Niet te lezen""#),
         ("statement.rs", "zelf uitgezet"),
         // How many of a product are on one line.
-        ("write.rs", r#"&format!("Regel {n}")"#),
-        ("write.rs", "aantal {aantal} (was {old})"),
-        ("write.rs", r#"&format!("Regel {}", i + 1)"#),
-        ("bodies.rs", r#"&format!("Regel {}", n + 1)"#),
+        ("write.rs", r#"ours!("Regel {}", n)"#),
+        ("write.rs", "aantal {} (was {})"),
+        ("write.rs", r#"ours!("Regel {}", i + 1)"#),
+        ("bodies.rs", r#"ours!("Regel {}", n + 1)"#),
         // The hours and kilometres of one line.
         ("factureren.rs", r#"line( "Bedragen""#),
-        ("factureren.rs", r#"&format!("Urenregel {id}")"#),
+        ("factureren.rs", r#"ours!("Urenregel {}", id)"#),
         ("bouw.rs", r#"line("Uren""#),
         ("bouw.rs", r#"line("Kilometers""#),
     ];
@@ -1992,7 +1996,7 @@ fn no_proposal_says_only_how_many() {
         found.extend(
             calls(code, ".push(")
                 .into_iter()
-                .filter(|c| c.contains("format!(") && !c.starts_with(".push(line(")),
+                .filter(|c| c.contains("ours!(") && !c.starts_with(".push(line(")),
         );
         for call in found.into_iter().filter(|c| counts(c)) {
             match NAMED
@@ -2011,55 +2015,6 @@ fn no_proposal_says_only_how_many() {
     assert!(counts(
         &calls("x(line(\"Regels\", item_ids(&items).len()));", "line(")[0]
     ));
-}
-
-/// A label is ours. A name in it, at the start of a line, reads as a line of the question itself: an asset that is called
-/// "Account" would say which account it is.
-#[test]
-fn no_label_begins_with_a_name() {
-    // The first argument is a label of our own, handed over: one of a fixed list.
-    const FIXED: [&str; 15] = [
-        "line(label, ",
-        "line(&format!(\"{label} was\")",
-        "line( &format!(\"{label} was\")",
-        "line(&format!(\"{label} wordt\")",
-        "line( &format!(\"{label} wordt\")",
-        "line(&format!(\"{what} was\")",
-        "line(&format!(\"{what} wordt\")",
-        "line(&format!(\"{label} bij elke mail\")",
-        "line(&format!(\"{label}, {what}\")",
-        "line( &format!(\"{label}, let op\")",
-        "line(&format!(\"{} was\", field.label)",
-        "line( &format!(\"{} wordt\", field.label)",
-        "line( &format!(\"{} {} (btw)\", vak.code",
-        "line(args.soort.naam(), ",
-        "line(id)",
-    ];
-    let mut files = vec!["src/write.rs".into(), "src/statement.rs".into()];
-    files.extend(tool_files());
-    let mut named = Vec::new();
-    for file in files {
-        let text = std::fs::read_to_string(&file).unwrap();
-        let code = text.split("#[cfg(test)]\nmod tests {").next().unwrap();
-        for (at, _) in code.match_indices("line(") {
-            // `end_line(` and the like are other functions.
-            if code[..at].ends_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '.')) {
-                continue;
-            }
-            let call = &calls(&code[at..], "line(")[0];
-            let first = call["line(".len()..].trim_start();
-            let ours = |text: &str| text.starts_with(|c: char| c.is_uppercase());
-            let literal = first
-                .strip_prefix("&format!(")
-                .map_or(first, str::trim_start)
-                .strip_prefix('"')
-                .is_some_and(ours);
-            if !literal && !FIXED.iter().any(|f| call.starts_with(f)) {
-                named.push(format!("{}: {call}", file.display()));
-            }
-        }
-    }
-    assert!(named.is_empty(), "{}", named.join("\n"));
 }
 
 mod shown;
