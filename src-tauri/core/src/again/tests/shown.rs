@@ -962,3 +962,45 @@ async fn a_question_rests_a_minute_at_most() {
     approvals.tidy(now_ms() + hour + 1000);
     assert!(approvals.put_question(id, Some("a")).is_ok());
 }
+
+/// The question was open while the machine slept, and the yes comes after its time. Nothing goes out, and he hears why. A no counts all the same.
+#[tokio::test]
+async fn a_yes_that_comes_too_late_goes_nowhere_and_is_told() {
+    let fake = Fake::new(Rights::ASK).await.serve(true).await;
+    let talk = fake.talk().await;
+    *fake.state.answer_wait.lock().unwrap() = Some(Duration::ZERO);
+    let said = talk
+        .asked("mutatie_toevoegen", booking(), "accept", || {})
+        .await;
+    assert!(
+        !said.error && said.json()["status"] == "wacht",
+        "{}",
+        said.text
+    );
+    let tells = said.json()["let_op"].as_str().unwrap().to_owned();
+    assert!(
+        tells.contains("de gebruiker zei ja, maar meer dan 5 minuten"),
+        "{tells}"
+    );
+    let id = said.id();
+    assert!(fake.sent().is_empty());
+    assert_eq!(fake.state.approvals.count(), 1);
+    // Asked again in time it is a yes like any other.
+    *fake.state.answer_wait.lock().unwrap() = None;
+    fake.state.approvals.set_rest(Duration::ZERO);
+    let again = json!({"voorstel_id": id});
+    let said = talk
+        .asked("akkoord_opnieuw_vragen", again, "accept", || {})
+        .await;
+    assert!(!said.error, "{}", said.text);
+    assert_eq!(fake.sent().len(), 1);
+    let mut other = booking();
+    other["omschrijving"] = json!("Tol");
+    other["regels"][0]["bedrag"] = json!(3);
+    *fake.state.answer_wait.lock().unwrap() = Some(Duration::ZERO);
+    let said = talk
+        .asked("mutatie_toevoegen", other, "decline", || {})
+        .await;
+    assert!(said.error, "{}", said.text);
+    assert_eq!(fake.state.approvals.count(), 0);
+}

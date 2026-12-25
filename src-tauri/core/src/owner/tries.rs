@@ -232,11 +232,14 @@ impl Tries {
         crate::logstore::write_private(file, &bytes).map_err(|e| e.to_string())
     }
 
-    /// Writes down that a yes is carried out, before anything is. `Err`: it is not on the disk, and then nothing may be.
-    pub fn begin(&self, one: Try) -> Result<(), String> {
+    /// Writes down that a yes is carried out, before anything is. `Err`: it is not on the disk, and then nothing may be. `believed`: the time in
+    /// seconds, when it can be (clock.rs). By a clock that jumped ahead those of an hour ago would go, and Gideon would tell that nothing came of
+    /// them; without a time none goes.
+    pub fn begin(&self, one: Try, believed: Option<u64>) -> Result<(), String> {
         let mut all = self.lock();
-        let now = one.at;
-        all.retain(|one| one.at + KEPT > now);
+        if let Some(now) = believed {
+            all.retain(|one| one.at + KEPT > now);
+        }
         let before = all.clone();
         make_room(&mut all, &one.action);
         all.push(one);
@@ -281,13 +284,26 @@ mod tests {
         }
     }
 
+    /// A clock that is nine days ahead throws none of them away, and one that can be believed what is too old.
+    #[test]
+    fn a_clock_that_is_wrong_throws_no_try_away() {
+        let tries = Tries::default();
+        let (now, later) = (1_800_000_000, 1_800_000_000 + KEPT + 60);
+        tries.begin(one(now, Some(Ended::DONE)), Some(now)).unwrap();
+        tries.begin(one(later, None), None).unwrap();
+        let there = |tries: &Tries| tries.last("booking").unwrap().len();
+        assert_eq!(there(&tries), 2);
+        tries.begin(one(later + 1, None), Some(later + 1)).unwrap();
+        assert_eq!(there(&tries), 2, "the first one went");
+    }
+
     /// What surely did nothing makes room, the oldest first. All others stay, also above that number.
     #[test]
     fn only_what_did_nothing_goes_before_its_time() {
         let tries = Tries::default();
         let now = 1_800_000_000;
         let begin = |n: u64, ended: Option<Ended>| {
-            tries.begin(one(now + n, None)).unwrap();
+            tries.begin(one(now + n, None), Some(now + n)).unwrap();
             if let Some(ended) = ended {
                 tries.end(&(now + n).to_string(), How::one(ended));
             }
@@ -301,7 +317,10 @@ mod tests {
         }
         let mut other = one(now, Some(Ended::not_done("changed")));
         other.action = "right".into();
-        tries.begin(other).unwrap();
+        {
+            let at = other.at;
+            tries.begin(other, Some(at)).unwrap();
+        }
         let there = || -> Vec<u64> {
             let all = tries.last("booking").unwrap();
             let at = |one: &Value| one["ticket"].as_str().unwrap().parse::<u64>().unwrap() - now;
@@ -336,16 +355,16 @@ mod tests {
         };
         let now = 1_800_000_000;
         for n in 0..50 {
-            tries.begin(one(now + n, None)).unwrap();
+            tries.begin(one(now + n, None), Some(now + n)).unwrap();
             tries.end(&(now + n).to_string(), How::one(Ended::not_done("changed")));
         }
         let before = tries.last("booking");
         std::fs::remove_file(&file).unwrap();
         std::fs::create_dir(&file).unwrap();
-        assert!(tries.begin(one(now + 50, None)).is_err());
+        assert!(tries.begin(one(now + 50, None), Some(now + 50)).is_err());
         assert_eq!(tries.last("booking"), before);
         std::fs::remove_dir(&file).unwrap();
-        tries.begin(one(now + 50, None)).unwrap();
+        tries.begin(one(now + 50, None), Some(now + 50)).unwrap();
         assert_eq!(tries.last("booking").unwrap().len(), 50);
         std::fs::remove_dir_all(&dir).unwrap();
     }

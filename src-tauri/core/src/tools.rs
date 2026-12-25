@@ -34,6 +34,7 @@ use crate::ebapi::Unread;
 use crate::facts::{self, Cents, Facts};
 use crate::reqlog::Outcome;
 use crate::state::{AppEvent, AppState, NotStarted, now_ms};
+use crate::until::{Now, Until};
 use crate::words::{self, Said, Words, figures, theirs, theirs_or};
 use crate::write::{self, Books, Built};
 
@@ -1068,7 +1069,7 @@ struct Progress {
     /// The bank line this change would book is not among the unprocessed ones.
     line_gone: bool,
     /// When the reading of what decides the next request began (`Run::deciding`).
-    deciding: Option<tokio::time::Instant>,
+    deciding: Option<Now>,
 }
 
 impl WriteRun {
@@ -1129,7 +1130,7 @@ impl Run {
     /// at all. Without it the moment of the last read counts, whatever that was about.
     fn deciding(&self) {
         if let Some(write) = &self.write {
-            write.progress().deciding = Some(tokio::time::Instant::now());
+            write.progress().deciding = Some(Now::here());
         }
     }
 
@@ -1414,7 +1415,7 @@ const NOT_NOTED: &str = "EB MCP kon niet op de schijf vastleggen dat deze wijzig
 /// Why nothing leaves while there is a stop, nor on a yes from before one (yes.rs).
 const STOPPED: &str = "EB MCP is gestopt: tot de eigenaar dat opheft gaat er niets naar e-Boekhouden, en een akkoord van daarvoor telt niet meer.";
 /// Why nothing left on a yes that is good for a few minutes only.
-const EXPIRED: &str = "het akkoord was een paar minuten geldig, en dat was om voordat deze wijziging aan de beurt was.";
+const EXPIRED: &str = "het akkoord was maar een beperkte tijd geldig, en die was om voordat deze wijziging aan de beurt was.";
 /// Under this name `mutatie_wijzigen` notes the mutation it begins from (`Run::also`).
 pub(crate) const THE_MUTATION: &str = "de mutatie";
 /// Under this name a tool notes the bank line it books (`Run::also`).
@@ -1572,6 +1573,35 @@ impl Drop for Unfinished<'_> {
 /// How long the AI client has to answer the question of Akkoord via de client. A gateway in between gives up
 /// sooner; this only ends a question nobody answers at all.
 const CLIENT_ANSWER_WAIT: Duration = Duration::from_secs(5 * 60);
+
+/// Another answer was first: what came of that is not said here.
+fn gone_by_now(id: u64) -> String {
+    format!(
+        "Voorstel {id} wacht niet meer op akkoord; er is nu niets goedgekeurd. Kijk met akkoord_status hoe het staat."
+    )
+}
+
+/// What a client tells the user whose yes came too late.
+fn too_late_for(id: u64) -> String {
+    let minutes = CLIENT_ANSWER_WAIT.as_secs() / 60;
+    format!(
+        "Er is niets gewijzigd: de gebruiker zei ja, maar meer dan {minutes} minuten nadat de vraag was gesteld, en dan telt dat niet meer. Zeg dat de gebruiker. Leg het voorstel opnieuw voor met akkoord_opnieuw_vragen (voorstel_id {id}), of trek het in met akkoord_intrekken als het niet meer nodig is. Doe deze aanroep niet opnieuw."
+    )
+}
+
+/// What an answer to such a question counts for: a yes that came after its time is no answer. The time of the client stands still while the
+/// machine sleeps. A no is one at any time.
+fn in_time(
+    answer: rmcp::model::ElicitationAction,
+    good: Until,
+    now: Now,
+) -> rmcp::model::ElicitationAction {
+    use rmcp::model::ElicitationAction::{Accept, Cancel};
+    match answer {
+        Accept if good.is_over(now) => Cancel,
+        answer => answer,
+    }
+}
 
 fn client_name(context: &RequestContext<RoleServer>) -> String {
     context
@@ -2690,6 +2720,12 @@ impl EbMcp {
                 // No fields: the answer is the yes or the no itself.
                 requested_schema: ElicitationSchema::new(Default::default()),
             };
+            let good = Now::here().within(CLIENT_ANSWER_WAIT);
+            #[cfg(test)]
+            let good = match *self.state.answer_wait.lock().unwrap() {
+                Some(wait) => Now::here().within(wait),
+                None => good,
+            };
             let asked = context
                 .peer
                 .create_elicitation_with_timeout(question, Some(CLIENT_ANSWER_WAIT));
@@ -2703,7 +2739,10 @@ impl EbMcp {
                     _ = progress.tick() => {}
                 }
             };
-            let answered = answered.map(|answer| answer.action);
+            let said_yes =
+                matches!(&answered, Ok(answer) if answer.action == ElicitationAction::Accept);
+            let answered = answered.map(|answer| in_time(answer.action, good, Now::here()));
+            let too_late = said_yes && !matches!(answered, Ok(ElicitationAction::Accept));
             if !matches!(
                 answered,
                 Ok(ElicitationAction::Accept | ElicitationAction::Decline)
@@ -2716,6 +2755,8 @@ impl EbMcp {
                 Ok(ElicitationAction::Decline) => {
                     approvals.end(id, Answer::No(Place::Question), now_ms());
                 }
+                // He did answer, so he has to hear why nothing came of it.
+                Ok(_) if too_late => return self.waiting(id, None, Some(too_late_for(id))),
                 // Nobody said yes and nobody said no.
                 Ok(_) => return self.waiting_answer(id, None),
                 Err(error) => {
@@ -2901,6 +2942,27 @@ impl EbMcp {
         self.state.chat_approval() && !self.state.approvals.by_question(id)
     }
 
+    /// Why a word in the chat does not count for a proposal that was asked too long ago: it is taken back. One that does not wait any more by now
+    /// has nothing to take back. Another yes was first, and then it may well be carried out.
+    pub(crate) fn too_old_for_chat(&self, id: u64, asked_at: u64, now: u64) -> Option<String> {
+        let approvals = &self.state.approvals;
+        let too_old = now.saturating_sub(asked_at) > CHAT_APPROVAL_MAX.as_millis() as u64;
+        if !too_old && !approvals.left_in_chat(id).is_zero() {
+            return None;
+        }
+        let minutes = CHAT_APPROVAL_MAX.as_secs() / 60;
+        let reason = format!(
+            "Vervallen: ouder dan {minutes} minuten voordat er akkoord kwam. Er is niets gewijzigd."
+        );
+        if approvals.withdraw(id, reason, now).is_err() {
+            return Some(gone_by_now(id));
+        }
+        let _ = self.state.events.send(AppEvent::ApprovalsChanged);
+        Some(format!(
+            "Voorstel {id} is ouder dan {minutes} minuten en is daarom ingetrokken; er is niets gewijzigd. Dien de wijziging opnieuw in en vraag de gebruiker opnieuw om akkoord."
+        ))
+    }
+
     /// The answer for a number that is not in the history. One that was given out before may well have been carried out: the
     /// history was cleared, or it is one of long ago.
     fn no_such(&self, id: u64) -> String {
@@ -2924,7 +2986,10 @@ impl EbMcp {
         if !self.in_chat(record.proposal.id) {
             return lapses;
         }
+        // By both clocks: one that was set back would name a moment at which it no longer counts.
+        let left = self.state.approvals.left_in_chat(record.proposal.id);
         let in_chat = record.proposal.asked_at + CHAT_APPROVAL_MAX.as_millis() as u64;
+        let in_chat = in_chat.min(now_ms() + left.as_millis() as u64);
         Some(lapses.map_or(in_chat, |at| at.min(in_chat)))
     }
 
@@ -3453,7 +3518,7 @@ impl EbMcp {
     /// goes without `approve` before it, and the first one of a change marks it as sent: from there on the
     /// change is never tried again, whatever happens. The moment by which it must have left, for the first
     /// request after a look.
-    fn let_go(&self, run: &Run) -> Result<Option<tokio::time::Instant>, Halt> {
+    fn let_go(&self, run: &Run) -> Result<Option<Until>, Halt> {
         let Some(write) = run.write.as_ref() else {
             return Err(Halt::Error(NOT_APPROVED.into()));
         };
@@ -3464,7 +3529,7 @@ impl EbMcp {
         };
         // Read right before this request (`Run::deciding`): then this request goes right after that, or not.
         let deciding = progress.deciding.take();
-        let by = |since: tokio::time::Instant| Some(since + self.state.fresh());
+        let by = |since: Now| Some(since.within(self.state.fresh()));
         if progress.sent {
             return Ok(write.redo.as_ref().and(deciding).and_then(by));
         }
@@ -3509,9 +3574,7 @@ impl EbMcp {
         };
         redo.sent.store(true, std::sync::atomic::Ordering::SeqCst);
         let last = *write.seen.last.lock().unwrap_or_else(|e| e.into_inner());
-        Ok(by(deciding
-            .or(last)
-            .unwrap_or_else(tokio::time::Instant::now)))
+        Ok(by(deciding.or(last).unwrap_or_else(Now::here)))
     }
 
     /// Notes what became of a request that was let go: one that never left was not sent after all, and one
@@ -5621,22 +5684,8 @@ impl EbMcp {
             ));
         }
         let now = crate::state::now_ms();
-        if now.saturating_sub(detail.record.proposal.asked_at)
-            > CHAT_APPROVAL_MAX.as_millis() as u64
-        {
-            let _ = self.state.approvals.withdraw(
-                id,
-                format!(
-                    "Vervallen: ouder dan {} minuten voordat er akkoord kwam. Er is niets gewijzigd.",
-                    CHAT_APPROVAL_MAX.as_secs() / 60
-                ),
-                now,
-            );
-            let _ = self.state.events.send(AppEvent::ApprovalsChanged);
-            return refused(format!(
-                "Voorstel {id} is ouder dan {} minuten en is daarom ingetrokken; er is niets gewijzigd. Dien de wijziging opnieuw in en vraag de gebruiker opnieuw om akkoord.",
-                CHAT_APPROVAL_MAX.as_secs() / 60
-            ));
+        if let Some(why) = self.too_old_for_chat(id, detail.record.proposal.asked_at, now) {
+            return refused(why);
         }
         let how = format!(
             "{} {}: {words}",
@@ -5650,11 +5699,7 @@ impl EbMcp {
             .approve_in_chat(id, args.versie, Place::Chat, how, now)
         {
             Ok(()) => {}
-            Err(NotApproved::Gone) => {
-                return refused(format!(
-                    "Voorstel {id} wacht niet meer op akkoord; er is nu niets goedgekeurd. Kijk met akkoord_status hoe het staat."
-                ));
-            }
+            Err(NotApproved::Gone) => return refused(gone_by_now(id)),
             Err(NotApproved::Changed(is_now)) => {
                 return refused(format!(
                     "Voorstel {id} is nu versie {is_now} en niet meer wat de gebruiker zag; er is niets goedgekeurd. Laat hem zien wat er nu staat (akkoord_status met voorstel_id {id}), vraag opnieuw om akkoord en geef versie {is_now} mee."
@@ -8717,6 +8762,22 @@ mod tests {
             Err(Halt::Refused(_))
         ));
         assert_eq!(state.log.len(), 0);
+    }
+
+    /// Asked at noon, the machine slept, and the yes comes at three.
+    #[test]
+    fn a_yes_to_a_question_that_is_over_is_no_answer() {
+        use rmcp::model::ElicitationAction::{Accept, Cancel, Decline};
+        let good = Now::at(1_000, 50).within(CLIENT_ANSWER_WAIT);
+        let (soon, late, back) = (Now::at(1_299, 349), Now::at(9_000, 9_000), Now::at(5, 350));
+        for (answer, now, is) in [
+            (Accept, soon, Accept),
+            (Accept, late, Cancel),
+            (Accept, back, Cancel),
+            (Decline, late, Decline),
+        ] {
+            assert_eq!(in_time(answer.clone(), good, now), is, "{answer:?} {now:?}");
+        }
     }
 
     #[test]

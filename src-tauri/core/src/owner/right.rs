@@ -155,8 +155,8 @@ async fn carry_out(state: Arc<AppState>, id: Uuid, taken: Taken) -> Value {
         ids: Vec::new(),
         ended: None,
     };
-    let begun = tries.clone();
-    let begun = tokio::task::spawn_blocking(move || begun.begin(begins)).await;
+    let (begun, all) = (tries.clone(), state.clone());
+    let begun = tokio::task::spawn_blocking(move || begun.begin(begins, all.believed_s())).await;
     if let Err(why) = begun.unwrap_or_else(|e| Err(e.to_string())) {
         log::error!("a yes was not carried out, since it could not be written down: {why}");
         return Ended::not_done("other").body();

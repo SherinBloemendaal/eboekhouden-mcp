@@ -26,9 +26,7 @@ impl From<No> for Refused {
         let (status, code) = no.code();
         let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
         let mut refused = Refused::new(status, code, no.says());
-        if let No::Refused(why) = no {
-            refused.reason = why;
-        }
+        refused.reason = no.reason();
         refused
     }
 }

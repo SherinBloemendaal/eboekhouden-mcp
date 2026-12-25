@@ -230,6 +230,11 @@ its form in the table, an example file, its form in `tests/yes.rs`, vectors, and
 **This server checks no signature.** It starts `/usr/local/libexec/gideon-yes/gideon-yes check`, that belongs to root as the list of keys does, with the statement it kept itself, and hears yes or why not. Anything but its one good line is no. The place of that program
 is fixed in the code: a setting that moves it would be a yes.
 
+**The time of a yes goes by two clocks** (`core/src/until.rs`): the one of the machine, and one that nobody sets and that goes on while the machine sleeps. It is over as soon as either says so, at each place that looks: when the ticket is looked up, right after the check, when a test, a right or a resume
+begins, and for a booking in the step in which its first request leaves. Set back while a yes is on its way, the clock of the machine alone would make it good for longer. `gideon-yes` knows that one only, and has the word `over` for it.
+
+- `over` is 409 `no_approval` with `reason` `over`, and says that nothing was done with this yes and nothing will be. So it is only said by the call that found the ticket there and threw it away in that same step: by the word of the program, or by our own look. Of a ticket that is gone there is no `reason`.
+
 **`booking`**, for each of one or more proposals (10 at most: one takes about five calls, there are 60 a minute, and a statement lives five minutes).
 
 1. `prepare` takes the proposals, each with its version and `shown`. `about` has for each its company, kind and version, what it is about with its total, the warnings, all words, the name and SHA-256 of its file, and the lines of an invoice that is mailed, since only those stand in no word. Each has a `mark` of its own: over the arguments it is run with again, the request and what the tool named
@@ -281,7 +286,7 @@ No test calls e-Boekhouden: `EbClient` is made with an address of the test itsel
 - **D:** the vectors of `contract/yes`, copied with their commit: `checks` against a made-up checker, `statements` and `same`. A checker that is not there, takes too long, says two lines or ends with another code. A ticket twice, twice at once, too late, of another proposal; one
   that `expires` while it waits for its turn; a proposal that changed after `prepare` while the others go; ten of which the fifth fails and the sixth gets no answer; a stop at every moment, also for the chat and for a change without a yes; a right taken back while the yes to raise it is on its way.
 - **E:** each part of the ground made wrong on its own; a folder that becomes a link and back all the time while files are read and made; every setting given and still off; and the whole road, from a call that waits to a signature that sends it.
-- Each guard has a test that falls when the guard is taken out.
+- Each guard has a test that falls when the guard is taken out. Not that the second clock goes on while the machine sleeps: no test makes it sleep, that is from the manuals of macOS and Linux.
 
 ## What can go wrong
 
