@@ -105,11 +105,19 @@ public enum ApprovalTexts {
         return "\(unique.dropLast().joined(separator: ", ")) en \(unique.last!)"
     }
 
-    /// "Relatie verwijderen" and "EB MCP proef wachtrij" from "Relatie verwijderen: EB MCP proef wachtrij".
+    /// "Relatie verwijderen" and "«EB MCP proef wachtrij»" from "Relatie verwijderen: «EB MCP proef wachtrij»". Only at a ": " of our own:
+    /// what stands between « and » is of somebody else (words.rs), who can write one too.
     public static func split(_ title: String) -> (what: String, subject: String?) {
-        guard let range = title.range(of: ": ") else { return (title, nil) }
-        let what = title[..<range.lowerBound].trimmingCharacters(in: .whitespaces)
-        let subject = title[range.upperBound...].trimmingCharacters(in: .whitespaces)
+        // By code point: a mark behind the sign, that belongs to the name, would make another letter of it.
+        let letters = title.unicodeScalars
+        var theirs = false
+        let colon = letters.indices.first { at in
+            if letters[at] == "«" { theirs = true } else if letters[at] == "»" { theirs = false }
+            return !theirs && letters[at...].starts(with: ": ".unicodeScalars)
+        }
+        guard let colon else { return (title, nil) }
+        let what = String(letters[..<colon]).trimmingCharacters(in: .whitespaces)
+        let subject = String(letters[colon...].dropFirst(2)).trimmingCharacters(in: .whitespaces)
         return what.isEmpty || subject.isEmpty ? (title, nil) : (what, subject)
     }
 
