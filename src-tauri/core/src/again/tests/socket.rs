@@ -272,9 +272,18 @@ async fn proposals_have_the_shapes_of_the_contract() {
         json!([]),
         "that it is sent for good is no warning"
     );
+    // No more is known than its title. Gideon says it once, and knows it by this.
+    assert_eq!(words["what"], "Relatie wijzigen: «Houthandel De Eik»");
+    assert_eq!(words["about"], "Relatie wijzigen: Houthandel De Eik");
+    let theirs = example("proposal-words");
+    let what = theirs["what"].as_str().unwrap().replace(['«', '»'], "");
+    assert_eq!(theirs["about"], what, "the same there");
+    // And so it is in the history.
+    open.call("DELETE", &Open::no(words)).await.json();
+    let ended = open.get("/history").await["items"][0].clone();
     assert_eq!(
-        words["about"], words["what"],
-        "no more is known than its title"
+        (&ended["about"], &ended["what"]),
+        (&words["about"], &words["what"])
     );
     assert_eq!(open.fake.sent().len(), 0);
 }

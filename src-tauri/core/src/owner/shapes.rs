@@ -12,7 +12,7 @@ use crate::approvals::{
 use crate::readable;
 use crate::reqlog::FailedReads;
 use crate::state::{AppState, ClientApproval, SignedIn, now_ms};
-use crate::words::Words;
+use crate::words::{Words, bare};
 
 /// A moment in whole seconds.
 pub fn moment(ms: u64) -> String {
@@ -164,11 +164,7 @@ pub fn shown(whole: &Whole) -> Value {
     let proposal = &whole.record.proposal;
     let kind = Kind::of(&proposal.tool, proposal.danger);
     let facts = whole.facts.as_ref();
-    let or_title = |text: Option<&String>| {
-        let text = text.map(|text| readable::one_line(text));
-        text.filter(|text| !text.is_empty())
-            .unwrap_or_else(|| readable::one_line(&proposal.title))
-    };
+    let title = readable::one_line(&proposal.title);
     let words = |lines: &[crate::approvals::Line]| -> Vec<Value> {
         let word = |l: &crate::approvals::Line| json!({"label": l.label, "value": l.value});
         lines.iter().map(word).collect()
@@ -193,8 +189,8 @@ pub fn shown(whole: &Whole) -> Value {
         "state": state(whole.record.status),
         "company": {"id": proposal.account_id, "name": readable::one_line(&proposal.account)},
         "right": right(kind),
-        "about": or_title(facts.and_then(|f| f.about.as_ref())),
-        "what": or_title(facts.and_then(|f| f.what.as_ref())),
+        "about": known(facts.and_then(|f| f.about.as_ref())).unwrap_or_else(|| bare(&title)),
+        "what": known(facts.and_then(|f| f.what.as_ref())).unwrap_or_else(|| title.clone()),
         "total": facts.and_then(|f| f.total),
         "client": readable::one_line(&proposal.client),
         "label": readable::one_line(&proposal.label),
@@ -223,6 +219,13 @@ fn said(record: &Record) -> Option<String> {
     said.map(|said| readable::one_line(said))
 }
 
+/// What a proposal is about, or what is done, when a tool says it. Else its title takes the place of both: in `about` without the signs, as every
+/// name there. Gideon says a title once, and knows it by that: `what` without its signs is `about` then.
+fn known(text: Option<&String>) -> Option<String> {
+    let text = text.map(|text| readable::one_line(text));
+    text.filter(|text| !text.is_empty())
+}
+
 /// One change that ended, as a line of the history.
 pub fn change(detail: &Detail) -> Value {
     let record = &detail.record;
@@ -230,11 +233,6 @@ pub fn change(detail: &Detail) -> Value {
     let facts = detail.facts.as_ref();
     let line = |text: &str| readable::one_line(text);
     let title = line(&proposal.title);
-    let known = |text: Option<&String>| {
-        let text = text.map(|text| line(text));
-        text.filter(|text| !text.is_empty())
-            .unwrap_or_else(|| title.clone())
-    };
     // Nobody's when EB MCP refused it by itself, and not known of what an older one wrote.
     let by = match (record.decision, record.place) {
         (Some(Decision::Auto), _) => Some("nobody"),
@@ -258,8 +256,8 @@ pub fn change(detail: &Detail) -> Value {
         "outcome": state(record.status),
         "by": by,
         "place": place,
-        "about": if record.forgotten { String::new() } else { known(facts.and_then(|f| f.about.as_ref())) },
-        "what": known(facts.and_then(|f| f.what.as_ref())),
+        "about": if record.forgotten { String::new() } else { known(facts.and_then(|f| f.about.as_ref())).unwrap_or_else(|| bare(&title)) },
+        "what": known(facts.and_then(|f| f.what.as_ref())).unwrap_or_else(|| title.clone()),
         "total": facts.and_then(|f| f.total),
         "client": line(&proposal.client),
         "ended_at": moment(detail.ended_at()),

@@ -191,7 +191,7 @@ Three pull requests: the queue (a no and a sending back for one version, the mar
 is the only file that knows the shapes of Gideon.
 
 **What somebody else wrote** stands between « and » in every text that is a sentence or a row of EB MCP: `words`, `warnings`, `what`, `stopped` (APPROVAL.md, "What the user reads hides nothing"). A field
-that holds only a name (`about`, a relatie, a ledger, a file) has no signs around it, and its blanks and hidden characters are counted and numbered. An error (`said`) is to be shown as somebody else's.
+that holds only a name (`about`, a relatie, a ledger, a file) has no signs around it, also when the title of a proposal stands in `about` because no more is known: Gideon says a title once, and knows it by `what` without its signs being `about`. Its blanks and hidden characters are counted and numbered. An error (`said`) is to be shown as somebody else's.
 
 **`warnings`** are the lines the queue adds, by their kind, and each line of a tool that begins with "Let op". The kind comes from where the line is made and not from its words. They
 stay in `words` as well. A warning names the other proposals it is about (`proposals`), only those that can still be opened, and the mutation that the one it is about made. A yes says only the kind and the words of it.

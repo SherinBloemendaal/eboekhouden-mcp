@@ -353,6 +353,15 @@ pub fn parts(text: &str) -> Vec<Part<'_>> {
     found
 }
 
+/// A text without the signs, for a field that has none by its form (`about` of owner/shapes.rs). It says no more who wrote what, so it never stands
+/// where that counts without the text it was made of.
+pub fn bare(text: &str) -> String {
+    let pieces = parts(text).into_iter().map(|part| match part {
+        Part::Ours(text) | Part::Theirs(text) => text,
+    });
+    pieces.collect()
+}
+
 /// Cuts a text at every `between` that is ours.
 pub fn split<'a>(text: &'a str, between: &str) -> Vec<&'a str> {
     let mut found = Vec::new();
