@@ -163,6 +163,7 @@ async fn carry_out(state: Arc<AppState>, taken: Taken) -> Value {
         action: BOOKING.action.to_owned(),
         device: taken.device.clone(),
         at: now_ms() / 1000,
+        since: None,
         ids: ids.clone(),
         ended: None,
     };
@@ -239,6 +240,8 @@ async fn came_of(state: &AppState, id: u64, told: tokio::sync::oneshot::Receiver
 
 /// What came of the yeses to proposals, beside the list of those.
 pub(super) fn last_tries(state: &AppState) -> Option<Vec<Value>> {
-    let tries = state.tries().map(|tries| tries.last(BOOKING.action));
+    let tries = state
+        .tries()
+        .map(|tries| tries.last(BOOKING.action, state.believed_s()));
     tries.unwrap_or_else(|| Some(Vec::new()))
 }

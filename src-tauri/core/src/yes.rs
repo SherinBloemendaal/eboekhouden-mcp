@@ -1096,10 +1096,11 @@ mod tests {
     #[test]
     fn whatever_is_no_line_of_the_form_is_no() {
         assert_eq!(heard(b"{\"good\":true,\"device\":\"x\"}\n"), Ok("x".into()));
-        assert_eq!(
-            heard(b"{\"good\": false, \"why\": \"list\"}"),
-            Err(Some("list"))
-        );
+        // As contract/yes of gideon-app names them.
+        for why in ["list", "device", "may", "statement", "signature", "over"] {
+            let line = format!("{{\"good\": false, \"why\": \"{why}\"}}");
+            assert_eq!(heard(line.as_bytes()), Err(Some(why)));
+        }
         for line in [
             "",
             "\n",
