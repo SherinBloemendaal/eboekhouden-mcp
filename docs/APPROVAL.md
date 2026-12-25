@@ -252,7 +252,7 @@ files 0600:
 |---|---|---|
 | `proposal-<id>.json` | The proposal, with the arguments whole, to run its tool again | Until it ended and the history on the disk has that |
 | `proposal-<id>.file` | The bytes of the file it takes along | Until it ended |
-| `proposal-<id>.sent` | From just before the first request: that it may have left, and by what the same change is known. No arguments | Until it ended with a clear outcome and the history has that. Without one: a week after it ended |
+| `proposal-<id>.sent` | From just before the first request: that it may have left, and by what the same change is known. No arguments | Until it ended with a clear outcome and the history has that. Without one: until the user looked, and a week after it ended at least |
 | `proposal-<id>.<part>.damaged` | One that could not be read, or a copy | A week, also while the program runs |
 
 A file is written whole, synced and renamed, and what is in it is checked with a SHA-256 when it is read. A proposal that cannot be

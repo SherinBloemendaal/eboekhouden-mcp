@@ -1007,6 +1007,83 @@ async fn a_payment_that_was_taken_out_is_not_there() {
         .id();
 }
 
+/// e-Boekhouden took it, and its answer does not say whether it did it. That is not failed: it stays in sight until the owner looked.
+/// What it refuses in words is.
+#[tokio::test]
+async fn an_answer_that_does_not_say_it_is_no_refusal() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let talk = fake.talk().await;
+    fake.edits("2026-0141");
+    fake.deletes();
+    let file = fake.dir.join("bon.pdf");
+    std::fs::write(&file, b"%PDF-1.4 bon").unwrap();
+    for (key, value) in [
+        ("GET offerte/nummer/next", json!("OF-1")),
+        ("GET user", json!({"id": 5, "naam": "Lisa de Vries"})),
+        (
+            "GET administratie/mijngegevens",
+            json!({"bedrijf": "Studio Noord", "naam": "Lisa", "geslacht": "v", "adres": "Dam 1", "postcode": "1012 AB", "plaats": "Amsterdam", "email": "a@b.example", "website": ""}),
+        ),
+    ] {
+        fake.answer(key, value);
+    }
+    let quote = json!({
+        "relatie_id": 812, "sjabloon_id": 1, "status_id": 2,
+        "regels": [{"omschrijving": "Advies", "aantal": 1, "prijs": 100, "btw_code": "GEEN", "tegenrekening": "4550"}]
+    });
+    let refused = json!({"errorMessages": ["De periode is afgesloten"], "removedIds": []});
+    let unsaved = json!({"saved": false});
+    let told = json!({"errorMessage": "Te groot"});
+    for (tool, call, sends, no, says) in [
+        (
+            "mutatie_verwijderen",
+            json!({"nr": 3908}),
+            "POST mutatie/bulk/delete",
+            vec![refused, json!({"removedIds": []})],
+            "zei niet of de mutatie is verwijderd",
+        ),
+        (
+            "archief_uploaden",
+            json!({"pad": file.to_str().unwrap()}),
+            "POST folder/upload",
+            vec![unsaved, told],
+            "zei niet of het bestand is opgeslagen",
+        ),
+        (
+            "offerte_toevoegen",
+            quote,
+            "POST offerte",
+            vec![json!({"__status": 400})],
+            "gaf de nieuwe offerte niet terug",
+        ),
+        (
+            "bedrijfsgegevens_wijzigen",
+            json!({"website": "www.studionoord.example"}),
+            "PUT administratie/mijngegevens",
+            vec![json!({"__status": 400})],
+            "bevestigde het opslaan niet",
+        ),
+    ] {
+        let approvals = &fake.state.approvals;
+        // What was refused first, for after an `onbekend` the same one warns.
+        let answers = no.into_iter().map(|no| (no, Status::Failed));
+        for (answer, ends) in answers.chain([(Value::Null, Status::Unknown)]) {
+            fake.answer(sends, answer.clone());
+            let said = talk.call(tool, call.clone()).await;
+            assert!(!said.error, "{tool}: {}", said.text);
+            let id = said.id();
+            assert!(approvals.decide(id, true, now_ms()));
+            let record = fake.ended(id).await;
+            assert_eq!(record.status, ends, "{tool} {answer}: {record:?}");
+            if ends == Status::Unknown {
+                let note = record.note.unwrap();
+                assert!(note.contains(says), "{note}");
+                assert!(note.contains("). Kijk eerst in e-Boekhouden "), "{note}");
+            }
+        }
+    }
+}
+
 impl Fake {
     /// Mutation 3908 as it is, an invoice with this number, so it can be edited and deleted.
     pub(super) fn edits(&self, factuur: &str) {

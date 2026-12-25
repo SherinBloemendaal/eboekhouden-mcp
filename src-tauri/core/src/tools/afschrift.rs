@@ -461,11 +461,14 @@ impl EbMcp {
             )
             .await?;
         if !job.ok() {
-            return Err(Halt::Error(format!(
-                "{} Onbekend of er regels zijn ingelezen: kijk bij bankregels, en lees het bestand niet opnieuw in voordat je dat weet.",
-                job.error
-                    .unwrap_or_else(|| "e-Boekhouden gaf een fout bij het inlezen.".into())
-            )));
+            let why = job
+                .error
+                .unwrap_or_else(|| "e-Boekhouden gaf een fout bij het inlezen".into());
+            // Refused in words, or never handed over. Else the change ends `onbekend`, and that says where to look.
+            return Err(Halt::Error(match job.unclear {
+                true => why,
+                false => format!("{why}. {nothing_in}"),
+            }));
         }
         let done = job.json.unwrap_or(Value::Null);
         let created: Vec<Value> = done

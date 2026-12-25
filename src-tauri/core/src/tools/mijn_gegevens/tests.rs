@@ -330,16 +330,11 @@ fn an_empty_invoice_address_needs_its_required_fields() {
 
 #[test]
 fn only_a_real_answer_counts_as_saved() {
-    assert!(saved(json!(true)).is_ok());
-    assert!(saved(json!({"id": 1})).is_ok());
+    for good in [json!(true), json!({"id": 1}), json!("ok")] {
+        assert!(saved(&good), "{good}");
+    }
     for bad in [Value::Null, json!(false), json!("")] {
-        let Err(Halt::Error(message)) = saved(bad) else {
-            panic!("an empty answer counted as saved");
-        };
-        assert!(
-            message.contains("niet bekend") && !message.contains("niets gewijzigd"),
-            "{message}"
-        );
+        assert!(!saved(&bad), "{bad}");
     }
 }
 

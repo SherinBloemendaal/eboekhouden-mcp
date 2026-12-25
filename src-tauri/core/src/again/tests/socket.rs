@@ -709,6 +709,7 @@ async fn what_nobody_looked_at_never_drops_out() {
     assert_eq!(all[0]["about"], "Parkeergarage");
     // The history is damaged after all that time: the folder of proposals still has it.
     state.approvals.save().unwrap();
+    state.approvals.tidy(now_ms() + 400 * 24 * 60 * 60 * 1000);
     let later = super::disk::copied(&open.fake.dir);
     std::fs::write(crate::approvals::history_file(&later), "{").unwrap();
     let later = Open::new(open.fake.started_from(later).await).await;
