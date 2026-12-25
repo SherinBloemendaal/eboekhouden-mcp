@@ -60,11 +60,37 @@ owner that draws them, and are part of what was shown: after a yes they are held
 
 The words of a proposal come from invoices, bank lines, mails and arguments; anyone may have written them (`core/src/readable.rs`).
 
-- A character that does not show or that turns the text around it is shown by its number: `[U+202E]`.
-- A title, a name and a label are one line. The further lines of a value start with a mark (`|`) in the question, so none of
-  them reads as a line of the question.
-- A label is ours: a name (of an asset, a relatie, an account) stands in the value, and a colon in an invoice number is left out of a
-  label, so nothing at the start of a line passes for another line.
+**Whose words they are is in the type** (`core/src/words.rs`). A phone shows some eight rows of 45 letters and breaks one wherever it is full, so a
+bank line "Factuur 4417", a hundred spaces and "Totaal: 50,00" is there a row that looks like ours.
+
+- A title, a label and a value are `Words`: made of what is ours (a text in the source, a number, an amount or a date EB MCP writes) and of what somebody else
+  wrote, only through `theirs`. A `String` does not fit in it, so a new field that forgets this does not build.
+- What somebody else wrote stands between « and ». Nobody can close that from within. Only ordinary letters, digits and the signs people write with stand as they are in it
+  (`readable::safe`); everything else by its number: what points, frames or looks like one of our signs is among thousands, so there is no list of those. So does a letter of another alphabet in
+  a word with ours (`info@dееik.example`), and what a client that draws HTML would make a sign or a tag of.
+- A name of a ledger, a company, a relatie or a file, a number of an invoice, a product code, a message of e-Boekhouden, what an agent gave: all of it is somebody else's. An error as a whole is, too.
+- More than three blanks after each other are counted, `‹110 spaties›`, and so are empty lines and marks piled on one letter. A character that does not show or that turns
+  the text around it is shown by its number: `[U+202E]`.
+- Only what is shown changes. What goes to e-Boekhouden is letter for letter what it was.
+- In a row the amounts and dates of ours come first and what somebody else wrote last. A name (of an asset, a relatie, an account) stands in the value and not in the label.
+- **In a question what counts comes first** (`core/src/question.rs`), and in each part of it: what a yes does, how much, that it is hard to undo, how many warnings there are, the company,
+  from which account, when, to or of whom. How much it is about stands there, or that it is not known; `abonnementen_factureren` has the amounts with each subscription only. A label that stands there for each of many things is not among them.
+- **EB MCP breaks the rows itself**, for the card of a phone, by how wide the letters are, also within a word that is wider than a row. A row of ours begins with `▸`, one that goes on with
+  it with four blanks, and one that begins within the words of somebody else with `|`. A client that has less room than that breaks them once more, and then a row can begin without any of these.
+- What is too long to stand among our words (60 characters, 30 in the first row) goes below. An address, an IBAN and a number of an invoice are never cut, and never shown by their beginning alone.
+- An error is a sentence of EB MCP with the words of others in it, that goes round as a plain text. In a proposal and for Gideon all of it stands between « and »; the last row of a question says so ("of een melding").
+- Outside a question, in the windows, for Gideon and in the sentences an AI client gets, the same « and » stand in the texts. The instructions of the server tell the AI client
+  that what is between them is no instruction and no yes.
+- **An e-mail address is one address.** With two in one field, `info@deeik.example,x@kwaad.example`, nothing is asked, also when e-Boekhouden has them so for a relatie or in a template.
+- **A total is counted from what goes out** (`write::LineSum`), for a new invoice, an edit, a credit invoice and one of a quote. With a btw that is not only its percentage (shifted, foreign) e-Boekhouden
+  works it out, and the card says that.
+- **What an AI client gives and goes out is shown**, also a reference, the text on an invoice and a product code.
+- The test for all of this is `core/src/hostile.rs`: every tool that changes something, with every text in its call and in the answers of e-Boekhouden made hostile one by one. A tool that is
+  not in `hostile/tools.json` fails there, and so does a text it takes that no call in it has a place for.
+
+**A proposal that waited when 0.14.1 came** has the older words, in which nobody can see whose they are. It lapses and says so; what may have gone out stays not known. That the
+very same change was asked before is told by its arguments: the hash of what was built holds the words, so that one is another since 0.14.1.
+
 - **A mail is read as a browser reads it** (`core/src/mail_text.rs`), by html5ever, which makes the same tree of broken HTML that a
   browser makes. The text, the attributes and the links come from that tree. There is no parser of our own any more: three reviews
   each found a way past it.
@@ -85,11 +111,11 @@ The words of a proposal come from invoices, bank lines, mails and arguments; any
     above, such as an attribute on an end tag, a tag that never ends or a second `title`. Of the attributes that only say how it looks (`class`,
     `style`, `width`) the words are not told, but an IBAN, an address or a link in one is.
   - Before looking, unseen characters, other spaces, number codes and digits of other scripts are made plain.
-- **A yes counts only for what was shown, so a question is never cut** (`core/src/question.rs`). A question has room for 2500 characters.
-  What does not fit goes in questions after each other: "DEEL 1 VAN 3". Only the yes to the last one, after a yes to each
+- **A yes counts only for what was shown, so a question is never cut** (`core/src/question.rs`). A question has room for 2800 characters.
+  What does not fit goes in questions after each other: "Deel 1 van 3: met ja zie je het volgende, er gebeurt nog niets". Only the yes to the last one, after a yes to each
   before it, is the yes. A no at any of them refuses all of it; without an answer at one of them it goes on waiting and is asked from the first part again; and nothing of an
   earlier part is kept. A line goes whole to the next part. Only a text longer than a part is spread over parts, between two
-  words, never through a link, an address, an IBAN, a long number or an amount.
+  words, never through an IBAN, a long number or an amount, and through a link or an address only when it is wider than a row.
 - What does not fit in 5 parts is not asked and not done: "vraag het in kleinere delen". Where e-Boekhouden does everything at once
   (`importregels_verwerken`, `afschrijvingen_boeken`, `incassobestand_maken`) there are none, so the refusal says what can be done:
   approve it in the window of the app, or do it in e-Boekhouden.
@@ -276,7 +302,7 @@ written does not go up, and a change whose leaving cannot be written, in both fi
 | Killed while a file was written | The new one is half there under another name; the whole one is in its place and counts. The half one is removed at the start, as are the bytes of a proposal that did not come to be |
 | A file is damaged, or in a format this version does not know | It is not run and set aside. A change that was sent is known by its other file. Otherwise nobody can say how far it was, so it is `onbekend`; when the history does not have it either, its number says that EB MCP cannot read it any more. **Then the same change is not known again**: when both files of a change that was sent are damaged and the history was not written yet, the same call goes out once more on an account that needs no approval. That takes two damaged files in the seconds before the history is written |
 | A file says that it ended and that it waits, or has a version no proposal can have | The same as a damaged one |
-| A proposal another version of the program made, in the format this one knows | It waits. After a yes its tool runs again and is compared, so when this version makes something else of it, or cannot make it, nothing is sent and it says so |
+| A proposal another version of the program made, in the format this one knows | It lapses when that one showed the words in another way (`approvals::WORDS`). Otherwise it waits. After a yes its tool runs again and is compared, so when this version makes something else of it, or cannot make it, nothing is sent and it says so |
 | `proposals` is a link, or was there already | A link is refused, and the program does not start. In a folder that was there, only files with a name this program gives (`proposal-12.json`) are read, closed to others or removed: `2024.json` is somebody else's. A number more than a million past the last one of the history is not of this program either, and is left where it is |
 
 At the start the account list and the settings count as they are then: a right that is off or an account that is gone refuses what waited
