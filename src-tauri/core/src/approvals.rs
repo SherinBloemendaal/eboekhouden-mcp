@@ -5446,6 +5446,29 @@ mod tests {
         );
     }
 
+    /// A change without a yes of which the task broke off. When its request had left the owner and the client each read it in their words.
+    #[test]
+    fn one_that_broke_off_after_it_left_is_unknown() {
+        let approvals = Approvals::default();
+        for (sent, ends) in [(true, Status::Unknown), (false, Status::Failed)] {
+            let auto = ask(Uuid::new_v4(), "Mutatie");
+            let auto = approvals.record_auto(auto, technical(), None, 1);
+            let id = auto.ok().unwrap();
+            approvals.stopped_halfway(id, sent, "Afgebroken", 5);
+            let detail = approvals.get(id).unwrap();
+            assert_eq!(detail.record.status, ends);
+            if sent {
+                let note = detail.record.note.unwrap();
+                assert!(
+                    note.contains("(Afgebroken). Kijk eerst in e-Boekhouden "),
+                    "{note}"
+                );
+                let told = detail.result.unwrap()["let_op"].to_string();
+                assert!(told.contains("NIET opnieuw"), "{told}");
+            }
+        }
+    }
+
     #[tokio::test]
     async fn a_change_nobody_knows_the_outcome_of_is_neither_done_nor_failed() {
         let (approvals, _work) = running();

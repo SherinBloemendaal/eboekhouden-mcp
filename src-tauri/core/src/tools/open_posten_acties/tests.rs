@@ -430,6 +430,13 @@ fn reads_what_was_written_off() {
     );
     let none = afgeboekt(&json!({"successIds": [], "errorIds": [{"factuur": "F2", "errorMessage": "Periode is afgesloten"}]})).unwrap_err();
     assert!(none.contains("niets afgeboekt") && none.contains("afgesloten"));
+    for vague in [
+        json!({}),
+        json!(null),
+        json!({"successIds": [], "errorIds": []}),
+    ] {
+        assert_eq!(afgeboekt(&vague).unwrap()["uitkomst"], "onbekend");
+    }
 }
 
 #[test]

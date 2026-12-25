@@ -744,6 +744,7 @@ impl EbMcp {
                     // A timeout or lost connection can come after the mail went out.
                     Err(halt) => {
                         let certain = halt.nothing_happened();
+                        let halt = if certain { halt } else { run.nobody_knows(halt.text()) };
                         Some((halt.text(), certain))
                     }
                 };

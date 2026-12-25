@@ -2961,11 +2961,15 @@ impl EbMcp {
                 "e-Boekhouden weigert het bestand: {error}"
             )));
         }
-        uploaded
-            .get("folderId")
-            .and_then(Value::as_u64)
-            .filter(|_| uploaded.get("saved").and_then(Value::as_bool) != Some(false))
-            .ok_or_else(|| Halt::Error("e-Boekhouden heeft het bestand niet opgeslagen".into()))
+        if uploaded.get("saved").and_then(Value::as_bool) == Some(false) {
+            return Err(Halt::Error(
+                "e-Boekhouden heeft het bestand niet opgeslagen".into(),
+            ));
+        }
+        let id = uploaded.get("folderId").and_then(Value::as_u64);
+        id.ok_or_else(|| {
+            run.nobody_knows("e-Boekhouden zei niet of het bestand is opgeslagen".into())
+        })
     }
 
     /// The open invoices of the relations a mutatie is about to pay, when `mutatie_wijzigen` turns it into a
@@ -7197,13 +7201,15 @@ impl EbMcp {
                 .and_then(Value::as_array)
                 .is_some_and(|ids| ids.iter().any(|v| v.as_u64() == Some(id)));
             if !removed {
-                let why = done
-                    .get("errorMessages")
-                    .and_then(Value::as_array)
-                    .and_then(|m| m.first())
-                    .map(|m| m.as_str().map(str::to_owned).unwrap_or_else(|| m.to_string()))
-                    .unwrap_or_else(|| "e-Boekhouden heeft de mutatie niet verwijderd".into());
-                return Err(Halt::Error(format!("e-Boekhouden weigert dit: {why}")));
+                let said = done.get("errorMessages").and_then(Value::as_array).and_then(|m| m.first());
+                let said = said.map(|m| m.as_str().map(str::to_owned).unwrap_or_else(|| m.to_string()));
+                // A list of what is gone that does not have it is an answer as well.
+                let not_there = done.get("removedIds").is_some_and(Value::is_array);
+                let why = said.or_else(|| not_there.then(|| "de mutatie is niet verwijderd".to_owned()));
+                return Err(match why {
+                    Some(why) => Halt::Error(format!("e-Boekhouden weigert dit: {why}")),
+                    None => run.nobody_knows("e-Boekhouden zei niet of de mutatie is verwijderd".into()),
+                });
             }
             Ok(done)
         })
@@ -7726,7 +7732,7 @@ impl EbMcp {
             let id = made
                 .get("id")
                 .and_then(Value::as_u64)
-                .ok_or_else(|| Halt::Error("e-Boekhouden gaf de nieuwe offerte niet terug".into()))?;
+                .ok_or_else(|| run.nobody_knows("e-Boekhouden gaf de nieuwe offerte niet terug".into()))?;
             for (n, mut regel) in regels.into_iter().enumerate() {
                 regel["offerteId"] = json!(id);
                 if let Err(Halt::Error(message) | Halt::Refused(message) | Halt::Held(message)) = this.change(&run, "POST", "offerteregel", Some(&regel)).await {

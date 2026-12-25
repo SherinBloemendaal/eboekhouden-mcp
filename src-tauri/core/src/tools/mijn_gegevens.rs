@@ -721,18 +721,12 @@ fn rebuild(
     Ok(Value::Object(body))
 }
 
-/// The answer of a save that e-Boekhouden's screen counts as done only when it is something (`true`).
-fn saved(answer: Value) -> Result<Value, Halt> {
-    let unknown = || {
-        Halt::Error(
-            "e-Boekhouden bevestigde het opslaan niet. Of de wijziging is doorgevoerd is niet bekend: kijk in e-Boekhouden onder Beheer > Mijn gegevens."
-                .into(),
-        )
-    };
-    match &answer {
-        Value::Null | Value::Bool(false) => Err(unknown()),
-        Value::String(s) if s.is_empty() => Err(unknown()),
-        _ => Ok(answer),
+/// Whether a save was done by its answer: e-Boekhouden's screen counts it only when it is something (`true`).
+fn saved(answer: &Value) -> bool {
+    match answer {
+        Value::Null | Value::Bool(false) => false,
+        Value::String(s) => !s.is_empty(),
+        _ => true,
     }
 }
 
@@ -877,10 +871,12 @@ impl EbMcp {
                     &merged.changed,
                     "bedrijfsgegevens",
                 )?;
-                let answer = saved(
-                    this.change_query(&run, "PUT", MIJN_GEGEVENS, &adm(), Some(&body))
-                        .await?,
-                )?;
+                let answer = this
+                    .change_query(&run, "PUT", MIJN_GEGEVENS, &adm(), Some(&body))
+                    .await?;
+                if !saved(&answer) {
+                    return Err(run.nobody_knows("e-Boekhouden bevestigde het opslaan niet".into()));
+                }
                 let now = this.fetch(&run, MIJN_GEGEVENS, adm()).await.ok();
                 Ok(json!({"opgeslagen": answer, "bedrijfsgegevens": now}))
             },

@@ -521,7 +521,7 @@ pub(super) fn afboeken(
 }
 
 /// What e-Boekhouden answered on `openpost/wegboeken`: `Ok` with the result for the AI client when at least one
-/// post was written off, `Err` when none was.
+/// post was written off or the answer does not say it, `Err` when none was.
 pub(super) fn afgeboekt(answer: &Value) -> Result<Value, String> {
     let gelukt = answer
         .get("successIds")
@@ -549,6 +549,12 @@ pub(super) fn afgeboekt(answer: &Value) -> Result<Value, String> {
             "e-Boekhouden heeft niets afgeboekt: {}",
             fouten.join("; ")
         ));
+    }
+    if gelukt.is_empty() {
+        return Ok(json!({
+            "uitkomst": "onbekend",
+            "voor_de_gebruiker": "Of er iets is afgeboekt, is niet zeker. Kijk bij de open posten of de facturen er nog staan voordat je het opnieuw laat proberen.",
+        }));
     }
     Ok(json!({"afgeboekt": gelukt, "fouten": fouten}))
 }
