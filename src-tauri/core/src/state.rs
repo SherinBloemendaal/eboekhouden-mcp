@@ -361,6 +361,12 @@ impl AppState {
         self.clock.see(now_ms()).map(|now| now / 1000)
     }
 
+    /// As after the week in which the clock proved itself.
+    #[cfg(all(test, unix))]
+    pub(crate) fn believe_the_clock(&self) {
+        self.clock.believe(now_ms());
+    }
+
     pub(crate) fn minute_at(&self, now: u64) {
         let mut changed = self.approvals.tidy(now) > 0;
         // Contents go for good, so only by a time that can be believed.

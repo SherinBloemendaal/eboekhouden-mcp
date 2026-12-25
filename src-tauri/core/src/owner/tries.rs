@@ -11,19 +11,24 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::approvals::{Approvals, Status};
+use crate::clock::{BACK, DAY, STEP};
 use crate::state::now_ms;
 use crate::yes::{Came, Ended, stamp};
 
-/// How long a try is kept.
-const KEPT: u64 = 8 * 24 * 60 * 60;
+/// How long a try is kept, in seconds: the 7 days in which Gideon can ask after it, and what the clock may go on or back in one step and be
+/// believed at once. Without that a clock that jumped six days would throw away what is a day old, and Gideon would tell that nothing came of it.
+const KEPT: u64 = (7 * DAY + STEP + BACK) / 1000;
 
 /// From how many of one action on those that did nothing go before their time, so that they do not fill the disk.
 const MOST: usize = 50;
 
 const FILE: &str = "yeses.json";
 
-/// The name of one that could not be read, with the second it was set aside.
+/// The name of one that could not be read, with the second from which its days count.
 const DAMAGED: &str = "yeses.json.damaged-";
+
+/// The same as long as its days do not count: they do from the first time Gideon asks while the clock can be believed (clock.rs).
+const NOT_YET: &str = "new-";
 
 /// One yes that was good, and what came of it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -34,6 +39,10 @@ pub struct Try {
     pub device: String,
     /// When it began, in seconds since 1970.
     pub at: u64,
+    /// From when its days count, in the same seconds: itself when the clock could be believed then (clock.rs), else the first yes at which it can. `at` can be from a clock that was
+    /// days behind, and then it would go at the first yes after that clock is right.
+    #[serde(default)]
+    pub since: Option<u64>,
     /// The proposals it was for.
     #[serde(default)]
     pub ids: Vec<u64>,
@@ -155,17 +164,43 @@ fn make_room(all: &mut Vec<Try>, action: &str) {
     }
 }
 
-/// Whether tries of the last days stand in a file that was set aside.
-fn some_lost(file: &Path) -> bool {
-    let since = (now_ms() / 1000).saturating_sub(KEPT);
-    let Some(Ok(files)) = file.parent().map(std::fs::read_dir) else {
+/// Whether tries that can still be asked after stand in a file that was set aside. `believed` as for `Tries::begin`: without a time each counts.
+/// The days of one begin here, at the first time there is: it gets that in its name.
+fn some_lost(file: &Path, believed: Option<u64>) -> bool {
+    let Some(folder) = file.parent() else {
         return true;
     };
-    files.flatten().any(|one| {
+    let Ok(files) = std::fs::read_dir(folder) else {
+        return true;
+    };
+    let mut lost = false;
+    for one in files {
+        // What cannot be read may be one of them.
+        let Ok(one) = one else {
+            lost = true;
+            continue;
+        };
         let name = one.file_name();
-        let at = name.to_str().and_then(|name| name.strip_prefix(DAMAGED));
-        at.is_some_and(|at| at.parse::<u64>().is_ok_and(|at| at > since))
-    })
+        let Some(at) = name.to_str().and_then(|name| name.strip_prefix(DAMAGED)) else {
+            continue;
+        };
+        lost |= match (at.parse::<u64>(), believed) {
+            (Ok(at), Some(now)) => at.saturating_add(KEPT) > now,
+            (Ok(_), None) => true,
+            (Err(_), now) if at.starts_with(NOT_YET) => {
+                let to = now.map(|now| folder.join(format!("{DAMAGED}{now}")));
+                // Never over another one. When it cannot be named, it goes on counting.
+                if let Some(to) = to.filter(|to| !to.exists())
+                    && let Err(why) = std::fs::rename(one.path(), to)
+                {
+                    log::error!("the file with yeses that was set aside keeps its name: {why}");
+                }
+                true
+            }
+            (Err(_), _) => false,
+        };
+    }
+    lost
 }
 
 #[derive(Default)]
@@ -186,7 +221,7 @@ impl Tries {
         let mut all: Vec<Try> = match std::fs::read(&file) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
                 log::error!("what came of earlier yeses is damaged, and is set aside: {e}");
-                let aside = data.join(format!("{DAMAGED}{}", now_ms() / 1000));
+                let aside = data.join(format!("{DAMAGED}{NOT_YET}{}", now_ms() / 1000));
                 closed = std::fs::rename(&file, aside).is_err();
                 Vec::new()
             }),
@@ -234,15 +269,18 @@ impl Tries {
 
     /// Writes down that a yes is carried out, before anything is. `Err`: it is not on the disk, and then nothing may be. `believed`: the time in
     /// seconds, when it can be (clock.rs). By a clock that jumped ahead those of an hour ago would go, and Gideon would tell that nothing came of
-    /// them; without a time none goes.
+    /// them; without a time none goes, and the days of this one do not count yet.
     pub fn begin(&self, one: Try, believed: Option<u64>) -> Result<(), String> {
         let mut all = self.lock();
-        if let Some(now) = believed {
-            all.retain(|one| one.at + KEPT > now);
-        }
         let before = all.clone();
+        if let Some(now) = believed {
+            all.retain_mut(|one| one.since.get_or_insert(now).saturating_add(KEPT) > now);
+        }
         make_room(&mut all, &one.action);
-        all.push(one);
+        all.push(Try {
+            since: believed,
+            ..one
+        });
         self.write(&all).inspect_err(|_| *all = before)
     }
 
@@ -258,9 +296,10 @@ impl Tries {
     }
 
     /// Those of an action, the oldest first, as the contract has them. `None` when some of them may be missing: a yes that is not there
-    /// did nothing, and that cannot be said then.
-    pub fn last(&self, action: &str) -> Option<Vec<Value>> {
-        if self.closed || self.file.as_deref().is_some_and(some_lost) {
+    /// did nothing, and that cannot be said then. `believed` as for `begin`.
+    pub fn last(&self, action: &str, believed: Option<u64>) -> Option<Vec<Value>> {
+        let lost = |file: &Path| some_lost(file, believed);
+        if self.closed || self.file.as_deref().is_some_and(lost) {
             return None;
         }
         let all = self.lock();
@@ -279,22 +318,80 @@ mod tests {
             action: "booking".into(),
             device: "iPhone".into(),
             at,
+            since: None,
             ids: vec![1],
             ended: ended.map(How::one),
         }
     }
 
-    /// A clock that is nine days ahead throws none of them away, and one that can be believed what is too old.
+    /// Neither a clock that is days ahead nor one that was days behind throws a try away. Its days count from the first time that can be believed.
     #[test]
     fn a_clock_that_is_wrong_throws_no_try_away() {
+        let there = |tries: &Tries| -> Vec<u64> {
+            let all = tries.lock();
+            all.iter().map(|one| one.at).collect()
+        };
+        let now = 1_800_000_000;
+        let (behind, ahead) = (now - KEPT - 60, now + KEPT + 60);
         let tries = Tries::default();
-        let (now, later) = (1_800_000_000, 1_800_000_000 + KEPT + 60);
-        tries.begin(one(now, Some(Ended::DONE)), Some(now)).unwrap();
-        tries.begin(one(later, None), None).unwrap();
-        let there = |tries: &Tries| tries.last("booking").unwrap().len();
-        assert_eq!(there(&tries), 2);
-        tries.begin(one(later + 1, None), Some(later + 1)).unwrap();
-        assert_eq!(there(&tries), 2, "the first one went");
+        tries.begin(one(behind, Some(Ended::DONE)), None).unwrap();
+        tries.begin(one(now, None), Some(now)).unwrap();
+        tries.begin(one(ahead, None), None).unwrap();
+        assert_eq!(there(&tries), [behind, now, ahead]);
+        let last = now + KEPT - 1;
+        tries.begin(one(last, None), Some(last)).unwrap();
+        assert_eq!(there(&tries), [behind, now, ahead, last]);
+        // Its days are over then, also of the one from the clock that was behind. The one of the clock ahead was seen at `last`.
+        tries.begin(one(last + 1, None), Some(last + 1)).unwrap();
+        assert_eq!(there(&tries), [ahead, last, last + 1]);
+    }
+
+    /// The clock goes on six days and 23 hours in one step, two days after a yes, and is believed at once. The yes was two days ago, so it stays.
+    #[cfg(unix)]
+    #[test]
+    fn a_step_of_the_clock_that_is_believed_throws_no_try_away() {
+        const HOUR: u64 = DAY / 24;
+        let clock = crate::clock::Clock::default();
+        let start = now_ms();
+        clock.believe(start);
+        let tries = Tries::default();
+        let yes = clock.see(start).unwrap() / 1000;
+        tries.begin(one(yes, None), Some(yes)).unwrap();
+        for hour in 1..=48 {
+            clock.ran.store(HOUR, std::sync::atomic::Ordering::SeqCst);
+            assert!(clock.see(start + hour * HOUR).is_some());
+        }
+        let jumped = clock.see(start + 2 * DAY + STEP - HOUR);
+        let jumped = jumped.expect("it is believed at once") / 1000;
+        tries.begin(one(jumped, None), Some(jumped)).unwrap();
+        assert_eq!(tries.last("booking", Some(jumped)).unwrap().len(), 2);
+    }
+
+    /// Of a file that was set aside the days count from the first time that can be believed as well. Until they are over nobody says that a yes
+    /// is not there.
+    #[test]
+    fn a_damaged_file_counts_its_days_by_a_clock_that_can_be_believed() {
+        let dir = std::env::temp_dir().join(format!("ebmcp-tries-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = 1_800_000_000;
+        // Set aside by a clock that was nine days behind, and by one of long ago.
+        let behind = dir.join(format!("{DAMAGED}{NOT_YET}{}", now - 9 * 24 * 60 * 60));
+        std::fs::write(&behind, "{").unwrap();
+        std::fs::write(dir.join(format!("{DAMAGED}{}", now - KEPT)), "{").unwrap();
+        let tries = Tries {
+            file: Some(dir.join(FILE)),
+            ..Tries::default()
+        };
+        let known = |believed| tries.last("booking", believed).is_some();
+        assert!(!known(None));
+        assert!(behind.exists(), "without a time its days do not begin");
+        assert!(!known(Some(now)));
+        assert!(!behind.exists() && dir.join(format!("{DAMAGED}{now}")).exists());
+        // Far ahead nobody believes the clock.
+        assert!(!known(None));
+        assert!(!known(Some(now + KEPT - 1)));
+        assert!(known(Some(now + KEPT)));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// What surely did nothing makes room, the oldest first. All others stay, also above that number.
@@ -322,7 +419,7 @@ mod tests {
             tries.begin(other, Some(at)).unwrap();
         }
         let there = || -> Vec<u64> {
-            let all = tries.last("booking").unwrap();
+            let all = tries.last("booking", None).unwrap();
             let at = |one: &Value| one["ticket"].as_str().unwrap().parse::<u64>().unwrap() - now;
             all.iter().map(at).collect()
         };
@@ -333,7 +430,7 @@ mod tests {
             assert_eq!(there(), without(gone, next + 1));
         }
         assert_eq!(
-            tries.last("right").unwrap().len(),
+            tries.last("right", None).unwrap().len(),
             1,
             "each action has its own"
         );
@@ -358,14 +455,14 @@ mod tests {
             tries.begin(one(now + n, None), Some(now + n)).unwrap();
             tries.end(&(now + n).to_string(), How::one(Ended::not_done("changed")));
         }
-        let before = tries.last("booking");
+        let before = tries.last("booking", None);
         std::fs::remove_file(&file).unwrap();
         std::fs::create_dir(&file).unwrap();
         assert!(tries.begin(one(now + 50, None), Some(now + 50)).is_err());
-        assert_eq!(tries.last("booking"), before);
+        assert_eq!(tries.last("booking", None), before);
         std::fs::remove_dir(&file).unwrap();
         tries.begin(one(now + 50, None), Some(now + 50)).unwrap();
-        assert_eq!(tries.last("booking").unwrap().len(), 50);
+        assert_eq!(tries.last("booking", None).unwrap().len(), 50);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -532,7 +532,7 @@ async fn a_yes_that_broke_off_is_told_after_a_restart() {
         );
         let again = open.fake.killed_and_started().await;
         again.state.open_yeses(&again.dir, None);
-        let tries = again.state.tries().unwrap().last("booking").unwrap();
+        let tries = again.state.tries().unwrap().last("booking", None).unwrap();
         assert_eq!(tries[0]["ticket"], statement["ticket"]);
         assert_eq!(tries[0]["outcome"], "not_known");
         assert_eq!(tries[0]["parts"][0]["outcome"], "not_known");
@@ -958,6 +958,12 @@ async fn a_damaged_file_of_tries_is_set_aside() {
         said["outcome"], "done",
         "a yes is carried out and written down"
     );
+    // The clock did not prove itself yet, so its days do not count.
+    assert!(aside()[0].contains("damaged-new-"), "{:?}", aside());
+    // Once the clock can be believed its days begin, and it still counts.
+    open.fake.state.believe_the_clock();
+    assert_eq!(open.get("/proposals").await["last_tries"], Value::Null);
+    assert!(!aside()[0].contains("new"), "{:?}", aside());
     // One of more than a week ago says nothing about a yes of now.
     let old = open.fake.dir.join("yeses.json.damaged-1000");
     std::fs::rename(open.fake.dir.join(&aside()[0]), old).unwrap();

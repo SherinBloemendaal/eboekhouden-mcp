@@ -30,7 +30,7 @@ const EARLIEST: u64 = 1_798_070_400_000;
 
 /// How far the clock can go on in one step and be believed at once: a weekend, a long one. So a jump throws away at most what
 /// would have gone within a week.
-const STEP: u64 = 7 * DAY;
+pub const STEP: u64 = 7 * DAY;
 
 /// How long a clock that jumped has to go on from there.
 const PROOF: u64 = 7 * DAY;
@@ -50,7 +50,7 @@ const MINUTE: u64 = 60_000;
 const MOST: u64 = 1 << 48;
 
 /// How far it may go back without being another clock: a correction, not a jump.
-const BACK: u64 = DAY;
+pub const BACK: u64 = DAY;
 
 /// Before this there was no EB MCP (1 January 2026).
 const BORN: u64 = 1_767_225_600_000;
@@ -175,6 +175,14 @@ pub fn file(dir: &Path) -> PathBuf {
 }
 
 impl Clock {
+    #[cfg(all(test, unix))]
+    pub fn believe(&self, now: u64) {
+        self.seen
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .believe(now);
+    }
+
     /// Reads what was kept. Without it, or when it cannot be read, the clock proves itself from the start.
     pub fn open(&self, dir: &Path) {
         let file = file(dir);

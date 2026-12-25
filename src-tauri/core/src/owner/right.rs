@@ -152,6 +152,7 @@ async fn carry_out(state: Arc<AppState>, id: Uuid, taken: Taken) -> Value {
         action: RIGHT.action.to_owned(),
         device: taken.device.clone(),
         at: now_ms() / 1000,
+        since: None,
         ids: Vec::new(),
         ended: None,
     };
@@ -209,6 +210,8 @@ fn raise(state: &AppState, id: Uuid, taken: &Taken) -> Ended {
 
 /// What came of the yeses to more, beside the list of companies.
 pub(super) fn last_tries(state: &AppState) -> Option<Vec<Value>> {
-    let tries = state.tries().map(|tries| tries.last(RIGHT.action));
+    let tries = state
+        .tries()
+        .map(|tries| tries.last(RIGHT.action, state.believed_s()));
     tries.unwrap_or_else(|| Some(Vec::new()))
 }
