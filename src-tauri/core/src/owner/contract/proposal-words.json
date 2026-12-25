@@ -9,7 +9,7 @@
   },
   "right": "heavy",
   "about": "Relatie wijzigen: Steigerverhuur Hoog en Droog",
-  "what": "Relatie wijzigen: Steigerverhuur Hoog en Droog",
+  "what": "Relatie wijzigen: «Steigerverhuur Hoog en Droog»",
   "total": null,
   "client": "Claude",
   "label": "Relaties bijwerken",
@@ -37,15 +37,15 @@
   "words": [
     {
       "label": "Relatie",
-      "value": "377 Steigerverhuur Hoog en Droog"
+      "value": "377 «Steigerverhuur Hoog en Droog»"
     },
     {
       "label": "IBAN was",
-      "value": "NL00 VOOR 0000 0000 01"
+      "value": "«NL00 VOOR 0000 0000 01»"
     },
     {
       "label": "IBAN wordt",
-      "value": "NL00 VOOR 0000 0000 02"
+      "value": "«NL00 VOOR 0000 0000 02»"
     },
     {
       "label": "Let op",

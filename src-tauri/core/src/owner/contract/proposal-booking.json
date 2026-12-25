@@ -33,15 +33,15 @@
     },
     {
       "label": "Rekening",
-      "value": "1600 Crediteuren"
+      "value": "«1600 Crediteuren»"
     },
     {
       "label": "Relatie",
-      "value": "812 Houthandel De Eik"
+      "value": "812 «Houthandel De Eik»"
     },
     {
       "label": "Factuur",
-      "value": "HE-26-4417"
+      "value": "«HE-26-4417»"
     },
     {
       "label": "Betalingstermijn",
@@ -49,19 +49,19 @@
     },
     {
       "label": "Omschrijving",
-      "value": "Hout voor de schutting aan de Zaagweg"
+      "value": "«Hout voor de schutting aan de Zaagweg»"
     },
     {
       "label": "Bedragen",
-      "value": "exclusief btw"
+      "value": "excl. btw"
     },
     {
       "label": "Regel 1",
-      "value": "7010 Inkoop materialen: 1011,40 (BTW hoog 21%)"
+      "value": "1011,40 op «7010 Inkoop materialen», btw «BTW hoog 21%»"
     },
     {
       "label": "Regel 2",
-      "value": "4610 Vrachtkosten: 50,00 (BTW hoog 21%): Bezorgen op de bouwplaats"
+      "value": "50,00 op «4610 Vrachtkosten», btw «BTW hoog 21%», omschrijving: «Bezorgen op de bouwplaats»"
     },
     {
       "label": "Btw",
@@ -73,7 +73,7 @@
     },
     {
       "label": "Bijlage",
-      "value": "De Eik HE-26-4417.pdf (180 kB), komt na de boeking in het digitaal archief en wordt aan de mutatie gekoppeld"
+      "value": "«De Eik HE-26-4417.pdf» (180 kB), komt na de boeking in het digitaal archief en wordt aan de mutatie gekoppeld"
     }
   ],
   "booking": {

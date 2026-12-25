@@ -42,19 +42,19 @@
     },
     {
       "label": "Rekening",
-      "value": "1010 Bank"
+      "value": "«1010 Bank»"
     },
     {
       "label": "Bankregel",
-      "value": "21-12-2026, -412,61: GARAGE VAN LOON DUINZICHT (id 771); deze boeking verwerkt hem"
+      "value": "deze boeking verwerkt hem: -412,61 van 21-12-2026 (id 771): «GARAGE VAN LOON DUINZICHT»"
     },
     {
       "label": "Bedragen",
-      "value": "inclusief btw"
+      "value": "incl. btw"
     },
     {
       "label": "Regel 1",
-      "value": "4390 Overige autokosten: 412,61 (BTW hoog 21%)"
+      "value": "412,61 op «4390 Overige autokosten», btw «BTW hoog 21%»"
     },
     {
       "label": "Totaal",

@@ -37,7 +37,7 @@
     },
     {
       "label": "Rekening",
-      "value": "1600 Crediteuren"
+      "value": "«1600 Crediteuren»"
     },
     {
       "label": "Relatie",
@@ -45,7 +45,7 @@
     },
     {
       "label": "Factuur",
-      "value": "KH-9981"
+      "value": "«KH-9981»"
     },
     {
       "label": "Betalingstermijn",
@@ -53,15 +53,15 @@
     },
     {
       "label": "Bedragen",
-      "value": "exclusief btw"
+      "value": "excl. btw"
     },
     {
       "label": "Regel 1",
-      "value": "7020 Huur materieel: 640,00 (BTW verlegd)"
+      "value": "640,00 op «7020 Huur materieel», btw «BTW verlegd»"
     },
     {
       "label": "Bijlage",
-      "value": "KH-9981.heic (2,3 MB), komt na de boeking in het digitaal archief en wordt aan de mutatie gekoppeld"
+      "value": "«KH-9981.heic» (2,3 MB), komt na de boeking in het digitaal archief en wordt aan de mutatie gekoppeld"
     },
     {
       "label": "Let op",

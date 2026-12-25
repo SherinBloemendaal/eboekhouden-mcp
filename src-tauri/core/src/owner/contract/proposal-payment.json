@@ -24,13 +24,13 @@
   "warnings": [
     {
       "kind": "already_done",
-      "text": "Factuur HE-26-4390 is waarschijnlijk al betaald met mutatie 902 van 15-12-2026.",
+      "text": "Factuur «HE-26-4390» is waarschijnlijk al betaald met mutatie 902 van 15-12-2026.",
       "proposals": [],
       "mutation": 902
     },
     {
       "kind": "invoice_waits",
-      "text": "factuur HE-26-4417 moet eerst geboekt zijn: dat is voorstel 4417",
+      "text": "eerst moet voorstel 4417 geboekt zijn, dat is factuur «HE-26-4417»",
       "proposals": [
         "4417"
       ],
@@ -48,19 +48,19 @@
     },
     {
       "label": "Rekening",
-      "value": "1010 Bank"
+      "value": "«1010 Bank»"
     },
     {
       "label": "Bankregel",
-      "value": "21-12-2026, -1784,29: HOUTHANDEL DE EIK 4417 4390 (id 780); deze boeking verwerkt hem"
+      "value": "deze boeking verwerkt hem: -1784,29 van 21-12-2026 (id 780): «HOUTHANDEL DE EIK 4417 4390»"
     },
     {
       "label": "Betaalt",
-      "value": "HE-26-4417 van 812 Houthandel De Eik: 1284,29"
+      "value": "1284,29 van relatie 812 «Houthandel De Eik», factuur «HE-26-4417»"
     },
     {
       "label": "Betaalt",
-      "value": "HE-26-4390 van 1093 Houthandel De Eik: 500,00"
+      "value": "500,00 van relatie 1093 «Houthandel De Eik», factuur «HE-26-4390»"
     },
     {
       "label": "Totaal",
@@ -68,11 +68,11 @@
     },
     {
       "label": "Let op",
-      "value": "Factuur HE-26-4390 is waarschijnlijk al betaald met mutatie 902 van 15-12-2026."
+      "value": "Factuur «HE-26-4390» is waarschijnlijk al betaald met mutatie 902 van 15-12-2026."
     },
     {
       "label": "Let op, nog niet geboekt",
-      "value": "factuur HE-26-4417 moet eerst geboekt zijn: dat is voorstel 4417"
+      "value": "eerst moet voorstel 4417 geboekt zijn, dat is factuur «HE-26-4417»"
     }
   ],
   "booking": {

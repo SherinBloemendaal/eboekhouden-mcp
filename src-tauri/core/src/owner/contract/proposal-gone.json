@@ -30,19 +30,19 @@
     },
     {
       "label": "Rekening",
-      "value": "1010 Bank"
+      "value": "«1010 Bank»"
     },
     {
       "label": "Bankregel",
-      "value": "21-12-2026, -18,75: PARKEREN CENTRUM (id 772); deze boeking verwerkt hem"
+      "value": "deze boeking verwerkt hem: -18,75 van 21-12-2026 (id 772): «PARKEREN CENTRUM»"
     },
     {
       "label": "Bedragen",
-      "value": "inclusief btw"
+      "value": "incl. btw"
     },
     {
       "label": "Regel 1",
-      "value": "4320 Parkeren: 18,75 (BTW hoog 21%)"
+      "value": "18,75 op «4320 Parkeren», btw «BTW hoog 21%»"
     },
     {
       "label": "Totaal",
