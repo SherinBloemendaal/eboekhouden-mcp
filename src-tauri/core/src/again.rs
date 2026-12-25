@@ -38,10 +38,10 @@ use uuid::Uuid;
 
 use crate::approvals::{Booked, Differs, Job, Looked, Shown, Stopped, Turn, Why, Work};
 use crate::ebapi::{TOO_LATE, Unread};
-use crate::readable;
 use crate::state::{AppEvent, AppState, now_ms};
 use crate::statement::Statement;
 use crate::tools::EbMcp;
+use crate::words::{self, Said, Words, figures, theirs};
 
 /// How long after its look a change may leave at the latest.
 pub const FRESH: Duration = Duration::from_secs(10);
@@ -255,11 +255,11 @@ fn nobody() -> Peer<RoleServer> {
 }
 
 /// One thing that differs, with was and now whole.
-fn changed(label: &str, was: Option<&str>, now: Option<&str>) -> Differs {
+fn changed(label: &Words, was: Option<Words>, now: Option<Words>) -> Differs {
     Differs {
-        label: label.to_owned(),
-        was: was.map(str::to_owned),
-        now: now.map(str::to_owned),
+        label: label.clone(),
+        was,
+        now,
         text: None,
         amounts: false,
     }
@@ -267,16 +267,17 @@ fn changed(label: &str, was: Option<&str>, now: Option<&str>) -> Differs {
 
 /// A line of the proposal that is another: the part around the place where it differs, since all of it as it is now
 /// stands in the proposal.
-fn changed_line(label: &str, was: &str, now: &str) -> Differs {
-    let (was, now) = readable::around_the_difference(was, now, VALUE_MAX);
-    changed(label, Some(&was), Some(&now))
+fn changed_line(label: &Words, was: &Words, now: &Words) -> Differs {
+    let (was, now) = words::around_the_difference(was, now, VALUE_MAX);
+    changed(label, Some(was), Some(now))
 }
 
 /// What `now` is that `was` was not: nothing only when the two are the very same change.
 pub(crate) fn differs(was: &Shown, now: &Shown) -> Vec<Differs> {
     let mut found = Vec::new();
     if was.title != now.title {
-        found.push(changed("Wijziging", Some(&was.title), Some(&now.title)));
+        let (was, now) = (was.title.clone(), now.title.clone());
+        found.push(changed(&"Wijziging".words(), Some(was), Some(now)));
     }
     if was.danger != now.danger {
         let word = |danger| {
@@ -287,20 +288,20 @@ pub(crate) fn differs(was: &Shown, now: &Shown) -> Vec<Differs> {
             }
         };
         found.push(changed(
-            "Soort",
-            Some(word(was.danger)),
-            Some(word(now.danger)),
+            &"Soort".words(),
+            Some(word(was.danger).words()),
+            Some(word(now.danger).words()),
         ));
     }
     // Lines are paired by their label, and by their place among the lines with that label.
-    fn numbered(lines: &[crate::approvals::Line]) -> Vec<((&str, usize), &str)> {
+    fn numbered(lines: &[crate::approvals::Line]) -> Vec<((&Words, usize), &Words)> {
         let mut seen: HashMap<&str, usize> = HashMap::new();
         lines
             .iter()
             .map(|l| {
                 let nth = seen.entry(&l.label).or_default();
                 *nth += 1;
-                ((l.label.as_str(), *nth), l.value.as_str())
+                ((&l.label, *nth), &l.value)
             })
             .collect()
     }
@@ -309,12 +310,12 @@ pub(crate) fn differs(was: &Shown, now: &Shown) -> Vec<Differs> {
         match after.iter().find(|(k, _)| k == key) {
             Some((_, new)) if new == value => {}
             Some((_, new)) => found.push(changed_line(key.0, value, new)),
-            None => found.push(changed(key.0, Some(value), None)),
+            None => found.push(changed(key.0, Some((*value).clone()), None)),
         }
     }
     for (key, value) in &after {
         if !before.iter().any(|(k, _)| k == key) {
-            found.push(changed(key.0, None, Some(value)));
+            found.push(changed(key.0, None, Some((*value).clone())));
         }
     }
     let mut names: Vec<&str> = was.also.iter().map(|(name, _)| name.as_str()).collect();
@@ -331,18 +332,19 @@ pub(crate) fn differs(was: &Shown, now: &Shown) -> Vec<Differs> {
                 .find(|(n, _)| n == name)
                 .map_or(Value::Null, |(_, v)| v.clone())
         };
-        leaves(name, &of(was), &of(now), &mut found);
+        let name = words::name_of(name);
+        leaves(&name, &of(was), &of(now), &mut found);
     }
     // The request itself, when nothing above says what is different in it.
     if found.is_empty() {
-        leaves("Het verzoek", &was.body, &now.body, &mut found);
+        leaves(&"Het verzoek".words(), &was.body, &now.body, &mut found);
     }
     // The facts, which are made of the same: only what an app draws of them. One from before there were any has none to differ from.
     if found.is_empty()
         && let (Some(was), Some(now)) = (&was.facts, &now.facts)
     {
         let value = |facts| serde_json::to_value(facts).unwrap_or_default();
-        leaves("De gegevens", &value(was), &value(now), &mut found);
+        leaves(&"De gegevens".words(), &value(was), &value(now), &mut found);
     }
     // The order of the lines is all that is left.
     let but_the_facts = |shown: &Shown| Shown {
@@ -362,7 +364,7 @@ pub(crate) fn differs(was: &Shown, now: &Shown) -> Vec<Differs> {
 }
 
 /// Every value in which two answers of e-Boekhouden differ, named by the way to it: "de factuur, regel 2, prijs".
-fn leaves(name: &str, was: &Value, now: &Value, found: &mut Vec<Differs>) {
+fn leaves(name: &Words, was: &Value, now: &Value, found: &mut Vec<Differs>) {
     if was == now {
         return;
     }
@@ -370,7 +372,7 @@ fn leaves(name: &str, was: &Value, now: &Value, found: &mut Vec<Differs>) {
         (Value::Object(a), Value::Object(b)) => {
             for (key, value) in a {
                 leaves(
-                    &format!("{name}, {key}"),
+                    &ours!("{}, {}", name, words::field(key)),
                     value,
                     b.get(key).unwrap_or(&Value::Null),
                     found,
@@ -378,16 +380,21 @@ fn leaves(name: &str, was: &Value, now: &Value, found: &mut Vec<Differs>) {
             }
             for (key, value) in b {
                 if !a.contains_key(key) {
-                    leaves(&format!("{name}, {key}"), &Value::Null, value, found);
+                    leaves(
+                        &ours!("{}, {}", name, words::field(key)),
+                        &Value::Null,
+                        value,
+                        found,
+                    );
                 }
             }
             // A field that is null on one side and not there on the other: something, and no value to show.
-            if !found.iter().any(|d| d.label.starts_with(name)) {
+            if !found.iter().any(|d| d.label.starts_with(name.as_str())) {
                 found.push(Differs {
-                    label: name.to_owned(),
+                    label: name.clone(),
                     was: None,
                     now: None,
-                    text: Some(format!("{name}: andere velden")),
+                    text: Some(ours!("{}: andere velden", name)),
                     amounts: false,
                 });
             }
@@ -397,13 +404,13 @@ fn leaves(name: &str, was: &Value, now: &Value, found: &mut Vec<Differs>) {
             let before = found.len();
             for (at, one) in a.iter().enumerate() {
                 let now = b.iter().find(|o| o["id"] == one["id"]);
-                let label = format!("{name}, regel {}", at + 1);
+                let label = ours!("{}, regel {}", name, at + 1);
                 leaves(&label, one, now.unwrap_or(&Value::Null), found);
             }
             for (at, one) in b.iter().enumerate() {
                 if !a.iter().any(|o| o["id"] == one["id"]) {
                     leaves(
-                        &format!("{name}, regel {}", at + 1),
+                        &ours!("{}, regel {}", name, at + 1),
                         &Value::Null,
                         one,
                         found,
@@ -413,10 +420,10 @@ fn leaves(name: &str, was: &Value, now: &Value, found: &mut Vec<Differs>) {
             // The same things in another order.
             if found.len() == before {
                 found.push(Differs {
-                    label: name.to_owned(),
+                    label: name.clone(),
                     was: None,
                     now: None,
-                    text: Some(format!("{name}: een andere volgorde")),
+                    text: Some(ours!("{}: een andere volgorde", name)),
                     amounts: false,
                 });
             }
@@ -424,7 +431,7 @@ fn leaves(name: &str, was: &Value, now: &Value, found: &mut Vec<Differs>) {
         (Value::Array(a), Value::Array(b)) => {
             for at in 0..a.len().max(b.len()) {
                 leaves(
-                    &format!("{name}, regel {}", at + 1),
+                    &ours!("{}, regel {}", name, at + 1),
                     a.get(at).unwrap_or(&Value::Null),
                     b.get(at).unwrap_or(&Value::Null),
                     found,
@@ -436,11 +443,12 @@ fn leaves(name: &str, was: &Value, now: &Value, found: &mut Vec<Differs>) {
             let (seen, is) = (crate::hidden::plain(was), crate::hidden::plain(now));
             if seen == is {
                 found.push(Differs {
-                    label: name.to_owned(),
+                    label: name.clone(),
                     was: None,
                     now: None,
-                    text: Some(format!(
-                        "{name}: hierin staat iets dat EB MCP verbergt (een wachtwoord, token of code), en dat is veranderd of na een herstart van EB MCP niet meer te vergelijken"
+                    text: Some(ours!(
+                        "{}: hierin staat iets dat EB MCP verbergt (een wachtwoord, token of code), en dat is veranderd of na een herstart van EB MCP niet meer te vergelijken",
+                        name
                     )),
                     amounts: false,
                 });
@@ -449,20 +457,20 @@ fn leaves(name: &str, was: &Value, now: &Value, found: &mut Vec<Differs>) {
             let field = name.rsplit(", ").next().unwrap_or(name);
             let word = |v: &Value| match v {
                 Value::Null => None,
-                Value::String(text) => Some(text.clone()),
+                Value::String(text) => Some(theirs(text)),
                 // An amount, as the user writes it: 108,90. A quantity is none: 1,5.
                 Value::Number(n) => Some(match crate::cents::of(v) {
                     Some(cents) if is_money(field) => crate::statement::euro(cents),
-                    _ => n.to_string().trim_end_matches(".0").replace('.', ","),
+                    _ => figures(n.to_string().trim_end_matches(".0").replace('.', ",")),
                 }),
-                other => Some(other.to_string()),
+                other => Some(theirs(other.to_string())),
             };
             let money = |v: &Value| {
                 v.is_null() || (v.is_number() && is_money(field) && crate::cents::of(v).is_some())
             };
             found.push(Differs {
                 amounts: money(&seen) && money(&is),
-                ..changed(name, word(&seen).as_deref(), word(&is).as_deref())
+                ..changed(name, word(&seen), word(&is))
             });
         }
     }
@@ -522,7 +530,7 @@ pub(crate) fn cannot(why: Why, said: String, mutation: Option<Booked>) -> Stoppe
             was: None,
             now: None,
             // The tool's own words, whole: they say what to do.
-            text: Some(said),
+            text: Some(words::message(&said)),
             amounts: false,
         }],
         seen: false,

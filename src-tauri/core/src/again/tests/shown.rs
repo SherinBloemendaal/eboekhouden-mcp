@@ -27,16 +27,22 @@ async fn a_long_question_goes_in_parts_and_all_of_them_need_a_yes() {
     assert!(!said.error, "{}", said.text);
     let of = said.questions.len();
     assert!((3..=PARTS).contains(&of), "{of}");
-    for (at, question) in said.questions.iter().enumerate() {
-        assert!(question.starts_with(&format!("DEEL {} VAN {of}.", at + 1)));
+    for (at, question) in said.raw.iter().enumerate() {
+        assert!(question.starts_with(&format!("▸ Deel {} van {of}", at + 1)));
         assert!(question.chars().count() <= LENGTH);
     }
-    let shown: usize = said
-        .questions
-        .iter()
-        .map(|q| q.matches("dit is de tekst van").count())
-        .sum();
-    assert!(shown >= 109, "{shown}");
+    // The rows of the text after each other, over all the parts: every sentence of it is there.
+    let rows = said.raw.iter().flat_map(|q| q.lines());
+    let text = rows.filter_map(|row| {
+        row.strip_prefix("  | ")
+            .or(row.strip_prefix("▸ Bericht: "))
+            .or(row.strip_prefix("    «"))
+    });
+    // Without the addresses, that stand above each part.
+    let text: Vec<_> = text.filter(|row| !row.contains('@')).collect();
+    let text = text.join(" ").replace(['«', '»'], "");
+    let sentence = "Beste klant, dit is de tekst van de mail.";
+    assert_eq!(text.matches(sentence).count(), 110, "{text}");
     assert!(said.questions[of - 1].contains("NL91 ABNA 0417 1643 00"));
     assert!(!*early.lock().unwrap(), "nothing goes before the last yes");
     assert_eq!(fake.sent().len(), 1);
@@ -361,7 +367,7 @@ async fn a_version_that_cannot_be_made_keeps_what_was_found_before() {
     assert!(second.lines[0].value.contains(total), "{second:?}");
     assert_eq!(
         second.why_it_waits().unwrap(),
-        "\"Factuur F00012 mailen naar info@deeik.example\" is niet uitgevoerd: in e-Boekhouden is intussen veranderd: Totaal van de factuur (was 121,00, is nu 98.765,00)."
+        "Niet uitgevoerd: in e-Boekhouden is intussen veranderd: Totaal van de factuur (was 121,00, is nu 98.765,00). Het gaat om: Factuur «F00012» mailen naar «info@deeik.example»"
     );
     // The yes was to the first version, which was seen.
     assert!(second.lines[0].value.contains("dan wat je eerder zag"));
@@ -382,7 +388,7 @@ async fn a_version_that_cannot_be_made_keeps_what_was_found_before() {
     let question = &said.questions[0];
     assert!(
         question.contains("versie 3")
-            && question.contains("geen e-mailadres")
+            && question.contains("heeft geen e-mailadres")
             && question.contains(total),
         "{question}"
     );
@@ -445,7 +451,7 @@ async fn every_one_of_many_differences_is_shown() {
             let shown = crate::statement::euro(price * 100);
             let plain = price.to_string();
             assert!(
-                asked.contains(&shown) || asked.contains(&plain),
+                asked.contains(shown.as_str()) || asked.contains(&plain),
                 "{price} in {asked}"
             );
         }
@@ -489,7 +495,7 @@ async fn each_invoice_of_a_bulk_mail_without_an_answer_is_remembered() {
         .id();
     let said = warned(one).expect("the one of them says so");
     assert!(
-        said.contains(&format!("factuur F00013 in voorstel {id}")),
+        said.contains(&format!("voorstel {id} (gevraagd op ")) && said.contains("«factuur F00013»"),
         "{said}"
     );
     let set = talk
@@ -501,7 +507,7 @@ async fn each_invoice_of_a_bulk_mail_without_an_answer_is_remembered() {
         .id();
     let said = warned(set).expect("the other set says so");
     assert!(
-        said.contains("factuur F00012") && !said.contains("F00014"),
+        said.contains("«factuur F00012»") && !said.contains("F00014"),
         "{said}"
     );
     // One that was not in it has nothing to say.
@@ -534,7 +540,7 @@ async fn a_later_mail_of_a_bulk_mail_does_not_leave_long_after_its_invoice_was_r
     assert_eq!(record.status, Status::Failed);
     let error = record.error.unwrap();
     assert!(
-        error.contains("F00013") && error.contains("Verstuurd: F00012."),
+        error.contains("F00013") && error.contains("Verstuurd: «F00012»."),
         "{error}"
     );
     assert_eq!(fake.sent().len(), 1);

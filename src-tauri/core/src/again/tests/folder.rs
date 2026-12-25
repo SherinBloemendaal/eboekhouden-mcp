@@ -968,3 +968,33 @@ async fn the_way_back_reads() {
     );
     asks_and_warns(&again).await;
 }
+
+/// What waits from a version that did not say whose words are whose is not asked in those words: it lapses, and says so. What may have gone
+/// is something else, and stays not known.
+#[tokio::test]
+async fn what_waits_in_older_words_lapses() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let id = fake.talk().await.call("factuur_mailen", mail()).await.id();
+    let same = fake.started_from(copied(&fake.dir)).await;
+    assert_eq!(same.state.approvals.count(), 1, "the words of this version");
+    for older in [Value::Null, json!(0)] {
+        let dir = copied(&fake.dir);
+        rewritten(&dir, id, 1, |saved| {
+            let waiting = saved["waiting"].as_object_mut().unwrap();
+            assert!(waiting.remove("words").is_some());
+            if !older.is_null() {
+                waiting.insert("words".into(), older.clone());
+            }
+        });
+        let again = fake.started_from(dir).await;
+        assert_eq!(again.state.approvals.count(), 0);
+        let record = again.state.approvals.get(id).unwrap().record;
+        assert_eq!(record.status, Status::Lapsed);
+        assert_eq!(
+            record.error.as_deref(),
+            Some(crate::approvals::LAPSED_OLD_WORDS)
+        );
+        assert!(!again.state.approvals.decide(id, true, now_ms()));
+        assert!(again.sent().is_empty());
+    }
+}

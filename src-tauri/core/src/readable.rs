@@ -23,24 +23,260 @@ fn is_blank(c: char) -> bool {
     )
 }
 
-/// The text with every character that does not show by its number: "[U+202E]". Line breaks stay.
+/// More blanks in a row than this are counted, and more empty lines, and more marks on one letter.
+const BLANKS: usize = 3;
+const EMPTY_LINES: usize = 2;
+const MARKS: usize = 3;
+
+/// The text with every character that does not show by its number: "[U+202E]", and a run of blanks as "‹110 spaties›". With enough of
+/// them whatever stands behind it begins a row of its own. Line breaks stay.
 pub fn shown(text: &str) -> String {
-    let text = text.replace("\r\n", "\n").replace('\t', " ");
-    if !text.contains(unseen) {
-        return text;
+    each(&even(text), |_, _| false)
+}
+
+/// The same for what somebody else wrote and that stands among our words (`words::theirs`): also by its number whatever is no ordinary
+/// letter or sign, since one of those may look like a sign that only this program writes there, and a letter of another alphabet that
+/// passes for one of ours in an address.
+pub fn safe(text: &str) -> String {
+    // The narrow blanks people put in an amount are blanks.
+    let text = even(text).replace(['\u{2007}', '\u{2009}', '\u{202f}'], " ");
+    let passes = passing_for_ours(&text);
+    let whole = text.len();
+    each(&text, |before, rest| {
+        passes.contains(&(whole - rest.len())) || !is_ordinary(before, rest)
+    })
+}
+
+/// Line ends of one kind, and one kind of space.
+fn even(text: &str) -> String {
+    text.replace("\r\n", "\n").replace(['\t', '\u{a0}'], " ")
+}
+
+/// Letters of another alphabet that are drawn as one of ours.
+const LOOKS_LATIN: &str = "АВЕЅІЈКМНОРСТУХЗаеорсухіјѕԁԛԝһӏνοριυΑΒΕΖΗΙΚΜΝΟΡΤΥΧϲϳօհոսԱՍ";
+
+/// Where such a letter stands in a word with ours: `info@dееik.example`. A word that is all of the other alphabet is a word.
+fn passing_for_ours(text: &str) -> std::collections::HashSet<usize> {
+    let mut found = std::collections::HashSet::new();
+    let of_a_word = |c: char| c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | '@' | '+');
+    let mut from = 0;
+    for word in text.split_inclusive(|c| !of_a_word(c)) {
+        if word.contains(|c: char| c.is_ascii_alphabetic()) {
+            let there = word.char_indices();
+            let there = there.filter(|(_, c)| LOOKS_LATIN.contains(*c));
+            found.extend(there.map(|(at, _)| from + at));
+        }
+        from += word.len();
     }
-    let mut before = None;
-    text.chars()
-        .map(|c| {
-            let ordinary = c == '\u{fe0f}' && before.is_some_and(is_symbol);
-            before = Some(c);
-            if unseen(c) && !ordinary {
-                format!("[U+{:04X}]", c as u32)
-            } else {
-                c.to_string()
+    found
+}
+
+/// A letter, a digit, or a sign people write with. Not one of our own, and nothing that points, frames or is drawn like them: which of the
+/// thousands do is not worked out, so whatever is not here is shown by its number.
+fn is_ordinary(before: Option<char>, rest: &str) -> bool {
+    use icu_properties::props::{EmojiPresentation, GeneralCategory as Of, Script};
+    use icu_properties::{CodePointMapData, CodePointSetData};
+    const SIGNS: &str = "‘’“”‛‟‚„¡¿§¶·…•†‡‰′″‼⁇⁈⁉、。・！？：；，．％＆＃＠＊／،؛؟۔।॥։׃״׳፡።፣（）［］「」『』【】±×÷¬−≠≈≤≥∞¨´¯¸©®°№™℮→●○■□✓✔✗✘★☆☎✉♥♡☺☹♪♫";
+    // Emoji that are an arrow, a triangle or a block.
+    const POINT: [std::ops::RangeInclusive<char>; 5] = [
+        '\u{23e9}'..='\u{23ec}',
+        '\u{25a0}'..='\u{25ff}',
+        '\u{2b00}'..='\u{2b4f}',
+        '\u{1f519}'..='\u{1f51d}',
+        '\u{1f536}'..='\u{1f53d}',
+    ];
+    const ALPHABETS: [Script; 32] = [
+        Script::Common,
+        Script::Inherited,
+        Script::Latin,
+        Script::Greek,
+        Script::Cyrillic,
+        Script::Armenian,
+        Script::Georgian,
+        Script::Hebrew,
+        Script::Arabic,
+        Script::Syriac,
+        Script::Thaana,
+        Script::Ethiopic,
+        Script::Devanagari,
+        Script::Bengali,
+        Script::Gurmukhi,
+        Script::Gujarati,
+        Script::Oriya,
+        Script::Tamil,
+        Script::Telugu,
+        Script::Kannada,
+        Script::Malayalam,
+        Script::Sinhala,
+        Script::Thai,
+        Script::Lao,
+        Script::Tibetan,
+        Script::Myanmar,
+        Script::Khmer,
+        Script::Mongolian,
+        Script::Han,
+        Script::Hiragana,
+        Script::Katakana,
+        Script::Hangul,
+    ];
+    let mut chars = rest.chars();
+    let (Some(c), next) = (chars.next(), chars.next()) else {
+        return true;
+    };
+    match c {
+        // Two of these are a « in small letters, and one before a letter begins a tag for a client that draws the text as a page.
+        '<' => {
+            before != Some('<')
+                && (is_address_between(rest)
+                    || !next
+                        .is_some_and(|c| c.is_ascii_alphabetic() || matches!(c, '!' | '/' | '?')))
+        }
+        '>' => before != Some('>'),
+        '&' => !is_entity(rest),
+        // Whole alphabets of bold and slanted letters that pass for the plain ones.
+        '\u{1d400}'..='\u{1d7ff}' => false,
+        c if c.is_ascii() || SIGNS.contains(c) => true,
+        // What does not show is looked at before this, with the marks.
+        '\u{fe0f}' => true,
+        // Whole words and lines in one letter, wider than a row.
+        '\u{fb50}'..='\u{fdff}' | '\u{fe70}'..='\u{fefc}' => false,
+        '\u{2010}'..='\u{2015}' => true,
+        c => match CodePointMapData::<Of>::new().get(c) {
+            Of::UppercaseLetter
+            | Of::LowercaseLetter
+            | Of::TitlecaseLetter
+            | Of::ModifierLetter
+            | Of::OtherLetter
+            | Of::DecimalNumber
+            | Of::LetterNumber
+            | Of::OtherNumber
+            | Of::CurrencySymbol
+            | Of::NonspacingMark
+            | Of::SpacingMark => ALPHABETS.contains(&CodePointMapData::<Script>::new().get(c)),
+            _ => {
+                let drawn = CodePointSetData::new::<EmojiPresentation>().contains(c)
+                    || next == Some('\u{fe0f}')
+                        && !matches!(c, '\u{2190}'..='\u{21ff}' | '\u{2794}'..='\u{27bf}' | '\u{2900}'..='\u{297f}');
+                let tone = matches!(c, '\u{1f3fb}'..='\u{1f3ff}');
+                (drawn || tone) && !POINT.iter().any(|some| some.contains(&c))
             }
-        })
-        .collect()
+        },
+    }
+}
+
+/// `<jan@deeik.example>`, as mail programs write it.
+fn is_address_between(rest: &str) -> bool {
+    let inside = rest[1..].split_once('>').map(|(inside, _)| inside);
+    inside.is_some_and(|inside| {
+        let of_one =
+            |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+' | '@');
+        inside.contains('@') && inside.chars().all(of_one)
+    })
+}
+
+/// What a client that draws the text as a page makes another sign of. Some of the old names need no semicolon.
+fn is_entity(rest: &str) -> bool {
+    const OLD: [&str; 13] = [
+        "lt", "LT", "gt", "GT", "amp", "AMP", "quot", "QUOT", "nbsp", "laquo", "raquo", "middot",
+        "shy",
+    ];
+    let name = &rest[1..];
+    let end = name
+        .find(|c: char| !c.is_ascii_alphanumeric())
+        .unwrap_or(name.len());
+    name.starts_with('#')
+        || end > 0 && name[end..].starts_with(';')
+        || OLD.iter().any(|old| name.starts_with(old))
+}
+
+/// `ours`: also by its number, by what stands before it and the text from there on.
+fn each(text: &str, ours: impl Fn(Option<char>, &str) -> bool) -> String {
+    let mut out = String::with_capacity(text.len());
+    let (mut at, mut before) = (0, None);
+    while let Some(c) = text[at..].chars().next() {
+        let rest = &text[at..];
+        let run = |of: &dyn Fn(char) -> bool| {
+            let end = rest.find(|c| !of(c)).unwrap_or(rest.len());
+            &rest[..end]
+        };
+        let piece = if matches!(c, ' ' | '\n') {
+            let blank = run(&|c| matches!(c, ' ' | '\n'));
+            out.push_str(&counted(blank, at == 0));
+            blank
+        } else if is_mark(c) {
+            let marks = run(&is_mark);
+            let on_a_letter = before.is_some_and(|c: char| !c.is_whitespace());
+            for (nth, mark) in marks.chars().take(MARKS).enumerate() {
+                match on_a_letter || nth > 0 {
+                    true => out.push(mark),
+                    false => out.push_str(&number(mark)),
+                }
+            }
+            match marks.chars().count().saturating_sub(MARKS) {
+                0 => {}
+                more => out.push_str(&format!("‹en nog {more} tekens op deze letter›")),
+            }
+            marks
+        } else {
+            let ordinary = c == '\u{fe0f}' && before.is_some_and(is_symbol);
+            if unseen(c) && !ordinary || ours(before, rest) {
+                out.push_str(&number(c));
+            } else {
+                out.push(c);
+            }
+            &rest[..c.len_utf8()]
+        };
+        before = piece.chars().next_back();
+        at += piece.len();
+    }
+    out
+}
+
+/// A stretch of blanks and line ends as it is shown. `first`: the text begins with it.
+fn counted(blank: &str, first: bool) -> String {
+    let spaces = |blanks: &str, starts: bool| match blanks.len() {
+        n if n > BLANKS => format!("{}‹{n} spaties› ", if starts { "" } else { " " }),
+        _ => blanks.to_owned(),
+    };
+    // Lines with nothing but blanks in them are empty as well.
+    let lines = blank.matches('\n').count();
+    let Some((_, indent)) = blank.rsplit_once('\n') else {
+        return spaces(blank, first);
+    };
+    let ends = match lines - 1 {
+        empty if empty > EMPTY_LINES => format!("\n‹{empty} lege regels›\n"),
+        _ => "\n".repeat(lines),
+    };
+    ends + &spaces(indent, true)
+}
+
+fn number(c: char) -> String {
+    format!("[U+{:04X}]", c as u32)
+}
+
+/// A mark that is drawn on the letter before it, or over the lines around it when there are many.
+pub(crate) fn is_mark(c: char) -> bool {
+    use icu_properties::{CodePointMapData, props::GeneralCategory};
+    // The selectors of an emoji are marks as well, and those are told apart by `unseen`.
+    !unseen(c)
+        && matches!(
+            CodePointMapData::<GeneralCategory>::new().get(c),
+            GeneralCategory::NonspacingMark
+                | GeneralCategory::SpacingMark
+                | GeneralCategory::EnclosingMark
+        )
+}
+
+/// Whether it has letters that are written from right to left: those turn the order of what stands around them on the row.
+pub fn turns(text: &str) -> bool {
+    use icu_properties::{CodePointMapData, props::BidiClass};
+    let classes = CodePointMapData::<BidiClass>::new();
+    text.chars().any(|c| {
+        matches!(
+            classes.get(c),
+            BidiClass::RightToLeft | BidiClass::ArabicLetter | BidiClass::ArabicNumber
+        )
+    })
 }
 
 /// A sign that has a coloured form, which U+FE0F right behind it asks for: an ordinary emoji. Not a letter, a digit or anything
@@ -51,8 +287,12 @@ fn is_symbol(c: char) -> bool {
 
 /// The same on one line, for a title or a name.
 pub fn one_line(text: &str) -> String {
-    shown(text)
-        .split('\n')
+    on_one_line(&shown(text))
+}
+
+/// A text of this program on one line.
+pub fn on_one_line(text: &str) -> String {
+    text.split('\n')
         .map(str::trim)
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
@@ -309,37 +549,6 @@ pub fn ago(then: u64, now: u64) -> String {
     }
 }
 
-/// Two values that differ, each cut to `max` characters around the first place where they do, so what differs is
-/// always in what is shown.
-pub fn around_the_difference(was: &str, now: &str, max: usize) -> (String, String) {
-    /// How much of what is the same goes before it.
-    const BEFORE: usize = 40;
-    let same = was
-        .chars()
-        .zip(now.chars())
-        .take_while(|(a, b)| a == b)
-        .count();
-    let fits = |text: &str| text.chars().count() <= max;
-    let from = if fits(was) && fits(now) {
-        0
-    } else {
-        same.saturating_sub(BEFORE)
-    };
-    let part = |text: &str| {
-        let mut part = String::new();
-        if from > 0 {
-            part.push('…');
-        }
-        let rest = text.chars().skip(from);
-        part.extend(rest.clone().take(max));
-        if rest.count() > max {
-            part.push('…');
-        }
-        part
-    };
-    (part(was), part(now))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -473,24 +682,5 @@ mod tests {
         assert_eq!(cut("betaal 12,50 euro nu", 13), Some("betaal"));
         assert_eq!(cut("https://evil.example/x is lang", 10), None);
         assert_eq!(cut("1234567890 is lang", 5), None);
-    }
-
-    #[test]
-    fn shows_the_part_where_two_values_differ() {
-        let long = "a".repeat(500);
-        let (was, now) =
-            around_the_difference(&format!("{long}honderd"), &format!("{long}duizend"), 200);
-        assert!(
-            was.contains("honderd") && now.contains("duizend"),
-            "{was} {now}"
-        );
-        assert!(was.starts_with('…') && was.chars().count() < 100);
-        assert_eq!(
-            around_the_difference("100,00", "90,00", 200),
-            ("100,00".into(), "90,00".into())
-        );
-        // One of them only goes on longer.
-        let (was, now) = around_the_difference(&long, &format!("{long} en meer"), 200);
-        assert_ne!(was, now);
     }
 }

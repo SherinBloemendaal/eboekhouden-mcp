@@ -6,41 +6,47 @@ use serde_json::Value;
 use crate::statement::Date;
 use crate::statement::euro;
 use crate::tools::parse_date;
+use crate::words::{self, Said, Words, theirs};
 use crate::write::dutch;
 
-/// A row of a list as e-Boekhouden gives it, in words: every column that says something, with its own name.
-pub fn cells(row: &Value, skip: &[&str]) -> String {
+/// A row of a list as e-Boekhouden gives it, in words: every column that says something, with its own name. All of it is its words: which
+/// column holds what somebody typed is not known here.
+pub fn cells(row: &Value, skip: &[&str]) -> Words {
     let Some(row) = row.as_object() else {
-        return row.to_string();
+        return theirs(row.to_string());
     };
-    row.iter()
+    let cells = row
+        .iter()
         .filter(|(key, _)| !skip.contains(&key.as_str()))
         .filter_map(|(key, value)| {
             let money = ["bedrag", "prijs", "totaal", "tarief"]
                 .iter()
                 .any(|m| key.to_lowercase().contains(m));
-            let words = match value {
+            Some(match value {
                 Value::Null => return None,
-                Value::Bool(yes) => if *yes { "ja" } else { "nee" }.to_owned(),
-                Value::Number(_) if money => amount(value),
+                Value::Bool(yes) => {
+                    ours!("{} {}", words::field(key), if *yes { "ja" } else { "nee" })
+                }
+                Value::Number(_) if money => ours!("{} {}", words::field(key), amount(value)),
                 Value::String(text) if text.trim().is_empty() => return None,
-                Value::String(text) => date(value).map_or_else(|| text.trim().to_owned(), dutch),
-                other => other.to_string(),
-            };
-            Some(format!("{key} {words}"))
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
+                Value::String(text) => match date(value) {
+                    Some(day) => ours!("{} {}", words::field(key), dutch(day)),
+                    None => ours!("{} {}", words::field(key), theirs(text.trim())),
+                },
+                other => ours!("{} {}", words::field(key), theirs(other.to_string())),
+            })
+        });
+    Words::join(cells, ", ")
 }
 
-/// A subscription as the list has it (`abonnement/gridtable`), in the user's words. A column that is not known here stands
-/// behind them as it is.
-pub fn subscription(row: &Value) -> String {
+/// A subscription as the list has it (`abonnement/gridtable`), in the user's words: what it costs and when, and then its name and whose it
+/// is. A column that is not known here stands behind them as it is.
+pub fn subscription(row: &Value) -> Words {
     /// `nummer` is the name, and the list cuts it off here.
     const NAME: usize = 50;
     let text = |key: &str| {
         let text = row.get(key)?.as_str()?.trim();
-        (!text.is_empty()).then(|| text.to_owned())
+        (!text.is_empty()).then_some(text)
     };
     let money = |key: &str| row.get(key).filter(|value| value.is_number()).map(amount);
     let day = |key: &str| row.get(key).and_then(date).map(dutch);
@@ -51,13 +57,49 @@ pub fn subscription(row: &Value) -> String {
     };
     // Each with its columns: those are not said again below. One whose value is not understood is.
     let mut said: Vec<&str> = vec!["id", "relatieId", "perMonth"];
-    let mut words: Vec<String> = Vec::new();
-    let mut say = |key: &'static str, what: Option<String>| {
+    let mut words: Vec<Words> = Vec::new();
+    let mut say = |key: &'static str, what: Option<Words>| {
         if let Some(what) = what {
             said.push(key);
             words.push(what);
         }
     };
+    say(
+        "bedragExcl",
+        money("bedragExcl").map(|much| ours!("{} excl. btw", much)),
+    );
+    say(
+        "bedragIncl",
+        money("bedragIncl").map(|much| ours!("{} incl. btw", much)),
+    );
+    say(
+        "per",
+        text("per").map(|per| ours!("per {}", theirs(per.to_lowercase()))),
+    );
+    say(
+        "startDatum",
+        day("startDatum").map(|on| ours!("start {}", on)),
+    );
+    say(
+        "expiratieDatum",
+        day("expiratieDatum").map(|on| ours!("prolongatiedatum {}", on)),
+    );
+    say(
+        "eindDatum",
+        day("eindDatum").map(|on| ours!("einddatum {}", on)),
+    );
+    for (key, yes) in [
+        ("geenFactuur", "LET OP: staat op geen factuur"),
+        ("emailen", "e-mailen aan"),
+        ("printen", "printen aan"),
+        ("incasso", "incasso aan"),
+    ] {
+        say(key, is(key, true).then(|| yes.words()));
+    }
+    say(
+        "relatie",
+        text("relatie").map(|who| ours!("relatie {}", theirs(who))),
+    );
     say(
         "nummer",
         text("nummer").map(|name| {
@@ -67,45 +109,9 @@ pub fn subscription(row: &Value) -> String {
             } else {
                 ""
             };
-            format!("{name}{cut}")
+            ours!("{}{}", theirs(name), cut)
         }),
     );
-    say(
-        "relatie",
-        text("relatie").map(|who| format!("relatie {who}")),
-    );
-    say(
-        "bedragExcl",
-        money("bedragExcl").map(|much| format!("{much} excl. btw")),
-    );
-    say(
-        "bedragIncl",
-        money("bedragIncl").map(|much| format!("{much} incl. btw")),
-    );
-    say(
-        "per",
-        text("per").map(|per| format!("per {}", per.to_lowercase())),
-    );
-    say(
-        "startDatum",
-        day("startDatum").map(|on| format!("start {on}")),
-    );
-    say(
-        "expiratieDatum",
-        day("expiratieDatum").map(|on| format!("prolongatiedatum {on}")),
-    );
-    say(
-        "eindDatum",
-        day("eindDatum").map(|on| format!("einddatum {on}")),
-    );
-    for (key, yes) in [
-        ("geenFactuur", "LET OP: staat op geen factuur"),
-        ("emailen", "e-mailen aan"),
-        ("printen", "printen aan"),
-        ("incasso", "incasso aan"),
-    ] {
-        say(key, is(key, true).then(|| yes.to_owned()));
-    }
     // Only when it says something else than the two amounts.
     if ["bedragExcl", "bedragIncl"]
         .iter()
@@ -120,16 +126,16 @@ pub fn subscription(row: &Value) -> String {
     if !rest.is_empty() {
         words.push(rest);
     }
-    words.join(", ")
+    Words::join(words, ", ")
 }
 
 /// An amount to the cent; one that is no whole number of cents as e-Boekhouden gives it, and never rounded in silence.
-fn amount(value: &Value) -> String {
-    crate::cents::of(value).map_or_else(|| value.to_string(), euro)
+fn amount(value: &Value) -> Words {
+    crate::cents::of(value).map_or_else(|| theirs(value.to_string()), euro)
 }
 
 /// A line of an invoice, a quote or a standaard factuur: how many of what, for how much.
-pub fn item(item: &Value) -> String {
+pub fn item(item: &Value) -> Words {
     let price = [
         ("prijsExcl", " excl. btw"),
         ("prijsIncl", " incl. btw"),
@@ -139,18 +145,45 @@ pub fn item(item: &Value) -> String {
     .find_map(|(key, words)| {
         item.get(key)
             .filter(|price| price.is_number())
-            .map(|price| format!(": {} per stuk{words}", amount(price)))
+            .map(|price| ours!(" voor {} per stuk{}", amount(price), words))
     })
     .unwrap_or_default();
-    format!(
-        "{} x {}{price}",
-        item.get("aantal")
-            .map_or("0".into(), Value::to_string)
-            .trim_end_matches(".0"),
-        item.get("omschrijving")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-    )
+    let many = match &item["aantal"] {
+        Value::Number(many) => many
+            .as_f64()
+            .map_or("onbekend".words(), crate::write::quantity),
+        Value::String(many) => theirs(many),
+        _ => "onbekend".words(),
+    };
+    let what = item.get("omschrijving").and_then(Value::as_str);
+    let what = theirs(what.unwrap_or_default());
+    ours!("{} x{}{}: {}", many, price, korting(item), what)
+}
+
+/// Whether the discount on a line is a part of it, and no amount.
+pub fn in_percent(item: &Value) -> bool {
+    match &item["kortingIsPerc"] {
+        Value::Bool(is) => *is,
+        Value::Number(is) => is.as_u64() != Some(0),
+        Value::String(is) => !matches!(is.trim(), "0" | "false"),
+        _ => true,
+    }
+}
+
+/// The discount on a line, as it goes along: ", korting 10%".
+pub fn korting(item: &Value) -> Words {
+    let sign = if in_percent(item) { "%" } else { "" };
+    match &item["korting"] {
+        Value::Null => Words::default(),
+        Value::String(none) if none.trim().is_empty() => Words::default(),
+        Value::Number(none) if none.as_f64() == Some(0.0) => Words::default(),
+        Value::Number(some) => {
+            let some = some.as_f64().unwrap_or_default();
+            ours!(", korting {}{}", crate::write::quantity(some), sign)
+        }
+        Value::String(some) => ours!(", korting {}", theirs(some)),
+        other => ours!(", korting {}", theirs(other.to_string())),
+    }
 }
 
 /// Refuses when e-Boekhouden counts another number of them than EB MCP can name: what it does then is not what the
@@ -204,7 +237,7 @@ mod tests {
     fn says_every_column_of_a_row() {
         let row = json!({"id": 7, "naam": "Hosting", "bedrag": 12.5, "datum": "2026-11-06T00:00:00", "actief": true, "leeg": "", "niets": null});
         let words = cells(&row, &["id"]);
-        for part in ["naam Hosting", "12,50", "datum 06-11-2026", "actief ja"] {
+        for part in ["naam «Hosting»", "12,50", "datum 06-11-2026", "actief ja"] {
             assert!(words.contains(part), "{part} in {words}");
         }
         assert!(!words.contains("leeg") && !words.contains("niets") && !words.contains('7'));
@@ -217,7 +250,7 @@ mod tests {
             "per": "Jaar", "perMonth": 7.16, "emailen": 0, "geenFactuur": 0, "incasso": 0, "printen": 0});
         assert_eq!(
             subscription(&row),
-            "Hosting, relatie De Eik, 85,90 excl. btw, 103,94 incl. btw, per jaar, start 28-05-2025, prolongatiedatum 28-05-2027"
+            "85,90 excl. btw, 103,94 incl. btw, per «jaar», start 28-05-2025, prolongatiedatum 28-05-2027, relatie «De Eik», «Hosting»"
         );
         let with = |key: &str, value: Value| {
             let mut row = row.clone();
@@ -240,28 +273,52 @@ mod tests {
             ("printen", json!(1), ", printen aan"),
             ("incasso", json!(1), ", incasso aan"),
             // What is not understood, or not known here, as it is.
-            ("geenFactuur", json!(2), ", geenFactuur 2"),
-            ("eindDatum", json!("ooit"), ", eindDatum ooit"),
+            ("geenFactuur", json!(2), ", geenFactuur «2»"),
+            ("eindDatum", json!("ooit"), ", eindDatum «ooit»"),
             ("totaal", json!(99.5), ", totaal 99,50"),
-            ("korting", json!("10%"), ", korting 10%"),
+            ("korting", json!("10%"), ", korting «10%»"),
         ] {
             let said = with(key, value);
-            assert!(said.ends_with(words), "{key}: {said}");
+            assert!(said.contains(words), "{key}: {said}");
         }
         // The list gives no more of the name than this.
         let name = "n".repeat(50);
-        assert!(with("nummer", json!(name)).starts_with(&format!(
-            "{name} (de lijst geeft hoogstens 50 tekens), relatie"
+        assert!(with("nummer", json!(name)).ends_with(&format!(
+            "relatie «De Eik», «{name}» (de lijst geeft hoogstens 50 tekens)"
         )));
         assert!(!with("nummer", json!("n".repeat(49))).contains("hoogstens"));
     }
 
     #[test]
     fn an_amount_is_exact() {
+        for (korting, says) in [
+            (
+                json!({"korting": 10}),
+                "2 x voor 50,00 per stuk excl. btw, korting 10%: «Kwh»",
+            ),
+            (
+                json!({"korting": 2.5, "kortingIsPerc": false}),
+                "2 x voor 50,00 per stuk excl. btw, korting 2,5: «Kwh»",
+            ),
+            (
+                json!({"korting": 0}),
+                "2 x voor 50,00 per stuk excl. btw: «Kwh»",
+            ),
+            (
+                json!({"korting": "10%"}),
+                "2 x voor 50,00 per stuk excl. btw, korting «10%»: «Kwh»",
+            ),
+        ] {
+            let mut line = json!({"aantal": 2, "omschrijving": "Kwh", "prijsExcl": 50});
+            line.as_object_mut()
+                .unwrap()
+                .extend(korting.as_object().unwrap().clone());
+            assert_eq!(item(&line), says);
+        }
         let of =
             |price: f64| item(&json!({"aantal": 1.0, "omschrijving": "Kwh", "prijsExcl": price}));
-        assert_eq!(of(1234.5), "1 x Kwh: 1.234,50 per stuk excl. btw");
-        assert_eq!(of(0.2345), "1 x Kwh: 0.2345 per stuk excl. btw");
+        assert_eq!(of(1234.5), "1 x voor 1.234,50 per stuk excl. btw: «Kwh»");
+        assert_eq!(of(0.2345), "1 x voor «0.2345» per stuk excl. btw: «Kwh»");
     }
 
     #[test]

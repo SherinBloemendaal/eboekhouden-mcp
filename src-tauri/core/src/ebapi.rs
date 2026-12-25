@@ -1,6 +1,7 @@
 //! Calls to e-Boekhouden's internal API (`/v1/api/...`), GET only, with the
 //! session's cookies, a rate limit per account and a shared back-off after errors.
 
+use crate::words::theirs;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -471,7 +472,7 @@ impl EbClient {
             Ok(crate::hub::Outcome::Refused(said)) => {
                 call.went = true;
                 call.status = 400;
-                call.error = Some(format!("e-Boekhouden weigert dit: {said}"));
+                call.error = Some(format!("e-Boekhouden weigert dit: {}", theirs(said)));
             }
             Ok(crate::hub::Outcome::Unclear(said)) => {
                 call.went = true;
@@ -654,9 +655,9 @@ impl EbClient {
                         });
                         call.error = Some(match said {
                             Some(message) if status == 400 => {
-                                format!("e-Boekhouden weigert dit: {message}")
+                                format!("e-Boekhouden weigert dit: {}", theirs(message))
                             }
-                            Some(message) => format!("e-Boekhouden gaf een fout ({status}): {message}"),
+                            Some(message) => format!("e-Boekhouden gaf een fout ({status}): {}", theirs(message)),
                             None => format!("e-Boekhouden gaf een fout ({status})"),
                         });
                     }

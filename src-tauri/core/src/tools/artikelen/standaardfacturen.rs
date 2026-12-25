@@ -65,7 +65,7 @@ fn named_list(rows: &[Value]) -> Vec<(u64, String)> {
 
 fn choices(list: &[(u64, String)]) -> String {
     list.iter()
-        .map(|(id, naam)| format!("{id} {naam}"))
+        .map(|(id, naam)| format!("{id} {}", theirs(naam)))
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -112,12 +112,12 @@ impl SfKeuzes {
             .unwrap_or_else(|| format!("id {id}"))
     }
 
-    fn emailsjabloon_naam(&self, id: Option<u64>) -> String {
+    fn emailsjabloon_naam(&self, id: Option<u64>) -> Words {
         match id {
-            None => "geen".to_owned(),
+            None => "geen".words(),
             Some(id) => self
                 .emailsjabloon(id)
-                .unwrap_or_else(|_| format!("id {id}")),
+                .map_or_else(|_| ours!("id {}", id), theirs),
         }
     }
 
@@ -183,7 +183,10 @@ fn regel_items(
     let lines = built
         .lines
         .into_iter()
-        .filter(|l| l.label == "Prijzen" || l.label.starts_with("Regel "))
+        .filter(|l| {
+            let labels = ["Prijzen", "Regel ", "Totaal "];
+            labels.iter().any(|label| l.label.starts_with(label))
+        })
         .collect();
     Ok((items, lines))
 }
@@ -218,14 +221,17 @@ pub(super) fn standaardfactuur_nieuw(
     }
     factuur.insert("type".into(), json!(TYPE));
     factuur.insert("inEx".into(), json!(in_ex_code(in_ex)));
-    let mut lines = vec![line("Naam", &naam), line("Factuursjabloon", sjabloon_naam)];
+    let mut lines = vec![
+        line("Naam", theirs(&naam)),
+        line("Factuursjabloon", theirs(&sjabloon_naam)),
+    ];
     if let Some((_, naam)) = email {
-        lines.push(line("E-mailsjabloon", naam));
+        lines.push(line("E-mailsjabloon", theirs(&naam)));
     }
     lines.extend(item_lines);
     Ok(Built {
         body: json!({"factuur": factuur, "factuurItems": {"insert": items, "update": [], "delete": []}}),
-        title: format!("Standaard factuur {naam} toevoegen"),
+        title: ours!("Standaard factuur {} toevoegen", theirs(&naam)),
         lines,
     })
 }
@@ -250,14 +256,14 @@ pub(super) fn standaardfactuur_gewijzigd(
         .ok_or_else(bad)?;
     let old_email = id_of(now, "emailSjabloonId");
     let old_in_ex = in_ex_from(&text_of(now, "inEx"));
-    let mut lines = vec![line("Standaard factuur", &old_naam)];
+    let mut lines = vec![line("Standaard factuur", theirs(&old_naam))];
     let mut changed = false;
 
     let mut naam = old_naam.clone();
     if let Some(new) = &args.naam {
         let new = required_text(new, "De naam", 40)?;
         if new != naam {
-            lines.push(line("Naam wordt", &new));
+            lines.push(line("Naam wordt", theirs(&new)));
             naam = new;
             changed = true;
         }
@@ -265,8 +271,11 @@ pub(super) fn standaardfactuur_gewijzigd(
     let mut sjabloon = old_sjabloon;
     if let Some(id) = args.sjabloon_id.filter(|id| *id != old_sjabloon) {
         let (id, nieuw) = k.sjabloon(Some(id))?;
-        lines.push(line("Factuursjabloon was", k.sjabloon_naam(old_sjabloon)));
-        lines.push(line("Factuursjabloon wordt", nieuw));
+        lines.push(line(
+            "Factuursjabloon was",
+            theirs(k.sjabloon_naam(old_sjabloon)),
+        ));
+        lines.push(line("Factuursjabloon wordt", theirs(&nieuw)));
         sjabloon = id;
         changed = true;
     }
@@ -275,11 +284,11 @@ pub(super) fn standaardfactuur_gewijzigd(
         && new != old_email
     {
         let wordt = match new {
-            Some(id) => k.emailsjabloon(id)?,
-            None => "geen".to_owned(),
+            Some(id) => theirs(k.emailsjabloon(id)?),
+            None => "geen".words(),
         };
         lines.push(line("E-mailsjabloon was", k.emailsjabloon_naam(old_email)));
-        lines.push(line("E-mailsjabloon wordt", wordt));
+        lines.push(line("E-mailsjabloon wordt", &wordt));
         email = new;
         changed = true;
     }
@@ -315,7 +324,7 @@ pub(super) fn standaardfactuur_gewijzigd(
     });
     Ok(Built {
         body: json!({"factuur": factuur, "factuurItems": item_changes}),
-        title: format!("Standaard factuur {old_naam} wijzigen"),
+        title: ours!("Standaard factuur {} wijzigen", theirs(&old_naam)),
         lines,
     })
 }
@@ -481,9 +490,9 @@ impl EbMcp {
             move |this, run, args| async move {
                 let (now, items) = this.with_items(&run, "standaardfactuur", args.id).await?;
                 let naam = text_of(&now, "nummer");
-                let mut lines = vec![line("Standaard factuur", &naam)];
+                let mut lines = vec![line("Standaard factuur", theirs(&naam))];
                 for (at, item) in items.as_array().into_iter().flatten().enumerate() {
-                    lines.push(line(&format!("Regel {}", at + 1), crate::listed::item(item)));
+                    lines.push(line(ours!("Regel {}", at + 1), crate::listed::item(item)));
                 }
                 lines.push(line(
                     "Gevolg",
@@ -491,7 +500,7 @@ impl EbMcp {
                 ));
                 let built = Built {
                     body: Value::Null,
-                    title: format!("Standaard factuur {naam} verwijderen"),
+                    title: ours!("Standaard factuur {} verwijderen", theirs(&naam)),
                     lines,
                 };
                 run.also("de standaard factuur", &now);
@@ -579,13 +588,15 @@ mod tests {
         );
         assert_eq!(
             built.title,
-            "Standaard factuur Maandelijks onderhoud toevoegen"
+            "Standaard factuur «Maandelijks onderhoud» toevoegen"
         );
-        assert_eq!(value(&built, "Factuursjabloon"), Some("Standaard"));
+        assert_eq!(value(&built, "Factuursjabloon"), Some("«Standaard»"));
         assert_eq!(value(&built, "Prijzen"), Some("excl. btw"));
         assert_eq!(
             value(&built, "Regel 1"),
-            Some("2 x Onderhoud: 50,00 per stuk (Hoog 21%), op 8000 Omzet")
+            Some(
+                "2 x voor 50,00 per stuk («Hoog 21%»), op «8000 Omzet», productcode «OND»: «Onderhoud»"
+            )
         );
         assert_eq!(value(&built, "Relatie"), None, "no invoice lines leak in");
 
@@ -606,7 +617,7 @@ mod tests {
         assert_eq!(items[0]["prijsExcl"], json!(50.0));
         assert_eq!(items[1]["id"], -2);
         assert_eq!(items[1]["volgorde"], 1);
-        assert_eq!(value(&built, "E-mailsjabloon"), Some("Factuurmail"));
+        assert_eq!(value(&built, "E-mailsjabloon"), Some("«Factuurmail»"));
     }
 
     #[test]
@@ -647,14 +658,14 @@ mod tests {
                 sjabloon_id: Some(3),
                 ..nieuw()
             })
-            .contains("8 Oud, 9 Standaard")
+            .contains("8 «Oud», 9 «Standaard»")
         );
         assert!(
             err(StandaardfactuurToevoegenArgs {
                 email_sjabloon_id: Some(6),
                 ..nieuw()
             })
-            .contains("5 Factuurmail")
+            .contains("5 «Factuurmail»")
         );
         assert!(
             err(StandaardfactuurToevoegenArgs {
@@ -740,10 +751,10 @@ mod tests {
         );
         assert_eq!(
             built.title,
-            "Standaard factuur Maandelijks onderhoud wijzigen"
+            "Standaard factuur «Maandelijks onderhoud» wijzigen"
         );
-        assert_eq!(value(&built, "Naam wordt"), Some("Onderhoud per maand"));
-        assert_eq!(value(&built, "E-mailsjabloon was"), Some("Factuurmail"));
+        assert_eq!(value(&built, "Naam wordt"), Some("«Onderhoud per maand»"));
+        assert_eq!(value(&built, "E-mailsjabloon was"), Some("«Factuurmail»"));
         assert_eq!(value(&built, "E-mailsjabloon wordt"), Some("geen"));
 
         // New lines replace all the old ones; the way prices are entered stays unless named.
@@ -760,8 +771,8 @@ mod tests {
         );
         assert_eq!(built.body["factuur"]["inEx"], "IN");
         assert_eq!(built.body["factuur"]["sjabloonId"], 8);
-        assert_eq!(value(&built, "Factuursjabloon was"), Some("Standaard"));
-        assert_eq!(value(&built, "Factuursjabloon wordt"), Some("Oud"));
+        assert_eq!(value(&built, "Factuursjabloon was"), Some("«Standaard»"));
+        assert_eq!(value(&built, "Factuursjabloon wordt"), Some("«Oud»"));
         assert_eq!(
             value(&built, "Regels"),
             Some("alle regels worden vervangen door:")

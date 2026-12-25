@@ -159,9 +159,9 @@ fn a_new_hour_line_is_sent_as_the_hours_form_sends_it() {
         json!({"aantalUren": 1.5, "datum": {"day": 11, "month": 11, "year": 2026}, "activiteitId": 20,
                "projectId": 10, "opmerkingen": "Ontwerp homepage"})
     );
-    assert_eq!(built.title, "Uren toevoegen: Website op 11-11-2026");
-    assert_eq!(find(&built, "Project"), "Website");
-    assert_eq!(find(&built, "Activiteit"), "Ontwerp");
+    assert_eq!(built.title, "Uren toevoegen: «Website» op 11-11-2026");
+    assert_eq!(find(&built, "Project"), "«Website»");
+    assert_eq!(find(&built, "Activiteit"), "«Ontwerp»");
     assert_eq!(find(&built, "Uren"), "1,5");
     assert!(!built.lines.iter().any(|l| l.label == "Kilometers"));
 
@@ -177,7 +177,7 @@ fn a_new_hour_line_is_sent_as_the_hours_form_sends_it() {
         json!({"gebruikerId": 4, "datum": {"day": 11, "month": 11, "year": 2026}, "activiteitId": 20,
                "projectId": 10, "aantalKilometers": 42.0})
     );
-    assert_eq!(find(&built, "Medewerker"), "Piet");
+    assert_eq!(find(&built, "Medewerker"), "«Piet»");
     assert_eq!(find(&built, "Kilometers"), "42");
 }
 
@@ -211,11 +211,14 @@ fn a_changed_hour_line_keeps_what_was_not_named() {
                "activiteitId": 20, "projectId": 11, "opmerkingen": "Overleg", "id": 7})
     );
     assert_eq!(built.title, "Urenregel van 10-11-2026 wijzigen");
-    assert_eq!(find(&built, "Urenregel"), "10-11-2026, Website, Ontwerp");
+    assert_eq!(
+        find(&built, "Urenregel"),
+        "10-11-2026, «Website», «Ontwerp»"
+    );
     assert_eq!(find(&built, "Uren was"), "2");
     assert_eq!(find(&built, "Uren wordt"), "3");
-    assert_eq!(find(&built, "Project was"), "Website");
-    assert_eq!(find(&built, "Project wordt"), "Onderhoud");
+    assert_eq!(find(&built, "Project was"), "«Website»");
+    assert_eq!(find(&built, "Project wordt"), "«Onderhoud»");
     assert!(!built.lines.iter().any(|l| l.label.starts_with("Datum")));
 
     // Emptying the remarks and moving the date, for another medewerker.
@@ -231,8 +234,8 @@ fn a_changed_hour_line_keeps_what_was_not_named() {
         json!({"day": 12, "month": 11, "year": 2026})
     );
     assert_eq!(find(&built, "Opmerkingen wordt"), "(leeg)");
-    assert_eq!(find(&built, "Medewerker was"), "Lisa");
-    assert_eq!(find(&built, "Medewerker wordt"), "Piet");
+    assert_eq!(find(&built, "Medewerker was"), "«Lisa»");
+    assert_eq!(find(&built, "Medewerker wordt"), "«Piet»");
 }
 
 #[test]
@@ -285,7 +288,7 @@ fn shows_what_a_deleted_hour_line_was() {
     let built = uur_weg(7, &uur_nu(), &namen());
     assert_eq!(built.body, Value::Null);
     assert_eq!(built.title, "Urenregel van 10-11-2026 verwijderen");
-    assert_eq!(find(&built, "Project"), "Website");
+    assert_eq!(find(&built, "Project"), "«Website»");
     assert_eq!(find(&built, "Uren"), "2");
     assert_eq!(find(&built, "Kilometers"), "(leeg)");
     assert!(find(&built, "Gevolg").contains("niet terug te draaien"));
@@ -311,24 +314,24 @@ fn project_args() -> ProjectToevoegenArgs {
 
 #[test]
 fn a_new_project_starts_with_every_user_as_in_the_form() {
-    let built = project_nieuw(&project_args(), "Bakkerij Jansen", &gebruikers()).unwrap();
+    let built = project_nieuw(&project_args(), theirs("Bakkerij Jansen"), &gebruikers()).unwrap();
     assert_eq!(
         built.body,
         json!({"project": {"relatieId": 5, "naam": "Onderhoud", "facturabel": false, "actief": true, "omschrijving": ""},
                "users": [3, 4]})
     );
-    assert_eq!(built.title, "Project toevoegen: Onderhoud");
-    assert_eq!(find(&built, "Relatie"), "Bakkerij Jansen");
-    assert_eq!(find(&built, "Gebruikers"), "Lisa, Piet");
+    assert_eq!(built.title, "Project toevoegen: «Onderhoud»");
+    assert_eq!(find(&built, "Relatie"), "«Bakkerij Jansen»");
+    assert_eq!(find(&built, "Gebruikers"), "«Lisa», «Piet»");
 
     let mut args = project_args();
     args.gebruiker_ids = Some(vec![4, 4]);
     args.facturabel = Some(true);
     args.omschrijving = Some("Maandelijks".into());
-    let built = project_nieuw(&args, "Bakkerij Jansen", &gebruikers()).unwrap();
+    let built = project_nieuw(&args, theirs("Bakkerij Jansen"), &gebruikers()).unwrap();
     assert_eq!(built.body["users"], json!([4]));
     assert_eq!(built.body["project"]["facturabel"], true);
-    assert_eq!(find(&built, "Omschrijving"), "Maandelijks");
+    assert_eq!(find(&built, "Omschrijving"), "«Maandelijks»");
 }
 
 #[test]
@@ -336,20 +339,20 @@ fn refuses_a_project_without_a_name_or_with_an_unknown_user() {
     let mut args = project_args();
     args.naam = "  ".into();
     assert!(
-        project_nieuw(&args, "x", &gebruikers())
+        project_nieuw(&args, theirs("x"), &gebruikers())
             .unwrap_err()
             .contains("niet ingevuld")
     );
     args.naam = "x".repeat(51);
     assert!(
-        project_nieuw(&args, "x", &gebruikers())
+        project_nieuw(&args, theirs("x"), &gebruikers())
             .unwrap_err()
             .contains("50 tekens")
     );
     let mut args = project_args();
     args.gebruiker_ids = Some(vec![9]);
-    let err = project_nieuw(&args, "x", &gebruikers()).unwrap_err();
-    assert!(err.contains("id 9") && err.contains("3 Lisa"), "{err}");
+    let err = project_nieuw(&args, theirs("x"), &gebruikers()).unwrap_err();
+    assert!(err.contains("id 9") && err.contains("3 «Lisa»"), "{err}");
 }
 
 fn project_nu() -> Value {
@@ -383,8 +386,8 @@ fn a_changed_project_keeps_its_users_and_shows_old_and_new() {
         json!({"project": {"relatieId": 6, "naam": "Website", "facturabel": true, "actief": false, "omschrijving": "", "id": 10},
                "users": [3]})
     );
-    assert_eq!(find(&built, "Relatie was"), "Bakkerij Jansen");
-    assert_eq!(find(&built, "Relatie wordt"), "Slagerij Smit");
+    assert_eq!(find(&built, "Relatie was"), "«Bakkerij Jansen»");
+    assert_eq!(find(&built, "Relatie wordt"), "«Slagerij Smit»");
     assert_eq!(find(&built, "Actief was"), "ja");
     assert_eq!(find(&built, "Actief wordt"), "nee");
 
@@ -392,8 +395,8 @@ fn a_changed_project_keeps_its_users_and_shows_old_and_new() {
     args.gebruiker_ids = Some(vec![4, 3]);
     let built = project_gewijzigd(&args, &project_nu(), &relaties, &gebruikers()).unwrap();
     assert_eq!(built.body["users"], json!([4, 3]));
-    assert_eq!(find(&built, "Gebruikers waren"), "Lisa");
-    assert_eq!(find(&built, "Gebruikers worden"), "Piet, Lisa");
+    assert_eq!(find(&built, "Gebruikers waren"), "«Lisa»");
+    assert_eq!(find(&built, "Gebruikers worden"), "«Piet», «Lisa»");
 
     // The same users in another order are no change.
     let mut args = wijzig_project();
@@ -508,8 +511,8 @@ fn a_new_activity_is_sent_as_the_activity_form_sends_it() {
         json!({"naam": "Advies", "uurtarief": 95.0, "facturabel": true, "btwCode": "HOOG_VERK_21",
                "grootboekRekeningId": 800, "actief": true})
     );
-    assert_eq!(find(&built, "Tegenrekening"), "8000 Omzet");
-    assert_eq!(find(&built, "Btw-code"), "HOOG_VERK_21 (Btw hoog 21%)");
+    assert_eq!(find(&built, "Tegenrekening"), "«8000 Omzet»");
+    assert_eq!(find(&built, "Btw-code"), "«HOOG_VERK_21 (Btw hoog 21%)»");
     assert_eq!(find(&built, "Uurtarief"), "95,00");
 
     // Not facturabel: no btw code and no tegenrekening, as on a new one in the form.
@@ -599,9 +602,12 @@ fn a_changed_activity_keeps_its_kostenplaats_and_other_fields() {
     args.btw_code = Some("LAAG_VERK_9".into());
     let built = activiteit_gewijzigd(&args, &activiteit_nu(), None, &verkoop()).unwrap();
     assert!(built.body.get("kostenplaatsId").is_none());
-    assert_eq!(find(&built, "Tegenrekening was"), "8000 Omzet");
-    assert_eq!(find(&built, "Tegenrekening wordt"), "8100 Omzet advies");
-    assert_eq!(find(&built, "Btw-code wordt"), "LAAG_VERK_9 (Btw laag 9%)");
+    assert_eq!(find(&built, "Tegenrekening was"), "«8000 Omzet»");
+    assert_eq!(find(&built, "Tegenrekening wordt"), "«8100 Omzet advies»");
+    assert_eq!(
+        find(&built, "Btw-code wordt"),
+        "«LAAG_VERK_9 (Btw laag 9%)»"
+    );
 }
 
 #[test]
@@ -671,8 +677,8 @@ fn changed_settings_go_back_whole_with_old_and_new_shown() {
     want["perEmail"] = json!(true);
     want["factuurSjabloonId"] = json!(10);
     assert_eq!(built.body, want);
-    assert_eq!(find(&built, "Factuursjabloon was"), "Standaard");
-    assert_eq!(find(&built, "Factuursjabloon wordt"), "Engels");
+    assert_eq!(find(&built, "Factuursjabloon was"), "«Standaard»");
+    assert_eq!(find(&built, "Factuursjabloon wordt"), "«Engels»");
     assert_eq!(
         find(&built, "Klaarzetten voor verzending per e-mail was"),
         "nee"
@@ -791,16 +797,16 @@ fn invoicing_hours_shows_per_relatie_what_is_invoiced() {
     );
     assert_eq!(
         find(&built, "Factuur 1"),
-        "aan Bakkerij Jansen: 2 uur en 10 km op 1 factuurregel, 162,30 volgens tarief"
+        "162,30 volgens tarief: 2 uur en 10 km op 1 factuurregel, aan «Bakkerij Jansen»"
     );
     assert_eq!(
         find(&built, "Factuur 2"),
-        "aan Slagerij Smit: 3 uur en 10 km op 1 factuurregel, 242,30 volgens tarief"
+        "242,30 volgens tarief: 3 uur en 10 km op 1 factuurregel, aan «Slagerij Smit»"
     );
     // And each of the lines behind those hours.
     for (label, what) in [
-        ("Urenregel 1", "Website, Ontwerp"),
-        ("Urenregel 4", "Logo, Advies"),
+        ("Urenregel 1", "«Website», «Ontwerp»"),
+        ("Urenregel 4", "«Logo», «Advies»"),
     ] {
         let said = find(&built, label);
         assert!(
@@ -809,7 +815,7 @@ fn invoicing_hours_shows_per_relatie_what_is_invoiced() {
         );
     }
     assert_eq!(find(&built, "Totaal volgens tarief"), "404,60");
-    assert_eq!(find(&built, "Factuursjabloon"), "Standaard");
+    assert_eq!(find(&built, "Factuursjabloon"), "«Standaard»");
     assert_eq!(find(&built, "Betalingstermijn"), "14 dagen");
     assert_eq!(find(&built, "Verwerken in de boekhouding"), "ja");
     assert_eq!(
@@ -819,7 +825,10 @@ fn invoicing_hours_shows_per_relatie_what_is_invoiced() {
     assert!(find(&built, "Gevolg").contains("niet terug te draaien"));
 
     let one = uren_factureren(&rows[..1], &projecten_rel(), &instellingen_nu(), "").unwrap();
-    assert_eq!(one.title, "Uren factureren: 1 factuur aan Bakkerij Jansen");
+    assert_eq!(
+        one.title,
+        "Uren factureren: 1 factuur aan «Bakkerij Jansen»"
+    );
     assert_eq!(find(&one, "Factuursjabloon"), "onbekend");
 }
 
@@ -875,13 +884,13 @@ fn puts_hours_on_the_invoice_its_number_names() {
     )
     .unwrap();
     assert_eq!(built.body, json!({"uren": [7], "factuurId": 555}));
-    assert_eq!(built.title, "Uren op factuur F00012 zetten");
-    assert_eq!(find(&built, "Relatie"), "Bakkerij Jansen");
-    assert_eq!(find(&built, "Relatie van de uren"), "Bakkerij Jansen");
+    assert_eq!(built.title, "Uren op factuur «F00012» zetten");
+    assert_eq!(find(&built, "Relatie"), "«Bakkerij Jansen»");
+    assert_eq!(find(&built, "Relatie van de uren"), "«Bakkerij Jansen»");
     assert_eq!(find(&built, "Factuurdatum"), "01-11-2026");
     assert_eq!(
         find(&built, "Urenregel 7"),
-        "10-11-2026, Website, Ontwerp: 2 uur, 0 km"
+        "2 uur, 0 km op 10-11-2026: «Website», «Ontwerp»"
     );
     assert!(uren_bij_factuur(&factuur, 5, &[], &lijst, &projecten_rel(), &namen()).is_err());
     // An hour that is not on the list of hours not invoiced yet: already invoiced, or unknown.
@@ -909,7 +918,7 @@ fn puts_hours_on_the_invoice_its_number_names() {
     )
     .unwrap_err();
     assert!(
-        err.contains("Bakkerij Jansen") && err.contains("F00012"),
+        err.contains("«Bakkerij Jansen»") && err.contains("F00012"),
         "{err}"
     );
     // An hour without a project with a relatie.
@@ -1454,7 +1463,7 @@ async fn bad_input_is_refused_before_anything_is_asked_or_sent() {
         (
             "uren_bij_factuur",
             json!({"factuurnummer": "F00013", "uur_ids": [7]}),
-            "niet bij de relatie van factuur F00013",
+            "niet bij de relatie van factuur «F00013»",
         ),
         (
             "uren_factuurinstellingen_wijzigen",

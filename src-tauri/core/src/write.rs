@@ -12,6 +12,7 @@ use serde_json::{Map, Value, json};
 use crate::approvals::{Line, line};
 use crate::facts::{self, Cents, Facts};
 use crate::tools::{dashed, parse_date};
+use crate::words::{Said, Words, figures, theirs, theirs_or};
 
 type Date = (i32, u32, u32);
 
@@ -19,7 +20,7 @@ type Date = (i32, u32, u32);
 #[derive(Debug)]
 pub struct Built {
     pub body: Value,
-    pub title: String,
+    pub title: Words,
     pub lines: Vec<Line>,
 }
 
@@ -32,6 +33,13 @@ pub struct Rekening {
     pub code: String,
     pub naam: String,
     pub categorie: String,
+}
+
+impl Rekening {
+    /// Its code and its name. Those are the words of who made it, and an AI client can make one.
+    fn label(&self) -> Words {
+        theirs(format!("{} {}", self.code, self.naam))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -202,10 +210,10 @@ impl Books {
         Ok(found)
     }
 
-    fn kostenplaats_label(&self, id: u64) -> String {
+    fn kostenplaats_label(&self, id: u64) -> Words {
         match self.kostenplaatsen.iter().find(|k| k.id == id) {
-            Some(k) => k.pad.clone(),
-            None => format!("id {id}"),
+            Some(k) => theirs(&k.pad),
+            None => ours!("id {}", id),
         }
     }
 
@@ -215,7 +223,10 @@ impl Books {
             .iter()
             .find(|r| r.code == code)
             .ok_or_else(|| {
-                format!("Geen grootboekrekening met code {code:?} in deze administratie")
+                format!(
+                    "Geen grootboekrekening met code {code} in deze administratie",
+                    code = theirs(code)
+                )
             })
     }
 
@@ -258,21 +269,22 @@ impl Books {
             .find(|b| b.code.eq_ignore_ascii_case(code))
             .ok_or_else(|| {
                 format!(
-                    "Onbekende btw-code {code:?}. Kies uit: {}",
+                    "Onbekende btw-code {code}. Kies uit: {}",
                     self.btw
                         .iter()
-                        .map(|b| b.code.as_str())
+                        .map(|b| theirs(&b.code).to_string())
                         .collect::<Vec<_>>()
-                        .join(", ")
+                        .join(", "),
+                    code = theirs(code)
                 )
             })
     }
 
     /// "812 Houthandel De Eik": the number first, since two can have one name.
-    fn relatie_label(&self, id: u64) -> String {
+    fn relatie_label(&self, id: u64) -> Words {
         match self.relaties.get(&id) {
-            Some(naam) => format!("{id} {naam}"),
-            None => id.to_string(),
+            Some(naam) => ours!("{} {}", id, theirs(naam)),
+            None => id.words(),
         }
     }
 
@@ -301,10 +313,10 @@ impl Books {
         }
     }
 
-    fn label(&self, id: u64) -> String {
+    fn label(&self, id: u64) -> Words {
         match self.by_id(id) {
-            Some(r) => format!("{} {}", r.code, r.naam),
-            None => format!("rekening {id}"),
+            Some(r) => r.label(),
+            None => ours!("rekening {}", id),
         }
     }
 }
@@ -341,12 +353,25 @@ fn round4(amount: f64) -> f64 {
 }
 
 /// "1.234,50" would mislead next to e-Boekhouden's own "1234,50"; this is its plain form.
-pub fn euro(amount: f64) -> String {
-    format!("{:.2}", round2(amount)).replace('.', ",")
+pub fn euro(amount: f64) -> Words {
+    figures(format!("{:.2}", round2(amount)).replace('.', ","))
 }
 
-pub(crate) fn dutch((y, m, d): Date) -> String {
-    format!("{d:02}-{m:02}-{y}")
+/// The price of one of something, with every decimal it goes out with.
+pub fn price(amount: f64) -> Words {
+    match round2(amount) == amount {
+        true => euro(amount),
+        false => quantity(amount),
+    }
+}
+
+/// How many of something: with a comma and never a point, that would make thousands of it.
+pub(crate) fn quantity(many: f64) -> Words {
+    figures(many.to_string().replace('.', ","))
+}
+
+pub(crate) fn dutch((y, m, d): Date) -> Words {
+    figures(format!("{d:02}-{m:02}-{y}"))
 }
 
 fn date_object((y, m, d): Date) -> Value {
@@ -699,21 +724,19 @@ impl Bankregel {
     }
 
     /// The line as the proposal of a booking shows it: enough to know it from the statement.
-    fn shown(&self) -> String {
-        format!("{}; deze boeking verwerkt hem", self.label())
+    fn shown(&self) -> Words {
+        ours!("deze boeking verwerkt hem: {}", self.label())
     }
 
-    /// Date, amount, description and id: enough to know the line from the statement.
-    pub fn label(&self) -> String {
-        let datum = self
-            .datum
-            .map(dutch)
-            .unwrap_or_else(|| "zonder datum".into());
-        format!(
-            "{datum}, {}: {} (id {})",
+    /// Date, amount, id and description: enough to know the line from the statement.
+    pub fn label(&self) -> Words {
+        let datum = self.datum.map_or("zonder datum".words(), dutch);
+        ours!(
+            "{} van {} (id {}): {}",
             euro(self.bedrag),
-            self.omschrijving,
-            self.id
+            datum,
+            self.id,
+            theirs(&self.omschrijving)
         )
     }
 }
@@ -911,30 +934,30 @@ impl Mutatie {
                 lines.push(line("Relatie", books.relatie_label(relatie)));
             }
             if let Some(factuur) = self.factuur.as_deref().filter(|f| !f.is_empty()) {
-                lines.push(line("Factuur", factuur));
+                lines.push(line("Factuur", theirs(factuur)));
             }
             if let Some(termijn) = self.termijn {
-                lines.push(line("Betalingstermijn", format!("{termijn} dagen")));
+                lines.push(line("Betalingstermijn", ours!("{} dagen", termijn)));
             }
         }
         if !self.omschrijving.is_empty() {
-            lines.push(line("Omschrijving", &self.omschrijving));
+            lines.push(line("Omschrijving", theirs(&self.omschrijving)));
         }
         if let Some(boekstuk) = &self.boekstuk {
-            lines.push(line("Boekstuk", boekstuk));
+            lines.push(line("Boekstuk", theirs(boekstuk)));
         }
         if let Some(kenmerk) = &self.betalingskenmerk {
-            lines.push(line("Betalingskenmerk", kenmerk));
+            lines.push(line("Betalingskenmerk", theirs(kenmerk)));
         }
         if self.soort.is_betaling() {
             for (i, b) in self.betalingen.iter().enumerate() {
                 lines.push(line(
-                    &format!("Betaling {}", i + 1),
-                    format!(
-                        "factuur {} van relatie {}: {}",
-                        b.factuur,
+                    ours!("Betaling {}", i + 1),
+                    ours!(
+                        "{} van relatie {}, factuur {}",
+                        euro(b.bedrag),
                         books.relatie_label(b.relatie_id),
-                        euro(b.bedrag)
+                        theirs(&b.factuur)
                     ),
                 ));
             }
@@ -943,33 +966,44 @@ impl Mutatie {
             for (i, r) in self.regels.iter().enumerate() {
                 let btw = books
                     .btw(&r.btw)
-                    .map(|b| b.naam.clone())
-                    .unwrap_or_else(|_| r.btw.clone());
+                    .map_or_else(|_| theirs(&r.btw), |b| theirs(&b.naam));
                 let kostenplaats = r
                     .kostenplaats
-                    .map(|id| format!(", kostenplaats {}", books.kostenplaats_label(id)))
+                    .map(|id| ours!(", kostenplaats {}", books.kostenplaats_label(id)))
                     .unwrap_or_default();
                 // One that only repeats that of the mutatie stands above already.
                 let omschrijving = r
                     .omschrijving
                     .as_ref()
                     .filter(|text| whole || **text != self.omschrijving)
-                    .map(|text| format!(", omschrijving: {text}"))
+                    .map(|text| ours!(", omschrijving: {}", theirs(text)))
                     .unwrap_or_default();
                 lines.push(line(
-                    &format!("Regel {}", i + 1),
-                    format!(
-                        "{}: {} ({btw}){kostenplaats}{omschrijving}",
+                    ours!("Regel {}", i + 1),
+                    ours!(
+                        "{} op {}, btw {}{}{}",
+                        euro(r.bedrag),
                         books.label(r.tegenrekening),
-                        euro(r.bedrag)
+                        btw,
+                        kostenplaats,
+                        omschrijving
                     ),
                 ));
             }
         }
         // From the facts, so the two never say another thing.
-        let said = |label: &str, amount: Option<Cents>| match amount {
+        let said = |label: &'static str, amount: Option<Cents>| match amount {
             Some(amount) => Some(line(label, euro(amount.0 as f64 / 100.0))),
             None => whole.then(|| line(label, "rekent e-Boekhouden uit")),
+        };
+        // Whatever is not known of it, how much it is about stands on top.
+        let of_lines = || match self.soort.is_betaling() {
+            true => euro(self.betalingen.iter().map(|b| b.bedrag).sum()),
+            false => ours!(
+                "{} {}; de btw rekent e-Boekhouden uit",
+                euro(self.regels.iter().map(|r| r.bedrag).sum()),
+                self.in_ex.naam()
+            ),
         };
         let facts = booking_facts(&self.body(None, None), books, None);
         if !self.soort.is_betaling() && self.regels.iter().any(|r| r.btw != "GEEN") {
@@ -977,7 +1011,10 @@ impl Mutatie {
             lines.extend(said("Btw", booking.and_then(|b| b.vat)));
         }
         let total = facts.and_then(|f| f.total);
-        lines.extend(said("Totaal", total));
+        lines.push(match total {
+            Some(total) => line("Totaal", euro(total.0 as f64 / 100.0)),
+            None => line("Totaal", of_lines()),
+        });
         if let Some(bankregel) = bankregel {
             lines.push(line("Bankregel", bankregel.shown()));
             for warning in self.differs_from(bankregel, books, total) {
@@ -996,16 +1033,17 @@ impl Mutatie {
         bankregel: &Bankregel,
         books: &Books,
         total: Option<Cents>,
-    ) -> Vec<String> {
+    ) -> Vec<Words> {
         // Amounts with their btw in them that come to just the amount of the line are no reason to warn, whatever their codes are.
         let sum = round2(self.regels.iter().map(|r| r.bedrag).sum());
         let with_btw = self.in_ex == InEx::Incl && sum.abs() == round2(bankregel.bedrag.abs());
         let total = total
             .map(|total| total.0 as f64 / 100.0)
             .or(with_btw.then_some(sum));
-        let not_known = |line: String| {
-            format!(
-                "wat de btw hier wordt rekent e-Boekhouden uit, dus EB MCP kan het totaal niet naast de bankregel ({line}) leggen"
+        let not_known = |line: Words| {
+            ours!(
+                "wat de btw hier wordt rekent e-Boekhouden uit, dus EB MCP kan het totaal niet naast de bankregel ({}) leggen",
+                line
             )
         };
         let mut warnings = Vec::new();
@@ -1013,7 +1051,7 @@ impl Mutatie {
             .grootboek_id
             .filter(|id| *id > 0 && *id != self.rekening)
         {
-            warnings.push(format!(
+            warnings.push(ours!(
                 "de bankregel hoort bij {}, deze boeking staat op {}",
                 books.label(account),
                 books.label(self.rekening)
@@ -1029,10 +1067,7 @@ impl Mutatie {
             let of_line = euro(bankregel.bedrag.abs());
             match total {
                 Some(total) if total.abs() == round2(bankregel.bedrag.abs()) => {}
-                Some(total) => warnings.push(format!(
-                    "het totaal van deze boeking ({}) is niet het bedrag van de bankregel ({of_line}), en de bankregel is daarna wel verwerkt",
-                    euro(total)
-                )),
+                Some(total) => warnings.push(ours!("het totaal van deze boeking ({}) is niet het bedrag van de bankregel ({}), en de bankregel is daarna wel verwerkt", euro(total), of_line)),
                 None => warnings.push(not_known(of_line)),
             }
             return warnings;
@@ -1045,17 +1080,8 @@ impl Mutatie {
         });
         match total {
             Some(total) if total == expected => {}
-            Some(total) if total == -expected && total != 0.0 => warnings.push(format!(
-                "de bankregel is een {}, deze boeking is {}",
-                if bankregel.bedrag < 0.0 { "afschrijving" } else { "bijschrijving" },
-                self.soort.naam()
-            )),
-            Some(total) => warnings.push(format!(
-                "het totaal van deze boeking ({}) is niet het bedrag van de bankregel ({}): er ontstaat een bankverschil van {}",
-                euro(total),
-                euro(expected),
-                euro(expected - total)
-            )),
+            Some(total) if total == -expected && total != 0.0 => warnings.push(ours!("de bankregel is een {}, deze boeking is {}", if bankregel.bedrag < 0.0 { "afschrijving" } else { "bijschrijving" }, self.soort.naam())),
+            Some(total) => warnings.push(ours!("het totaal van deze boeking ({}) is niet het bedrag van de bankregel ({}): er ontstaat een bankverschil van {}", euro(total), euro(expected), euro(expected - total))),
             None => warnings.push(not_known(euro(expected))),
         }
         warnings
@@ -1136,19 +1162,13 @@ impl Mutatie {
 
     /// What changing the kind of this mutatie leaves behind in the books, for the user to read in the proposal.
     /// e-Boekhouden itself says none of it and refuses none of it.
-    fn soort_warnings(&self, to: Soort, books: &Books) -> Vec<String> {
+    fn soort_warnings(&self, to: Soort, books: &Books) -> Vec<Words> {
         let mut warnings = Vec::new();
         if self.soort.is_geld() && !to.is_geld() {
-            warnings.push(format!(
-                "de boeking gaat van {} af. e-Boekhouden boekt zelf geen betaling, en een bankregel waaruit deze mutatie gemaakt is komt niet terug bij de onverwerkte bankregels: boek de betaling daarna los",
-                books.label(self.rekening)
-            ));
+            warnings.push(ours!("de boeking gaat van {} af. e-Boekhouden boekt zelf geen betaling, en een bankregel waaruit deze mutatie gemaakt is komt niet terug bij de onverwerkte bankregels: boek de betaling daarna los", books.label(self.rekening)));
         }
         if self.soort.is_factuur() {
-            warnings.push(format!(
-                "factuur {} bestaat hierna niet meer. Een betaling die er al op geboekt is blijft staan zonder factuur: kijk dat eerst na",
-                self.factuur.as_deref().unwrap_or("zonder nummer")
-            ));
+            warnings.push(ours!("factuur {} bestaat hierna niet meer. Een betaling die er al op geboekt is blijft staan zonder factuur: kijk dat eerst na", theirs_or(self.factuur.as_deref().unwrap_or_default(), "zonder nummer")));
         }
         if self.soort.is_betaling() {
             warnings.push(
@@ -1353,7 +1373,7 @@ pub fn mutatie_nieuw(
     mutatie.check()?;
     Ok(Built {
         body: mutatie.body(None, args.bankregel_id),
-        title: format!("Mutatie toevoegen: {}", soort.naam()),
+        title: ours!("Mutatie toevoegen: {}", soort.naam()),
         lines: mutatie.lines(books, bankregel, false),
     })
 }
@@ -1750,7 +1770,7 @@ pub fn betalingen_na_te_kijken(
 
 /// The payments of a mutatie that becomes a payment, laid next to the open invoices: an invoice that is not
 /// open or a payment of more than is open is refused, a payment of less is said in the proposal.
-fn betalingen_passen(betalingen: &[Betaling], open: &[OpenPost]) -> Result<Vec<String>, String> {
+fn betalingen_passen(betalingen: &[Betaling], open: &[OpenPost]) -> Result<Vec<Words>, String> {
     let mut seen: Vec<(u64, String, f64)> = Vec::new();
     for b in betalingen {
         match seen
@@ -1768,22 +1788,23 @@ fn betalingen_passen(betalingen: &[Betaling], open: &[OpenPost]) -> Result<Vec<S
             .find(|p| p.relatie_id == relatie && p.factuur.eq_ignore_ascii_case(&factuur))
             .ok_or_else(|| {
                 format!(
-                    "Factuur {factuur} van relatie {relatie} staat niet bij de open posten: bestaat hij niet, hoort hij bij een andere relatie, of is hij al helemaal betaald? Er is niets gewijzigd."
-                )
+                    "Factuur {factuur} van relatie {relatie} staat niet bij de open posten: bestaat hij niet, hoort hij bij een andere relatie, of is hij al helemaal betaald? Er is niets gewijzigd.", factuur = theirs(&factuur))
             })?;
         let rest = round2(post.open - bedrag);
         if (post.open >= 0.0) != (bedrag >= 0.0) || bedrag.abs() > post.open.abs() {
             return Err(format!(
                 "De betaling van {} past niet op factuur {factuur}: daar staat nog {} open. Er is niets gewijzigd.",
                 euro(bedrag),
-                euro(post.open)
+                euro(post.open),
+                factuur = theirs(&factuur)
             ));
         }
         if rest != 0.0 {
-            left.push(format!(
-                "op factuur {factuur} blijft {} open na deze betaling van {}",
+            left.push(ours!(
+                "er blijft {} open na deze betaling van {}, op factuur {}",
                 euro(rest),
-                euro(bedrag)
+                euro(bedrag),
+                theirs(&factuur)
             ));
         }
     }
@@ -1794,6 +1815,7 @@ fn betalingen_passen(betalingen: &[Betaling], open: &[OpenPost]) -> Result<Vec<S
 /// more is named as well. A booking line or a payment that is still the same is the same one, also when it moved up; what is left
 /// over is paired in its order.
 fn with_what_it_was(before: Vec<Line>, after: Vec<Line>) -> Vec<Line> {
+    // "Regel 2" and "Regel 3" are of one kind.
     let kind = |line: &Line| line.label.trim_end_matches(char::is_numeric).to_owned();
     let mut was: Vec<Option<Line>> = before.into_iter().map(Some).collect();
     let mut take = |fits: &dyn Fn(&Line) -> bool| {
@@ -1811,12 +1833,12 @@ fn with_what_it_was(before: Vec<Line>, after: Vec<Line>) -> Vec<Line> {
         let changed = (!same).then(|| take(&|was| kind(was) == kind(&is)));
         lines.push(is);
         if let Some(was) = changed {
-            let was = was.map_or("er niet".to_owned(), |was| was.value);
-            lines.push(line(&format!("{label} was"), was));
+            let was = was.map_or("er niet".words(), |was| was.value);
+            lines.push(line(ours!("{} was", label), was));
         }
     }
     let gone = was.into_iter().flatten();
-    lines.extend(gone.map(|was| line("Vervalt", format!("{}: {}", was.label, was.value))));
+    lines.extend(gone.map(|was| line("Vervalt", ours!("{}: {}", was.label, was.value))));
     lines
 }
 
@@ -1896,7 +1918,7 @@ pub fn mutatie_gewijzigd(
     if mutatie == before {
         return Err("Er is niets gewijzigd: geef aan wat er anders moet".into());
     }
-    let mut lines = vec![line("Mutatie", format!("nr {}", args.nr))];
+    let mut lines = vec![line("Mutatie", ours!("nr {}", args.nr))];
     lines.extend(with_what_it_was(
         before.lines(books, None, true),
         mutatie.lines(books, None, true),
@@ -1907,7 +1929,7 @@ pub fn mutatie_gewijzigd(
     {
         lines.push(line(
             "Let op",
-            format!("bij deze mutatie staat relatie {relatie}, en die gaat niet mee: e-Boekhouden kent er geen bij deze soort"),
+            ours!("bij deze mutatie staat relatie {}, en die gaat niet mee: e-Boekhouden kent er geen bij deze soort", relatie),
         ));
     }
     if let Some(to) = becomes {
@@ -1933,19 +1955,19 @@ pub fn mutatie_gewijzigd(
     for id in vervalt {
         lines.push(line(
             "Kostenplaats",
-            format!("kostenplaats {} vervalt", books.kostenplaats_label(id)),
+            ours!("kostenplaats {} vervalt", books.kostenplaats_label(id)),
         ));
     }
     Ok(Built {
         body: mutatie.body(Some(args.nr), None),
         title: match becomes {
-            Some(to) => format!(
+            Some(to) => ours!(
                 "Mutatie {} wijzigen ({} naar {})",
                 args.nr,
                 before.soort.naam(),
                 to.naam()
             ),
-            None => format!("Mutatie {} wijzigen ({})", args.nr, mutatie.soort.naam()),
+            None => ours!("Mutatie {} wijzigen ({})", args.nr, mutatie.soort.naam()),
         },
         lines,
     })
@@ -2035,6 +2057,78 @@ fn excl_incl(prijs: f64, percentage: f64, in_ex: InEx) -> (f64, f64) {
     }
 }
 
+/// What a line of an invoice comes to, without and with btw, as far as it is known here. For every total on a card: of a new invoice, a credit
+/// invoice and one of a quote.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct LineSum {
+    pub excl: Option<f64>,
+    pub incl: Option<f64>,
+}
+
+impl LineSum {
+    /// From the line as it goes out (`prijsExcl`, `prijsIncl`, `aantal`, `korting`, `btw`). The price that leads is that of the document. `net`:
+    /// what e-Boekhouden itself says it is after the discount. The other half is known for a btw that is only its percentage: not for one that
+    /// is shifted, foreign or without a percentage.
+    pub fn of(item: &Value, in_ex: InEx, net: Option<f64>, books: &Books) -> Self {
+        let number = |key: &str| match &item[key] {
+            Value::String(text) => text.trim().parse().ok(),
+            value => value.as_f64(),
+        };
+        let lead = net.or_else(|| {
+            let many = number("aantal")?;
+            let price = number(match in_ex {
+                InEx::Excl => "prijsExcl",
+                InEx::Incl => "prijsIncl",
+            })?;
+            let all = many * price;
+            match &item["korting"] {
+                Value::Null => Some(all),
+                Value::String(none) if none.trim().is_empty() => Some(all),
+                _ => match number("korting")? {
+                    0.0 => Some(all),
+                    korting if crate::listed::in_percent(item) => {
+                        Some(all * (1.0 - korting / 100.0))
+                    }
+                    // Whether an amount is taken off a line that is credited, or put on it, e-Boekhouden does not say.
+                    korting => (all > 0.0).then_some(all - korting),
+                },
+            }
+        });
+        let lead = lead.map(round2);
+        let code = item["btw"].as_str().unwrap_or_default();
+        let percentage = plain_btw(books, code, Soort::FactuurVerstuurd).map(|p| p as f64 / 100.0);
+        let other = lead.zip(percentage);
+        match in_ex {
+            InEx::Excl => Self {
+                excl: lead,
+                incl: other.map(|(excl, btw)| excl + round2(excl * btw)),
+            },
+            InEx::Incl => Self {
+                excl: other.map(|(incl, btw)| round2(incl / (1.0 + btw))),
+                // With a shifted btw it may well be that what is incl. is not asked at all.
+                incl: other.map(|(incl, _)| incl),
+            },
+        }
+    }
+
+    /// The rows with the totals. A line of which it is not known leaves the whole of it unknown.
+    pub fn total(lines: &[Self], in_ex: InEx) -> [Line; 2] {
+        let sum = |of: fn(&Self) -> Option<f64>| lines.iter().map(of).sum::<Option<f64>>();
+        let shown = |total: Option<f64>, leads: bool| match total {
+            Some(total) if leads => euro(total),
+            // By how it rounds the btw it can be a cent or so more or less.
+            Some(total) => ours!("{}, op de afronding na", euro(total)),
+            None => "rekent e-Boekhouden uit".words(),
+        };
+        let incl = shown(sum(|line| line.incl), in_ex == InEx::Incl);
+        let excl = shown(sum(|line| line.excl), in_ex == InEx::Excl);
+        [
+            line("Totaal incl. btw", incl),
+            line("Totaal excl. btw", excl),
+        ]
+    }
+}
+
 /// A line of an invoice or subscription as `factuur/model` and `abonnement/model` take it in `factuurItems.insert`.
 fn factuur_item(
     regel: &FactuurRegelArg,
@@ -2065,23 +2159,28 @@ fn factuur_item(
     item.insert("prijsIncl".into(), json!(incl));
     item.insert("kortingIsPerc".into(), json!(true));
     item.insert("volgorde".into(), json!(index));
+    let mut on = vec![rekening.label()];
     if let Some(code) = text(&regel.code) {
+        on.push(ours!("productcode {}", theirs(&code)));
         item.insert("code".into(), json!(code));
     }
     if let Some(id) = regel.artikel_id.filter(|id| *id != 0) {
+        on.push(ours!("artikel id {}", id));
         item.insert("artikelId".into(), json!(id));
     }
     if let Some(id) = regel.eenheid_id.filter(|id| *id != 0) {
+        on.push(ours!("eenheid id {}", id));
         item.insert("eenheidId".into(), json!(id));
     }
     let shown = line(
-        &format!("Regel {n}"),
-        format!(
-            "{aantal} x {omschrijving}: {} per stuk ({}), op {} {}",
+        ours!("Regel {}", n),
+        ours!(
+            "{} x voor {} per stuk ({}), op {}: {}",
+            quantity(aantal),
             euro(prijs),
-            btw.naam,
-            rekening.code,
-            rekening.naam
+            theirs(&btw.naam),
+            Words::join(on, ", "),
+            theirs(omschrijving)
         ),
     );
     Ok((Value::Object(item), shown))
@@ -2106,6 +2205,11 @@ fn factuur_items(
         items.push(item);
         lines.push(shown);
     }
+    let sums: Vec<LineSum> = items
+        .iter()
+        .map(|item| LineSum::of(item, in_ex, None, books))
+        .collect();
+    lines.extend(LineSum::total(&sums, in_ex));
     Ok((items, lines))
 }
 
@@ -2150,7 +2254,7 @@ fn changed_item(
     if let Some(aantal) = edit.aantal {
         let aantal = aantal_of(aantal, &what, zero)?;
         let old = now.get("aantal").and_then(Value::as_f64).unwrap_or(0.0);
-        says.push(format!("aantal {aantal} (was {old})"));
+        says.push(ours!("aantal {} (was {})", quantity(aantal), quantity(old)));
         item.insert("aantal".into(), json!(aantal));
     }
     if let Some(omschrijving) = &edit.omschrijving {
@@ -2158,7 +2262,7 @@ fn changed_item(
         if omschrijving.is_empty() {
             return Err(format!("De omschrijving van {what} mag niet leeg zijn"));
         }
-        says.push(format!("omschrijving {omschrijving:?}"));
+        says.push(ours!("omschrijving {}", theirs(omschrijving)));
         item.insert("omschrijving".into(), json!(omschrijving));
     }
     if edit.prijs.is_some() || edit.btw_code.is_some() {
@@ -2182,14 +2286,14 @@ fn changed_item(
         };
         let (excl, incl) = excl_incl(prijs, btw.percentage, in_ex);
         if edit.prijs.is_some() {
-            says.push(format!(
+            says.push(ours!(
                 "prijs {} (was {})",
                 euro(prijs),
                 old.map(euro).unwrap_or_else(|| "onbekend".into())
             ));
         }
         if edit.btw_code.is_some() {
-            says.push(format!("btw {}", btw.naam));
+            says.push(ours!("btw {}", theirs(&btw.naam)));
             item.insert("btw".into(), json!(btw.code));
         }
         item.insert("prijsExcl".into(), json!(excl));
@@ -2197,19 +2301,22 @@ fn changed_item(
     }
     if let Some(code) = &edit.tegenrekening {
         let rekening = books.rekening(code)?;
-        says.push(format!("op {} {}", rekening.code, rekening.naam));
+        says.push(ours!(
+            "op {}",
+            theirs(format!("{} {}", rekening.code, rekening.naam))
+        ));
         item.insert("grootboekId".into(), json!(rekening.id));
     }
     if let Some(code) = &edit.code {
-        says.push(format!("productcode {:?}", code.trim()));
+        says.push(ours!("productcode {}", theirs(code.trim())));
         item.insert("code".into(), json!(code.trim()));
     }
     if let Some(id) = edit.artikel_id {
-        says.push(format!("artikel id {id}"));
+        says.push(ours!("artikel id {}", id));
         item.insert("artikelId".into(), json!(id));
     }
     if let Some(id) = edit.eenheid_id {
-        says.push(format!("eenheid id {id}"));
+        says.push(ours!("eenheid id {}", id));
         item.insert("eenheidId".into(), json!(id));
     }
     if says.is_empty() {
@@ -2219,8 +2326,13 @@ fn changed_item(
         ));
     }
     let shown = line(
-        &format!("Regel {place} wordt"),
-        format!("{was}: {}", says.join(", ")),
+        ours!("Regel {} wordt", place),
+        ours!(
+            "{}{}. Het gaat om: {}",
+            Words::join(says, ", "),
+            crate::listed::korting(now),
+            theirs(&was)
+        ),
     );
     Ok((Value::Object(item), shown))
 }
@@ -2279,7 +2391,7 @@ fn regel_changes(
         }
         let item = &now[at];
         lines.push(line(
-            &format!("Regel {} vervalt", at + 1),
+            ours!("Regel {} vervalt", at + 1),
             crate::listed::item(item),
         ));
         delete.push(json!(id));
@@ -2319,22 +2431,32 @@ fn regel_changes(
         item["id"] = json!(-(i as i64 + 1));
         insert.push(item);
         lines.push(line(
-            &format!("Regel {} komt erbij", first + i + 1),
+            ours!("Regel {} komt erbij", first + i + 1),
             shown.value,
         ));
     }
+    let mut kept_items = Vec::new();
     for (at, item) in now.iter().enumerate() {
         if !item
             .get("id")
             .and_then(Value::as_u64)
             .is_some_and(|id| touched.contains(&id))
         {
+            kept_items.push(item);
             lines.push(line(
-                &format!("Regel {} blijft", at + 1),
+                ours!("Regel {} blijft", at + 1),
                 crate::listed::item(item),
             ));
         }
     }
+    // What it comes to with all of them: those that stay, that change and that are new.
+    let sums: Vec<LineSum> = kept_items
+        .into_iter()
+        .chain(&update)
+        .chain(&insert)
+        .map(|item| LineSum::of(item, kept, None, books))
+        .collect();
+    lines.extend(LineSum::total(&sums, kept));
     Ok(Some((
         json!({"insert": insert, "update": update, "delete": delete}),
         kept,
@@ -2401,7 +2523,7 @@ pub fn factuur_sjabloon(id: u64, sjablonen: Option<&Value>) -> Result<(u64, Stri
     let actief = || {
         rows.iter()
             .filter(|r| !inactief(r))
-            .filter_map(|r| Some(format!("{} ({})", naam(r), r.get("id")?.as_u64()?)))
+            .filter_map(|r| Some(format!("{} ({})", theirs(naam(r)), r.get("id")?.as_u64()?)))
             .collect::<Vec<_>>()
             .join(", ")
     };
@@ -2415,7 +2537,7 @@ pub fn factuur_sjabloon(id: u64, sjablonen: Option<&Value>) -> Result<(u64, Stri
         )),
         Some(row) if inactief(row) => Err(format!(
             "Factuursjabloon {} staat op inactief. Kies een actief sjabloon: {}",
-            naam(row),
+            theirs(naam(row)),
             actief()
         )),
         Some(row) => Ok((id, naam(row))),
@@ -2504,17 +2626,23 @@ pub fn factuur_nieuw(
     }
     let mut lines = vec![
         line("Relatie", books.relatie_label(args.relatie_id)),
-        line("Factuurnummer", &nummer),
+        line("Factuurnummer", theirs(&nummer)),
         line("Datum", dutch(datum)),
         line(
             "Betalingstermijn",
-            format!("{} dagen", args.termijn.unwrap_or(0)),
+            ours!("{} dagen", args.termijn.unwrap_or(0)),
         ),
     ];
     if let Some((_, naam)) = &sjabloon {
-        lines.push(line("Factuursjabloon", naam));
+        lines.push(line("Factuursjabloon", theirs(naam)));
+    }
+    if let Some(kenmerk) = text(&args.kenmerk) {
+        lines.push(line("Kenmerk", theirs(kenmerk)));
     }
     lines.extend(item_lines);
+    if let Some(tekst) = text(&args.factuurtekst) {
+        lines.push(line("Factuurtekst", theirs(tekst)));
+    }
     lines.push(line(
         "Boeken",
         if boeken {
@@ -2525,7 +2653,7 @@ pub fn factuur_nieuw(
     ));
     Ok(Built {
         body: Value::Object(body),
-        title: format!("Factuur {nummer} toevoegen"),
+        title: ours!("Factuur {} toevoegen", theirs(&nummer)),
         lines,
     })
 }
@@ -2637,7 +2765,7 @@ pub fn factuur_gewijzigd(
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned();
-    let mut lines = vec![line("Factuur", &old_nummer)];
+    let mut lines = vec![line("Factuur", theirs(&old_nummer))];
     if let Some(relatie) = now.get("relatieId").and_then(Value::as_u64) {
         lines.push(line("Relatie", books.relatie_label(relatie)));
     }
@@ -2659,7 +2787,7 @@ pub fn factuur_gewijzigd(
     factuur.insert("datum".into(), date_object(datum));
     let mut body = Map::new();
     if let Some(nummer) = text(&args.nummer).filter(|n| *n != old_nummer) {
-        lines.push(line("Factuurnummer wordt", &nummer));
+        lines.push(line("Factuurnummer wordt", theirs(&nummer)));
         // The web form sends this along so that the invoice's mutatie and open post follow the new number.
         body.insert(
             "updateRelated".into(),
@@ -2669,17 +2797,17 @@ pub fn factuur_gewijzigd(
         changed = true;
     }
     if let Some(termijn) = args.termijn {
-        lines.push(line("Betalingstermijn wordt", format!("{termijn} dagen")));
+        lines.push(line("Betalingstermijn wordt", ours!("{} dagen", termijn)));
         factuur.insert("termijn".into(), json!(termijn));
         changed = true;
     }
     if let Some(tekst) = &args.factuurtekst {
-        lines.push(line("Factuurtekst wordt", tekst.trim()));
+        lines.push(line("Factuurtekst wordt", theirs(tekst.trim())));
         factuur.insert("factuurtekst".into(), json!(tekst.trim()));
         changed = true;
     }
     if let Some(kenmerk) = &args.kenmerk {
-        lines.push(line("Kenmerk wordt", kenmerk.trim()));
+        lines.push(line("Kenmerk wordt", theirs(kenmerk.trim())));
         factuur.insert("kenmerk".into(), json!(kenmerk.trim()));
         changed = true;
     }
@@ -2691,7 +2819,10 @@ pub fn factuur_gewijzigd(
             let was = old
                 .and_then(|old| factuur_sjabloon_naam(old, sjablonen))
                 .unwrap_or_else(|| "onbekend".to_owned());
-            lines.push(line("Factuursjabloon wordt", format!("{naam} (was {was})")));
+            lines.push(line(
+                "Factuursjabloon wordt",
+                ours!("{} (was {})", theirs(&naam), theirs(&was)),
+            ));
             factuur.insert("sjabloonId".into(), json!(id));
             changed = true;
         }
@@ -2720,7 +2851,7 @@ pub fn factuur_gewijzigd(
     body.insert("factuurItems".into(), item_changes);
     Ok(Built {
         body: Value::Object(body),
-        title: format!("Factuur {old_nummer} wijzigen"),
+        title: ours!("Factuur {} wijzigen", theirs(&old_nummer)),
         lines,
     })
 }
@@ -2765,15 +2896,14 @@ pub fn factuur_credit(
     let nummer = text(&args.nummer).unwrap_or_else(|| context.volgend_nummer.clone());
     let mut credit_items = Vec::new();
     let mut lines = vec![
-        line("Crediteert", format!("factuur {old_nummer}")),
+        line("Crediteert", ours!("factuur {}", theirs(&old_nummer))),
         line(
             "Relatie",
             books.relatie_label(kept["relatieId"].as_u64().unwrap_or(0)),
         ),
-        line("Nummer creditfactuur", &nummer),
+        line("Nummer creditfactuur", theirs(&nummer)),
         line("Datum", dutch(datum)),
     ];
-    let mut totaal = 0.0;
     for (i, row) in rows.iter().enumerate() {
         let bad = || "e-Boekhouden gaf een factuurregel in een onbekende vorm terug".to_owned();
         let aantal = -row.get("aantal").and_then(Value::as_f64).ok_or_else(bad)?;
@@ -2810,17 +2940,27 @@ pub fn factuur_credit(
                 item.insert(name.into(), value.clone());
             }
         }
-        totaal += aantal * incl;
         lines.push(line(
-            &format!("Regel {}", i + 1),
-            format!(
-                "{aantal} x {omschrijving}: {} per stuk incl. btw",
-                euro(incl)
+            ours!("Regel {}", i + 1),
+            ours!(
+                "{} x voor {} per stuk incl. btw{}: {}",
+                quantity(aantal),
+                euro(incl),
+                crate::listed::korting(row),
+                theirs(&omschrijving)
             ),
         ));
         credit_items.push(Value::Object(item));
     }
-    lines.push(line("Totaal incl. btw", euro(totaal)));
+    let in_ex = match kept["inEx"].as_str() {
+        Some("IN") => InEx::Incl,
+        _ => InEx::Excl,
+    };
+    let sums: Vec<LineSum> = credit_items
+        .iter()
+        .map(|item| LineSum::of(item, in_ex, None, books))
+        .collect();
+    lines.extend(LineSum::total(&sums, in_ex));
     let mut factuur = Map::new();
     factuur.insert("relatieId".into(), kept["relatieId"].clone());
     factuur.insert("nummer".into(), json!(nummer));
@@ -2848,7 +2988,7 @@ pub fn factuur_credit(
     }
     Ok(Built {
         body: Value::Object(body),
-        title: format!("Factuur {old_nummer} crediteren"),
+        title: ours!("Factuur {} crediteren", theirs(&old_nummer)),
         lines,
     })
 }
@@ -2891,7 +3031,8 @@ pub fn factuur_onverwerkt(row: &Value) -> Result<String, String> {
                 .map(|d| format!(" op {}", dutch(d)))
                 .unwrap_or_default();
             Err(format!(
-                "Factuur {nummer} is al verwerkt{op}: de mutatie staat bij mutaties met factuur {nummer}. Er is niets geboekt."
+                "Factuur {nummer} is al verwerkt{op}: de mutatie staat bij mutaties met factuur {nummer}. Er is niets geboekt.",
+                nummer = theirs(nummer)
             ))
         }
     }
@@ -2904,14 +3045,14 @@ pub fn factuur_onverwerkt(row: &Value) -> Result<String, String> {
 pub fn factuur_verwerk(id: u64, row: &Value, books: &Books) -> Result<Built, String> {
     let nummer = factuur_onverwerkt(row)?;
     let debiteuren = books.debiteuren()?;
-    let mut lines = vec![line("Factuur", &nummer)];
+    let mut lines = vec![line("Factuur", theirs(&nummer))];
     if let Some(relatie) = row
         .get("relatie")
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|r| !r.is_empty())
     {
-        lines.push(line("Relatie", relatie));
+        lines.push(line("Relatie", theirs(relatie)));
     }
     if let Some(datum) = row
         .get("datum")
@@ -2929,7 +3070,10 @@ pub fn factuur_verwerk(id: u64, row: &Value, books: &Books) -> Result<Built, Str
     }
     lines.push(line(
         "Debiteurenrekening",
-        format!("{} {}", debiteuren.code, debiteuren.naam),
+        ours!(
+            "{}",
+            theirs(format!("{} {}", debiteuren.code, debiteuren.naam))
+        ),
     ));
     lines.push(line(
         "Boeken",
@@ -2937,7 +3081,7 @@ pub fn factuur_verwerk(id: u64, row: &Value, books: &Books) -> Result<Built, Str
     ));
     Ok(Built {
         body: json!({"factuurIds": [id], "gbId": debiteuren.id, "confirmedAction": false}),
-        title: format!("Factuur {nummer} verwerken"),
+        title: ours!("Factuur {} verwerken", theirs(&nummer)),
         lines,
     })
 }
@@ -2952,23 +3096,25 @@ pub fn factuur_verwerkt(answer: &Value, nummer: &str) -> Result<bool, String> {
         > 0
     {
         return Err(format!(
-            "e-Boekhouden meldt dat er voor factuur {nummer} al een mutatie bestaat die door het verwerken zou wijzigen. EB MCP heeft dat niet bevestigd, dus er is niets verwerkt. Bekijk die mutatie eerst (mutaties met factuur {nummer}); verwerken kan dan in e-Boekhouden zelf, bij Facturen."
+            "e-Boekhouden meldt dat er voor factuur {nummer} al een mutatie bestaat die door het verwerken zou wijzigen. EB MCP heeft dat niet bevestigd, dus er is niets verwerkt. Bekijk die mutatie eerst (mutaties met factuur {nummer}); verwerken kan dan in e-Boekhouden zelf, bij Facturen.",
+            nummer = theirs(nummer)
         ));
     }
-    let errors: Vec<String> = answer
+    let errors: Vec<Words> = answer
         .get("errors")
         .and_then(Value::as_array)
         .map(|errors| {
             errors
                 .iter()
-                .map(|e| e.as_str().map_or_else(|| e.to_string(), str::to_owned))
+                .map(|e| theirs(e.as_str().map_or_else(|| e.to_string(), str::to_owned)))
                 .collect()
         })
         .unwrap_or_default();
     if !errors.is_empty() {
         return Err(format!(
             "e-Boekhouden heeft factuur {nummer} niet verwerkt: {}",
-            errors.join("; ")
+            Words::join(errors, "; "),
+            nummer = theirs(nummer)
         ));
     }
     Ok(answer.get("verwerkt").and_then(Value::as_u64) == Some(1))
@@ -3156,22 +3302,31 @@ pub fn offerte_nieuw(
     }
     offerte.insert("inEx".into(), json!(in_ex.code()));
     let mut lines = vec![
-        line("Relatie", format!("id {}", args.relatie_id)),
-        line("Offertenummer", &nummer),
+        line("Relatie", ours!("id {}", args.relatie_id)),
+        line("Offertenummer", theirs(&nummer)),
         line("Datum", dutch(datum)),
         line("Vervaldatum", dutch(vervalt)),
     ];
     if let Some(kenmerk) = text(&args.kenmerk) {
-        lines.push(line("Kenmerk", kenmerk));
+        lines.push(line("Kenmerk", theirs(&kenmerk)));
     }
     if let Some(notitie) = text(&args.notitie) {
-        lines.push(line("Notitie voor de klant", notitie));
+        lines.push(line("Notitie voor de klant", theirs(&notitie)));
+    }
+    if let Some(intern) = text(&args.interne_notitie) {
+        lines.push(line("Interne notitie", theirs(intern)));
+    }
+    if let Some(id) = args.status_id {
+        lines.push(line("Status", ours!("id {}", id)));
+    }
+    if let Some(id) = args.sjabloon_id {
+        lines.push(line("Offertesjabloon", ours!("id {}", id)));
     }
     lines.extend(regel_lines);
     Ok((
         Built {
             body: Value::Object(offerte),
-            title: format!("Offerte {nummer} toevoegen"),
+            title: ours!("Offerte {} toevoegen", theirs(&nummer)),
             lines,
         },
         regels,
@@ -3194,7 +3349,7 @@ pub fn offerte_gewijzigd(
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned();
-    let mut lines = vec![line("Offerte", &nummer)];
+    let mut lines = vec![line("Offerte", theirs(&nummer))];
     let date_at = |offerte: &Map<String, Value>, key: &str| offerte.get(key).and_then(date_of);
     if let Some(datum) = &args.datum {
         let datum = parse_date(datum)?;
@@ -3224,12 +3379,12 @@ pub fn offerte_gewijzigd(
                 return Err("Het offertenummer mag niet leeg zijn".into());
             }
             offerte.insert(key.into(), json!(value));
-            lines.push(line(&format!("{label} wordt"), value));
+            lines.push(line(ours!("{} wordt", label), theirs(value)));
         }
     }
     if let Some(status) = args.status_id {
         offerte.insert("statusId".into(), json!(status));
-        lines.push(line("Status wordt", format!("id {status}")));
+        lines.push(line("Status wordt", ours!("id {}", status)));
     }
     let regels = match &args.regels {
         Some(regels) => {
@@ -3253,7 +3408,7 @@ pub fn offerte_gewijzigd(
     Ok((
         Built {
             body: Value::Object(offerte),
-            title: format!("Offerte {nummer} wijzigen"),
+            title: ours!("Offerte {} wijzigen", theirs(&nummer)),
             lines,
         },
         regels,
@@ -3318,7 +3473,7 @@ pub fn opmaak_changes(now: &Value, new: &Value) -> Result<Vec<Line>, String> {
             }
         }
         match old.iter().find(|e| id(e) == Some(element_id)) {
-            None => lines.push(line("Nieuw", name(element)?)),
+            None => lines.push(line("Nieuw", theirs(name(element)?))),
             Some(before) if before != element => {
                 let label = format!(
                     "{} {element_id}",
@@ -3331,16 +3486,22 @@ pub fn opmaak_changes(now: &Value, new: &Value) -> Result<Vec<Line>, String> {
                     // Both texts in full: the user must be able to see a changed IBAN or amount, not just "tekst".
                     let (was, links_were) = element_words(before)?;
                     let (now, links) = element_words(element)?;
-                    lines.push(line(&format!("Tekst van {label} was"), whole(&was)));
-                    lines.push(line(&format!("Tekst van {label} wordt"), whole(&now)));
+                    lines.push(line(
+                        ours!("Tekst van {} was", theirs(&label)),
+                        theirs(&was),
+                    ));
+                    lines.push(line(
+                        ours!("Tekst van {} wordt", theirs(&label)),
+                        theirs(&now),
+                    ));
                     if links_were != links {
                         lines.push(line(
-                            &format!("Links en afbeeldingen van {label} worden"),
-                            whole(&links.join("\n")),
+                            ours!("Links en afbeeldingen van {} worden", theirs(&label)),
+                            theirs(links.join("\n")),
                         ));
                     }
                     if was == now {
-                        lines.push(line(&format!("Opmaak van {label}"), "de tekst blijft gelijk, de opmaak ervan (lettertype, kleur, links) verandert"));
+                        lines.push(line(ours!("Opmaak van {}", theirs(&label)), "de tekst blijft gelijk, de opmaak ervan (lettertype, kleur, links) verandert"));
                     }
                 }
                 let moved: Vec<String> = ["x", "y", "width", "height", "page", "section"]
@@ -3355,7 +3516,10 @@ pub fn opmaak_changes(now: &Value, new: &Value) -> Result<Vec<Line>, String> {
                     })
                     .collect();
                 if !moved.is_empty() {
-                    lines.push(line(&format!("Plaats van {label}"), moved.join(", ")));
+                    lines.push(line(
+                        ours!("Plaats van {}", theirs(&label)),
+                        theirs(moved.join(", ")),
+                    ));
                 }
                 let other: Vec<&str> = match (before.as_object(), element.as_object()) {
                     (Some(b), Some(e)) => {
@@ -3375,8 +3539,8 @@ pub fn opmaak_changes(now: &Value, new: &Value) -> Result<Vec<Line>, String> {
                 };
                 if !other.is_empty() {
                     lines.push(line(
-                        &format!("Instellingen van {label}"),
-                        format!("gewijzigd: {}", other.join(", ")),
+                        ours!("Instellingen van {}", theirs(&label)),
+                        ours!("gewijzigd: {}", theirs(other.join(", "))),
                     ));
                 }
             }
@@ -3385,7 +3549,7 @@ pub fn opmaak_changes(now: &Value, new: &Value) -> Result<Vec<Line>, String> {
     }
     for element in &old {
         if !id(element).is_some_and(|i| seen.contains(&i)) {
-            lines.push(line("Verwijderd", name(element)?));
+            lines.push(line("Verwijderd", theirs(name(element)?)));
         }
     }
     for key in ["documentDefinition", "sjabloon"] {
@@ -3417,15 +3581,6 @@ fn element_words(element: &Value) -> Result<(String, Vec<String>), String> {
         .collect::<Vec<_>>()
         .join(" ");
     Ok((words, links))
-}
-
-/// A text for the approval, whole: a yes counts only for what was shown.
-fn whole(text: &str) -> String {
-    if text.is_empty() {
-        "(leeg)".to_owned()
-    } else {
-        text.to_owned()
-    }
 }
 
 /// How often a subscription is invoiced.
@@ -3595,19 +3750,25 @@ pub fn abonnement_nieuw(
         "factuurExtra": extra,
     });
     let mut lines = vec![
-        line("Relatie", format!("id {}", args.relatie_id)),
-        line("Naam", naam),
+        line("Relatie", ours!("id {}", args.relatie_id)),
+        line("Naam", theirs(naam)),
         line("Factureren", args.per.naam()),
         line("Startdatum", dutch(start)),
         line("Prolongatiedatum", dutch(prolongatie)),
-        line("Betalingstermijn", format!("{} dagen", args.termijn)),
+        line("Betalingstermijn", ours!("{} dagen", args.termijn)),
     ];
+    if let Some(kenmerk) = text(&args.kenmerk) {
+        lines.push(line("Kenmerk", theirs(kenmerk)));
+    }
     lines.extend(item_lines);
     if args.niet_factureren == Some(true) {
         lines.push(line("Factureren", "tijdelijk niet"));
     }
     if let Some(id) = email {
-        lines.push(line("E-mailsjabloon", sjabloon_label(id, email_naam)));
+        lines.push(line(
+            "E-mailsjabloon",
+            theirs(sjabloon_label(id, email_naam)),
+        ));
     }
     if automatisch {
         lines.push(line(
@@ -3616,11 +3777,11 @@ pub fn abonnement_nieuw(
         ));
     }
     if let Some(opmerking) = text(&args.opmerking) {
-        lines.push(line("Opmerking", opmerking));
+        lines.push(line("Opmerking", theirs(&opmerking)));
     }
     Ok(Built {
         body,
-        title: format!("Abonnement {naam} toevoegen"),
+        title: ours!("Abonnement {} toevoegen", theirs(naam)),
         lines,
     })
 }
@@ -3722,13 +3883,13 @@ pub fn abonnement_gewijzigd(
         .and_then(Value::as_str)
         .ok_or_else(bad)?
         .to_owned();
-    let mut lines = vec![line("Abonnement", &old_naam)];
+    let mut lines = vec![line("Abonnement", theirs(&old_naam))];
     let mut changed = false;
     if let Some(naam) = text(&args.naam).filter(|n| *n != old_naam) {
         if naam.chars().count() > 50 {
             return Err("De naam van het abonnement is te lang (hoogstens 50 tekens)".into());
         }
-        lines.push(line("Naam wordt", &naam));
+        lines.push(line("Naam wordt", theirs(&naam)));
         factuur.insert("nummer".into(), json!(naam));
         changed = true;
     }
@@ -3738,7 +3899,7 @@ pub fn abonnement_gewijzigd(
         changed = true;
     }
     if let Some(termijn) = args.termijn {
-        lines.push(line("Betalingstermijn wordt", format!("{termijn} dagen")));
+        lines.push(line("Betalingstermijn wordt", ours!("{} dagen", termijn)));
         factuur.insert("termijn".into(), json!(termijn));
         changed = true;
     }
@@ -3756,7 +3917,7 @@ pub fn abonnement_gewijzigd(
         return Err("De prolongatiedatum ligt voor de startdatum".into());
     }
     if let Some(kenmerk) = &args.kenmerk {
-        lines.push(line("Kenmerk wordt", kenmerk.trim()));
+        lines.push(line("Kenmerk wordt", theirs(kenmerk.trim())));
         factuur.insert("kenmerk".into(), json!(kenmerk.trim()));
         changed = true;
     }
@@ -3777,10 +3938,10 @@ pub fn abonnement_gewijzigd(
         && new != old_email
     {
         let wordt = match new {
-            Some(id) => sjabloon_label(id, email_naam),
-            None => "geen".to_owned(),
+            Some(id) => theirs(sjabloon_label(id, email_naam)),
+            None => "geen".words(),
         };
-        lines.push(line("E-mailsjabloon wordt", wordt));
+        lines.push(line("E-mailsjabloon wordt", &wordt));
         factuur.insert(
             "emailSjabloonId".into(),
             new.map_or(Value::Null, |id| json!(id)),
@@ -3817,7 +3978,7 @@ pub fn abonnement_gewijzigd(
         lines.push(if new.is_empty() {
             line("Opmerking", "wordt weggehaald")
         } else {
-            line("Opmerking wordt", new)
+            line("Opmerking wordt", theirs(new))
         });
         opmerking = new.to_owned();
         changed = true;
@@ -3854,7 +4015,7 @@ pub fn abonnement_gewijzigd(
     let body = json!({"factuur": factuur, "factuurItems": item_changes, "factuurExtra": extra_out});
     Ok(Built {
         body,
-        title: format!("Abonnement {old_naam} wijzigen"),
+        title: ours!("Abonnement {} wijzigen", theirs(&old_naam)),
         lines,
     })
 }
@@ -3970,7 +4131,7 @@ fn abonnementen_in(
         return Ok(sure
             .iter()
             .enumerate()
-            .map(|(at, row)| line(&format!("Abonnement {}", at + 1), subscription(row)))
+            .map(|(at, row)| line(ours!("Abonnement {}", at + 1), subscription(row)))
             .collect());
     }
     let stopped: Vec<&Value> = sure
@@ -4053,7 +4214,7 @@ pub fn abonnementen_factureren(
     });
     let mut lines = vec![line(
         "Abonnementen",
-        format!("alle {aantal} met {}", venster.naam()),
+        ours!("alle {} met {}", aantal, venster.naam()),
     )];
     lines.extend(abonnementen_in(venster, aantal, vandaag, abonnementen)?);
     lines.extend([
@@ -4073,8 +4234,9 @@ pub fn abonnementen_factureren(
     ]);
     Ok(Built {
         body,
-        title: format!(
-            "Facturen maken voor {aantal} abonnement{}",
+        title: ours!(
+            "Facturen maken voor {} abonnement{}",
+            aantal,
             if aantal == 1 { "" } else { "en" }
         ),
         lines,
@@ -4084,6 +4246,120 @@ pub fn abonnementen_factureren(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The total on the card is counted from what goes out, and says so when it is not known.
+    #[test]
+    fn a_total_is_that_of_the_lines_that_go_out() {
+        let books = Books::from_api(
+            &json!({"colMetadata": [{"name": "id"}, {"name": "code"}, {"name": "omschrijving"}, {"name": "categorie"}, {"name": "inactief"}],
+                    "data": [[80, "8000", "Omzet", "Winst en Verlies", false]], "rowCount": 1}),
+            &json!([{"code": "GEEN", "omschrijving": "Geen btw", "percentage": 0, "soort": ""},
+                    {"code": "HOOG_VERK_21", "omschrijving": "Hoog", "percentage": 21, "soort": "VERK"},
+                    {"code": "LAAG_VERK_9", "omschrijving": "Laag", "percentage": 9, "soort": "VERK"},
+                    {"code": "VERL_VERK", "omschrijving": "Verlegd", "percentage": 21, "soort": "VERK"},
+                    {"code": "EU_VERK", "omschrijving": "EU", "soort": "VERK"}]),
+        )
+        .unwrap();
+        let regel = |(aantal, prijs, btw): (f64, f64, &str)| -> FactuurRegelArg {
+            serde_json::from_value(json!({"aantal": aantal, "prijs": prijs, "btw_code": btw, "tegenrekening": "8000", "omschrijving": "Kwh"})).unwrap()
+        };
+        const BY_THEM: &str = "rekent e-Boekhouden uit";
+        for (in_ex, regels, incl, excl) in [
+            // A price goes out in whole cents, so that is what is counted.
+            (
+                InEx::Excl,
+                vec![(1000.0, 0.2345, "HOOG_VERK_21")],
+                "278,30, op de afronding na",
+                "230,00",
+            ),
+            (
+                InEx::Excl,
+                vec![(1000.0, 0.125, "GEEN")],
+                "130,00, op de afronding na",
+                "130,00",
+            ),
+            (
+                InEx::Incl,
+                vec![(3.0, 12.10, "HOOG_VERK_21")],
+                "36,30",
+                "30,00, op de afronding na",
+            ),
+            (
+                InEx::Excl,
+                vec![(-2.0, 50.0, "HOOG_VERK_21"), (1.0, 100.0, "LAAG_VERK_9")],
+                "-12,00, op de afronding na",
+                "0,00",
+            ),
+            (
+                InEx::Excl,
+                vec![(1.5, 33.33, "GEEN")],
+                "50,00, op de afronding na",
+                "50,00",
+            ),
+            (
+                InEx::Excl,
+                vec![(1.0, 100.0, "VERL_VERK"), (1.0, 1.0, "GEEN")],
+                BY_THEM,
+                "101,00",
+            ),
+            (InEx::Incl, vec![(1.0, 100.0, "EU_VERK")], BY_THEM, BY_THEM),
+        ] {
+            let args: Vec<_> = regels.iter().copied().map(regel).collect();
+            let (_, lines) = factuur_items(&args, in_ex, Zero::Refused, &books).unwrap();
+            let of = |label: &str| {
+                lines
+                    .iter()
+                    .find(|l| l.label == label)
+                    .unwrap()
+                    .value
+                    .to_string()
+            };
+            assert_eq!(
+                (of("Totaal incl. btw"), of("Totaal excl. btw")),
+                (incl.to_owned(), excl.to_owned()),
+                "{regels:?}"
+            );
+        }
+        let sum = |item: Value| {
+            let mut item = item;
+            item["btw"] = json!("HOOG_VERK_21");
+            LineSum::of(&item, InEx::Excl, None, &books).excl
+        };
+        for (item, excl) in [
+            (
+                json!({"aantal": 2, "prijsExcl": 50, "korting": 10, "kortingIsPerc": true}),
+                Some(90.0),
+            ),
+            (
+                json!({"aantal": -2, "prijsExcl": 50, "korting": 10}),
+                Some(-90.0),
+            ),
+            (
+                json!({"aantal": 2, "prijsExcl": 50, "korting": 10, "kortingIsPerc": false}),
+                Some(90.0),
+            ),
+            (
+                json!({"aantal": -2, "prijsExcl": 50, "korting": 10, "kortingIsPerc": false}),
+                None,
+            ),
+            (json!({"aantal": "2", "prijsExcl": "50.00"}), Some(100.0)),
+            (json!({"aantal": 2}), None),
+            (
+                json!({"aantal": 2, "prijsExcl": 50, "korting": "10%"}),
+                None,
+            ),
+            (
+                json!({"aantal": 2, "prijsExcl": 50, "korting": 10, "kortingIsPerc": 0}),
+                Some(90.0),
+            ),
+            (
+                json!({"aantal": 1, "prijsExcl": 50, "korting": 10, "kortingIsPerc": 1}),
+                Some(45.0),
+            ),
+        ] {
+            assert_eq!(sum(item.clone()), excl, "{item}");
+        }
+    }
 
     #[test]
     fn rounds_cents_as_e_boekhoudens_forms_do() {
@@ -4117,7 +4393,7 @@ mod tests {
             built.body,
             json!({"factuurIds": [73766304u64], "gbId": 26852134, "confirmedAction": false})
         );
-        assert_eq!(built.title, "Factuur F01237 verwerken");
+        assert_eq!(built.title, "Factuur «F01237» verwerken");
         let shown: Vec<(&str, &str)> = built
             .lines
             .iter()
@@ -4126,12 +4402,12 @@ mod tests {
         assert_eq!(
             shown,
             [
-                ("Factuur", "F01237"),
-                ("Relatie", "Studio Noord B.V."),
+                ("Factuur", "«F01237»"),
+                ("Relatie", "«Studio Noord B.V.»"),
                 ("Factuurdatum", "24-11-2026"),
                 ("Totaal excl. btw", "6762,00"),
                 ("Totaal incl. btw", "8182,02"),
-                ("Debiteurenrekening", "1300 Debiteuren"),
+                ("Debiteurenrekening", "«1300 Debiteuren»"),
                 (
                     "Boeken",
                     "als mutatie Factuur verstuurd, met de omzet en btw van de factuurregels"
@@ -4149,7 +4425,7 @@ mod tests {
         )
         .unwrap_err();
         assert!(
-            done.starts_with("Factuur F01237 is al verwerkt op 24-11-2026")
+            done.starts_with("Factuur «F01237» is al verwerkt op 24-11-2026")
                 && done.ends_with("Er is niets geboekt."),
             "{done}"
         );
@@ -4187,7 +4463,7 @@ mod tests {
         .unwrap_err();
         assert_eq!(
             refused,
-            "e-Boekhouden heeft factuur F01237 niet verwerkt: Factuur F01237: de periode is afgesloten"
+            "e-Boekhouden heeft factuur «F01237» niet verwerkt: «Factuur F01237: de periode is afgesloten»"
         );
         for vague in [json!({"verwerkt": 0}), json!(null), json!({"verwerkt": 2})] {
             assert_eq!(factuur_verwerkt(&vague, "F01237"), Ok(false), "{vague}");
@@ -4298,13 +4574,15 @@ mod tests {
             .collect();
         assert!(
             shown.contains(
-                &"Regel 1: 4550 Bankkosten: 2,00 (Geen btw), kostenplaats Projecten>Noord"
+                &"Regel 1: 2,00 op «4550 Bankkosten», btw «Geen btw», kostenplaats «Projecten>Noord»"
                     .to_owned()
             ),
             "{shown:?}"
         );
         assert!(
-            shown.contains(&"Regel 2: 4700 Kantoorbenodigdheden: 1,00 (Geen btw)".to_owned()),
+            shown.contains(
+                &"Regel 2: 1,00 op «4700 Kantoorbenodigdheden», btw «Geen btw»".to_owned()
+            ),
             "{shown:?}"
         );
     }
@@ -4342,7 +4620,8 @@ mod tests {
             built
                 .lines
                 .iter()
-                .any(|l| l.label == "Regel 1" && l.value.contains("kostenplaats Projecten>Noord")),
+                .any(|l| l.label == "Regel 1"
+                    && l.value.contains(", kostenplaats «Projecten>Noord»")),
             "{:?}",
             built.lines
         );
@@ -4368,15 +4647,15 @@ mod tests {
                 .lines
                 .iter()
                 .filter(|l| l.label == "Kostenplaats")
-                .map(|l| l.value.clone())
+                .map(|l| l.value.to_string())
                 .collect::<Vec<_>>()
         };
-        assert_eq!(lapses(&built), ["kostenplaats Projecten>Noord vervalt"]);
+        assert_eq!(lapses(&built), ["kostenplaats «Projecten>Noord» vervalt"]);
         // New lines without any kostenplaats: the same, and the body carries none.
         args.regels = Some(vec![regel("4550", 2.0, None)]);
         let built = mutatie_gewijzigd(&args, &model, &met_kostenplaatsen(), None).unwrap();
         assert!(built.body["mutatieRegels"][0].get("kostenplaats").is_none());
-        assert_eq!(lapses(&built), ["kostenplaats Projecten>Noord vervalt"]);
+        assert_eq!(lapses(&built), ["kostenplaats «Projecten>Noord» vervalt"]);
         // A new line that carries the same kostenplaats keeps it: nothing lapses.
         let mut same = regel("4700", 3.0, None);
         same.kostenplaats_id = Some(502);
@@ -4434,16 +4713,16 @@ mod tests {
             .map(|l| format!("{}: {}", l.label, l.value))
             .collect();
         assert!(
-            shown.contains(&"Rekening: 1010 Bank".to_owned()),
+            shown.contains(&"Rekening: «1010 Bank»".to_owned()),
             "{shown:?}"
         );
         assert!(
-            shown.contains(&"Regel 1: 4550 Bankkosten: 2,00 (Geen btw)".to_owned()),
+            shown.contains(&"Regel 1: 2,00 op «4550 Bankkosten», btw «Geen btw»".to_owned()),
             "{shown:?}"
         );
         assert!(
             shown.contains(
-                &"Bankregel: 06-11-2026, -2,00: BCK*Parkeergarage Dams Groningen (id 465233844); deze boeking verwerkt hem"
+                &"Bankregel: deze boeking verwerkt hem: -2,00 van 06-11-2026 (id 465233844): «BCK*Parkeergarage Dams Groningen»"
                     .to_owned()
             ),
             "{shown:?}"
@@ -4468,7 +4747,7 @@ mod tests {
             .lines
             .iter()
             .filter(|l| l.label == "Let op")
-            .map(|l| l.value.clone())
+            .map(|l| l.value.to_string())
             .collect()
     }
 
@@ -4580,7 +4859,7 @@ mod tests {
         args.rekening = Some("2000".into());
         assert_eq!(
             warnings(&mutatie_nieuw(&args, &books(), Some(&line)).unwrap()),
-            ["de bankregel hoort bij 1010 Bank, deze boeking staat op 2000 Kruisposten"]
+            ["de bankregel hoort bij «1010 Bank», deze boeking staat op «2000 Kruisposten»"]
         );
 
         // Amounts without btw that carry btw: e-Boekhouden does that sum, so EB MCP says it cannot compare.
@@ -4909,10 +5188,10 @@ mod tests {
         };
         assert_eq!(shown("Soort"), ["Factuur ontvangen"]);
         assert_eq!(shown("Soort was"), ["Geld uitgegeven"]);
-        assert_eq!(shown("Rekening"), ["1700 Crediteuren"]);
-        assert_eq!(shown("Rekening was"), ["1010 Bank"]);
+        assert_eq!(shown("Rekening"), ["«1700 Crediteuren»"]);
+        assert_eq!(shown("Rekening was"), ["«1010 Bank»"]);
         // The bank no longer has the payment, and nothing books it again by itself.
-        assert!(shown("Let op")[0].starts_with("de boeking gaat van 1010 Bank af"));
+        assert!(shown("Let op")[0].starts_with("de boeking gaat van «1010 Bank» af"));
         // The same kind again is no change.
         let mut same = wijzigen(3908);
         same.soort = Some(Soort::GeldUitgegeven);
@@ -4954,7 +5233,7 @@ mod tests {
         assert!(built.lines.iter().any(|l| {
             l.label == "Let op"
                 && l.value
-                    .starts_with("factuur INK-7 bestaat hierna niet meer")
+                    .starts_with("factuur «INK-7» bestaat hierna niet meer")
         }));
         // To a sales invoice: debiteuren, and the purchase code becomes its sales twin.
         let mut args = wijzigen(12);
@@ -5025,14 +5304,14 @@ mod tests {
         assert!(
             with(Some(&open(1.5)))
                 .unwrap_err()
-                .contains("past niet op factuur INK-7")
+                .contains("past niet op factuur «INK-7»")
         );
         assert!(with(Some(&open(-2.0))).is_err());
         let part = with(Some(&open(5.0))).unwrap();
         assert!(
             part.lines
                 .iter()
-                .any(|l| l.label == "Let op" && l.value.starts_with("op factuur INK-7 blijft")),
+                .any(|l| l.label == "Let op" && l.value.ends_with("op factuur «INK-7»")),
             "{:?}",
             part.lines
         );
@@ -5176,7 +5455,7 @@ mod tests {
                 "verwerk": {"grootboekrekeningId": 26852134}
             })
         );
-        assert_eq!(built.title, "Factuur F00003 toevoegen");
+        assert_eq!(built.title, "Factuur «F00003» toevoegen");
         // Incl prices: the excl price is derived.
         let mut incl = args;
         incl.bedragen = Some(InEx::Incl);
@@ -5290,7 +5569,7 @@ mod tests {
             built
                 .lines
                 .iter()
-                .any(|l| l.label == "Factuursjabloon" && l.value == "Engels"),
+                .any(|l| l.label == "Factuursjabloon" && l.value == "«Engels»"),
             "{:?}",
             built.lines
         );
@@ -5299,7 +5578,7 @@ mod tests {
         let unknown = factuur_nieuw(&args, &context(), &books(), Some(&sjablonen())).unwrap_err();
         assert!(
             unknown.contains("Geen factuursjabloon met id 5")
-                && unknown.contains("Factuursjabloon (878203), Engels (900001)")
+                && unknown.contains("«Factuursjabloon» (878203), «Engels» (900001)")
                 && !unknown.contains("Oud"),
             "{unknown}"
         );
@@ -5348,7 +5627,7 @@ mod tests {
                 .lines
                 .iter()
                 .any(|l| l.label == "Factuursjabloon wordt"
-                    && l.value == "Engels (was Factuursjabloon)"),
+                    && l.value == "«Engels» (was «Factuursjabloon»)"),
             "{:?}",
             built.lines
         );
@@ -5360,7 +5639,7 @@ mod tests {
             built
                 .lines
                 .iter()
-                .any(|l| l.label == "Factuursjabloon wordt" && l.value == "Engels (was Oud)"),
+                .any(|l| l.label == "Factuursjabloon wordt" && l.value == "«Engels» (was «Oud»)"),
             "{:?}",
             built.lines
         );
@@ -5419,7 +5698,7 @@ mod tests {
             built
                 .lines
                 .iter()
-                .any(|l| l.label == "Totaal incl. btw" && l.value == "-1,09"),
+                .any(|l| l.label == "Totaal incl. btw" && l.value == "-1,09, op de afronding na"),
             "{:?}",
             built.lines
         );
@@ -5568,7 +5847,7 @@ mod tests {
             .map(|l| format!("{}: {}", l.label, l.value))
             .collect();
         assert!(
-            shown.contains(&"E-mailsjabloon: Verbleif-Factuur-2024 (1028438)".to_owned()),
+            shown.contains(&"E-mailsjabloon: «Verbleif-Factuur-2024 (1028438)»".to_owned()),
             "{shown:?}"
         );
         assert!(
@@ -5636,11 +5915,11 @@ mod tests {
             .map(|l| format!("{}: {}", l.label, l.value))
             .collect();
         assert!(
-            shown.contains(&"E-mailsjabloon wordt: Verbleif-Factuur-2024 (1028438)".to_owned()),
+            shown.contains(&"E-mailsjabloon wordt: «Verbleif-Factuur-2024 (1028438)»".to_owned()),
             "{shown:?}"
         );
         assert!(
-            shown.contains(&"Opmerking wordt: Jaarabonnement".to_owned()),
+            shown.contains(&"Opmerking wordt: «Jaarabonnement»".to_owned()),
             "{shown:?}"
         );
 
@@ -5735,16 +6014,17 @@ mod tests {
             .map(|l| format!("{}: {}", l.label, l.value))
             .collect();
         assert!(
-            shown
-                .iter()
-                .any(|l| l.starts_with("Regel 4 komt erbij: 9 x Verbleif Pro (Kagerplassen)")),
+            shown.iter().any(
+                |l| l.starts_with("Regel 4 komt erbij: 9 x voor 5,00 per stuk")
+                    && l.ends_with("«Verbleif Pro (Kagerplassen)»")
+            ),
             "{shown:?}"
         );
         assert!(
             shown.iter().filter(|l| l.contains(" blijft: ")).count() == 3
                 && shown
                     .iter()
-                    .any(|l| l.contains("24 x Verbleif Pro (De Zanding)")),
+                    .any(|l| l.contains("24 x ") && l.ends_with("«Verbleif Pro (De Zanding)»")),
             "{shown:?}"
         );
     }
@@ -5898,7 +6178,7 @@ mod tests {
                     .iter()
                     .any(|l| l.value.contains(&format!("De Eik {n}"))
                         && l.value.contains(&format!("Hosting {n}"))
-                        && l.value.contains(&euro(12.5 + f64::from(n)))),
+                        && l.value.contains(euro(12.5 + f64::from(n)).as_str())),
                 "{n}: {:?}",
                 built.lines
             );
@@ -5906,7 +6186,7 @@ mod tests {
         assert!(!built.lines.iter().any(|l| l.value.contains("De Eik 0")));
         assert_eq!(
             built.lines[2].value,
-            "Hosting 1, relatie De Eik 1, 13,50 excl. btw, 16,25 incl. btw, per jaar, start 01-01-2025, prolongatiedatum 01-11-2026"
+            "13,50 excl. btw, 16,25 incl. btw, per «jaar», start 01-01-2025, prolongatiedatum 01-11-2026, relatie «De Eik 1», «Hosting 1»"
         );
         // When it is not certain which ones they are, nothing is proposed.
         let refused = |aantal: u64, venster: Venster, list: Value| {
@@ -6088,12 +6368,12 @@ mod tests {
             omschrijving: long("NL91ABNA0417164300"),
             grootboek_id: None,
         };
-        assert!(bankregel.label().contains("NL91ABNA0417164300 (id 7)"));
+        assert!(bankregel.label().contains("NL91ABNA0417164300»"));
         let element = |id: i64, content: String| json!({"id": id, "tag": "text", "x": 1, "y": 10, "width": 100, "height": 20, "content": content});
         let now = json!({"elements": [element(1, long("oud"))]});
         let new = json!({"elements": [element(1, long("anders")), element(2, long("nieuw"))]});
         let lines = opmaak_changes(&now, &new).unwrap();
-        for end in ["oud", "anders", "nieuw\""] {
+        for end in ["oud»", "anders»", "nieuw\"»"] {
             assert!(lines.iter().any(|l| l.value.ends_with(end)), "{end}");
         }
         // A new element says where it leads as well.
@@ -6126,7 +6406,7 @@ mod tests {
         assert!(
             lines
                 .iter()
-                .any(|l| l.label.starts_with("Links") && l.value == "https://evil.example/"),
+                .any(|l| l.label.starts_with("Links") && l.value == "«https://evil.example/»"),
             "{lines:?}"
         );
     }
@@ -6146,11 +6426,11 @@ mod tests {
         assert_eq!(
             shown,
             vec![
-                "Tekst van text 1 was: FACTUUR",
-                "Tekst van text 1 wordt: FACTUUR PROEF",
-                "Plaats van text 2: x 5 wordt 50",
-                "Nieuw: text 8 \"Nieuw blok\"",
-                "Verwijderd: text 3 \"weg\"",
+                "Tekst van «text 1» was: «FACTUUR»",
+                "Tekst van «text 1» wordt: «FACTUUR PROEF»",
+                "Plaats van «text 2»: «x 5 wordt 50»",
+                "Nieuw: «text 8 \"Nieuw blok\"»",
+                "Verwijderd: «text 3 \"weg\"»",
             ]
         );
         // A change that leaves the words alone (a link's target, a colour) is still named.
@@ -6164,11 +6444,11 @@ mod tests {
             .map(|l| format!("{}: {}", l.label, l.value))
             .collect();
         assert!(
-            shown.iter().any(|l| l.starts_with("Opmaak van text 1")),
+            shown.iter().any(|l| l.starts_with("Opmaak van «text 1»")),
             "{shown:?}"
         );
         assert!(
-            shown.contains(&"Instellingen van text 2: gewijzigd: style".to_owned()),
+            shown.contains(&"Instellingen van «text 2»: gewijzigd: «style»".to_owned()),
             "{shown:?}"
         );
         assert!(opmaak_changes(&now, &json!({"elements": []})).is_err());

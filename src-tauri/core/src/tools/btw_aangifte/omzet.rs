@@ -373,10 +373,10 @@ fn vakken(
         }
         let mut shown = euro(value);
         if verzonden.is_none() && own.is_some() && (value - voorstel).abs() > f64::EPSILON {
-            shown = format!("{shown} (voorstel van e-Boekhouden {})", euro(voorstel));
+            shown = ours!("{} (voorstel van e-Boekhouden {})", shown, euro(voorstel));
         }
         lines.push(line(
-            &format!("{} {} (btw)", vak.code, rubriek_naam(vak.code)),
+            ours!("{} {} (btw)", vak.code, rubriek_naam(vak.code)),
             shown,
         ));
         saldo += match vak.code {
@@ -387,16 +387,16 @@ fn vakken(
     Ok(Vakken { body, lines, saldo })
 }
 
-fn euro(value: f64) -> String {
+fn euro(value: f64) -> Words {
     write::euro(value)
 }
 
 /// The balance as the user reads it: what is paid or asked back.
-fn saldo_line(label: &str, saldo: f64) -> approvals::Line {
+fn saldo_line(label: &'static str, saldo: f64) -> approvals::Line {
     if saldo < 0.0 {
-        line(label, format!("{} terug te vragen", euro(-saldo)))
+        line(label, ours!("{} terug te vragen", euro(-saldo)))
     } else {
-        line(label, format!("{} te betalen", euro(saldo)))
+        line(label, ours!("{} te betalen", euro(saldo)))
     }
 }
 
@@ -470,9 +470,9 @@ fn aangifte_verwerken(
     lines.push(line(
         "Al verwerkt",
         if verwerkt.is_empty() {
-            "nee".to_owned()
+            "nee".words()
         } else {
-            format!("ja, op {verwerkt}. Dit verwerkt de aangifte opnieuw; EB MCP weet niet of e-Boekhouden de mutaties van toen vervangt of er nieuwe bij boekt. Kijk de mutaties daarna na.")
+            ours!("ja, op {}. Dit verwerkt de aangifte opnieuw; EB MCP weet niet of e-Boekhouden de mutaties van toen vervangt of er nieuwe bij boekt. Kijk de mutaties daarna na.", theirs(&verwerkt))
         },
     ));
     lines.push(line(
@@ -488,7 +488,7 @@ fn aangifte_verwerken(
     ));
     Ok(Built {
         body: Value::Object(body),
-        title: format!("Btw-aangifte verwerken: {}", periode.naam()),
+        title: ours!("Btw-aangifte verwerken: {}", periode.naam()),
         lines,
     })
 }
@@ -497,7 +497,7 @@ fn aangifte_verwerken(
 /// `aangiftetijdvak` 1 to 12 is a month, 21, 24, 27 and 30 the four quarters, 40 a year (no `periodId`, which
 /// the screen then sends as 0). The web app's `getEAPeriode` names 22, 23, 25, 26, 28, 29, 31 and 32 as months
 /// too, but its `loadPeriod` would book them as a quarter; those are refused rather than booked wrong.
-fn suppletie_periode(model: &Value) -> Result<(i32, &'static str, u32, String), String> {
+fn suppletie_periode(model: &Value) -> Result<(i32, &'static str, u32, Words), String> {
     let ident = model
         .get("verzondenAangifte")
         .and_then(|v| v.get("identificerendeGegevens"))
@@ -512,18 +512,23 @@ fn suppletie_periode(model: &Value) -> Result<(i32, &'static str, u32, String), 
             jaar,
             "M",
             tijdvak,
-            format!("{} {jaar}", MAANDEN[(tijdvak - 1) as usize]),
+            ours!("{} {}", MAANDEN[(tijdvak - 1) as usize], jaar),
         )),
         21 | 24 | 27 | 30 => {
             let kwartaal = (tijdvak - 21) / 3 + 1;
-            Ok((jaar, "K", kwartaal, format!("{kwartaal}e kwartaal {jaar}")))
+            Ok((
+                jaar,
+                "K",
+                kwartaal,
+                ours!("{}e kwartaal {}", kwartaal, jaar),
+            ))
         }
         22..=32 => Err(format!(
             "De aangifte die deze suppletie corrigeert heeft tijdvak {tijdvak}. Dat is geen maand of kwartaal dat EB MCP kan verwerken \
              (e-Boekhouden noemt het {} {jaar}); verwerk deze suppletie zelf in e-Boekhouden",
             MAANDEN[(tijdvak - 21) as usize]
         )),
-        40 => Ok((jaar, "J", 0, format!("jaar {jaar}"))),
+        40 => Ok((jaar, "J", 0, ours!("jaar {}", jaar))),
         _ => Err(format!(
             "e-Boekhouden gaf een tijdvak dat EB MCP niet kent: {tijdvak}"
         )),
@@ -561,9 +566,9 @@ fn suppletie_verwerken(model: &Value, eigen: &BtwBedragen) -> Result<Built, Stri
     lines.push(line(
         "Al verwerkt",
         if verwerkt.is_empty() {
-            "nee".to_owned()
+            "nee".words()
         } else {
-            format!("ja, op {verwerkt}. Dit verwerkt de suppletie opnieuw; EB MCP weet niet of e-Boekhouden de mutaties van toen vervangt of er nieuwe bij boekt. Kijk de mutaties daarna na.")
+            ours!("ja, op {}. Dit verwerkt de suppletie opnieuw; EB MCP weet niet of e-Boekhouden de mutaties van toen vervangt of er nieuwe bij boekt. Kijk de mutaties daarna na.", theirs(&verwerkt))
         },
     ));
     lines.push(line(
@@ -572,7 +577,7 @@ fn suppletie_verwerken(model: &Value, eigen: &BtwBedragen) -> Result<Built, Stri
     ));
     Ok(Built {
         body: Value::Object(body),
-        title: format!("Suppletie verwerken: {naam}"),
+        title: ours!("Suppletie verwerken: {}", &naam),
         lines,
     })
 }
@@ -600,10 +605,9 @@ fn verschil_negeren(
         .find(|row| text_of(row, "periodCode") == code)
         .ok_or_else(|| {
             format!(
-                "In de correcties van rubriek {} voor {} staat geen periode {code:?}; zie btwaangifte_correcties",
+                "In de correcties van rubriek {} voor {} staat geen periode {code}; zie btwaangifte_correcties",
                 rubriek.code(),
-                periode.naam()
-            )
+                periode.naam(), code = theirs(code))
         })?;
     let ignored = genegeerd(row);
     let omzet = number(row.get("omzetVerschil"))?;
@@ -632,20 +636,20 @@ fn verschil_negeren(
         line("Aangifte", periode.naam()),
         line(
             "Rubriek",
-            format!("{} {}", rubriek.code(), rubriek_naam(rubriek.code())),
+            ours!("{} {}", rubriek.code(), rubriek_naam(rubriek.code())),
         ),
-        line("Eerdere periode", &eerdere),
+        line("Eerdere periode", theirs(&eerdere)),
         line("Verschil omzet", euro(omzet)),
         line("Verschil btw", euro(btw)),
         line(
             "Gevolg",
             if opheffen {
-                format!(
+                ours!(
                     "het verschil telt weer mee als correctie in de aangifte over {}",
                     periode.naam()
                 )
             } else {
-                format!(
+                ours!(
                     "het verschil telt niet meer mee als correctie in de aangifte over {}",
                     periode.naam()
                 )
@@ -654,14 +658,15 @@ fn verschil_negeren(
     ];
     Ok(Built {
         body,
-        title: format!(
-            "{}: rubriek {}, {eerdere}",
+        title: ours!(
+            "{}: rubriek {}, {}",
             if opheffen {
                 "Btw-verschil weer meetellen"
             } else {
                 "Btw-verschil negeren"
             },
-            rubriek.code()
+            rubriek.code(),
+            theirs(&eerdere)
         ),
         lines,
     })
@@ -1019,7 +1024,7 @@ impl EbMcp {
                     return Err(Halt::Error(if melding.is_empty() {
                         "e-Boekhouden staat voor deze aangifte geen suppletie toe".to_owned()
                     } else {
-                        format!("e-Boekhouden staat voor deze aangifte geen suppletie toe: {melding}")
+                        format!("e-Boekhouden staat voor deze aangifte geen suppletie toe: {}", theirs(&melding))
                     }));
                 }
                 let model = this
@@ -1195,7 +1200,7 @@ mod tests {
         );
         assert_eq!(
             value_of(&built, "Al verwerkt"),
-            "ja, op 05-10-2026 14:12. Dit verwerkt de aangifte opnieuw; EB MCP weet niet of e-Boekhouden de mutaties van toen vervangt of er nieuwe bij boekt. Kijk de mutaties daarna na."
+            "ja, op «05-10-2026 14:12». Dit verwerkt de aangifte opnieuw; EB MCP weet niet of e-Boekhouden de mutaties van toen vervangt of er nieuwe bij boekt. Kijk de mutaties daarna na."
         );
         assert_eq!(
             value_of(&built, "Bij de Belastingdienst"),
@@ -1339,7 +1344,7 @@ mod tests {
         let jaar = BtwPeriode::new(2025, Some(&PeriodeType::Jaar), None).unwrap();
         assert_eq!(
             (jaar.soort, jaar.id, jaar.naam()),
-            ("J", 1, "jaar 2025".to_owned())
+            ("J", 1, "jaar 2025".words())
         );
         assert!(BtwPeriode::new(2026, None, None).is_err());
         assert!(BtwPeriode::new(2026, Some(&PeriodeType::Maand), Some(13)).is_err());
@@ -1470,7 +1475,7 @@ mod tests {
         );
         assert_eq!(
             built.title,
-            "Btw-verschil negeren: rubriek 1a, 1e kwartaal 2026"
+            "Btw-verschil negeren: rubriek 1a, «1e kwartaal 2026»"
         );
         assert_eq!(value_of(&built, "Verschil btw"), "105,00");
         assert!(value_of(&built, "Gevolg").contains("niet meer mee"));

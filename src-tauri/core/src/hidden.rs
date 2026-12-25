@@ -315,19 +315,30 @@ fn skip(text: &str, mut at: usize, lines: bool) -> usize {
     while at < stop {
         looked(1);
         let rest = &text[at..];
-        if rest.starts_with(['"', '\'', '\\', ' ', '\t', '\u{a0}'])
+        if rest.starts_with(['"', '\'', '\\', ' ', '\t', '\u{a0}', '«', '»'])
             || lines && rest.starts_with(['\n', '\r'])
         {
             at += rest.chars().next().map_or(0, char::len_utf8);
         } else if starts(text, at, "&nbsp;") || starts(text, at, "&quot;") {
             at += 6;
-        } else if let Some(length) = tag(rest) {
+        } else if let Some(length) = tag(rest).or_else(|| counted(rest)) {
             at += length;
         } else {
             break;
         }
     }
     at
+}
+
+/// How long the mark is that a text begins with for blanks that were counted: "‹110 spaties›" (readable.rs).
+fn counted(text: &str) -> Option<usize> {
+    const LONGEST: usize = 60;
+    if !text.starts_with('‹') {
+        return None;
+    }
+    looked(LONGEST);
+    let end = text.char_indices().take(LONGEST).find(|(_, c)| *c == '›');
+    end.map(|(at, c)| at + c.len_utf8())
 }
 
 /// How long a tag is at most: none that stands between a name and its value goes on for longer.
@@ -369,13 +380,15 @@ fn after_sign(text: &str, at: usize, sign: usize) -> Option<(usize, usize)> {
     let mut before = &text[..at];
     for _ in 0..GAP {
         match before.chars().next_back() {
-            Some(c) if quote.contains(&c) || matches!(c, ' ' | '\u{a0}') => {
+            Some(c) if quote.contains(&c) || matches!(c, ' ' | '\u{a0}' | '«' | '»') => {
                 before = &before[..before.len() - c.len_utf8()];
             }
             _ => break,
         }
     }
     let in_quotes = text[before.len()..at].contains(quote);
+    // The name is of somebody else, and closed: "«Eik wachtwoord»: 121,00" says an amount of ours.
+    let closed = text[before.len()..at].contains('»');
     before = before_tags(before);
     let part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '.');
     let mut from = before.len();
@@ -407,6 +420,15 @@ fn after_sign(text: &str, at: usize, sign: usize) -> Option<(usize, usize)> {
     // `name=` is the name of a field, and so is one in quotes.
     let is_field = !text[at..].starts_with(':') || in_quotes;
     let from = skip(text, after, of == Of::Secret && !is_field);
+    // And one within the fence, with the value behind it: "«pin=» 5000,00".
+    // Behind a sign that closes one stands something of ours, and never a letter: that is a quote as Germans write it.
+    let closes = |(nth, sign): (usize, &str)| {
+        !text[after + nth + sign.len()..].starts_with(char::is_alphanumeric)
+    };
+    let closed = closed || in_a_fence(text, at) && text[after..from].match_indices('»').any(closes);
+    if closed && !text[after..from].contains('«') {
+        return None;
+    }
     let in_url = !text[at..].starts_with(':');
     let value = value_of(text, from, in_url);
     // "Authorization: Bearer abc": the word says how it is written, and the next one is the secret.
@@ -451,7 +473,7 @@ fn last_word(text: &str) -> Option<&str> {
 fn alone(text: &str, at: usize) -> bool {
     let rest = first(text, at).trim_start_matches([' ', '\t', '\r']);
     looked(ENOUGH);
-    rest.is_empty() || rest.starts_with(['\n', '<'])
+    rest.is_empty() || rest.starts_with(['\n', '<', '»'])
 }
 
 /// The value that begins here, or as much of it as is looked at.
@@ -461,11 +483,29 @@ fn value_of(text: &str, from: usize, in_url: bool) -> &str {
 }
 
 fn value_end(text: &str, from: usize, in_url: bool) -> usize {
-    until(text, from, |c| {
+    let end = until(text, from, |c| {
         c.is_whitespace()
             || matches!(c, '"' | '\'' | '<' | '>')
             || in_url && matches!(c, '&' | ';' | '#')
-    })
+    });
+    // The sign that ends the words of somebody else is of this program (words.rs), and stays. In a text that is not fenced it is a letter
+    // of the secret like any other.
+    match text[from..end].find('»') {
+        Some(length)
+            if in_a_fence(text, from)
+                // Behind it stands something of ours, and never a letter.
+                && !text[from + length + '»'.len_utf8()..].starts_with(char::is_alphanumeric) =>
+        {
+            from + length
+        }
+        _ => end,
+    }
+}
+
+/// Whether the words of somebody else began before this and did not end yet.
+fn in_a_fence(text: &str, at: usize) -> bool {
+    let last = text[..at].rfind(['«', '»']);
+    last.is_some_and(|last| text[last..].starts_with('«'))
 }
 
 /// What stands after a word on its own: `Bearer abc`, `wachtwoord is Welkom01`, and the password in `https://name:password@`.
@@ -614,6 +654,9 @@ mod tests {
             ),
             json!([{"name": "Authorization", "value": HIDDEN}, {"label": "Pincode", "value": HIDDEN}])
         );
+        // The name is theirs, and the amount behind it is ours.
+        assert!(!has(&json!("«Eik wachtwoord»: 121,00")));
+        assert!(!has(&json!("«pin=» 5000,00")));
         for value in [
             json!({"spin": 3, "pinnen": "ja", "opmerking": "pas", "wachtwoord": null, "token": ""}),
             json!({"secretariaat": "050-1234567", "sleuteldienst": "Van Dam BV", "huissleutels": 2, "pincodeblok": "rood"}),
@@ -675,6 +718,38 @@ mod tests {
             (
                 "{\\\"pwd\\\":\\\"abc\\\"}",
                 "{\\\"pwd\\\":\\\"[verborgen]\"}",
+            ),
+            // Between the signs of what somebody else wrote (words.rs), with blanks that were counted too.
+            (
+                "Omschrijving: «wachtwoord: Welkom01»",
+                "Omschrijving: «wachtwoord: [verborgen]»",
+            ),
+            (
+                "Authorization: «Bearer 9f8e7d6c5b4a39281706»",
+                "Authorization: «Bearer [verborgen]»",
+            ),
+            (
+                "«token=9f8e7d6c» van «De Eik»",
+                "«token=[verborgen]» van «De Eik»",
+            ),
+            ("«pin=» «1234»", "«pin=» «[verborgen]»"),
+            ("«wachtwoord»: «Welkom01»", "«wachtwoord»: «[verborgen]»"),
+            // And in a text that is not fenced such a sign is one of the secret, or a quote as Germans and Danes write it.
+            ("wachtwoord: »Welkom01« en", "wachtwoord: »[verborgen] en"),
+            (
+                "Login: »jan«, wachtwoord: »Welkom01« en",
+                "Login: »jan«, wachtwoord: »[verborgen] en",
+            ),
+            ("wachtwoord: ab«cd12 en", "wachtwoord: [verborgen] en"),
+            ("wachtwoord: ab»cd12 en", "wachtwoord: [verborgen] en"),
+            ("«x wachtwoord: ab»cd12", "«x wachtwoord: [verborgen]"),
+            (
+                "https://lisa:pa«ss@x.example/pad",
+                "https://lisa:[verborgen]@x.example/pad",
+            ),
+            (
+                "wachtwoord: ‹12 spaties› Welkom01",
+                "wachtwoord: ‹12 spaties› [verborgen]",
             ),
             (
                 "Je wachtwoord: Welkom!01 en dag",

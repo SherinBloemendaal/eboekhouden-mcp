@@ -92,6 +92,9 @@ pub struct Again {
     pub answered: bool,
     /// How often its question was put to the user.
     pub asked: u32,
+    /// How its words tell apart who wrote them (`approvals::WORDS`). One from before 0.14.1 does not have it.
+    #[serde(default)]
+    pub words: u32,
 }
 
 /// A file that goes along, without its bytes: those are in `<id>.file`.

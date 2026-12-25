@@ -712,10 +712,13 @@ impl From<approvals::Proposal> for Proposal {
             account,
             client,
             tool,
-            title,
+            title: title.to_string(),
             lines: lines
                 .into_iter()
-                .map(|approvals::Line { label, value }| ProposalLine { label, value })
+                .map(|approvals::Line { label, value }| ProposalLine {
+                    label: label.to_string(),
+                    value: value.to_string(),
+                })
                 .collect(),
             danger,
             asked_at,

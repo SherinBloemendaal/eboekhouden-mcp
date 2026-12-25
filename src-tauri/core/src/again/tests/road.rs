@@ -81,7 +81,9 @@ async fn a_relatie_that_does_not_go_along_is_refused() {
     let id = talk.call("mutatie_toevoegen", call).await.id();
     let lines = lines(&fake, id);
     assert!(
-        lines.contains(&"Regel 1: 4550 Bankkosten: 2,00 (Geen btw), omschrijving: Dagkaart".into()),
+        lines.contains(
+            &"Regel 1: 2,00 op «4550 Bankkosten», btw «Geen btw», omschrijving: «Dagkaart»".into()
+        ),
         "{lines:?}"
     );
 }
@@ -111,11 +113,11 @@ async fn an_edit_says_what_it_was() {
         .id();
     let lines = lines(&fake, id);
     for says in [
-        "Regel 1: 4550 Bankkosten: 100,00 (Geen btw)",
-        "Regel 1 was: 4550 Bankkosten: 500,00 (Geen btw)",
-        "Vervalt: Regel 2: 4550 Bankkosten: 3,00 (Geen btw)",
-        "Vervalt: Boekstuk: B1",
-        "Omschrijving: Parkeren",
+        "Regel 1: 100,00 op «4550 Bankkosten», btw «Geen btw»",
+        "Regel 1 was: 500,00 op «4550 Bankkosten», btw «Geen btw»",
+        "Vervalt: Regel 2: 3,00 op «4550 Bankkosten», btw «Geen btw»",
+        "Vervalt: Boekstuk: «B1»",
+        "Omschrijving: «Parkeren»",
         "Let op: bij deze mutatie staat relatie 812, en die gaat niet mee: e-Boekhouden kent er geen bij deze soort",
     ] {
         assert!(lines.contains(&says.to_owned()), "{says}: {lines:?}");
@@ -182,13 +184,13 @@ async fn an_edit_names_the_line_that_goes() {
         .id();
     let told = lines(&fake, id);
     assert!(
-        told.contains(&"Vervalt: Regel 1: 4550 Bankkosten: 500,00 (Geen btw)".into()),
+        told.contains(&"Vervalt: Regel 1: 500,00 op «4550 Bankkosten», btw «Geen btw»".into()),
         "{told:?}"
     );
     let was: Vec<_> = told.iter().filter(|l| l.contains(" was: ")).collect();
     assert_eq!(was, ["Totaal was: 1000,00"], "{told:?}");
     assert!(told.contains(&"Betalingstermijn: 14 dagen".into()));
-    assert!(told.contains(&"Betalingskenmerk: K9".into()));
+    assert!(told.contains(&"Betalingskenmerk: «K9»".into()));
 
     let id = talk
         .call(
@@ -199,7 +201,9 @@ async fn an_edit_names_the_line_that_goes() {
         .id();
     let told = lines(&fake, id);
     assert!(
-        told.contains(&"Regel 2 was: 4550 Bankkosten: 300,00 (Geen btw), omschrijving: Tol".into()),
+        told.contains(
+            &"Regel 2 was: 300,00 op «4550 Bankkosten», btw «Geen btw», omschrijving: «Tol»".into()
+        ),
         "{told:?}"
     );
 }

@@ -1,0 +1,9999 @@
+{
+ "aanmaning_versturen": [
+  {
+   "answers": {
+    "GET aanmaansjabloon/5": {
+     "id": 5,
+     "naam": "Eerste",
+     "onderwerp": "Herinnering",
+     "tekstEmail": "<p>Beste klant</p>"
+    },
+    "GET aanmaansjabloon/soort/E": [
+     {
+      "id": 5,
+      "naam": "Eerste",
+      "soort": "E"
+     }
+    ],
+    "GET openpost/gridtable/openpost?offset=0&limit=200&orderBy=&sortDirection=&soort=Debiteur&zoeken=true&relatieId=7": {
+     "colMetadata": [
+      {
+       "name": "mutFactuur"
+      },
+      {
+       "name": "relatieId"
+      },
+      {
+       "name": "bedrijf"
+      },
+      {
+       "name": "sBedrag"
+      },
+      {
+       "name": "teOntvangen"
+      },
+      {
+       "name": "sVervaldatum"
+      }
+     ],
+     "data": [
+      [
+       "F001",
+       7,
+       "Bakkerij Jansen",
+       121.0,
+       10.0,
+       "01-10-2026"
+      ]
+     ],
+     "rowCount": 1
+    },
+    "GET relatie/7": {
+     "bedrijf": "Bakkerij Jansen",
+     "email": "info@jansen.example",
+     "id": 7
+    }
+   },
+   "args": {
+    "kopie_naar": "a@b.example",
+    "posten": [
+     {
+      "factuur": "F001",
+      "relatie_id": 7
+     }
+    ]
+   }
+  }
+ ],
+ "abonnement_toevoegen": [
+  {
+   "answers": {
+    "GET btwinfo/all": [
+     {
+      "code": "GEEN",
+      "omschrijving": "Geen btw",
+      "percentage": 0,
+      "soort": ""
+     },
+     {
+      "code": "HOOG_INK_21",
+      "omschrijving": "BTW hoog 21%",
+      "percentage": 21,
+      "soort": "INK"
+     },
+     {
+      "code": "HOOG_VERK_21",
+      "omschrijving": "BTW hoog 21%",
+      "percentage": 21,
+      "soort": "VERK"
+     },
+     {
+      "code": "LAAG_INK_9",
+      "omschrijving": "BTW laag 9%",
+      "percentage": 6,
+      "soort": "INK"
+     },
+     {
+      "code": "VERL_INK",
+      "omschrijving": "BTW verlegd",
+      "percentage": 21,
+      "soort": "INK"
+     }
+    ],
+    "GET factuur/nextfactuurnummer": "F00013",
+    "GET factuursetting": {
+     "betalingsTermijn": 30,
+     "defaultFactuurSjabloonId": 1,
+     "factuurSjabloonId": 1,
+     "inEx": "EX"
+    },
+    "GET grootboekrekening/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "code"
+      },
+      {
+       "name": "omschrijving"
+      },
+      {
+       "name": "categorie"
+      },
+      {
+       "name": "inactief"
+      }
+     ],
+     "data": [
+      [
+       13,
+       "1300",
+       "Debiteuren",
+       "Debiteuren",
+       false
+      ],
+      [
+       80,
+       "8000",
+       "Omzet",
+       "Winst en Verlies",
+       false
+      ]
+     ],
+     "rowCount": 2
+    }
+   },
+   "args": {
+    "kenmerk": "K1",
+    "naam": "Hosting",
+    "per": "maand",
+    "regels": [
+     {
+      "aantal": 2,
+      "btw_code": "HOOG_VERK_21",
+      "code": "ADV",
+      "omschrijving": "Advies",
+      "prijs": 50,
+      "tegenrekening": "8000"
+     }
+    ],
+    "relatie_id": 3,
+    "termijn": 30
+   }
+  }
+ ],
+ "abonnement_verwijderen": [
+  {
+   "answers": {
+    "GET abonnement/71": {
+     "autoVerwerk": false,
+     "autoVerwerkMethod": 0,
+     "emailSjabloonId": 5,
+     "emailen": false,
+     "factOm1": "Factuur: [FACTUUR]",
+     "geenFactuur": false,
+     "id": 71,
+     "inEx": "EX",
+     "kenmerk": "K1",
+     "nummer": "Hosting",
+     "plaats": "Assen",
+     "relatieId": 3,
+     "sjabloonId": 1,
+     "tenNameVan": "Houthandel De Eik",
+     "termijn": 30,
+     "totaal": 121.0
+    },
+    "GET factuuritem/griditems?factid=71": [
+     {
+      "aantal": 1.0,
+      "btw": "HOOG_VERK_21",
+      "btwCode": "HOOG_VERK_21",
+      "code": "ADV",
+      "enkelvoud": "uur",
+      "grootboekId": 80,
+      "id": 1,
+      "meervoud": "uren",
+      "omschrijving": "Advies",
+      "prijsExcl": 100.0,
+      "prijsIncl": 121.0,
+      "tegenRekeningId": 80,
+      "volgorde": 1
+     }
+    ]
+   },
+   "args": {
+    "id": 71
+   }
+  }
+ ],
+ "abonnement_wijzigen": [
+  {
+   "answers": {
+    "GET abonnement/71": {
+     "autoVerwerk": false,
+     "autoVerwerkMethod": 0,
+     "emailSjabloonId": 5,
+     "emailen": false,
+     "factOm1": "Factuur: [FACTUUR]",
+     "geenFactuur": false,
+     "id": 71,
+     "inEx": "EX",
+     "kenmerk": "K1",
+     "nummer": "Hosting",
+     "plaats": "Assen",
+     "relatieId": 3,
+     "sjabloonId": 1,
+     "tenNameVan": "Houthandel De Eik",
+     "termijn": 30,
+     "totaal": 121.0
+    },
+    "GET btwinfo/all": [
+     {
+      "code": "GEEN",
+      "omschrijving": "Geen btw",
+      "percentage": 0,
+      "soort": ""
+     },
+     {
+      "code": "HOOG_INK_21",
+      "omschrijving": "BTW hoog 21%",
+      "percentage": 21,
+      "soort": "INK"
+     },
+     {
+      "code": "HOOG_VERK_21",
+      "omschrijving": "BTW hoog 21%",
+      "percentage": 21,
+      "soort": "VERK"
+     },
+     {
+      "code": "LAAG_INK_9",
+      "omschrijving": "BTW laag 9%",
+      "percentage": 6,
+      "soort": "INK"
+     },
+     {
+      "code": "VERL_INK",
+      "omschrijving": "BTW verlegd",
+      "percentage": 21,
+      "soort": "INK"
+     }
+    ],
+    "GET factuurextra/71": {
+     "expiratieDatum": {
+      "day": 1,
+      "month": 4,
+      "year": 2027
+     },
+     "id": 9,
+     "per": "M",
+     "startDatum": {
+      "day": 1,
+      "month": 4,
+      "year": 2025
+     }
+    },
+    "GET factuuritem/griditems?factid=71": [
+     {
+      "aantal": 1.0,
+      "btw": "HOOG_VERK_21",
+      "btwCode": "HOOG_VERK_21",
+      "code": "ADV",
+      "enkelvoud": "uur",
+      "grootboekId": 80,
+      "id": 1,
+      "meervoud": "uren",
+      "omschrijving": "Advies",
+      "prijsExcl": 100.0,
+      "prijsIncl": 121.0,
+      "tegenRekeningId": 80,
+      "volgorde": 1
+     }
+    ],
+    "GET grootboekrekening/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "code"
+      },
+      {
+       "name": "omschrijving"
+      },
+      {
+       "name": "categorie"
+      },
+      {
+       "name": "inactief"
+      }
+     ],
+     "data": [
+      [
+       13,
+       "1300",
+       "Debiteuren",
+       "Debiteuren",
+       false
+      ],
+      [
+       80,
+       "8000",
+       "Omzet",
+       "Winst en Verlies",
+       false
+      ]
+     ],
+     "rowCount": 2
+    }
+   },
+   "args": {
+    "id": 71,
+    "naam": "Hosting en beheer",
+    "opmerking": "Jaarlijks bekijken"
+   }
+  },
+  {
+   "answers": {
+    "GET abonnement/71": {
+     "autoVerwerk": false,
+     "autoVerwerkMethod": 0,
+     "emailSjabloonId": 5,
+     "emailen": false,
+     "factOm1": "Factuur: [FACTUUR]",
+     "geenFactuur": false,
+     "id": 71,
+     "inEx": "EX",
+     "kenmerk": "K1",
+     "nummer": "Hosting",
+     "plaats": "Assen",
+     "relatieId": 3,
+     "sjabloonId": 1,
+     "tenNameVan": "Houthandel De Eik",
+     "termijn": 30,
+     "totaal": 121.0
+    },
+    "GET btwinfo/all": [
+     {
+      "code": "GEEN",
+      "omschrijving": "Geen btw",
+      "percentage": 0,
+      "soort": ""
+     },
+     {
+      "code": "HOOG_INK_21",
+      "omschrijving": "BTW hoog 21%",
+      "percentage": 21,
+      "soort": "INK"
+     },
+     {
+      "code": "HOOG_VERK_21",
+      "omschrijving": "BTW hoog 21%",
+      "percentage": 21,
+      "soort": "VERK"
+     },
+     {
+      "code": "LAAG_INK_9",
+      "omschrijving": "BTW laag 9%",
+      "percentage": 6,
+      "soort": "INK"
+     },
+     {
+      "code": "VERL_INK",
+      "omschrijving": "BTW verlegd",
+      "percentage": 21,
+      "soort": "INK"
+     }
+    ],
+    "GET factuurextra/71": {
+     "expiratieDatum": {
+      "day": 1,
+      "month": 4,
+      "year": 2027
+     },
+     "id": 9,
+     "per": "M",
+     "startDatum": {
+      "day": 1,
+      "month": 4,
+      "year": 2025
+     }
+    },
+    "GET factuuritem/griditems?factid=71": [
+     {
+      "aantal": 1.0,
+      "btw": "HOOG_VERK_21",
+      "btwCode": "HOOG_VERK_21",
+      "code": "ADV",
+      "enkelvoud": "uur",
+      "grootboekId": 80,
+      "id": 1,
+      "meervoud": "uren",
+      "omschrijving": "Advies",
+      "prijsExcl": 100.0,
+      "prijsIncl": 121.0,
+      "tegenRekeningId": 80,
+      "volgorde": 1
+     }
+    ],
+    "GET grootboekrekening/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "code"
+      },
+      {
+       "name": "omschrijving"
+      },
+      {
+       "name": "categorie"
+      },
+      {
+       "name": "inactief"
+      }
+     ],
+     "data": [
+      [
+       13,
+       "1300",
+       "Debiteuren",
+       "Debiteuren",
+       false
+      ],
+      [
+       80,
+       "8000",
+       "Omzet",
+       "Winst en Verlies",
+       false
+      ]
+     ],
+     "rowCount": 2
+    }
+   },
+   "args": {
+    "id": 71,
+    "regels": [
+     {
+      "aantal": 2,
+      "btw_code": "HOOG_VERK_21",
+      "code": "ADV",
+      "omschrijving": "Advies",
+      "prijs": 50,
+      "tegenrekening": "8000"
+     }
+    ]
+   }
+  },
+  {
+   "answers": {
+    "GET abonnement/71": {
+     "autoVerwerk": false,
+     "autoVerwerkMethod": 0,
+     "emailSjabloonId": 5,
+     "emailen": false,
+     "factOm1": "Factuur: [FACTUUR]",
+     "geenFactuur": false,
+     "id": 71,
+     "inEx": "EX",
+     "kenmerk": "K1",
+     "nummer": "Hosting",
+     "plaats": "Assen",
+     "relatieId": 3,
+     "sjabloonId": 1,
+     "tenNameVan": "Houthandel De Eik",
+     "termijn": 30,
+     "totaal": 121.0
+    },
+    "GET btwinfo/all": [
+     {
+      "code": "GEEN",
+      "omschrijving": "Geen btw",
+      "percentage": 0,
+      "soort": ""
+     },
+     {
+      "code": "HOOG_INK_21",
+      "omschrijving": "BTW hoog 21%",
+      "percentage": 21,
+      "soort": "INK"
+     },
+     {
+      "code": "HOOG_VERK_21",
+      "omschrijving": "BTW hoog 21%",
+      "percentage": 21,
+      "soort": "VERK"
+     },
+     {
+      "code": "LAAG_INK_9",
+      "omschrijving": "BTW laag 9%",
+      "percentage": 6,
+      "soort": "INK"
+     },
+     {
+      "code": "VERL_INK",
+      "omschrijving": "BTW verlegd",
+      "percentage": 21,
+      "soort": "INK"
+     }
+    ],
+    "GET factuurextra/71": {
+     "expiratieDatum": {
+      "day": 1,
+      "month": 4,
+      "year": 2027
+     },
+     "id": 9,
+     "per": "M",
+     "startDatum": {
+      "day": 1,
+      "month": 4,
+      "year": 2025
+     }
+    },
+    "GET factuuritem/griditems?factid=71": [
+     {
+      "aantal": 1.0,
+      "btw": "HOOG_VERK_21",
+      "btwCode": "HOOG_VERK_21",
+      "code": "ADV",
+      "enkelvoud": "uur",
+      "grootboekId": 80,
+      "id": 1,
+      "meervoud": "uren",
+      "omschrijving": "Advies",
+      "prijsExcl": 100.0,
+      "prijsIncl": 121.0,
+      "tegenRekeningId": 80,
+      "volgorde": 1
+     }
+    ],
+    "GET grootboekrekening/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "code"
+      },
+      {
+       "name": "omschrijving"
+      },
+      {
+       "name": "categorie"
+      },
+      {
+       "name": "inactief"
+      }
+     ],
+     "data": [
+      [
+       13,
+       "1300",
+       "Debiteuren",
+       "Debiteuren",
+       false
+      ],
+      [
+       80,
+       "8000",
+       "Omzet",
+       "Winst en Verlies",
+       false
+      ]
+     ],
+     "rowCount": 2
+    }
+   },
+   "args": {
+    "id": 71,
+    "regels_toevoegen": [
+     {
+      "aantal": 2,
+      "btw_code": "HOOG_VERK_21",
+      "code": "ADV",
+      "omschrijving": "Advies",
+      "prijs": 50,
+      "tegenrekening": "8000"
+     }
+    ]
+   }
+  },
+  {
+   "answers": {
+    "GET abonnement/71": {
+     "autoVerwerk": false,
+     "autoVerwerkMethod": 0,
+     "emailSjabloonId": 5,
+     "emailen": false,
+     "factOm1": "Factuur: [FACTUUR]",
+     "geenFactuur": false,
+     "id": 71,
+     "inEx": "EX",
+     "kenmerk": "K1",
+     "nummer": "Hosting",
+     "plaats": "Assen",
+     "relatieId": 3,
+     "sjabloonId": 1,
+     "tenNameVan": "Houthandel De Eik",
+     "termijn": 30,
+     "totaal": 121.0
+    },
+    "GET btwinfo/all": [
+     {
+      "code": "GEEN",
+      "omschrijving": "Geen btw",
+      "percentage": 0,
+      "soort": ""
+     },
+     {
+      "code": "HOOG_INK_21",
+      "omschrijving": "BTW hoog 21%",
+      "percentage": 21,
+      "soort": "INK"
+     },
+     {
+      "code": "HOOG_VERK_21",
+      "omschrijving": "BTW hoog 21%",
+      "percentage": 21,
+      "soort": "VERK"
+     },
+     {
+      "code": "LAAG_INK_9",
+      "omschrijving": "BTW laag 9%",
+      "percentage": 6,
+      "soort": "INK"
+     },
+     {
+      "code": "VERL_INK",
+      "omschrijving": "BTW verlegd",
+      "percentage": 21,
+      "soort": "INK"
+     }
+    ],
+    "GET factuurextra/71": {
+     "expiratieDatum": {
+      "day": 1,
+      "month": 4,
+      "year": 2027
+     },
+     "id": 9,
+     "per": "M",
+     "startDatum": {
+      "day": 1,
+      "month": 4,
+      "year": 2025
+     }
+    },
+    "GET factuuritem/griditems?factid=71": [
+     {
+      "aantal": 1.0,
+      "btw": "HOOG_VERK_21",
+      "btwCode": "HOOG_VERK_21",
+      "code": "ADV",
+      "enkelvoud": "uur",
+      "grootboekId": 80,
+      "id": 1,
+      "meervoud": "uren",
+      "omschrijving": "Advies",
+      "prijsExcl": 100.0,
+      "prijsIncl": 121.0,
+      "tegenRekeningId": 80,
+      "volgorde": 1
+     }
+    ],
+    "GET grootboekrekening/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "code"
+      },
+      {
+       "name": "omschrijving"
+      },
+      {
+       "name": "categorie"
+      },
+      {
+       "name": "inactief"
+      }
+     ],
+     "data": [
+      [
+       13,
+       "1300",
+       "Debiteuren",
+       "Debiteuren",
+       false
+      ],
+      [
+       80,
+       "8000",
+       "Omzet",
+       "Winst en Verlies",
+       false
+      ]
+     ],
+     "rowCount": 2
+    }
+   },
+   "args": {
+    "id": 71,
+    "regels_wijzigen": [
+     {
+      "btw_code": "HOOG_VERK_21",
+      "code": "ADV",
+      "id": 1,
+      "omschrijving": "Advies in november",
+      "tegenrekening": "8000"
+     }
+    ]
+   }
+  }
+ ],
+ "abonnementen_factureren": [
+  {
+   "answers": {
+    "GET abonnement/gridtable?offset=0&limit=200&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "nummer"
+      },
+      {
+       "name": "relatie"
+      },
+      {
+       "name": "relatieId"
+      },
+      {
+       "name": "bedragExcl"
+      },
+      {
+       "name": "bedragIncl"
+      },
+      {
+       "name": "totaal"
+      },
+      {
+       "name": "startDatum"
+      },
+      {
+       "name": "expiratieDatum"
+      },
+      {
+       "name": "eindDatum"
+      },
+      {
+       "name": "per"
+      },
+      {
+       "name": "perMonth"
+      },
+      {
+       "name": "emailen"
+      },
+      {
+       "name": "geenFactuur"
+      },
+      {
+       "name": "incasso"
+      },
+      {
+       "name": "printen"
+      }
+     ],
+     "data": [
+      [
+       1,
+       "Hosting",
+       "De Eik",
+       3,
+       12.5,
+       15.13,
+       15.13,
+       "2025-01-01T00:00:00",
+       "2026-01-01T00:00:00",
+       null,
+       "Jaar",
+       1.04,
+       0,
+       0,
+       0,
+       0
+      ],
+      [
+       2,
+       "Onderhoud",
+       "Oost",
+       4,
+       25.0,
+       30.25,
+       30.25,
+       "2025-02-01T00:00:00",
+       "2026-02-01T00:00:00",
+       null,
+       "Jaar",
+       2.08,
+       1,
+       0,
+       0,
+       0
+      ]
+     ],
+     "rowCount": 2
+    },
+    "GET btwinfo/all": [
+     {
+      "code": "HOOG_VERK_21",
+      "omschrijving": "Hoog",
+      "percentage": 21,
+      "soort": "VERK"
+     }
+    ],
+    "GET factuur/expiredabonnementencount": {
+     "expired": 2
+    },
+    "GET grootboekrekening/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "code"
+      },
+      {
+       "name": "omschrijving"
+      },
+      {
+       "name": "categorie"
+      },
+      {
+       "name": "inactief"
+      }
+     ],
+     "data": [
+      [
+       13,
+       "1300",
+       "Debiteuren",
+       "Debiteuren",
+       false
+      ],
+      [
+       80,
+       "8000",
+       "Omzet",
+       "Winst en Verlies",
+       false
+      ]
+     ],
+     "rowCount": 2
+    }
+   },
+   "args": {}
+  }
+ ],
+ "activiteit_toevoegen": [
+  {
+   "answers": {
+    "GET btwinfo/info/VERK": [
+     {
+      "code": "HOOG_VERK_21",
+      "omschrijving": "Btw hoog 21%"
+     }
+    ],
+    "GET grootboekrekening/search?rekeningCategorie=VW,BAL&searchTerm=&actief=true": [
+     {
+      "code": "8000",
+      "id": 800,
+      "omschrijving": "Omzet"
+     }
+    ],
+    "GET setting/administratie.niet-btw-plichtig?acc=false": {
+     "key": "administratie.niet-btw-plichtig",
+     "value": "false"
+    }
+   },
+   "args": {
+    "btw_code": "HOOG_VERK_21",
+    "facturabel": true,
+    "naam": "Advies",
+    "uurtarief": 95
+   }
+  }
+ ],
+ "activiteit_verwijderen": [
+  {
+   "answers": {
+    "GET activiteit/20": {
+     "actief": true,
+     "btwCode": "HOOG_VERK_21",
+     "facturabel": true,
+     "factuurOmschrijving": "Ontwerpwerk",
+     "grootboekRekeningId": 800,
+     "id": 20,
+     "kilometertarief": null,
+     "naam": "Ontwerp",
+     "omschrijving": null,
+     "uurtarief": 80
+    }
+   },
+   "args": {
+    "id": 20
+   }
+  }
+ ],
+ "activiteit_wijzigen": [
+  {
+   "answers": {
+    "GET activiteit/20": {
+     "actief": true,
+     "btwCode": "HOOG_VERK_21",
+     "facturabel": true,
+     "factuurOmschrijving": "Ontwerpwerk",
+     "grootboekRekeningId": 800,
+     "id": 20,
+     "kilometertarief": null,
+     "naam": "Ontwerp",
+     "omschrijving": null,
+     "uurtarief": 80
+    },
+    "GET btwinfo/info/VERK": [
+     {
+      "code": "HOOG_VERK_21",
+      "omschrijving": "Btw hoog 21%"
+     }
+    ],
+    "GET grootboekrekening/search?rekeningCategorie=VW,BAL&searchTerm=&actief=true": [
+     {
+      "code": "8000",
+      "id": 800,
+      "omschrijving": "Omzet"
+     }
+    ],
+    "GET setting/administratie.niet-btw-plichtig?acc=false": {
+     "key": "administratie.niet-btw-plichtig",
+     "value": "false"
+    },
+    "GET setting/administratie.use-kostenplaatsen?acc=false": {
+     "key": "administratie.use-kostenplaatsen",
+     "value": "false"
+    }
+   },
+   "args": {
+    "id": 20,
+    "uurtarief": 85
+   }
+  }
+ ],
+ "afschrift_inlezen": [
+  {
+   "answers": {
+    "GET grootboekrekening/bankgiro": [
+     {
+      "code": "1010",
+      "id": 11,
+      "inactief": false,
+      "omschrijving": "Bank"
+     },
+     {
+      "code": "1820",
+      "id": 18,
+      "inactief": false,
+      "omschrijving": "Credit card"
+     }
+    ]
+   },
+   "args": {
+    "inhoud_base64": {
+     "__rows": [
+      [
+       "Datum",
+       "Omschrijving",
+       "Bedrag",
+       "Soort"
+      ],
+      [
+       "06-11-2026",
+       "PARKEERGARAGE DAMS",
+       "-2,00",
+       "BEA"
+      ],
+      [
+       "07-11-2026",
+       "BETALING ONTVANGEN",
+       "50,00",
+       "OVS"
+      ],
+      [
+       "08-11-2026",
+       "HUUR NOVEMBER",
+       "-800,00",
+       "OVS"
+      ]
+     ]
+    },
+    "kolommen": {
+     "bedrag": "Bedrag",
+     "datum": "Datum",
+     "omschrijving": "Omschrijving"
+    },
+    "naam": "kaart.csv",
+    "overslaan": [
+     {
+      "datum_tot_en_met": "2026-06-07",
+      "reden": "al geboekt"
+     },
+     {
+      "omschrijving_bevat": "BETALING ONTVANGEN"
+     }
+    ],
+    "rekening": "1820"
+   }
+  }
+ ],
+ "afschrijvingen_boeken": [
+  {
+   "answers": {
+    "GET vasteactiva/gridtable?offset=0&limit=200&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "omschrijving"
+      }
+     ],
+     "data": [
+      [
+       12,
+       "MacBook Pro"
+      ]
+     ],
+     "rowCount": 1
+    },
+    "GET vasteactivamutatie/boekingencount": 1,
+    "GET vasteactivamutatie/gridtable/12?offset=0&limit=200&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "datum"
+      },
+      {
+       "name": "bedrag"
+      },
+      {
+       "name": "datumUitgevoerd"
+      },
+      {
+       "name": "mutatieNr"
+      }
+     ],
+     "data": [
+      [
+       1,
+       "2020-01-31T00:00:00",
+       833,
+       "2020-01-31T00:00:00",
+       4012
+      ],
+      [
+       2,
+       "2020-12-31T00:00:00",
+       833,
+       null,
+       null
+      ],
+      [
+       3,
+       "2099-12-31T00:00:00",
+       833,
+       null,
+       null
+      ]
+     ],
+     "rowCount": 3
+    }
+   },
+   "args": {}
+  }
+ ],
+ "archief_koppelen": [
+  {
+   "answers": {
+    "GET folder/5": {
+     "id": 5,
+     "naam": "bon.pdf",
+     "soort": "F"
+    },
+    "GET mutatie/nr/16/model": {
+     "mutatie": {
+      "nr": 16
+     }
+    }
+   },
+   "args": {
+    "bestand_id": 5,
+    "mutatie_nr": 16
+   }
+  }
+ ],
+ "archief_ontkoppelen": [
+  {
+   "answers": {
+    "GET folder/5": {
+     "id": 5,
+     "isDeleted": false,
+     "koppelCount": 3,
+     "naam": "bon.pdf",
+     "soort": "F"
+    },
+    "GET folder/5/koppel": {
+     "koppelImport": [
+      {
+       "bedrag": -2.42,
+       "datum": "2026-11-10T00:00:00",
+       "id": 902,
+       "rekening": "NL91"
+      }
+     ],
+     "koppelMutatie": [
+      {
+       "bedrag": 2.42,
+       "datum": "2026-11-11T00:00:00",
+       "id": 901,
+       "nummer": 16
+      }
+     ],
+     "koppelOfferte": [
+      {
+       "id": 903,
+       "nummer": "OF-00007",
+       "offerteId": 7
+      }
+     ],
+     "koppelRelatie": []
+    }
+   },
+   "args": {
+    "bestand_id": 5,
+    "mutatie_nr": 16
+   }
+  }
+ ],
+ "archief_uploaden": [
+  {
+   "answers": {},
+   "args": {
+    "inhoud_base64": "JVBERi0xLjQgYm9u",
+    "naam": "bon.pdf"
+   }
+  }
+ ],
+ "archief_verwijderen": [
+  {
+   "answers": {
+    "GET folder/1": {
+     "id": 1,
+     "isDeleted": false,
+     "koppelCount": 0,
+     "naam": "bon-1.pdf",
+     "soort": "F"
+    },
+    "GET folder/1/koppel": {
+     "koppelImport": [],
+     "koppelMutatie": [],
+     "koppelOfferte": [],
+     "koppelRelatie": []
+    }
+   },
+   "args": {
+    "bestand_id": 1
+   }
+  }
+ ],
+ "artikel_toevoegen": [
+  {
+   "answers": {
+    "GET artikelgroep": [
+     {
+      "code": "DIENST",
+      "id": 4,
+      "omschrijving": "Diensten"
+     }
+    ],
+    "GET btwinfo/all": [
+     {
+      "code": "GEEN",
+      "omschrijving": "Geen btw",
+      "percentage": 0,
+      "soort": ""
+     },
+     {
+      "code": "HOOG_VERK_21",
+      "omschrijving": "Hoog 21%",
+      "percentage": 21,
+      "soort": "VERK"
+     },
+     {
+      "code": "LAAG_VERK_9",
+      "omschrijving": "Laag 9%",
+      "percentage": 9,
+      "soort": "VERK"
+     }
+    ],
+    "GET btwinfo/btwplichtig": true,
+    "GET eenheid": [
+     {
+      "enkelvoud": "uur",
+      "id": 6,
+      "meervoud": "uren"
+     }
+    ],
+    "GET grootboekrekening/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "code"
+      },
+      {
+       "name": "omschrijving"
+      },
+      {
+       "name": "categorie"
+      },
+      {
+       "name": "inactief"
+      }
+     ],
+     "data": [
+      [
+       80,
+       "8000",
+       "Omzet",
+       "Winst en Verlies",
+       false
+      ],
+      [
+       13,
+       "1300",
+       "Debiteuren",
+       "Debiteuren",
+       false
+      ]
+     ]
+    },
+    "GET grootboekrekening/selectlist/actief/VWBAL": [
+     {
+      "code": "8000",
+      "id": 80,
+      "omschrijving": "Omzet"
+     }
+    ],
+    "GET setting/administratie.use-voorraad?acc=false": {
+     "key": "administratie.use-voorraad",
+     "value": "False"
+    }
+   },
+   "args": {
+    "bedragen": "incl",
+    "btw_code": "HOOG_VERK_21",
+    "code": "UUR2",
+    "eenheid_id": 6,
+    "groep_id": 4,
+    "omschrijving": "Ontwerp per uur",
+    "prijs": 121,
+    "tegenrekening": "8000"
+   }
+  }
+ ],
+ "artikel_verwijderen": [
+  {
+   "answers": {
+    "GET artikel/31": {
+     "actief": 1,
+     "btw": "HOOG_VERK_21",
+     "code": "UUR",
+     "eenheidId": 6,
+     "groepId": 4,
+     "grootboekrekeningId": 80,
+     "id": 31,
+     "inkoopPrijsExclusief": 0,
+     "omschrijving": "Advies per uur",
+     "prijsExclusief": 100.0,
+     "prijsInclusief": 121.0,
+     "prijsLeading": "EX"
+    }
+   },
+   "args": {
+    "id": 31
+   }
+  }
+ ],
+ "artikel_wijzigen": [
+  {
+   "answers": {
+    "GET artikel/31": {
+     "actief": 1,
+     "btw": "HOOG_VERK_21",
+     "code": "UUR",
+     "eenheidId": 6,
+     "groepId": 4,
+     "grootboekrekeningId": 80,
+     "id": 31,
+     "inkoopPrijsExclusief": 0,
+     "omschrijving": "Advies per uur",
+     "prijsExclusief": 100.0,
+     "prijsInclusief": 121.0,
+     "prijsLeading": "EX"
+    },
+    "GET artikelgroep": [
+     {
+      "code": "DIENST",
+      "id": 4,
+      "omschrijving": "Diensten"
+     }
+    ],
+    "GET btwinfo/all": [
+     {
+      "code": "GEEN",
+      "omschrijving": "Geen btw",
+      "percentage": 0,
+      "soort": ""
+     },
+     {
+      "code": "HOOG_VERK_21",
+      "omschrijving": "Hoog 21%",
+      "percentage": 21,
+      "soort": "VERK"
+     },
+     {
+      "code": "LAAG_VERK_9",
+      "omschrijving": "Laag 9%",
+      "percentage": 9,
+      "soort": "VERK"
+     }
+    ],
+    "GET btwinfo/btwplichtig": true,
+    "GET eenheid": [
+     {
+      "enkelvoud": "uur",
+      "id": 6,
+      "meervoud": "uren"
+     }
+    ],
+    "GET grootboekrekening/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "code"
+      },
+      {
+       "name": "omschrijving"
+      },
+      {
+       "name": "categorie"
+      },
+      {
+       "name": "inactief"
+      }
+     ],
+     "data": [
+      [
+       80,
+       "8000",
+       "Omzet",
+       "Winst en Verlies",
+       false
+      ],
+      [
+       13,
+       "1300",
+       "Debiteuren",
+       "Debiteuren",
+       false
+      ]
+     ]
+    },
+    "GET grootboekrekening/selectlist/actief/VWBAL": [
+     {
+      "code": "8000",
+      "id": 80,
+      "omschrijving": "Omzet"
+     }
+    ],
+    "GET kostenplaats/GetByArtikelId/31": null,
+    "GET setting/administratie.use-voorraad?acc=false": {
+     "key": "administratie.use-voorraad",
+     "value": "False"
+    }
+   },
+   "args": {
+    "doorvoeren": "alleen_prijs",
+    "id": 31,
+    "prijs": 110
+   }
+  }
+ ],
+ "artikelgroep_toevoegen": [
+  {
+   "answers": {},
+   "args": {
+    "code": "ADV",
+    "omschrijving": "Advies"
+   }
+  }
+ ],
+ "artikelgroep_verwijderen": [
+  {
+   "answers": {
+    "GET artikelgroep/4": {
+     "code": "DIENST",
+     "id": 4,
+     "omschrijving": "Diensten"
+    }
+   },
+   "args": {
+    "id": 4
+   }
+  }
+ ],
+ "artikelgroep_wijzigen": [
+  {
+   "answers": {
+    "GET artikelgroep/4": {
+     "code": "DIENST",
+     "id": 4,
+     "omschrijving": "Diensten"
+    }
+   },
+   "args": {
+    "id": 4,
+    "omschrijving": "Advies en ontwerp"
+   }
+  }
+ ],
+ "bankregel_opmerking_wijzigen": [
+  {
+   "answers": {
+    "GET import/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "datum"
+      },
+      {
+       "name": "rekening"
+      },
+      {
+       "name": "mutDatum"
+      },
+      {
+       "name": "mutBedrag"
+      },
+      {
+       "name": "mutOmschrijving"
+      },
+      {
+       "name": "mutFactuur"
+      },
+      {
+       "name": "grootboekId"
+      },
+      {
+       "name": "opmerking"
+      },
+      {
+       "name": "hasFiles"
+      },
+      {
+       "name": "verwerkFailureReason"
+      }
+     ],
+     "data": [
+      [
+       465233844,
+       "2026-11-10T08:00:00",
+       "NL00BANK0123456789",
+       "2026-11-06T00:00:00",
+       -2.0,
+       "BCK*Parkeergarage Dams Groningen",
+       "",
+       11,
+       null,
+       null,
+       null
+      ]
+     ],
+     "limit": 2000,
+     "offset": 0,
+     "rowCount": 1
+    },
+    "GET import/opmerking/465233844": {
+     "administratieId": 9001,
+     "id": 465233844,
+     "mutOmschrijving": "BCK*Parkeergarage Dams Groningen",
+     "opmerking": null
+    }
+   },
+   "args": {
+    "bankregel_id": 465233844,
+    "opmerking": "wacht op factuur"
+   }
+  }
+ ],
+ "bedrijfsgegevens_wijzigen": [
+  {
+   "answers": {
+    "GET administratie/mijngegevens?adm=true": {
+     "adres": "Oude Gracht 1",
+     "bedrijf": "Studio Noord B.V.",
+     "betaalwijze": "I",
+     "bic": "ABNANL2A",
+     "btwId": "",
+     "diensten": "BH,FACT",
+     "email": "info@studionoord.example",
+     "geslacht": "v",
+     "iban": "NL91ABNA0417164300",
+     "id": 4711,
+     "incassoRekening": "NL02RABO0123456789",
+     "incassoTnv": "Studio Noord",
+     "klantcode": "K123",
+     "kvkNummer": "12345678",
+     "naam": "Lisa de Vries",
+     "obNummer": "NL123456782B01",
+     "plaats": "Utrecht",
+     "postcode": "3511 AA",
+     "skRelatieId": 99,
+     "soort": "BV",
+     "telefoon": "030 123 4567",
+     "website": "studionoord.example"
+    },
+    "GET bic?iban=NL18RABO0123459876": "RABONL2U"
+   },
+   "args": {
+    "adres": "Nieuwe Gracht 12",
+    "iban": "NL18 RABO 0123 4598 76",
+    "postcode": "3512ab"
+   }
+  }
+ ],
+ "beginbalans_wijzigen": [
+  {
+   "answers": {
+    "GET beginbalans/beginbalans": {
+     "datum": {
+      "day": 1,
+      "month": 1,
+      "year": 2026
+     },
+     "oudsteMutatieDatum": null,
+     "regels": [
+      {
+       "activa": 1000,
+       "code": "1010",
+       "gbId": 11,
+       "omschrijving": "Bank",
+       "passiva": 0,
+       "soort": "FIN"
+      },
+      {
+       "activa": 0,
+       "code": "0500",
+       "gbId": 20,
+       "omschrijving": "Eigen vermogen",
+       "passiva": 1000,
+       "soort": "BAL"
+      }
+     ]
+    },
+    "GET beginbalans/saldobeginbalansopenpost/1": 0,
+    "GET beginbalans/saldobeginbalansopenpost/2": 0,
+    "GET grootboekrekening/search?rekeningCategorie=BAL&searchTerm=": [],
+    "GET grootboekrekening/search?rekeningCategorie=CRED&searchTerm=": [
+     {
+      "code": "1700",
+      "id": 17,
+      "omschrijving": "Crediteuren"
+     }
+    ],
+    "GET grootboekrekening/search?rekeningCategorie=DEB&searchTerm=": [],
+    "GET grootboekrekening/search?rekeningCategorie=FIN&searchTerm=": []
+   },
+   "args": {
+    "regels": [
+     {
+      "activa": 1200,
+      "rekening": "1010"
+     },
+     {
+      "passiva": 200,
+      "rekening": "1700"
+     }
+    ]
+   }
+  }
+ ],
+ "bericht_archiveren": [
+  {
+   "answers": {
+    "GET bericht/gridtable?offset=0&limit=200&orderBy=&sortDirection=&type=1": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "datum"
+      },
+      {
+       "name": "onderwerp"
+      }
+     ],
+     "data": [
+      [
+       31,
+       "2026-11-10T09:15:00",
+       "Btw Q3"
+      ]
+     ]
+    }
+   },
+   "args": {
+    "ids": [
+     31
+    ]
+   }
+  }
+ ],
+ "bericht_gelezen": [
+  {
+   "answers": {
+    "GET bericht/gridtable?offset=0&limit=200&orderBy=&sortDirection=&type=1": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "datum"
+      },
+      {
+       "name": "onderwerp"
+      }
+     ],
+     "data": [
+      [
+       31,
+       "2026-11-10T09:15:00",
+       "Btw Q3"
+      ]
+     ]
+    }
+   },
+   "args": {
+    "ids": [
+     31
+    ]
+   }
+  }
+ ],
+ "bericht_versturen": [
+  {
+   "answers": {
+    "GET administratie/accountantinfo": {
+     "bedrijf": "Cijfers & Co",
+     "plaats": "Utrecht"
+    },
+    "GET bericht/31": {
+     "body": "Klopt de btw?\nOmzet <5000 euro.",
+     "id": 31,
+     "onderwerp": "Btw Q3",
+     "van": "Cijfers & Co"
+    },
+    "POST auth": {
+     "isAccountant": false,
+     "valid": true
+    }
+   },
+   "args": {
+    "antwoord_op": 31,
+    "bericht": "Ja, die klopt."
+   }
+  }
+ ],
+ "betaalbestand_maken": [
+  {
+   "answers": {
+    "GET administratie/iban": "NL20INGB0001234567",
+    "GET openpost/gridtable/openpost?offset=0&limit=200&orderBy=&sortDirection=&soort=Crediteur&zoeken=true&relatieId=7": {
+     "colMetadata": [
+      {
+       "name": "mutFactuur"
+      },
+      {
+       "name": "relatieId"
+      },
+      {
+       "name": "bedrijf"
+      },
+      {
+       "name": "sBedrag"
+      },
+      {
+       "name": "sBetaald"
+      },
+      {
+       "name": "teOntvangen"
+      },
+      {
+       "name": "vervaldatum"
+      }
+     ],
+     "data": [
+      [
+       "F001",
+       7,
+       "Bakkerij Jansen",
+       121.0,
+       21.0,
+       100.0,
+       "2026-10-01T00:00:00"
+      ]
+     ]
+    },
+    "GET relatie/7": {
+     "bedrijf": "Bakkerij Jansen",
+     "iban": "NL91ABNA0417164300",
+     "id": 7
+    }
+   },
+   "args": {
+    "groeperen": true,
+    "map": "$DIR",
+    "naar_bank": true,
+    "posten": [
+     {
+      "factuur": "F001",
+      "relatie_id": 7
+     }
+    ]
+   }
+  }
+ ],
+ "btwaangifte_betaallink": [
+  {
+   "answers": {
+    "GET aangifte/aangifteomzetbelasting/5": {
+     "berekening": {
+      "totaalTeBetalenTerugTeVragen": 1234,
+      "voorbelasting": 600
+     }
+    },
+    "GET aangifte/gridtable?offset=0&limit=200&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "datum"
+      },
+      {
+       "name": "soort"
+      },
+      {
+       "name": "periode"
+      },
+      {
+       "name": "status"
+      },
+      {
+       "name": "canPay"
+      },
+      {
+       "name": "iDeal"
+      },
+      {
+       "name": "payUrl"
+      },
+      {
+       "name": "lastPayStatus"
+      },
+      {
+       "name": "lastPayDate"
+      },
+      {
+       "name": "mustPayDiff"
+      }
+     ],
+     "data": [
+      [
+       5,
+       "2026-10-20",
+       "OB",
+       "3e kwartaal 2026",
+       "Geaccepteerd",
+       true,
+       true,
+       null,
+       null,
+       null,
+       false
+      ],
+      [
+       6,
+       "2026-11-01",
+       "SUP",
+       "2e kwartaal 2026",
+       "Geaccepteerd",
+       true,
+       true,
+       "http://127.0.0.1:43569/betaal/bestaand-6",
+       "Open",
+       null,
+       false
+      ],
+      [
+       9,
+       "2026-10-21",
+       "ICP",
+       "3e kwartaal 2026",
+       "Geaccepteerd",
+       false,
+       false,
+       null,
+       null,
+       null,
+       false
+      ],
+      [
+       12,
+       "2026-10-21",
+       "Btw",
+       "3e kwartaal 2026",
+       "",
+       false,
+       false,
+       null,
+       null,
+       null,
+       false
+      ],
+      [
+       13,
+       "2026-04-20",
+       "OB",
+       "1e kwartaal 2026",
+       "Geaccepteerd",
+       false,
+       true,
+       null,
+       null,
+       null,
+       false
+      ],
+      [
+       14,
+       "2026-01-20",
+       "OB",
+       "4e kwartaal 2025",
+       "Geaccepteerd",
+       true,
+       true,
+       null,
+       "Success",
+       "20-01-2026 10:00",
+       false
+      ],
+      [
+       15,
+       "2025-10-20",
+       "OB",
+       "3e kwartaal 2025",
+       "Geaccepteerd",
+       true,
+       true,
+       null,
+       "Betaald",
+       null,
+       false
+      ],
+      [
+       16,
+       "2026-07-20",
+       "OB",
+       "2e kwartaal 2026",
+       "Geaccepteerd",
+       true,
+       true,
+       null,
+       null,
+       null,
+       false
+      ]
+     ],
+     "limit": 200,
+     "offset": 0,
+     "rowCount": 8
+    }
+   },
+   "args": {
+    "id": 5
+   }
+  }
+ ],
+ "btwaangifte_verschil_negeren": [
+  {
+   "answers": {
+    "GET btw-aangifte/correcties/gridtable?offset=0&limit=200&orderBy=&sortDirection=&category=1a&periodYear=2026&periodType=K&periodId=3": {
+     "colMetadata": [
+      {
+       "name": "period"
+      },
+      {
+       "name": "periodCode"
+      },
+      {
+       "name": "omzetVerschil"
+      },
+      {
+       "name": "btwVerschil"
+      },
+      {
+       "name": "verschilGenegeerd"
+      }
+     ],
+     "data": [
+      [
+       "1e kwartaal 2026",
+       "261",
+       500,
+       105,
+       false
+      ]
+     ],
+     "limit": 200,
+     "offset": 0,
+     "rowCount": 1
+    }
+   },
+   "args": {
+    "jaar": 2026,
+    "periode": 3,
+    "periode_code": "261",
+    "rubriek": "1a"
+   }
+  }
+ ],
+ "btwaangifte_verwerken": [
+  {
+   "answers": {
+    "GET btw-aangifte/aangifte?periodYear=2026&periodType=K&periodId=3": {
+     "bhDatum": "",
+     "eaStatus": null,
+     "periodDescription": "3e kwartaal 2026",
+     "rubrieken": [
+      {
+       "btwVoorgesteld": 2100,
+       "rubriekCode": "1a"
+      },
+      {
+       "btwVoorgesteld": 90,
+       "rubriekCode": "1b"
+      },
+      {
+       "btwVoorgesteld": 630,
+       "rubriekCode": "5b"
+      }
+     ]
+    }
+   },
+   "args": {
+    "btw_5b": 700,
+    "jaar": 2026,
+    "periode": 3
+   }
+  }
+ ],
+ "controleopdracht_aanvragen": [
+  {
+   "answers": {
+    "GET administratie/accountantinfo": {
+     "bedrijf": "Cijfers & Co",
+     "plaats": "Utrecht"
+    },
+    "POST auth": {
+     "isAccountant": false,
+     "valid": true
+    }
+   },
+   "args": {
+    "jaar": 2026,
+    "kwartaal": 1,
+    "opmerking": "Graag",
+    "periode": "kwartaal"
+   }
+  }
+ ],
+ "controleopdracht_beoordelen": [
+  {
+   "answers": {
+    "GET controleopdracht/12": {
+     "datum": "2026-11-01T10:00:00",
+     "id": 12,
+     "opmerkingen": "Graag",
+     "periode": "Oktober 2026"
+    },
+    "POST auth": {
+     "isAccountant": true,
+     "valid": true
+    }
+   },
+   "args": {
+    "goedkeuren": false,
+    "id": 12,
+    "opmerking": "De bank sluit niet aan"
+   }
+  }
+ ],
+ "eenheid_toevoegen": [
+  {
+   "answers": {},
+   "args": {
+    "enkelvoud": "dag",
+    "meervoud": "dagen"
+   }
+  }
+ ],
+ "eenheid_verwijderen": [
+  {
+   "answers": {
+    "GET eenheid/6": {
+     "enkelvoud": "uur",
+     "id": 6,
+     "meervoud": "uren"
+    }
+   },
+   "args": {
+    "id": 6
+   }
+  }
+ ],
+ "eenheid_wijzigen": [
+  {
+   "answers": {
+    "GET eenheid/6": {
+     "enkelvoud": "dag",
+     "id": 6,
+     "meervoud": "dagen"
+    }
+   },
+   "args": {
+    "enkelvoud": "dagdeel",
+    "id": 6
+   }
+  }
+ ],
+ "emailsjabloon_toevoegen": [
+  {
+   "answers": {
+    "GET user": {
+     "email": "lisa@studionoord.example",
+     "id": 5,
+     "naam": "Lisa de Vries"
+    }
+   },
+   "args": {
+    "bericht": "Hierbij uw factuur.",
+    "naam": "Factuur per mail",
+    "onderwerp": "Uw factuur [FACTNUMMER]"
+   }
+  }
+ ],
+ "emailsjabloon_verwijderen": [
+  {
+   "answers": {
+    "GET EmailSjabloonAb/5": {
+     "bcc": "",
+     "body": "<p>Hierbij uw factuur.</p>",
+     "cc": "",
+     "factuur": 1,
+     "id": 5,
+     "naam": "Factuur per mail",
+     "offerte": 0,
+     "subject": "Uw factuur [FACTNUMMER]",
+     "vanEmail": "lisa@studionoord.example",
+     "vanNaam": "Studio Noord"
+    }
+   },
+   "args": {
+    "id": 5
+   }
+  }
+ ],
+ "emailsjabloon_wijzigen": [
+  {
+   "answers": {
+    "GET EmailSjabloonAb/5": {
+     "bcc": "",
+     "body": "<p>Hierbij uw factuur.</p>",
+     "cc": "",
+     "factuur": 1,
+     "id": 5,
+     "naam": "Factuur per mail",
+     "offerte": 0,
+     "subject": "Uw factuur [FACTNUMMER]",
+     "vanEmail": "lisa@studionoord.example",
+     "vanNaam": "Studio Noord"
+    }
+   },
+   "args": {
+    "id": 5,
+    "onderwerp": "Factuur [FACTNUMMER]"
+   }
+  }
+ ],
+ "facturen_mailen": [
+  {
+   "answers": {
+    "GET factuur/12": {
+     "id": 12,
+     "nummer": "F00012",
+     "relatieId": 3,
+     "totaal": 121.0
+    },
+    "GET factuur/14": {
+     "id": 14,
+     "nummer": "F00014",
+     "relatieId": 5,
+     "totaal": 68.5
+    },
+    "GET factuur/15": {
+     "id": 15,
+     "nummer": "F00015",
+     "relatieId": 5,
+     "totaal": 10.0
+    },
+    "GET factuuritem/griditems?factid=12": [
+     {
+      "aantal": 1,
+      "id": 1,
+      "omschrijving": "Advies",
+      "prijs": 100.0
+     }
+    ],
+    "GET factuuritem/griditems?factid=14": [
+     {
+      "aantal": 1,
+      "id": 1,
+      "omschrijving": "Advies",
+      "prijs": 100.0
+     }
+    ],
+    "GET factuuritem/griditems?factid=15": [
+     {
+      "aantal": 1,
+      "id": 1,
+      "omschrijving": "Advies",
+      "prijs": 100.0
+     }
+    ],
+    "GET relatie/3": {
+     "bedrijf": "Studio Noord",
+     "email": "jan@studionoord.example",
+     "emailFactuur": "facturen@studionoord.example",
+     "id": 3,
+     "peppolId": "0106:12345678"
+    },
+    "GET relatie/5": {
+     "bedrijf": "Drukkerij West",
+     "email": "info@drukkerijwest.example",
+     "id": 5
+    },
+    "GET user": {
+     "email": "lisa@atelierzuid.example",
+     "gebruikersnaam": "lisa@atelierzuid.example",
+     "naam": "Lisa de Vries"
+    }
+   },
+   "args": {
+    "bericht": "Hierbij",
+    "ids": [
+     12,
+     15,
+     14
+    ],
+    "onderwerp": "Uw factuur"
+   }
+  }
+ ],
+ "factuur_crediteren": [
+  {
+   "answers": {
+    "GET btwinfo/all": [
+     {
+      "code": "HOOG_VERK_21",
+      "omschrijving": "Hoog",
+      "percentage": 21,
+      "soort": "VERK"
+     }
+    ],
+    "GET factuur/12": {
+     "factuurSjabloonId": 1,
+     "id": 12,
+     "inEx": "EX",
+     "nummer": "F00012",
+     "relatieId": 3,
+     "sjabloonId": 1,
+     "totaal": 121.0
+    },
+    "GET factuur/nextfactuurnummer": "F00013",
+    "GET factuuritem/griditems?factid=12": [
+     {
+      "aantal": 1,
+      "btwCode": "HOOG_VERK_21",
+      "id": 1,
+      "omschrijving": "Advies",
+      "prijs": 100.0,
+      "prijsExcl": 100.0,
+      "prijsIncl": 121.0,
+      "tegenRekeningId": 80,
+      "volgorde": 1
+     }
+    ],
+    "GET factuursetting": {
+     "factuurSjabloonId": 1,
+     "verwerken": false
+    },
+    "GET grootboekrekening/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "code"
+      },
+      {
+       "name": "omschrijving"
+      },
+      {
+       "name": "categorie"
+      },
+      {
+       "name": "inactief"
+      }
+     ],
+     "data": [
+      [
+       13,
+       "1300",
+       "Debiteuren",
+       "Debiteuren",
+       false
+      ],
+      [
+       80,
+       "8000",
+       "Omzet",
+       "Winst en Verlies",
+       false
+      ]
+     ],
+     "rowCount": 2
+    },
+    "GET relatie/3": {
+     "bedrijf": "De Eik",
+     "email": "info@deeik.example",
+     "id": 3,
+     "kvkNummer": "12345678",
+     "obNummer": "NL1",
+     "peppolId": "0106:12345678"
+    }
+   },
+   "args": {
+    "id": 12
+   }
+  }
+ ],
+ "factuur_mailen": [
+  {
+   "answers": {
+    "GET factuur/12": {
+     "id": 12,
+     "nummer": "F00012",
+     "relatieId": 3,
+     "totaal": 121.0
+    },
+    "GET factuuritem/griditems?factid=12": [
+     {
+      "aantal": 1,
+      "id": 1,
+      "omschrijving": "Advies",
+      "prijs": 100.0
+     }
+    ],
+    "GET relatie/3": {
+     "bedrijf": "Houthandel De Eik",
+     "email": "info@deeik.example",
+     "id": 3
+    },
+    "GET user": {
+     "email": "lisa@studionoord.example",
+     "naam": "Lisa de Vries"
+    }
+   },
+   "args": {
+    "aan": "info@deeik.example",
+    "bericht": "Hierbij",
+    "id": 12,
+    "onderwerp": "Uw factuur"
+   }
+  }
+ ],
+ "factuur_toevoegen": [
+  {
+   "answers": {
+    "GET btwinfo/all": [
+     {
+      "code": "GEEN",
+      "omschrijving": "Geen btw",
+      "percentage": 0,
+      "soort": ""
+     },
+     {
+      "code": "HOOG_INK_21",
+      "omschrijving": "BTW hoog 21%",
+      "percentage": 21,
+      "soort": "INK"
+     },
+     {
+      "code": "HOOG_VERK_21",
+      "omschrijving": "BTW hoog 21%",
+      "percentage": 21,
+      "soort": "VERK"
+     },
+     {
+      "code": "LAAG_INK_9",
+      "omschrijving": "BTW laag 9%",
+      "percentage": 6,
+      "soort": "INK"
+     },
+     {
+      "code": "VERL_INK",
+      "omschrijving": "BTW verlegd",
+      "percentage": 21,
+      "soort": "INK"
+     }
+    ],
+    "GET factuur/nextfactuurnummer": "F00013",
+    "GET factuursetting": {
+     "betalingsTermijn": 30,
+     "defaultFactuurSjabloonId": 1,
+     "factuurSjabloonId": 1,
+     "inEx": "EX"
+    },
+    "GET grootboekrekening/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "code"
+      },
+      {
+       "name": "omschrijving"
+      },
+      {
+       "name": "categorie"
+      },
+      {
+       "name": "inactief"
+      }
+     ],
+     "data": [
+      [
+       13,
+       "1300",
+       "Debiteuren",
+       "Debiteuren",
+       false
+      ],
+      [
+       80,
+       "8000",
+       "Omzet",
+       "Winst en Verlies",
+       false
+      ]
+     ],
+     "rowCount": 2
+    },
+    "GET relatie/3": {
+     "bedrijf": "Houthandel De Eik",
+     "code": "EIK",
+     "email": "info@deeik.example",
+     "id": 3
+    }
+   },
+   "args": {
+    "factuurtekst": "Volgens afspraak",
+    "kenmerk": "K1",
+    "regels": [
+     {
+      "aantal": 2,
+      "btw_code": "HOOG_VERK_21",
+      "code": "ADV",
+      "omschrijving": "Advies",
+      "prijs": 50,
+      "tegenrekening": "8000"
+     }
+    ],
+    "relatie_id": 3
+   }
+  }
+ ],
+ "factuur_verwerken": [
+  {
+   "answers": {
+    "GET btwinfo/all": [
+     {
+      "code": "HOOG_VERK_21",
+      "omschrijving": "Hoog",
+      "percentage": 21,
+      "soort": "VERK"
+     }
+    ],
+    "GET factuur/12": {
+     "factuurSjabloonId": 1,
+     "id": 12,
+     "inEx": "EX",
+     "nummer": "F00012",
+     "relatieId": 3,
+     "sjabloonId": 1,
+     "totaal": 121.0
+    },
+    "GET factuur/normaal/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "verwerkt"
+      },
+      {
+       "name": "datum"
+      },
+      {
+       "name": "nummer"
+      },
+      {
+       "name": "relatie"
+      },
+      {
+       "name": "bedragExcl"
+      },
+      {
+       "name": "bedragIncl"
+      }
+     ],
+     "data": [
+      [
+       12,
+       null,
+       "2026-11-24T00:00:00",
+       "F00012",
+       "De Eik",
+       100.0,
+       121.0
+      ]
+     ],
+     "rowCount": 1
+    },
+    "GET factuuritem/griditems?factid=12": [
+     {
+      "aantal": 1,
+      "btwCode": "HOOG_VERK_21",
+      "id": 1,
+      "omschrijving": "Advies",
+      "prijs": 100.0,
+      "prijsExcl": 100.0,
+      "prijsIncl": 121.0,
+      "tegenRekeningId": 80,
+      "volgorde": 1
+     }
+    ],
+    "GET grootboekrekening/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "code"
+      },
+      {
+       "name": "omschrijving"
+      },
+      {
+       "name": "categorie"
+      },
+      {
+       "name": "inactief"
+      }
+     ],
+     "data": [
+      [
+       13,
+       "1300",
+       "Debiteuren",
+       "Debiteuren",
+       false
+      ],
+      [
+       80,
+       "8000",
+       "Omzet",
+       "Winst en Verlies",
+       false
+      ]
+     ],
+     "rowCount": 2
+    }
+   },
+   "args": {
+    "id": 12
+   }
+  }
+ ],
+ "factuur_verwijderen": [
+  {
+   "answers": {
+    "GET factuur/12": {
+     "factuurSjabloonId": 1,
+     "id": 12,
+     "inEx": "EX",
+     "nummer": "F00012",
+     "relatieId": 3,
+     "sjabloonId": 1,
+     "totaal": 121.0
+    },
+    "GET factuuritem/griditems?factid=12": [
+     {
+      "aantal": 1,
+      "btwCode": "HOOG_VERK_21",
+      "id": 1,
+      "omschrijving": "Advies",
+      "prijs": 100.0,
+      "prijsExcl": 100.0,
+      "prijsIncl": 121.0,
+      "tegenRekeningId": 80,
+      "volgorde": 1
+     }
+    ]
+   },
+   "args": {
+    "id": 12
+   }
+  }
+ ],
+ "factuur_wijzigen": [
+  {
+   "answers": {
+    "GET btwinfo/all": [
+     {
+      "code": "GEEN",
+      "omschrijving": "Geen btw",
+      "percentage": 0,
+      "soort": ""
+     },
+     {
+      "code": "HOOG_INK_21",
+      "omschrijving": "BTW hoog 21%",
+      "percentage": 21,
+      "soort": "INK"
+     },
+     {
+      "code": "HOOG_VERK_21",
+      "omschrijving": "BTW hoog 21%",
+      "percentage": 21,
+      "soort": "VERK"
+     },
+     {
+      "code": "LAAG_INK_9",
+      "omschrijving": "BTW laag 9%",
+      "percentage": 6,
+      "soort": "INK"
+     },
+     {
+      "code": "VERL_INK",
+      "omschrijving": "BTW verlegd",
+      "percentage": 21,
+      "soort": "INK"
+     }
+    ],
+    "GET factuur/12": {
+     "datum": {
+      "day": 24,
+      "month": 11,
+      "year": 2026
+     },
+     "id": 12,
+     "inEx": "EX",
+     "nummer": "F00012",
+     "relatieId": 3,
+     "sjabloonId": 1,
+     "termijn": 30,
+     "totaal": 121.0
+    },
+    "GET factuuritem/griditems?factid=12": [
+     {
+      "aantal": 1,
+      "btwCode": "HOOG_VERK_21",
+      "id": 1,
+      "omschrijving": "Advies",
+      "prijsExcl": 100.0,
+      "prijsIncl": 121.0,
+      "tegenRekeningId": 80,
+      "volgorde": 1
+     }
+    ],
+    "GET grootboekrekening/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "code"
+      },
+      {
+       "name": "omschrijving"
+      },
+      {
+       "name": "categorie"
+      },
+      {
+       "name": "inactief"
+      }
+     ],
+     "data": [
+      [
+       13,
+       "1300",
+       "Debiteuren",
+       "Debiteuren",
+       false
+      ],
+      [
+       80,
+       "8000",
+       "Omzet",
+       "Winst en Verlies",
+       false
+      ]
+     ],
+     "rowCount": 2
+    },
+    "GET relatie/3": {
+     "bedrijf": "Houthandel De Eik",
+     "email": "info@deeik.example",
+     "id": 3
+    }
+   },
+   "args": {
+    "id": 12,
+    "kenmerk": "K1"
+   }
+  },
+  {
+   "answers": {
+    "GET btwinfo/all": [
+     {
+      "code": "GEEN",
+      "omschrijving": "Geen btw",
+      "percentage": 0,
+      "soort": ""
+     },
+     {
+      "code": "HOOG_INK_21",
+      "omschrijving": "BTW hoog 21%",
+      "percentage": 21,
+      "soort": "INK"
+     },
+     {
+      "code": "HOOG_VERK_21",
+      "omschrijving": "BTW hoog 21%",
+      "percentage": 21,
+      "soort": "VERK"
+     },
+     {
+      "code": "LAAG_INK_9",
+      "omschrijving": "BTW laag 9%",
+      "percentage": 6,
+      "soort": "INK"
+     },
+     {
+      "code": "VERL_INK",
+      "omschrijving": "BTW verlegd",
+      "percentage": 21,
+      "soort": "INK"
+     }
+    ],
+    "GET factuur/12": {
+     "datum": {
+      "day": 24,
+      "month": 11,
+      "year": 2026
+     },
+     "id": 12,
+     "inEx": "EX",
+     "nummer": "F00012",
+     "relatieId": 3,
+     "sjabloonId": 1,
+     "termijn": 30,
+     "totaal": 121.0
+    },
+    "GET factuuritem/griditems?factid=12": [
+     {
+      "aantal": 1,
+      "btwCode": "HOOG_VERK_21",
+      "id": 1,
+      "omschrijving": "Advies",
+      "prijsExcl": 100.0,
+      "prijsIncl": 121.0,
+      "tegenRekeningId": 80,
+      "volgorde": 1
+     }
+    ],
+    "GET grootboekrekening/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "code"
+      },
+      {
+       "name": "omschrijving"
+      },
+      {
+       "name": "categorie"
+      },
+      {
+       "name": "inactief"
+      }
+     ],
+     "data": [
+      [
+       13,
+       "1300",
+       "Debiteuren",
+       "Debiteuren",
+       false
+      ],
+      [
+       80,
+       "8000",
+       "Omzet",
+       "Winst en Verlies",
+       false
+      ]
+     ],
+     "rowCount": 2
+    },
+    "GET relatie/3": {
+     "bedrijf": "Houthandel De Eik",
+     "email": "info@deeik.example",
+     "id": 3
+    }
+   },
+   "args": {
+    "id": 12,
+    "regels": [
+     {
+      "aantal": 2,
+      "btw_code": "HOOG_VERK_21",
+      "code": "ADV",
+      "omschrijving": "Advies",
+      "prijs": 50,
+      "tegenrekening": "8000"
+     }
+    ]
+   }
+  },
+  {
+   "answers": {
+    "GET btwinfo/all": [
+     {
+      "code": "GEEN",
+      "omschrijving": "Geen btw",
+      "percentage": 0,
+      "soort": ""
+     },
+     {
+      "code": "HOOG_INK_21",
+      "omschrijving": "BTW hoog 21%",
+      "percentage": 21,
+      "soort": "INK"
+     },
+     {
+      "code": "HOOG_VERK_21",
+      "omschrijving": "BTW hoog 21%",
+      "percentage": 21,
+      "soort": "VERK"
+     },
+     {
+      "code": "LAAG_INK_9",
+      "omschrijving": "BTW laag 9%",
+      "percentage": 6,
+      "soort": "INK"
+     },
+     {
+      "code": "VERL_INK",
+      "omschrijving": "BTW verlegd",
+      "percentage": 21,
+      "soort": "INK"
+     }
+    ],
+    "GET factuur/12": {
+     "datum": {
+      "day": 24,
+      "month": 11,
+      "year": 2026
+     },
+     "id": 12,
+     "inEx": "EX",
+     "nummer": "F00012",
+     "relatieId": 3,
+     "sjabloonId": 1,
+     "termijn": 30,
+     "totaal": 121.0
+    },
+    "GET factuuritem/griditems?factid=12": [
+     {
+      "aantal": 1,
+      "btwCode": "HOOG_VERK_21",
+      "id": 1,
+      "omschrijving": "Advies",
+      "prijsExcl": 100.0,
+      "prijsIncl": 121.0,
+      "tegenRekeningId": 80,
+      "volgorde": 1
+     }
+    ],
+    "GET grootboekrekening/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "code"
+      },
+      {
+       "name": "omschrijving"
+      },
+      {
+       "name": "categorie"
+      },
+      {
+       "name": "inactief"
+      }
+     ],
+     "data": [
+      [
+       13,
+       "1300",
+       "Debiteuren",
+       "Debiteuren",
+       false
+      ],
+      [
+       80,
+       "8000",
+       "Omzet",
+       "Winst en Verlies",
+       false
+      ]
+     ],
+     "rowCount": 2
+    },
+    "GET relatie/3": {
+     "bedrijf": "Houthandel De Eik",
+     "email": "info@deeik.example",
+     "id": 3
+    }
+   },
+   "args": {
+    "id": 12,
+    "regels_toevoegen": [
+     {
+      "aantal": 2,
+      "btw_code": "HOOG_VERK_21",
+      "code": "ADV",
+      "omschrijving": "Advies",
+      "prijs": 50,
+      "tegenrekening": "8000"
+     }
+    ]
+   }
+  },
+  {
+   "answers": {
+    "GET btwinfo/all": [
+     {
+      "code": "GEEN",
+      "omschrijving": "Geen btw",
+      "percentage": 0,
+      "soort": ""
+     },
+     {
+      "code": "HOOG_INK_21",
+      "omschrijving": "BTW hoog 21%",
+      "percentage": 21,
+      "soort": "INK"
+     },
+     {
+      "code": "HOOG_VERK_21",
+      "omschrijving": "BTW hoog 21%",
+      "percentage": 21,
+      "soort": "VERK"
+     },
+     {
+      "code": "LAAG_INK_9",
+      "omschrijving": "BTW laag 9%",
+      "percentage": 6,
+      "soort": "INK"
+     },
+     {
+      "code": "VERL_INK",
+      "omschrijving": "BTW verlegd",
+      "percentage": 21,
+      "soort": "INK"
+     }
+    ],
+    "GET factuur/12": {
+     "datum": {
+      "day": 24,
+      "month": 11,
+      "year": 2026
+     },
+     "id": 12,
+     "inEx": "EX",
+     "nummer": "F00012",
+     "relatieId": 3,
+     "sjabloonId": 1,
+     "termijn": 30,
+     "totaal": 121.0
+    },
+    "GET factuuritem/griditems?factid=12": [
+     {
+      "aantal": 1,
+      "btwCode": "HOOG_VERK_21",
+      "id": 1,
+      "omschrijving": "Advies",
+      "prijsExcl": 100.0,
+      "prijsIncl": 121.0,
+      "tegenRekeningId": 80,
+      "volgorde": 1
+     }
+    ],
+    "GET grootboekrekening/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "code"
+      },
+      {
+       "name": "omschrijving"
+      },
+      {
+       "name": "categorie"
+      },
+      {
+       "name": "inactief"
+      }
+     ],
+     "data": [
+      [
+       13,
+       "1300",
+       "Debiteuren",
+       "Debiteuren",
+       false
+      ],
+      [
+       80,
+       "8000",
+       "Omzet",
+       "Winst en Verlies",
+       false
+      ]
+     ],
+     "rowCount": 2
+    },
+    "GET relatie/3": {
+     "bedrijf": "Houthandel De Eik",
+     "email": "info@deeik.example",
+     "id": 3
+    }
+   },
+   "args": {
+    "id": 12,
+    "regels_wijzigen": [
+     {
+      "btw_code": "HOOG_VERK_21",
+      "code": "ADV",
+      "id": 1,
+      "omschrijving": "Advies in november",
+      "tegenrekening": "8000"
+     }
+    ]
+   }
+  }
+ ],
+ "factuuradres_wijzigen": [
+  {
+   "answers": {
+    "GET skillsource/relatie/mijngegevens/factuuradres": {
+     "adres": "Oude Gracht 1",
+     "bedrijf": "Studio Noord",
+     "contactpersoon": "Lisa",
+     "emailFactuur": "factuur@studionoord.example",
+     "fax": "",
+     "geslacht": "v",
+     "land": "Nederland",
+     "mobiel": "",
+     "plaats": "Utrecht",
+     "postcode": "3511 AA",
+     "telefoon": "030"
+    }
+   },
+   "args": {
+    "email": "boekhouding@studionoord.example",
+    "mobiel": "06 1234 5678"
+   }
+  }
+ ],
+ "grootboekrekening_toevoegen": [
+  {
+   "answers": {
+    "GET grootboekrekening/categories?incudeRestricted=false": [
+     {
+      "code": "BAL",
+      "omschrijving": "Balans",
+      "restricted": false
+     },
+     {
+      "code": "VW",
+      "omschrijving": "Winst & verlies",
+      "restricted": false
+     }
+    ],
+    "GET grootboekrekening/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "code"
+      },
+      {
+       "name": "omschrijving"
+      },
+      {
+       "name": "categorie"
+      },
+      {
+       "name": "rekeningGroep"
+      },
+      {
+       "name": "inactief"
+      }
+     ],
+     "data": [
+      [
+       11,
+       "1010",
+       "Bank",
+       "Financiële rekeningen",
+       "",
+       false
+      ],
+      [
+       45,
+       "4550",
+       "Bankkosten",
+       "Winst & verlies",
+       "KOST",
+       false
+      ],
+      [
+       99,
+       "8999",
+       "Oud",
+       "Winst & verlies",
+       "",
+       true
+      ]
+     ]
+    },
+    "GET rekeninggroep": [
+     {
+      "code": "KOST",
+      "id": 7,
+      "naam": "Kosten"
+     },
+     {
+      "code": "OMZ",
+      "id": 8,
+      "naam": "Omzet"
+     }
+    ]
+   },
+   "args": {
+    "code": "4560",
+    "groep": "KOST",
+    "omschrijving": "Telefoonkosten"
+   }
+  }
+ ],
+ "grootboekrekening_verwijderen": [
+  {
+   "answers": {
+    "GET grootboekrekening/45": {
+     "code": "4550",
+     "id": 45,
+     "inactief": false,
+     "omschrijving": "Bankkosten",
+     "rekeningCategorie": "VW",
+     "rekeningGroepCode": "KOST"
+    },
+    "GET grootboekrekening/categories?incudeRestricted=true": [
+     {
+      "code": "BAL",
+      "omschrijving": "Balans",
+      "restricted": false
+     },
+     {
+      "code": "VW",
+      "omschrijving": "Winst & verlies",
+      "restricted": false
+     },
+     {
+      "code": "FIN",
+      "omschrijving": "Financiële rekeningen",
+      "restricted": true
+     }
+    ],
+    "GET grootboekrekening/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "code"
+      },
+      {
+       "name": "omschrijving"
+      },
+      {
+       "name": "categorie"
+      },
+      {
+       "name": "rekeningGroep"
+      },
+      {
+       "name": "inactief"
+      }
+     ],
+     "data": [
+      [
+       11,
+       "1010",
+       "Bank",
+       "Financiële rekeningen",
+       "",
+       false
+      ],
+      [
+       45,
+       "4550",
+       "Bankkosten",
+       "Winst & verlies",
+       "KOST",
+       false
+      ],
+      [
+       99,
+       "8999",
+       "Oud",
+       "Winst & verlies",
+       "",
+       true
+      ]
+     ]
+    }
+   },
+   "args": {
+    "code": "4550"
+   }
+  }
+ ],
+ "grootboekrekening_wijzigen": [
+  {
+   "answers": {
+    "GET grootboekrekening/45": {
+     "code": "4550",
+     "id": 45,
+     "inactief": false,
+     "omschrijving": "Bankkosten",
+     "rekeningCategorie": "VW",
+     "rekeningGroepCode": "KOST"
+    },
+    "GET grootboekrekening/categories?incudeRestricted=true": [
+     {
+      "code": "BAL",
+      "omschrijving": "Balans",
+      "restricted": false
+     },
+     {
+      "code": "VW",
+      "omschrijving": "Winst & verlies",
+      "restricted": false
+     },
+     {
+      "code": "FIN",
+      "omschrijving": "Financiële rekeningen",
+      "restricted": true
+     }
+    ],
+    "GET grootboekrekening/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "code"
+      },
+      {
+       "name": "omschrijving"
+      },
+      {
+       "name": "categorie"
+      },
+      {
+       "name": "rekeningGroep"
+      },
+      {
+       "name": "inactief"
+      }
+     ],
+     "data": [
+      [
+       11,
+       "1010",
+       "Bank",
+       "Financiële rekeningen",
+       "",
+       false
+      ],
+      [
+       45,
+       "4550",
+       "Bankkosten",
+       "Winst & verlies",
+       "KOST",
+       false
+      ],
+      [
+       99,
+       "8999",
+       "Oud",
+       "Winst & verlies",
+       "",
+       true
+      ]
+     ]
+    },
+    "GET rekeninggroep": [
+     {
+      "code": "KOST",
+      "id": 7,
+      "naam": "Kosten"
+     },
+     {
+      "code": "OMZ",
+      "id": 8,
+      "naam": "Omzet"
+     }
+    ],
+    "GET setting/administratie.use-rgs?acc=false": {
+     "name": "administratie.use-rgs",
+     "value": "nee"
+    }
+   },
+   "args": {
+    "code": "4550",
+    "omschrijving": "Bank- en betaalkosten"
+   }
+  }
+ ],
+ "icp_opgave_openen": [
+  {
+   "answers": {},
+   "args": {
+    "jaar": 2026,
+    "periode": 3,
+    "periode_type": "kwartaal"
+   }
+  }
+ ],
+ "icp_opgave_wijzigen": [
+  {
+   "answers": {},
+   "args": {
+    "jaar": 2026,
+    "periode": 3,
+    "periode_type": "kwartaal",
+    "telefoon": "0612345678"
+   }
+  }
+ ],
+ "icp_regel_toevoegen": [
+  {
+   "answers": {
+    "GET icpopgave/landen": [
+     {
+      "code": "DE",
+      "einddatum": null,
+      "land": "Duitsland"
+     },
+     {
+      "code": "BE",
+      "einddatum": null,
+      "land": "Belgie"
+     }
+    ]
+   },
+   "args": {
+    "bedrag": -40,
+    "btw_nummer": "DE987654321",
+    "correctie_jaar": 2026,
+    "correctie_periode": 2,
+    "correctie_periode_type": "kwartaal",
+    "jaar": 2026,
+    "land": "de",
+    "periode": 3,
+    "periode_type": "kwartaal",
+    "rubriek": "1a"
+   }
+  }
+ ],
+ "icp_regel_verwijderen": [
+  {
+   "answers": {
+    "GET icpopgave/2026/K/3": {
+     "bedrijf": "Studio Noord",
+     "btwNummer": "NL001234567B01",
+     "contactpersoon": "Lisa",
+     "eaPeriod": "2026K3",
+     "id": 55,
+     "jaar": 2026,
+     "onderdeelFiscaleEenheid": "",
+     "period": 3,
+     "periodType": "K",
+     "telefoon": ""
+    },
+    "GET icpopgave/regels/2026K3/1A/gridtable?offset=0&limit=200&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "tijdvak"
+      },
+      {
+       "name": "land"
+      },
+      {
+       "name": "btwNummer"
+      },
+      {
+       "name": "bedrag"
+      }
+     ],
+     "data": [
+      [
+       1000,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1001,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1002,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1003,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1004,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1005,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1006,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1007,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1008,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1009,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1010,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1011,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1012,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1013,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1014,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1015,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1016,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1017,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1018,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1019,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1020,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1021,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1022,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1023,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1024,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1025,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1026,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1027,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1028,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1029,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1030,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1031,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1032,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1033,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1034,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1035,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1036,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1037,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1038,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1039,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1040,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1041,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1042,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1043,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1044,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1045,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1046,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1047,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1048,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1049,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1050,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1051,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1052,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1053,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1054,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1055,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1056,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1057,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1058,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1059,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1060,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1061,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1062,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1063,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1064,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1065,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1066,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1067,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1068,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1069,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1070,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1071,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1072,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1073,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1074,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1075,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1076,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1077,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1078,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1079,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1080,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1081,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1082,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1083,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1084,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1085,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1086,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1087,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1088,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1089,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1090,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1091,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1092,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1093,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1094,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1095,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1096,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1097,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1098,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1099,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1100,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1101,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1102,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1103,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1104,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1105,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1106,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1107,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1108,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1109,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1110,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1111,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1112,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1113,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1114,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1115,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1116,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1117,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1118,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1119,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1120,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1121,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1122,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1123,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1124,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1125,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1126,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1127,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1128,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1129,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1130,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1131,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1132,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1133,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1134,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1135,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1136,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1137,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1138,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1139,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1140,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1141,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1142,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1143,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1144,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1145,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1146,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1147,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1148,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1149,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1150,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1151,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1152,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1153,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1154,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1155,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1156,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1157,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1158,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1159,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1160,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1161,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1162,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1163,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1164,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1165,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1166,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1167,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1168,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1169,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1170,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1171,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1172,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1173,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1174,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1175,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1176,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1177,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1178,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1179,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1180,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1181,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1182,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1183,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1184,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1185,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1186,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1187,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1188,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1189,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1190,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1191,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1192,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1193,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1194,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1195,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1196,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1197,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1198,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1199,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ]
+     ],
+     "limit": 200,
+     "offset": 0,
+     "rowCount": 201
+    },
+    "GET icpopgave/regels/2026K3/1A/gridtable?offset=200&limit=200&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "tijdvak"
+      },
+      {
+       "name": "land"
+      },
+      {
+       "name": "btwNummer"
+      },
+      {
+       "name": "bedrag"
+      }
+     ],
+     "data": [
+      [
+       77,
+       "1e kwartaal 2026",
+       "Duitsland (DE)",
+       "DE123456789",
+       100
+      ]
+     ],
+     "limit": 200,
+     "offset": 200,
+     "rowCount": 201
+    },
+    "GET icpopgave/regels/77": {
+     "bedrag": 100,
+     "btwNummer": "DE123456789",
+     "id": 77,
+     "jaar": 2026,
+     "land": "DE",
+     "periodId": 1,
+     "periodType": "K"
+    }
+   },
+   "args": {
+    "id": 77,
+    "jaar": 2026,
+    "periode": 3,
+    "periode_type": "kwartaal"
+   }
+  }
+ ],
+ "icp_regel_wijzigen": [
+  {
+   "answers": {
+    "GET icpopgave/2026/K/3": {
+     "bedrijf": "Studio Noord",
+     "btwNummer": "NL001234567B01",
+     "contactpersoon": "Lisa",
+     "eaPeriod": "2026K3",
+     "id": 55,
+     "jaar": 2026,
+     "onderdeelFiscaleEenheid": "",
+     "period": 3,
+     "periodType": "K",
+     "telefoon": ""
+    },
+    "GET icpopgave/landen": [
+     {
+      "code": "DE",
+      "einddatum": null,
+      "land": "Duitsland"
+     },
+     {
+      "code": "BE",
+      "einddatum": null,
+      "land": "Belgie"
+     }
+    ],
+    "GET icpopgave/regels/2026K3/1A/gridtable?offset=0&limit=200&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "tijdvak"
+      },
+      {
+       "name": "land"
+      },
+      {
+       "name": "btwNummer"
+      },
+      {
+       "name": "bedrag"
+      }
+     ],
+     "data": [
+      [
+       1000,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1001,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1002,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1003,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1004,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1005,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1006,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1007,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1008,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1009,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1010,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1011,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1012,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1013,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1014,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1015,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1016,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1017,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1018,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1019,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1020,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1021,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1022,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1023,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1024,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1025,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1026,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1027,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1028,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1029,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1030,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1031,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1032,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1033,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1034,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1035,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1036,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1037,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1038,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1039,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1040,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1041,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1042,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1043,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1044,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1045,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1046,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1047,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1048,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1049,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1050,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1051,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1052,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1053,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1054,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1055,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1056,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1057,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1058,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1059,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1060,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1061,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1062,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1063,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1064,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1065,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1066,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1067,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1068,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1069,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1070,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1071,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1072,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1073,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1074,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1075,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1076,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1077,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1078,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1079,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1080,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1081,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1082,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1083,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1084,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1085,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1086,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1087,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1088,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1089,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1090,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1091,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1092,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1093,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1094,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1095,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1096,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1097,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1098,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1099,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1100,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1101,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1102,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1103,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1104,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1105,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1106,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1107,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1108,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1109,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1110,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1111,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1112,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1113,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1114,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1115,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1116,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1117,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1118,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1119,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1120,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1121,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1122,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1123,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1124,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1125,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1126,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1127,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1128,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1129,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1130,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1131,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1132,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1133,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1134,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1135,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1136,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1137,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1138,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1139,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1140,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1141,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1142,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1143,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1144,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1145,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1146,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1147,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1148,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1149,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1150,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1151,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1152,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1153,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1154,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1155,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1156,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1157,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1158,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1159,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1160,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1161,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1162,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1163,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1164,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1165,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1166,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1167,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1168,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1169,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1170,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1171,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1172,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1173,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1174,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1175,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1176,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1177,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1178,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1179,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1180,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1181,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1182,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1183,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1184,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1185,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1186,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1187,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1188,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1189,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1190,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1191,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1192,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1193,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1194,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1195,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1196,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1197,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1198,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ],
+      [
+       1199,
+       "1e kwartaal 2026",
+       "Belgie (BE)",
+       "BE0123456789",
+       1
+      ]
+     ],
+     "limit": 200,
+     "offset": 0,
+     "rowCount": 201
+    },
+    "GET icpopgave/regels/2026K3/1A/gridtable?offset=200&limit=200&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "tijdvak"
+      },
+      {
+       "name": "land"
+      },
+      {
+       "name": "btwNummer"
+      },
+      {
+       "name": "bedrag"
+      }
+     ],
+     "data": [
+      [
+       77,
+       "1e kwartaal 2026",
+       "Duitsland (DE)",
+       "DE123456789",
+       100
+      ]
+     ],
+     "limit": 200,
+     "offset": 200,
+     "rowCount": 201
+    },
+    "GET icpopgave/regels/77": {
+     "bedrag": 100,
+     "btwNummer": "DE123456789",
+     "id": 77,
+     "jaar": 2026,
+     "land": "DE",
+     "periodId": 1,
+     "periodType": "K"
+    }
+   },
+   "args": {
+    "bedrag": 120,
+    "correctie_jaar": 2026,
+    "correctie_periode": 2,
+    "correctie_periode_type": "kwartaal",
+    "id": 77,
+    "jaar": 2026,
+    "periode": 3,
+    "periode_type": "kwartaal"
+   }
+  }
+ ],
+ "importregel_toevoegen": [
+  {
+   "answers": {
+    "GET btwinfo/info": [
+     {
+      "begindatum": null,
+      "code": "GEEN",
+      "einddatum": null,
+      "omschrijving": "Geen btw",
+      "simpleExtended": "S",
+      "soort": ""
+     },
+     {
+      "begindatum": null,
+      "code": "VERL_INK",
+      "einddatum": null,
+      "omschrijving": "Verlegd",
+      "simpleExtended": "E",
+      "soort": "INK"
+     }
+    ],
+    "GET grootboekrekening/search?rekeningCategorie=VW,BAL,BTWRC&searchTerm=": [
+     {
+      "code": "4550",
+      "id": 45,
+      "omschrijving": "Bankkosten"
+     }
+    ],
+    "GET setting/administratie.use-extended-btwcodes?acc=false": {
+     "value": "False"
+    }
+   },
+   "args": {
+    "bij_af": "afschrijving",
+    "btw_code": "GEEN",
+    "omschrijving": "Triodos",
+    "tegenrekening": "4550"
+   }
+  }
+ ],
+ "importregel_verwijderen": [
+  {
+   "answers": {
+    "GET btwinfo/info": [
+     {
+      "begindatum": null,
+      "code": "GEEN",
+      "einddatum": null,
+      "omschrijving": "Geen btw",
+      "simpleExtended": "S",
+      "soort": ""
+     },
+     {
+      "begindatum": null,
+      "code": "VERL_INK",
+      "einddatum": null,
+      "omschrijving": "Verlegd",
+      "simpleExtended": "E",
+      "soort": "INK"
+     }
+    ],
+    "GET grootboekrekening/search?rekeningCategorie=VW,BAL,BTWRC&searchTerm=": [
+     {
+      "code": "4550",
+      "id": 45,
+      "omschrijving": "Bankkosten"
+     }
+    ],
+    "GET importregel/31": {
+     "actief": 0,
+     "bedragTot": "250",
+     "bedragVan": null,
+     "bijAf": "Afschrijving",
+     "id": 31,
+     "kostenplaatsId": null,
+     "mutatieBtwCode": "GEEN",
+     "mutatieSoortId": 6,
+     "mutatieTegenrekeningId": 45,
+     "omschrijving": "Triodos",
+     "omschrijving2": null
+    },
+    "GET setting/administratie.use-extended-btwcodes?acc=false": {
+     "value": "False"
+    }
+   },
+   "args": {
+    "id": 31
+   }
+  }
+ ],
+ "importregel_wijzigen": [
+  {
+   "answers": {
+    "GET btwinfo/info": [
+     {
+      "begindatum": null,
+      "code": "GEEN",
+      "einddatum": null,
+      "omschrijving": "Geen btw",
+      "simpleExtended": "S",
+      "soort": ""
+     },
+     {
+      "begindatum": null,
+      "code": "VERL_INK",
+      "einddatum": null,
+      "omschrijving": "Verlegd",
+      "simpleExtended": "E",
+      "soort": "INK"
+     }
+    ],
+    "GET grootboekrekening/search?rekeningCategorie=VW,BAL,BTWRC&searchTerm=": [
+     {
+      "code": "4550",
+      "id": 45,
+      "omschrijving": "Bankkosten"
+     }
+    ],
+    "GET importregel/31": {
+     "actief": 0,
+     "bedragTot": "250",
+     "bedragVan": null,
+     "bijAf": "Afschrijving",
+     "id": 31,
+     "kostenplaatsId": null,
+     "mutatieBtwCode": "GEEN",
+     "mutatieSoortId": 6,
+     "mutatieTegenrekeningId": 45,
+     "omschrijving": "Triodos",
+     "omschrijving2": null
+    },
+    "GET setting/administratie.use-extended-btwcodes?acc=false": {
+     "value": "False"
+    }
+   },
+   "args": {
+    "id": 31,
+    "omschrijving": "Triodos Bank"
+   }
+  }
+ ],
+ "importregels_verwerken": [
+  {
+   "answers": {
+    "GET import/countImport?countNietVerwerkt=true": 1,
+    "GET import/gridtable?offset=0&limit=200&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "mutDatum"
+      },
+      {
+       "name": "mutBedrag"
+      },
+      {
+       "name": "mutOmschrijving"
+      },
+      {
+       "name": "grootboekId"
+      }
+     ],
+     "data": [
+      [
+       7,
+       "2026-11-06T00:00:00",
+       -2.0,
+       "Parkeergarage",
+       11
+      ]
+     ],
+     "rowCount": 1
+    },
+    "GET importregel/gridtable?offset=0&limit=200&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "naam"
+      }
+     ],
+     "data": [
+      [
+       1,
+       "Bank"
+      ]
+     ],
+     "rowCount": 1
+    }
+   },
+   "args": {}
+  }
+ ],
+ "incassobestand_maken": [
+  {
+   "answers": {
+    "GET administratie/incassoinfo": {
+     "iban": "nl91 abna 0417 1643 00",
+     "incassoContractId": "NL00ZZZ123456780000"
+    },
+    "GET factuur/incassoinfo": {
+     "aantal": 2,
+     "bedrag": 181.5
+    },
+    "GET factuur/machtiginggrid?offset=0&limit=200&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "nummer"
+      },
+      {
+       "name": "bedrijf"
+      },
+      {
+       "name": "bedrag"
+      },
+      {
+       "name": "machtigingMessage"
+      }
+     ],
+     "data": [
+      [
+       "F00010",
+       "Studio Noord",
+       121.0,
+       ""
+      ],
+      [
+       "F00011",
+       "Bakkerij Oost",
+       60.5,
+       ""
+      ]
+     ]
+    }
+   },
+   "args": {
+    "map": "$DIR",
+    "uitvoerdatum": "2099-01-02"
+   }
+  }
+ ],
+ "kostenplaats_toevoegen": [
+  {
+   "answers": {
+    "GET kostenplaats": [
+     {
+      "actief": true,
+      "id": 501,
+      "omschrijving": "Projecten",
+      "parentKostenplaatsId": 0,
+      "volledigPad": "Projecten"
+     },
+     {
+      "actief": true,
+      "id": 502,
+      "omschrijving": "Noord",
+      "parentKostenplaatsId": 501,
+      "volledigPad": "Projecten>Noord"
+     },
+     {
+      "actief": false,
+      "id": 503,
+      "omschrijving": "Oud",
+      "parentKostenplaatsId": 0,
+      "volledigPad": "Oud"
+     }
+    ]
+   },
+   "args": {
+    "omschrijving": "Groningen",
+    "onder_id": 502
+   }
+  }
+ ],
+ "kostenplaats_verwijderen": [
+  {
+   "answers": {
+    "GET kostenplaats": [
+     {
+      "actief": true,
+      "id": 501,
+      "omschrijving": "Projecten",
+      "parentKostenplaatsId": 0,
+      "volledigPad": "Projecten"
+     },
+     {
+      "actief": true,
+      "id": 502,
+      "omschrijving": "Noord",
+      "parentKostenplaatsId": 501,
+      "volledigPad": "Projecten>Noord"
+     },
+     {
+      "actief": false,
+      "id": 503,
+      "omschrijving": "Oud",
+      "parentKostenplaatsId": 0,
+      "volledigPad": "Oud"
+     }
+    ]
+   },
+   "args": {
+    "id": 501
+   }
+  }
+ ],
+ "kostenplaats_wijzigen": [
+  {
+   "answers": {
+    "GET kostenplaats": [
+     {
+      "actief": true,
+      "id": 501,
+      "omschrijving": "Projecten",
+      "parentKostenplaatsId": 0,
+      "volledigPad": "Projecten"
+     },
+     {
+      "actief": true,
+      "id": 502,
+      "omschrijving": "Noord",
+      "parentKostenplaatsId": 501,
+      "volledigPad": "Projecten>Noord"
+     },
+     {
+      "actief": false,
+      "id": 503,
+      "omschrijving": "Oud",
+      "parentKostenplaatsId": 0,
+      "volledigPad": "Oud"
+     }
+    ]
+   },
+   "args": {
+    "id": 502,
+    "inactief": true
+   }
+  }
+ ],
+ "mutatie_toevoegen": [
+  {
+   "answers": {
+    "GET btwinfo/all": [
+     {
+      "code": "GEEN",
+      "omschrijving": "Geen btw",
+      "percentage": 0,
+      "soort": ""
+     }
+    ],
+    "GET grootboekrekening/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "code"
+      },
+      {
+       "name": "omschrijving"
+      },
+      {
+       "name": "categorie"
+      },
+      {
+       "name": "inactief"
+      }
+     ],
+     "data": [
+      [
+       11,
+       "1010",
+       "Bank",
+       "Betalingsmiddelen",
+       false
+      ],
+      [
+       45,
+       "4550",
+       "Bankkosten",
+       "Winst en Verlies",
+       false
+      ]
+     ],
+     "rowCount": 2
+    },
+    "GET import/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "mutDatum"
+      },
+      {
+       "name": "mutBedrag"
+      },
+      {
+       "name": "mutOmschrijving"
+      },
+      {
+       "name": "grootboekId"
+      }
+     ],
+     "data": [
+      [
+       7,
+       "2026-11-06T00:00:00",
+       -2.0,
+       "Parkeergarage",
+       11
+      ]
+     ],
+     "rowCount": 1
+    }
+   },
+   "args": {
+    "bankregel_id": 7,
+    "bijlage_base64": "JVBERi0xLjQgYm9uIDIsMDA=",
+    "bijlage_naam": "bon.pdf",
+    "datum": "2026-11-06",
+    "omschrijving": "Parkeergarage",
+    "regels": [
+     {
+      "bedrag": 2,
+      "tegenrekening": "4550"
+     }
+    ],
+    "rekening": "1010",
+    "soort": "geld_uitgegeven"
+   }
+  },
+  {
+   "answers": {
+    "GET btwinfo/all": [
+     {
+      "code": "GEEN",
+      "omschrijving": "Geen btw",
+      "percentage": 0,
+      "soort": ""
+     },
+     {
+      "code": "HOOG_INK_21",
+      "omschrijving": "BTW hoog 21%",
+      "percentage": 21,
+      "soort": "INK"
+     },
+     {
+      "code": "HOOG_VERK_21",
+      "omschrijving": "BTW hoog 21%",
+      "percentage": 21,
+      "soort": "VERK"
+     },
+     {
+      "code": "LAAG_INK_9",
+      "omschrijving": "BTW laag 9%",
+      "percentage": 6,
+      "soort": "INK"
+     },
+     {
+      "code": "VERL_INK",
+      "omschrijving": "BTW verlegd",
+      "percentage": 21,
+      "soort": "INK"
+     }
+    ],
+    "GET grootboekrekening/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "code"
+      },
+      {
+       "name": "omschrijving"
+      },
+      {
+       "name": "categorie"
+      },
+      {
+       "name": "inactief"
+      }
+     ],
+     "data": [
+      [
+       11,
+       "1010",
+       "Bank",
+       "Betalingsmiddelen",
+       false
+      ],
+      [
+       16,
+       "1600",
+       "Crediteuren",
+       "Crediteuren",
+       false
+      ],
+      [
+       45,
+       "4550",
+       "Bankkosten",
+       "Winst en Verlies",
+       false
+      ],
+      [
+       46,
+       "4610",
+       "Vrachtkosten",
+       "Winst en Verlies",
+       false
+      ],
+      [
+       70,
+       "7010",
+       "Inkoop materialen",
+       "Winst en Verlies",
+       false
+      ]
+     ],
+     "rowCount": 5
+    },
+    "GET relatie/812": {
+     "bedrijf": "Houthandel De Eik",
+     "email": "info@deeik.example",
+     "id": 812
+    }
+   },
+   "args": {
+    "bedragen": "excl",
+    "boekstuk": "B-77",
+    "datum": "2026-12-17",
+    "factuur": "HE-26-4417",
+    "omschrijving": "Hout voor de schutting aan de Zaagweg",
+    "regels": [
+     {
+      "bedrag": 1011.4,
+      "btw_code": "HOOG_INK_21",
+      "tegenrekening": "7010"
+     },
+     {
+      "bedrag": 50,
+      "btw_code": "HOOG_INK_21",
+      "omschrijving": "Bezorgen op de bouwplaats",
+      "tegenrekening": "4610"
+     }
+    ],
+    "relatie_id": 812,
+    "soort": "factuur_ontvangen",
+    "termijn": 30
+   }
+  },
+  {
+   "answers": {
+    "GET btwinfo/all": [
+     {
+      "code": "GEEN",
+      "omschrijving": "Geen btw",
+      "percentage": 0,
+      "soort": ""
+     }
+    ],
+    "GET grootboekrekening/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "code"
+      },
+      {
+       "name": "omschrijving"
+      },
+      {
+       "name": "categorie"
+      },
+      {
+       "name": "inactief"
+      }
+     ],
+     "data": [
+      [
+       11,
+       "1010",
+       "Bank",
+       "Betalingsmiddelen",
+       false
+      ],
+      [
+       45,
+       "4550",
+       "Bankkosten",
+       "Winst en Verlies",
+       false
+      ]
+     ],
+     "rowCount": 2
+    },
+    "GET import/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "mutDatum"
+      },
+      {
+       "name": "mutBedrag"
+      },
+      {
+       "name": "mutOmschrijving"
+      },
+      {
+       "name": "grootboekId"
+      }
+     ],
+     "data": [
+      [
+       7,
+       "2026-11-06T00:00:00",
+       -2.0,
+       "Parkeergarage",
+       11
+      ]
+     ],
+     "rowCount": 1
+    }
+   },
+   "args": {
+    "bankregel_id": 7,
+    "bijlage_base64": "JVBERi0xLjQgYm9uIDIsMDA=",
+    "bijlage_naam": "bon.pdf",
+    "datum": "2026-11-06",
+    "omschrijving": "Parkeergarage",
+    "regels": [
+     {
+      "bedrag": 2,
+      "tegenrekening": "4550"
+     }
+    ],
+    "rekening": "1010",
+    "soort": "geld_uitgegeven"
+   }
+  },
+  {
+   "answers": {
+    "GET btwinfo/all": [
+     {
+      "code": "GEEN",
+      "omschrijving": "Geen btw",
+      "percentage": 0,
+      "soort": ""
+     },
+     {
+      "code": "HOOG_INK_21",
+      "omschrijving": "BTW hoog 21%",
+      "percentage": 21,
+      "soort": "INK"
+     },
+     {
+      "code": "HOOG_VERK_21",
+      "omschrijving": "BTW hoog 21%",
+      "percentage": 21,
+      "soort": "VERK"
+     },
+     {
+      "code": "LAAG_INK_9",
+      "omschrijving": "BTW laag 9%",
+      "percentage": 6,
+      "soort": "INK"
+     },
+     {
+      "code": "VERL_INK",
+      "omschrijving": "BTW verlegd",
+      "percentage": 21,
+      "soort": "INK"
+     }
+    ],
+    "GET grootboekrekening/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "code"
+      },
+      {
+       "name": "omschrijving"
+      },
+      {
+       "name": "categorie"
+      },
+      {
+       "name": "inactief"
+      }
+     ],
+     "data": [
+      [
+       11,
+       "1010",
+       "Bank",
+       "Betalingsmiddelen",
+       false
+      ],
+      [
+       16,
+       "1600",
+       "Crediteuren",
+       "Crediteuren",
+       false
+      ],
+      [
+       45,
+       "4550",
+       "Bankkosten",
+       "Winst en Verlies",
+       false
+      ],
+      [
+       46,
+       "4610",
+       "Vrachtkosten",
+       "Winst en Verlies",
+       false
+      ],
+      [
+       70,
+       "7010",
+       "Inkoop materialen",
+       "Winst en Verlies",
+       false
+      ]
+     ],
+     "rowCount": 5
+    },
+    "GET import/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "mutDatum"
+      },
+      {
+       "name": "mutBedrag"
+      },
+      {
+       "name": "mutOmschrijving"
+      },
+      {
+       "name": "grootboekId"
+      }
+     ],
+     "data": [
+      [
+       780,
+       "2026-12-21T00:00:00",
+       -20.0,
+       "BATCH",
+       11
+      ]
+     ],
+     "rowCount": 1
+    },
+    "GET relatie/812": {
+     "bedrijf": "Houthandel De Eik",
+     "email": "info@deeik.example",
+     "id": 812
+    },
+    "GET relatie/900": {
+     "bedrijf": "Bakkerij Jansen",
+     "id": 900
+    }
+   },
+   "args": {
+    "bankregel_id": 780,
+    "betalingen": [
+     {
+      "bedrag": 1,
+      "factuur": "F2-0",
+      "relatie_id": 812
+     },
+     {
+      "bedrag": 1,
+      "factuur": "F2-1",
+      "relatie_id": 900
+     }
+    ],
+    "datum": "2026-12-22",
+    "rekening": "1010",
+    "soort": "factuurbetaling_verstuurd"
+   }
+  },
+  {
+   "answers": {
+    "GET btwinfo/all": [
+     {
+      "code": "GEEN",
+      "omschrijving": "Geen btw",
+      "percentage": 0,
+      "soort": ""
+     },
+     {
+      "code": "HOOG_INK_21",
+      "omschrijving": "BTW hoog 21%",
+      "percentage": 21,
+      "soort": "INK"
+     },
+     {
+      "code": "HOOG_VERK_21",
+      "omschrijving": "BTW hoog 21%",
+      "percentage": 21,
+      "soort": "VERK"
+     },
+     {
+      "code": "LAAG_INK_9",
+      "omschrijving": "BTW laag 9%",
+      "percentage": 6,
+      "soort": "INK"
+     },
+     {
+      "code": "VERL_INK",
+      "omschrijving": "BTW verlegd",
+      "percentage": 21,
+      "soort": "INK"
+     }
+    ],
+    "GET grootboekrekening/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "code"
+      },
+      {
+       "name": "omschrijving"
+      },
+      {
+       "name": "categorie"
+      },
+      {
+       "name": "inactief"
+      }
+     ],
+     "data": [
+      [
+       11,
+       "1010",
+       "Bank",
+       "Betalingsmiddelen",
+       false
+      ],
+      [
+       16,
+       "1600",
+       "Crediteuren",
+       "Crediteuren",
+       false
+      ],
+      [
+       45,
+       "4550",
+       "Bankkosten",
+       "Winst en Verlies",
+       false
+      ],
+      [
+       46,
+       "4610",
+       "Vrachtkosten",
+       "Winst en Verlies",
+       false
+      ],
+      [
+       70,
+       "7010",
+       "Inkoop materialen",
+       "Winst en Verlies",
+       false
+      ]
+     ],
+     "rowCount": 5
+    },
+    "GET relatie/812": {
+     "bedrijf": "Houthandel De Eik",
+     "email": "info@deeik.example",
+     "id": 812
+    }
+   },
+   "args": {
+    "datum": "2026-12-17",
+    "factuur": "V-1",
+    "omschrijving": "Advies",
+    "regels": [
+     {
+      "bedrag": 50,
+      "btw_code": "GEEN",
+      "tegenrekening": "7010"
+     }
+    ],
+    "rekening": "1010",
+    "relatie_id": 812,
+    "soort": "factuur_verstuurd",
+    "termijn": 30
+   }
+  },
+  {
+   "answers": {
+    "GET btwinfo/all": [
+     {
+      "code": "GEEN",
+      "omschrijving": "Geen btw",
+      "percentage": 0,
+      "soort": ""
+     },
+     {
+      "code": "HOOG_INK_21",
+      "omschrijving": "BTW hoog 21%",
+      "percentage": 21,
+      "soort": "INK"
+     },
+     {
+      "code": "HOOG_VERK_21",
+      "omschrijving": "BTW hoog 21%",
+      "percentage": 21,
+      "soort": "VERK"
+     },
+     {
+      "code": "LAAG_INK_9",
+      "omschrijving": "BTW laag 9%",
+      "percentage": 6,
+      "soort": "INK"
+     },
+     {
+      "code": "VERL_INK",
+      "omschrijving": "BTW verlegd",
+      "percentage": 21,
+      "soort": "INK"
+     }
+    ],
+    "GET grootboekrekening/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "code"
+      },
+      {
+       "name": "omschrijving"
+      },
+      {
+       "name": "categorie"
+      },
+      {
+       "name": "inactief"
+      }
+     ],
+     "data": [
+      [
+       11,
+       "1010",
+       "Bank",
+       "Betalingsmiddelen",
+       false
+      ],
+      [
+       16,
+       "1600",
+       "Crediteuren",
+       "Crediteuren",
+       false
+      ],
+      [
+       45,
+       "4550",
+       "Bankkosten",
+       "Winst en Verlies",
+       false
+      ],
+      [
+       46,
+       "4610",
+       "Vrachtkosten",
+       "Winst en Verlies",
+       false
+      ],
+      [
+       70,
+       "7010",
+       "Inkoop materialen",
+       "Winst en Verlies",
+       false
+      ]
+     ],
+     "rowCount": 5
+    },
+    "GET relatie/812": {
+     "bedrijf": "Houthandel De Eik",
+     "email": "info@deeik.example",
+     "id": 812
+    }
+   },
+   "args": {
+    "betalingen": [
+     {
+      "bedrag": 1284.29,
+      "factuur": "V-1",
+      "relatie_id": 812
+     }
+    ],
+    "datum": "2026-12-22",
+    "omschrijving": "factuurbetaling_ontvangen V-1",
+    "rekening": "1010",
+    "soort": "factuurbetaling_ontvangen"
+   }
+  },
+  {
+   "answers": {
+    "GET btwinfo/all": [
+     {
+      "code": "GEEN",
+      "omschrijving": "Geen btw",
+      "percentage": 0,
+      "soort": ""
+     },
+     {
+      "code": "HOOG_INK_21",
+      "omschrijving": "BTW hoog 21%",
+      "percentage": 21,
+      "soort": "INK"
+     },
+     {
+      "code": "HOOG_VERK_21",
+      "omschrijving": "BTW hoog 21%",
+      "percentage": 21,
+      "soort": "VERK"
+     },
+     {
+      "code": "LAAG_INK_9",
+      "omschrijving": "BTW laag 9%",
+      "percentage": 6,
+      "soort": "INK"
+     },
+     {
+      "code": "VERL_INK",
+      "omschrijving": "BTW verlegd",
+      "percentage": 21,
+      "soort": "INK"
+     }
+    ],
+    "GET grootboekrekening/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "code"
+      },
+      {
+       "name": "omschrijving"
+      },
+      {
+       "name": "categorie"
+      },
+      {
+       "name": "inactief"
+      }
+     ],
+     "data": [
+      [
+       11,
+       "1010",
+       "Bank",
+       "Betalingsmiddelen",
+       false
+      ],
+      [
+       16,
+       "1600",
+       "Crediteuren",
+       "Crediteuren",
+       false
+      ],
+      [
+       45,
+       "4550",
+       "Bankkosten",
+       "Winst en Verlies",
+       false
+      ],
+      [
+       46,
+       "4610",
+       "Vrachtkosten",
+       "Winst en Verlies",
+       false
+      ],
+      [
+       70,
+       "7010",
+       "Inkoop materialen",
+       "Winst en Verlies",
+       false
+      ]
+     ],
+     "rowCount": 5
+    },
+    "GET relatie/812": {
+     "bedrijf": "Houthandel De Eik",
+     "email": "info@deeik.example",
+     "id": 812
+    }
+   },
+   "args": {
+    "datum": "2026-12-17",
+    "factuur": "M-1",
+    "omschrijving": "Verrekening",
+    "regels": [
+     {
+      "bedrag": 50,
+      "btw_code": "GEEN",
+      "tegenrekening": "7010"
+     }
+    ],
+    "rekening": "1600",
+    "relatie_id": 812,
+    "soort": "memoriaal"
+   }
+  }
+ ],
+ "mutatie_verwijderen": [
+  {
+   "answers": {
+    "GET mutatie/gridtable?offset=0&limit=200&orderBy=&sortDirection=&datumVan=2026-11-11&datumTot=2026-11-11": {
+     "colMetadata": [
+      {
+       "name": "id",
+       "readerIndex": 0
+      },
+      {
+       "name": "mutatieNr",
+       "readerIndex": 1
+      },
+      {
+       "name": "soort",
+       "readerIndex": 2
+      },
+      {
+       "name": "bedrag",
+       "readerIndex": 3
+      }
+     ],
+     "data": [
+      [
+       777,
+       16,
+       "Geld uit",
+       2.42
+      ]
+     ]
+    },
+    "GET mutatie/nr/16/model": {
+     "mutatie": {
+      "datum": "2026-11-11T00:00:00",
+      "nr": 16,
+      "omschrijving": "Proef",
+      "soort": 6
+     },
+     "mutatieRegels": []
+    }
+   },
+   "args": {
+    "nr": 16
+   }
+  }
+ ],
+ "mutatie_wijzigen": [
+  {
+   "answers": {
+    "GET btwinfo/all": [
+     {
+      "code": "GEEN",
+      "omschrijving": "Geen btw",
+      "percentage": 0,
+      "soort": ""
+     }
+    ],
+    "GET grootboekrekening/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "code"
+      },
+      {
+       "name": "omschrijving"
+      },
+      {
+       "name": "categorie"
+      },
+      {
+       "name": "inactief"
+      }
+     ],
+     "data": [
+      [
+       11,
+       "1010",
+       "Bank",
+       "Betalingsmiddelen",
+       false
+      ],
+      [
+       45,
+       "4550",
+       "Bankkosten",
+       "Winst en Verlies",
+       false
+      ]
+     ],
+     "rowCount": 2
+    },
+    "GET mutatie/nr/3908/model": {
+     "mutatie": {
+      "betalingsKenmerk": "K9",
+      "datum": "2026-11-06T00:00:00",
+      "inEx": "EX",
+      "nr": 3908,
+      "omschrijving": "Tol",
+      "rekening": 11,
+      "soort": 7,
+      "termijn": 14
+     },
+     "mutatieRegels": [
+      {
+       "bedrag": 500,
+       "btwCode": "GEEN",
+       "omschrijving": "",
+       "tegenRekening": 45
+      },
+      {
+       "bedrag": 300,
+       "btwCode": "GEEN",
+       "omschrijving": "Tol",
+       "tegenRekening": 45
+      },
+      {
+       "bedrag": 200,
+       "btwCode": "GEEN",
+       "omschrijving": "",
+       "tegenRekening": 45
+      }
+     ]
+    }
+   },
+   "args": {
+    "nr": 3908,
+    "regels": [
+     {
+      "bedrag": 500,
+      "tegenrekening": "4550"
+     },
+     {
+      "bedrag": 300,
+      "tegenrekening": "4550"
+     },
+     {
+      "bedrag": 200,
+      "tegenrekening": "4550"
+     }
+    ]
+   }
+  },
+  {
+   "answers": {
+    "GET btwinfo/all": [
+     {
+      "code": "GEEN",
+      "omschrijving": "Geen btw",
+      "percentage": 0,
+      "soort": ""
+     }
+    ],
+    "GET grootboekrekening/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "code"
+      },
+      {
+       "name": "omschrijving"
+      },
+      {
+       "name": "categorie"
+      },
+      {
+       "name": "inactief"
+      }
+     ],
+     "data": [
+      [
+       11,
+       "1010",
+       "Bank",
+       "Betalingsmiddelen",
+       false
+      ],
+      [
+       45,
+       "4550",
+       "Bankkosten",
+       "Winst en Verlies",
+       false
+      ]
+     ],
+     "rowCount": 2
+    },
+    "GET mutatie/nr/3908/model": {
+     "mutatie": {
+      "betalingsKenmerk": "K9",
+      "datum": "2026-11-06T00:00:00",
+      "inEx": "EX",
+      "nr": 3908,
+      "omschrijving": "Tol",
+      "rekening": 11,
+      "soort": 7,
+      "termijn": 14
+     },
+     "mutatieRegels": [
+      {
+       "bedrag": 500,
+       "btwCode": "GEEN",
+       "omschrijving": "",
+       "tegenRekening": 45
+      },
+      {
+       "bedrag": 300,
+       "btwCode": "GEEN",
+       "omschrijving": "Tol",
+       "tegenRekening": 45
+      },
+      {
+       "bedrag": 200,
+       "btwCode": "GEEN",
+       "omschrijving": "",
+       "tegenRekening": 45
+      }
+     ]
+    },
+    "GET openpost/gridtable/openpost?offset=0&limit=200&orderBy=&sortDirection=&soort=Debiteur&zoeken=true&relatieId=3": {
+     "colMetadata": [
+      {
+       "name": "mutFactuur"
+      },
+      {
+       "name": "relatieId"
+      },
+      {
+       "name": "bedrijf"
+      },
+      {
+       "name": "sBedrag"
+      },
+      {
+       "name": "teOntvangen"
+      },
+      {
+       "name": "sVervaldatum"
+      }
+     ],
+     "data": [
+      [
+       "F1",
+       3,
+       "Houthandel De Eik",
+       1000.0,
+       1000.0,
+       "01-10-2026"
+      ]
+     ],
+     "rowCount": 1
+    },
+    "GET relatie/3": {
+     "bedrijf": "Houthandel De Eik",
+     "code": "EIK",
+     "email": "info@deeik.example",
+     "id": 3
+    }
+   },
+   "args": {
+    "betalingen": [
+     {
+      "bedrag": 1000,
+      "factuur": "F1",
+      "relatie_id": 3
+     }
+    ],
+    "nr": 3908,
+    "soort": "factuurbetaling_ontvangen"
+   }
+  }
+ ],
+ "offerte_agenda_toevoegen": [
+  {
+   "answers": {
+    "GET offerte/7": {
+     "factuurEmailsjabloonId": 4,
+     "id": 7,
+     "inEx": "EX",
+     "nummer": "OF-00007",
+     "relatieId": 3,
+     "statusId": 11,
+     "totaalExcl": 150.0,
+     "totaalIncl": 177.5
+    },
+    "GET user/selectlist": [
+     {
+      "id": 5,
+      "naam": "Lisa de Vries"
+     },
+     {
+      "id": 6,
+      "naam": "Jan Bakker"
+     }
+    ]
+   },
+   "args": {
+    "datum": "2026-11-27",
+    "medewerker_id": 6,
+    "offerte_id": 7,
+    "onderwerp": "Terugbellen",
+    "tijd": "10:00"
+   }
+  }
+ ],
+ "offerte_agenda_verwijderen": [
+  {
+   "answers": {
+    "GET offerte/7": {
+     "factuurEmailsjabloonId": 4,
+     "id": 7,
+     "inEx": "EX",
+     "nummer": "OF-00007",
+     "relatieId": 3,
+     "statusId": 11,
+     "totaalExcl": 150.0,
+     "totaalIncl": 177.5
+    },
+    "GET offerteagenda/getordefault/31": {
+     "afgehandeld": null,
+     "body": null,
+     "datum": "2026-11-20T09:05:00",
+     "gebruikerId": 5,
+     "onderwerp": "Nabellen"
+    },
+    "GET offerteagenda/gridtable/7?offset=0&limit=200&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "dag"
+      },
+      {
+       "name": "datum"
+      },
+      {
+       "name": "onderwerp"
+      },
+      {
+       "name": "medewerker"
+      },
+      {
+       "name": "afgehandeld"
+      }
+     ],
+     "data": [
+      [
+       31,
+       "vr",
+       "2026-11-20T09:05:00",
+       "Nabellen",
+       "Lisa de Vries",
+       null
+      ]
+     ]
+    }
+   },
+   "args": {
+    "id": 31,
+    "offerte_id": 7
+   }
+  }
+ ],
+ "offerte_agenda_wijzigen": [
+  {
+   "answers": {
+    "GET offerte/7": {
+     "factuurEmailsjabloonId": 4,
+     "id": 7,
+     "inEx": "EX",
+     "nummer": "OF-00007",
+     "relatieId": 3,
+     "statusId": 11,
+     "totaalExcl": 150.0,
+     "totaalIncl": 177.5
+    },
+    "GET offerteagenda/getordefault/31": {
+     "afgehandeld": null,
+     "body": null,
+     "datum": "2026-11-20T09:05:00",
+     "gebruikerId": 5,
+     "onderwerp": "Nabellen"
+    },
+    "GET offerteagenda/gridtable/7?offset=0&limit=200&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "dag"
+      },
+      {
+       "name": "datum"
+      },
+      {
+       "name": "onderwerp"
+      },
+      {
+       "name": "medewerker"
+      },
+      {
+       "name": "afgehandeld"
+      }
+     ],
+     "data": [
+      [
+       31,
+       "vr",
+       "2026-11-20T09:05:00",
+       "Nabellen",
+       "Lisa de Vries",
+       null
+      ]
+     ]
+    },
+    "GET user/selectlist": [
+     {
+      "id": 5,
+      "naam": "Lisa de Vries"
+     },
+     {
+      "id": 6,
+      "naam": "Jan Bakker"
+     }
+    ]
+   },
+   "args": {
+    "afgehandeld": "2026-11-21",
+    "id": 31,
+    "offerte_id": 7
+   }
+  }
+ ],
+ "offerte_factureren": [
+  {
+   "answers": {
+    "GET btwinfo/all": [
+     {
+      "code": "HOOG_VERK_21",
+      "omschrijving": "Hoog",
+      "percentage": 21,
+      "soort": "VERK"
+     },
+     {
+      "code": "LAAG_VERK_9",
+      "omschrijving": "Laag",
+      "percentage": 9,
+      "soort": "VERK"
+     }
+    ],
+    "GET factuur/nextfactuurnummer": "F00009",
+    "GET factuursetting": {
+     "factuurSjabloonId": 878203,
+     "verwerken": false
+    },
+    "GET grootboekrekening/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "code"
+      },
+      {
+       "name": "omschrijving"
+      },
+      {
+       "name": "categorie"
+      }
+     ],
+     "data": [
+      [
+       80,
+       "8000",
+       "Omzet ontwerp",
+       "Winst en Verlies"
+      ],
+      [
+       81,
+       "8010",
+       "Omzet drukwerk",
+       "Winst en Verlies"
+      ],
+      [
+       13,
+       "1300",
+       "Debiteuren",
+       "Debiteuren"
+      ]
+     ]
+    },
+    "GET offerte/7": {
+     "factuurEmailsjabloonId": 4,
+     "id": 7,
+     "inEx": "EX",
+     "nummer": "OF-00007",
+     "relatieId": 3,
+     "statusId": 11,
+     "totaalExcl": 150.0,
+     "totaalIncl": 177.5
+    },
+    "GET offerteregel/getbyofferteid/7": [
+     {
+      "aantal": 2,
+      "artikelId": null,
+      "btwCode": "HOOG_VERK_21",
+      "grootboekId": 80,
+      "id": 71,
+      "korting": null,
+      "kortingIsPerc": true,
+      "kostenplaatsId": 0,
+      "omschrijving": "Ontwerp",
+      "prijsExcl": 50.0,
+      "prijsIncl": 60.5,
+      "regelMetKortingExcl": 100.0,
+      "regelMetKortingIncl": 121.0
+     },
+     {
+      "aantal": 1,
+      "btwCode": "LAAG_VERK_9",
+      "grootboekId": 81,
+      "id": 72,
+      "kortingIsPerc": true,
+      "kostenplaatsId": 0,
+      "omschrijving": "Drukwerk",
+      "prijsExcl": 50.0,
+      "prijsIncl": 56.5
+     }
+    ],
+    "GET relatie/3": {
+     "bedrijf": "Studio Noord",
+     "email": "jan@studionoord.example",
+     "emailFactuur": "facturen@studionoord.example",
+     "id": 3,
+     "peppolId": "0106:12345678"
+    }
+   },
+   "args": {
+    "direct_boeken": false,
+    "id": 7,
+    "regel_ids": [
+     71
+    ]
+   }
+  }
+ ],
+ "offerte_mailen": [
+  {
+   "answers": {
+    "GET offerte/7": {
+     "factuurEmailsjabloonId": 4,
+     "id": 7,
+     "inEx": "EX",
+     "nummer": "OF-00007",
+     "relatieId": 3,
+     "statusId": 11,
+     "totaalExcl": 150.0,
+     "totaalIncl": 177.5
+    },
+    "GET offerteregel/getbyofferteid/7": [
+     {
+      "aantal": 2,
+      "artikelId": null,
+      "btwCode": "HOOG_VERK_21",
+      "grootboekId": 80,
+      "id": 71,
+      "korting": null,
+      "kortingIsPerc": true,
+      "kostenplaatsId": 0,
+      "omschrijving": "Ontwerp",
+      "prijsExcl": 50.0,
+      "prijsIncl": 60.5,
+      "regelMetKortingExcl": 100.0,
+      "regelMetKortingIncl": 121.0
+     },
+     {
+      "aantal": 1,
+      "btwCode": "LAAG_VERK_9",
+      "grootboekId": 81,
+      "id": 72,
+      "kortingIsPerc": true,
+      "kostenplaatsId": 0,
+      "omschrijving": "Drukwerk",
+      "prijsExcl": 50.0,
+      "prijsIncl": 56.5
+     }
+    ],
+    "GET relatie/3": {
+     "bedrijf": "Studio Noord",
+     "email": "jan@studionoord.example",
+     "emailFactuur": "facturen@studionoord.example",
+     "id": 3,
+     "peppolId": "0106:12345678"
+    },
+    "GET user": {
+     "email": "lisa@atelierzuid.example",
+     "gebruikersnaam": "lisa@atelierzuid.example",
+     "naam": "Lisa de Vries"
+    }
+   },
+   "args": {
+    "bericht": "Zie bijlage",
+    "id": 7,
+    "onderwerp": "Offerte",
+    "pdf": false
+   }
+  }
+ ],
+ "offerte_toevoegen": [
+  {
+   "answers": {
+    "GET btwinfo/all": [
+     {
+      "code": "GEEN",
+      "omschrijving": "Geen btw",
+      "percentage": 0,
+      "soort": ""
+     }
+    ],
+    "GET grootboekrekening/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "code"
+      },
+      {
+       "name": "omschrijving"
+      },
+      {
+       "name": "categorie"
+      },
+      {
+       "name": "inactief"
+      }
+     ],
+     "data": [
+      [
+       11,
+       "1010",
+       "Bank",
+       "Betalingsmiddelen",
+       false
+      ],
+      [
+       45,
+       "4550",
+       "Bankkosten",
+       "Winst en Verlies",
+       false
+      ]
+     ],
+     "rowCount": 2
+    },
+    "GET offerte/nummer/next": "OF-1",
+    "GET user": {
+     "id": 5,
+     "naam": "Lisa de Vries"
+    }
+   },
+   "args": {
+    "regels": [
+     {
+      "aantal": 1,
+      "btw_code": "GEEN",
+      "omschrijving": "Advies",
+      "prijs": 100,
+      "tegenrekening": "4550"
+     }
+    ],
+    "relatie_id": 812,
+    "sjabloon_id": 1,
+    "status_id": 2
+   }
+  }
+ ],
+ "offerte_verwijderen": [
+  {
+   "answers": {
+    "GET offerte/7": {
+     "datum": {
+      "day": 6,
+      "month": 11,
+      "year": 2026
+     },
+     "id": 7,
+     "inEx": "EX",
+     "interneNotitie": "Belt terug",
+     "kenmerk": "K1",
+     "notitie": "Graag voor december",
+     "nummer": "OF-00007",
+     "relatieId": 3,
+     "sjabloonId": 1,
+     "statusId": 2,
+     "totaalIncl": 121.0,
+     "vervalDatum": {
+      "day": 6,
+      "month": 12,
+      "year": 2026
+     }
+    },
+    "GET offerteregel/getbyofferteid/7": [
+     {
+      "aantal": 1,
+      "btwCode": "HOOG_VERK_21",
+      "grootboekId": 80,
+      "id": 71,
+      "omschrijving": "Advies",
+      "prijsExcl": 100.0,
+      "prijsIncl": 121.0
+     }
+    ]
+   },
+   "args": {
+    "id": 7
+   }
+  }
+ ],
+ "offerte_voortgang_toevoegen": [
+  {
+   "answers": {
+    "GET offerte/7": {
+     "factuurEmailsjabloonId": 4,
+     "id": 7,
+     "inEx": "EX",
+     "nummer": "OF-00007",
+     "relatieId": 3,
+     "statusId": 11,
+     "totaalExcl": 150.0,
+     "totaalIncl": 177.5
+    },
+    "GET voortgangsoort/selectlist": [
+     {
+      "caption": "Telefoon",
+      "id": 1
+     },
+     {
+      "caption": "Akkoord",
+      "id": 2
+     }
+    ]
+   },
+   "args": {
+    "offerte_id": 7,
+    "onderwerp": "Akkoord per mail",
+    "soort": "Akkoord"
+   }
+  }
+ ],
+ "offerte_voortgang_verwijderen": [
+  {
+   "answers": {
+    "GET offerte/7": {
+     "factuurEmailsjabloonId": 4,
+     "id": 7,
+     "inEx": "EX",
+     "nummer": "OF-00007",
+     "relatieId": 3,
+     "statusId": 11,
+     "totaalExcl": 150.0,
+     "totaalIncl": 177.5
+    },
+    "GET offertevoortgang/getordefault/21": {
+     "id": 21,
+     "onderwerp": "Gebeld",
+     "voortgangsoortId": 1
+    },
+    "GET offertevoortgang/gridtable/7?offset=0&limit=200&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "datum"
+      },
+      {
+       "name": "medewerker"
+      },
+      {
+       "name": "soort"
+      },
+      {
+       "name": "onderwerp"
+      }
+     ],
+     "data": [
+      [
+       21,
+       "2026-11-11T10:00:00",
+       "Lisa",
+       "Telefoon",
+       "Gebeld"
+      ]
+     ]
+    }
+   },
+   "args": {
+    "id": 21,
+    "offerte_id": 7
+   }
+  }
+ ],
+ "offerte_voortgang_wijzigen": [
+  {
+   "answers": {
+    "GET offerte/7": {
+     "factuurEmailsjabloonId": 4,
+     "id": 7,
+     "inEx": "EX",
+     "nummer": "OF-00007",
+     "relatieId": 3,
+     "statusId": 11,
+     "totaalExcl": 150.0,
+     "totaalIncl": 177.5
+    },
+    "GET offertevoortgang/getordefault/21": {
+     "body": "Wil het nog lezen",
+     "datum": "2026-11-06T10:00:00",
+     "id": 21,
+     "offerteId": 7,
+     "onderwerp": "Gebeld",
+     "voortgangsoortId": 1
+    },
+    "GET offertevoortgang/gridtable/7?offset=0&limit=200&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "datum"
+      },
+      {
+       "name": "medewerker"
+      },
+      {
+       "name": "soort"
+      },
+      {
+       "name": "onderwerp"
+      }
+     ],
+     "data": [
+      [
+       21,
+       "2026-11-11T10:00:00",
+       "Lisa",
+       "Telefoon",
+       "Gebeld"
+      ]
+     ]
+    },
+    "GET voortgangsoort/selectlist": [
+     {
+      "caption": "Telefoon",
+      "id": 1
+     },
+     {
+      "caption": "Akkoord",
+      "id": 2
+     }
+    ]
+   },
+   "args": {
+    "id": 21,
+    "offerte_id": 7,
+    "onderwerp": "Belt morgen"
+   }
+  }
+ ],
+ "offerte_wijzigen": [
+  {
+   "answers": {
+    "GET btwinfo/all": [
+     {
+      "code": "GEEN",
+      "omschrijving": "Geen btw",
+      "percentage": 0,
+      "soort": ""
+     },
+     {
+      "code": "HOOG_INK_21",
+      "omschrijving": "BTW hoog 21%",
+      "percentage": 21,
+      "soort": "INK"
+     },
+     {
+      "code": "HOOG_VERK_21",
+      "omschrijving": "BTW hoog 21%",
+      "percentage": 21,
+      "soort": "VERK"
+     },
+     {
+      "code": "LAAG_INK_9",
+      "omschrijving": "BTW laag 9%",
+      "percentage": 6,
+      "soort": "INK"
+     },
+     {
+      "code": "VERL_INK",
+      "omschrijving": "BTW verlegd",
+      "percentage": 21,
+      "soort": "INK"
+     }
+    ],
+    "GET grootboekrekening/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "code"
+      },
+      {
+       "name": "omschrijving"
+      },
+      {
+       "name": "categorie"
+      },
+      {
+       "name": "inactief"
+      }
+     ],
+     "data": [
+      [
+       13,
+       "1300",
+       "Debiteuren",
+       "Debiteuren",
+       false
+      ],
+      [
+       80,
+       "8000",
+       "Omzet",
+       "Winst en Verlies",
+       false
+      ]
+     ],
+     "rowCount": 2
+    },
+    "GET offerte/7": {
+     "datum": {
+      "day": 6,
+      "month": 11,
+      "year": 2026
+     },
+     "id": 7,
+     "inEx": "EX",
+     "interneNotitie": "Belt terug",
+     "kenmerk": "K1",
+     "notitie": "Graag voor december",
+     "nummer": "OF-00007",
+     "relatieId": 3,
+     "sjabloonId": 1,
+     "statusId": 2,
+     "totaalIncl": 121.0,
+     "vervalDatum": {
+      "day": 6,
+      "month": 12,
+      "year": 2026
+     }
+    },
+    "GET offerteregel/getbyofferteid/7": [
+     {
+      "aantal": 1,
+      "btwCode": "HOOG_VERK_21",
+      "grootboekId": 80,
+      "id": 71,
+      "omschrijving": "Advies",
+      "prijsExcl": 100.0,
+      "prijsIncl": 121.0
+     }
+    ]
+   },
+   "args": {
+    "id": 7,
+    "kenmerk": "K2",
+    "regels": [
+     {
+      "aantal": 2,
+      "btw_code": "HOOG_VERK_21",
+      "code": "ADV",
+      "omschrijving": "Advies",
+      "prijs": 50,
+      "tegenrekening": "8000"
+     }
+    ]
+   }
+  }
+ ],
+ "openpost_afboeken": [
+  {
+   "answers": {
+    "GET grootboekrekening/selectlist/actief/VWBAL": [
+     {
+      "code": "8990",
+      "id": 88,
+      "omschrijving": "Betalingsverschillen"
+     }
+    ],
+    "GET openpost/gridtable/openpost?offset=0&limit=200&orderBy=&sortDirection=&soort=Debiteur&zoeken=true&relatieId=7": {
+     "colMetadata": [
+      {
+       "name": "mutFactuur"
+      },
+      {
+       "name": "relatieId"
+      },
+      {
+       "name": "bedrijf"
+      },
+      {
+       "name": "sBedrag"
+      },
+      {
+       "name": "sBetaald"
+      },
+      {
+       "name": "teOntvangen"
+      },
+      {
+       "name": "vervaldatum"
+      }
+     ],
+     "data": [
+      [
+       "F001",
+       7,
+       "Bakkerij Jansen",
+       121.0,
+       21.0,
+       100.0,
+       "2026-10-01T00:00:00"
+      ]
+     ]
+    }
+   },
+   "args": {
+    "datum": "2026-11-12",
+    "posten": [
+     {
+      "factuur": "F001",
+      "relatie_id": 7
+     }
+    ]
+   }
+  }
+ ],
+ "openposten_verrekenen": [
+  {
+   "answers": {
+    "GET openpost/gridtable/openpost?offset=0&limit=200&orderBy=&sortDirection=&soort=Debiteur&zoeken=true&relatieId=7": {
+     "colMetadata": [
+      {
+       "name": "mutFactuur"
+      },
+      {
+       "name": "mutNr"
+      },
+      {
+       "name": "relatieId"
+      },
+      {
+       "name": "bedrijf"
+      },
+      {
+       "name": "sBedrag"
+      },
+      {
+       "name": "teOntvangen"
+      },
+      {
+       "name": "vervaldatum"
+      }
+     ],
+     "data": [
+      [
+       "F001",
+       4686,
+       7,
+       "Bakkerij Jansen",
+       121.0,
+       100.0,
+       "2026-10-01T00:00:00"
+      ],
+      [
+       "C001",
+       4701,
+       7,
+       "Bakkerij Jansen",
+       -100.0,
+       -100.0,
+       "2026-10-15T00:00:00"
+      ]
+     ]
+    }
+   },
+   "args": {
+    "posten": [
+     {
+      "factuur": "F001",
+      "relatie_id": 7
+     },
+     {
+      "factuur": "C001",
+      "relatie_id": 7
+     }
+    ]
+   }
+  }
+ ],
+ "peppol_versturen": [
+  {
+   "answers": {
+    "GET factuur/12": {
+     "id": 12,
+     "nummer": "F00012",
+     "relatieId": 3,
+     "totaal": 121.0
+    },
+    "GET factuur/haspeppolverzending/12": false,
+    "GET factuuritem/griditems?factid=12": [
+     {
+      "aantal": 1,
+      "id": 1,
+      "omschrijving": "Advies",
+      "prijs": 100.0
+     }
+    ],
+    "GET peppol/getpeppolaccount": {
+     "peppolId": "0106:87654321"
+    },
+    "GET relatie/3": {
+     "bedrijf": "Studio Noord",
+     "email": "jan@studionoord.example",
+     "emailFactuur": "facturen@studionoord.example",
+     "id": 3,
+     "peppolId": "0106:12345678"
+    }
+   },
+   "args": {
+    "id": 12
+   }
+  }
+ ],
+ "project_toevoegen": [
+  {
+   "answers": {
+    "GET relatie/5": {
+     "bedrijf": "Bakkerij Jansen",
+     "id": 5
+    },
+    "GET user/selectlist": [
+     {
+      "id": 3,
+      "naam": "Lisa"
+     },
+     {
+      "id": 4,
+      "naam": "Piet"
+     }
+    ]
+   },
+   "args": {
+    "naam": "Onderhoud",
+    "relatie_id": 5
+   }
+  }
+ ],
+ "project_verwijderen": [
+  {
+   "answers": {
+    "GET project/5": {
+     "project": {
+      "id": 5,
+      "naam": "Website",
+      "relatieId": 3
+     },
+     "users": []
+    },
+    "GET relatie/3": {
+     "bedrijf": "Houthandel De Eik",
+     "email": "info@deeik.example",
+     "id": 3
+    }
+   },
+   "args": {
+    "id": 5
+   }
+  }
+ ],
+ "project_wijzigen": [
+  {
+   "answers": {
+    "GET project/10": {
+     "project": {
+      "actief": true,
+      "facturabel": true,
+      "id": 10,
+      "naam": "Website",
+      "omschrijving": "",
+      "relatieId": 5
+     },
+     "users": [
+      3
+     ]
+    },
+    "GET relatie/5": {
+     "bedrijf": "Bakkerij Jansen",
+     "id": 5
+    },
+    "GET user/selectlist": [
+     {
+      "id": 3,
+      "naam": "Lisa"
+     },
+     {
+      "id": 4,
+      "naam": "Piet"
+     }
+    ]
+   },
+   "args": {
+    "actief": false,
+    "id": 10
+   }
+  }
+ ],
+ "rekeninggroep_toevoegen": [
+  {
+   "answers": {
+    "GET rekeninggroep": [
+     {
+      "code": "KOST",
+      "id": 7,
+      "naam": "Kosten"
+     },
+     {
+      "code": "OMZ",
+      "id": 8,
+      "naam": "Omzet"
+     }
+    ]
+   },
+   "args": {
+    "code": "REIS",
+    "naam": "Reiskosten"
+   }
+  }
+ ],
+ "rekeninggroep_verwijderen": [
+  {
+   "answers": {
+    "GET grootboekrekening/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "code"
+      },
+      {
+       "name": "omschrijving"
+      },
+      {
+       "name": "categorie"
+      },
+      {
+       "name": "rekeningGroep"
+      },
+      {
+       "name": "inactief"
+      }
+     ],
+     "data": [
+      [
+       11,
+       "1010",
+       "Bank",
+       "Financiële rekeningen",
+       "",
+       false
+      ],
+      [
+       45,
+       "4550",
+       "Bankkosten",
+       "Winst & verlies",
+       "KOST",
+       false
+      ],
+      [
+       99,
+       "8999",
+       "Oud",
+       "Winst & verlies",
+       "",
+       true
+      ]
+     ]
+    },
+    "GET rekeninggroep": [
+     {
+      "code": "KOST",
+      "id": 7,
+      "naam": "Kosten"
+     },
+     {
+      "code": "OMZ",
+      "id": 8,
+      "naam": "Omzet"
+     }
+    ],
+    "GET rekeninggroep/7": {
+     "code": "KOST",
+     "id": 7,
+     "naam": "Kosten"
+    }
+   },
+   "args": {
+    "id": 7
+   }
+  }
+ ],
+ "rekeninggroep_wijzigen": [
+  {
+   "answers": {
+    "GET grootboekrekening/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "code"
+      },
+      {
+       "name": "omschrijving"
+      },
+      {
+       "name": "categorie"
+      },
+      {
+       "name": "rekeningGroep"
+      },
+      {
+       "name": "inactief"
+      }
+     ],
+     "data": [
+      [
+       11,
+       "1010",
+       "Bank",
+       "Financiële rekeningen",
+       "",
+       false
+      ],
+      [
+       45,
+       "4550",
+       "Bankkosten",
+       "Winst & verlies",
+       "KOST",
+       false
+      ],
+      [
+       99,
+       "8999",
+       "Oud",
+       "Winst & verlies",
+       "",
+       true
+      ]
+     ]
+    },
+    "GET rekeninggroep": [
+     {
+      "code": "KOST",
+      "id": 7,
+      "naam": "Kosten"
+     },
+     {
+      "code": "OMZ",
+      "id": 8,
+      "naam": "Omzet"
+     }
+    ],
+    "GET rekeninggroep/7": {
+     "code": "KOST",
+     "id": 7,
+     "naam": "Kosten"
+    }
+   },
+   "args": {
+    "id": 7,
+    "naam": "Algemene kosten"
+   }
+  }
+ ],
+ "relatie_toevoegen": [
+  {
+   "answers": {},
+   "args": {
+    "bedrijf": "Houthandel De Eik",
+    "code": "EIK"
+   }
+  }
+ ],
+ "relatie_verwijderen": [
+  {
+   "answers": {
+    "GET relatie/3": {
+     "bedrijf": "De Eik",
+     "email": "info@deeik.example",
+     "id": 3,
+     "kvkNummer": "12345678",
+     "obNummer": "NL1",
+     "peppolId": "0106:12345678"
+    }
+   },
+   "args": {
+    "id": 3
+   }
+  }
+ ],
+ "relatie_wijzigen": [
+  {
+   "answers": {
+    "GET relatie/3": {
+     "bedrijf": "Houthandel De Eik",
+     "email": "info@deeik.example",
+     "id": 3,
+     "plaats": "Assen"
+    }
+   },
+   "args": {
+    "email": "info@deeik.example",
+    "id": 3,
+    "plaats": "Groningen"
+   }
+  }
+ ],
+ "sjabloon_toevoegen": [
+  {
+   "answers": {},
+   "args": {
+    "bericht": "Wilt u betalen?",
+    "naam": "Vriendelijk",
+    "onderwerp": "Herinnering",
+    "soort": "aanmaan"
+   }
+  },
+  {
+   "answers": {
+    "GET factuursjabloon/9": {
+     "id": 9,
+     "naam": "Standaard",
+     "type": "E"
+    },
+    "GET factuursjabloon/gridtable?offset=0&limit=200&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "naam"
+      },
+      {
+       "name": "inactief"
+      }
+     ],
+     "data": [
+      [
+       9,
+       "Standaard",
+       false
+      ]
+     ],
+     "rowCount": 1
+    }
+   },
+   "args": {
+    "naam": "Zomer",
+    "soort": "factuur"
+   }
+  }
+ ],
+ "sjabloon_verwijderen": [
+  {
+   "answers": {
+    "GET factuursjabloon/9": {
+     "id": 9,
+     "naam": "Standaard"
+    }
+   },
+   "args": {
+    "id": 9,
+    "soort": "factuur"
+   }
+  }
+ ],
+ "sjabloon_wijzigen": [
+  {
+   "answers": {
+    "GET editor/": {},
+    "GET editor/api/session/…": {
+     "sjabloon": {
+      "documentDefinition": {
+       "width": 840
+      },
+      "elements": [
+       {
+        "content": "<h1>FACTUUR</h1>",
+        "height": 4,
+        "id": 1,
+        "tag": "text",
+        "width": 3,
+        "x": 1,
+        "y": 2
+       }
+      ]
+     }
+    },
+    "GET factuursjabloon/9": {
+     "id": 9,
+     "inactief": false,
+     "naam": "Factuursjabloon",
+     "type": "E"
+    },
+    "GET factuursjabloon/9/language": "NL",
+    "POST editor/api/session/end/…": {}
+   },
+   "args": {
+    "id": 9,
+    "opmaak": {
+     "elements": [
+      {
+       "content": "<h1>FACTUUR 2</h1>",
+       "height": 4,
+       "id": 1,
+       "tag": "text",
+       "width": 3,
+       "x": 1,
+       "y": 2
+      }
+     ]
+    },
+    "soort": "factuur"
+   }
+  },
+  {
+   "answers": {
+    "GET aanmaansjabloon/5": {
+     "id": 5,
+     "naam": "Eerste herinnering",
+     "onderwerp": "Uw factuur",
+     "soort": "E",
+     "tekstEmail": "Er staat nog iets open."
+    }
+   },
+   "args": {
+    "bericht": "Wilt u betalen?",
+    "id": 5,
+    "onderwerp": "Herinnering",
+    "soort": "aanmaan"
+   }
+  }
+ ],
+ "standaardfactuur_toevoegen": [
+  {
+   "answers": {
+    "GET btwinfo/all": [
+     {
+      "code": "GEEN",
+      "omschrijving": "Geen btw",
+      "percentage": 0,
+      "soort": ""
+     },
+     {
+      "code": "HOOG_VERK_21",
+      "omschrijving": "Hoog 21%",
+      "percentage": 21,
+      "soort": "VERK"
+     },
+     {
+      "code": "LAAG_VERK_9",
+      "omschrijving": "Laag 9%",
+      "percentage": 9,
+      "soort": "VERK"
+     }
+    ],
+    "GET btwinfo/btwplichtig": true,
+    "GET emailsjabloonab/forfactuur": [
+     {
+      "id": 5,
+      "naam": "Factuurmail"
+     }
+    ],
+    "GET factuursetting": {
+     "factuurSjabloonId": 9,
+     "verwerken": false
+    },
+    "GET factuursjabloon/active": [
+     {
+      "id": 8,
+      "naam": "Oud"
+     },
+     {
+      "id": 9,
+      "naam": "Standaard"
+     }
+    ],
+    "GET grootboekrekening/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "code"
+      },
+      {
+       "name": "omschrijving"
+      },
+      {
+       "name": "categorie"
+      },
+      {
+       "name": "inactief"
+      }
+     ],
+     "data": [
+      [
+       80,
+       "8000",
+       "Omzet",
+       "Winst en Verlies",
+       false
+      ],
+      [
+       13,
+       "1300",
+       "Debiteuren",
+       "Debiteuren",
+       false
+      ]
+     ]
+    }
+   },
+   "args": {
+    "email_sjabloon_id": 5,
+    "naam": "Maandelijks onderhoud",
+    "regels": [
+     {
+      "btw_code": "HOOG_VERK_21",
+      "omschrijving": "Onderhoud",
+      "prijs": 50,
+      "tegenrekening": "8000"
+     }
+    ]
+   }
+  }
+ ],
+ "standaardfactuur_verwijderen": [
+  {
+   "answers": {
+    "GET factuuritem/griditems?factid=501": [
+     {
+      "aantal": 1,
+      "btw": "HOOG_VERK_21",
+      "grootboekId": 80,
+      "id": 9001,
+      "omschrijving": "Onderhoud",
+      "prijsExcl": 50,
+      "prijsIncl": 60.5
+     }
+    ],
+    "GET standaardfactuur/501": {
+     "emailSjabloonId": null,
+     "id": 501,
+     "inEx": "EX",
+     "nummer": "Maandelijks onderhoud",
+     "sjabloonId": 9,
+     "type": "V"
+    }
+   },
+   "args": {
+    "id": 501
+   }
+  }
+ ],
+ "standaardfactuur_wijzigen": [
+  {
+   "answers": {
+    "GET btwinfo/all": [
+     {
+      "code": "HOOG_VERK_21",
+      "omschrijving": "Hoog",
+      "percentage": 21,
+      "soort": "VERK"
+     }
+    ],
+    "GET btwinfo/btwplichtig": true,
+    "GET emailsjabloonab/forfactuur": [
+     {
+      "id": 6,
+      "naam": "Factuur"
+     }
+    ],
+    "GET factuuritem/griditems?factid=501": [
+     {
+      "aantal": 1,
+      "btw": "HOOG_VERK_21",
+      "grootboekId": 80,
+      "id": 9001,
+      "omschrijving": "Onderhoud",
+      "prijsExcl": 50,
+      "prijsIncl": 60.5
+     }
+    ],
+    "GET factuursetting": {
+     "factuurSjabloonId": 1,
+     "verwerken": false
+    },
+    "GET factuursjabloon/active": [
+     {
+      "id": 8,
+      "naam": "Oud"
+     },
+     {
+      "id": 9,
+      "naam": "Standaard"
+     }
+    ],
+    "GET grootboekrekening/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "code"
+      },
+      {
+       "name": "omschrijving"
+      },
+      {
+       "name": "categorie"
+      },
+      {
+       "name": "inactief"
+      }
+     ],
+     "data": [
+      [
+       80,
+       "8000",
+       "Omzet",
+       "Winst en Verlies",
+       false
+      ],
+      [
+       13,
+       "1300",
+       "Debiteuren",
+       "Debiteuren",
+       false
+      ]
+     ]
+    },
+    "GET standaardfactuur/501": {
+     "emailSjabloonId": null,
+     "id": 501,
+     "inEx": "EX",
+     "nummer": "Maandelijks onderhoud",
+     "sjabloonId": 9,
+     "type": "V"
+    }
+   },
+   "args": {
+    "id": 501,
+    "naam": "Per kwartaal"
+   }
+  },
+  {
+   "answers": {
+    "GET btwinfo/all": [
+     {
+      "code": "HOOG_VERK_21",
+      "omschrijving": "Hoog",
+      "percentage": 21,
+      "soort": "VERK"
+     }
+    ],
+    "GET btwinfo/btwplichtig": true,
+    "GET emailsjabloonab/forfactuur": [
+     {
+      "id": 6,
+      "naam": "Factuur"
+     }
+    ],
+    "GET factuuritem/griditems?factid=501": [
+     {
+      "aantal": 1,
+      "btw": "HOOG_VERK_21",
+      "grootboekId": 80,
+      "id": 9001,
+      "omschrijving": "Onderhoud",
+      "prijsExcl": 50,
+      "prijsIncl": 60.5
+     }
+    ],
+    "GET factuursetting": {
+     "factuurSjabloonId": 1,
+     "verwerken": false
+    },
+    "GET factuursjabloon/active": [
+     {
+      "id": 8,
+      "naam": "Oud"
+     },
+     {
+      "id": 9,
+      "naam": "Standaard"
+     }
+    ],
+    "GET grootboekrekening/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "code"
+      },
+      {
+       "name": "omschrijving"
+      },
+      {
+       "name": "categorie"
+      },
+      {
+       "name": "inactief"
+      }
+     ],
+     "data": [
+      [
+       80,
+       "8000",
+       "Omzet",
+       "Winst en Verlies",
+       false
+      ],
+      [
+       13,
+       "1300",
+       "Debiteuren",
+       "Debiteuren",
+       false
+      ]
+     ]
+    },
+    "GET standaardfactuur/501": {
+     "emailSjabloonId": null,
+     "id": 501,
+     "inEx": "EX",
+     "nummer": "Maandelijks onderhoud",
+     "sjabloonId": 9,
+     "type": "V"
+    }
+   },
+   "args": {
+    "id": 501,
+    "regels": [
+     {
+      "aantal": 2,
+      "btw_code": "HOOG_VERK_21",
+      "code": "ADV",
+      "omschrijving": "Advies",
+      "prijs": 50,
+      "tegenrekening": "8000"
+     }
+    ]
+   }
+  }
+ ],
+ "suppletie_verwerken": [
+  {
+   "answers": {
+    "GET suppletie/canSuppletie/5": {
+     "melding": "",
+     "succes": true
+    },
+    "GET suppletie/getSuppletie/5": {
+     "periodDescription": "3e kwartaal 2026",
+     "rubrieken": [
+      {
+       "btwVoorgesteld": 2100,
+       "rubriekCode": "1a"
+      },
+      {
+       "btwVoorgesteld": 400,
+       "rubriekCode": "5b"
+      }
+     ],
+     "saldoAlAangegeven": 1500,
+     "verzondenAangifte": {
+      "identificerendeGegevens": {
+       "aangiftejaar": "2026",
+       "aangiftetijdvak": "27"
+      }
+     }
+    }
+   },
+   "args": {
+    "aangifte_id": 5
+   }
+  }
+ ],
+ "uren_bij_factuur": [
+  {
+   "answers": {
+    "GET activiteit/20": {
+     "actief": true,
+     "btwCode": "HOOG_VERK_21",
+     "facturabel": true,
+     "factuurOmschrijving": "Ontwerpwerk",
+     "grootboekRekeningId": 800,
+     "id": 20,
+     "kilometertarief": null,
+     "naam": "Ontwerp",
+     "omschrijving": null,
+     "uurtarief": 80
+    },
+    "GET factuur/555": {
+     "id": 555,
+     "nummer": "F00012",
+     "relatieId": 5
+    },
+    "GET factuur/searchexisting?searchQuery=F00012": [
+     {
+      "factuurDatum": "2026-11-01T00:00:00",
+      "factuurId": 555,
+      "factuurNummer": "F00012",
+      "relatieBedrijf": "Bakkerij Jansen"
+     },
+     {
+      "factuurDatum": "2026-11-02T00:00:00",
+      "factuurId": 556,
+      "factuurNummer": "F00013",
+      "relatieBedrijf": "Slagerij Smit"
+     }
+    ],
+    "GET project/10": {
+     "project": {
+      "actief": true,
+      "facturabel": true,
+      "id": 10,
+      "naam": "Website",
+      "omschrijving": "",
+      "relatieId": 5
+     },
+     "users": [
+      3
+     ]
+    },
+    "GET project/rel?byUser=false&active=true": [
+     {
+      "id": 10,
+      "naam": "Website",
+      "relatieBedrijf": "Bakkerij Jansen",
+      "relatieId": 5
+     }
+    ],
+    "GET uur/7": {
+     "aantalKilometers": null,
+     "aantalUren": 2,
+     "activiteitId": 20,
+     "datum": "2026-11-10T00:00:00",
+     "gebruikerId": 3,
+     "id": 7,
+     "opmerkingen": "Overleg",
+     "projectId": 10
+    },
+    "GET uur/factureren/gridtable?offset=0&limit=200&orderBy=&sortDirection=&periodStart=20261110&periodEnd=20261110&zoekenIn=FACTUREREN&nietFacturabel=true&showOpmerkingen=true": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "datum"
+      },
+      {
+       "name": "facturabel"
+      },
+      {
+       "name": "medewerker"
+      },
+      {
+       "name": "project"
+      },
+      {
+       "name": "projectId"
+      },
+      {
+       "name": "activiteit"
+      },
+      {
+       "name": "aantalUren"
+      },
+      {
+       "name": "uurtarief"
+      },
+      {
+       "name": "aantalKilometers"
+      },
+      {
+       "name": "kilometertarief"
+      },
+      {
+       "name": "factuur"
+      },
+      {
+       "name": "opmerkingen"
+      }
+     ],
+     "data": [
+      [
+       7,
+       "2026-11-10T00:00:00",
+       true,
+       "Lisa",
+       "Website",
+       10,
+       "Ontwerp",
+       2,
+       80,
+       null,
+       null,
+       null,
+       "Overleg"
+      ]
+     ]
+    }
+   },
+   "args": {
+    "factuurnummer": "F00012",
+    "uur_ids": [
+     7
+    ]
+   }
+  }
+ ],
+ "uren_factureren": [
+  {
+   "answers": {
+    "GET factuursetting": {
+     "betalingsTermijn": 14,
+     "factuurSjabloonId": 9,
+     "id": 1,
+     "incasseren": false,
+     "kmEenheidId": 62,
+     "perEmail": false,
+     "perPost": false,
+     "regelTekst": "[PROJECT] [ACTIVITEIT]",
+     "uurEenheidId": 61,
+     "verwerken": true
+    },
+    "GET factuursetting/exists": true,
+    "GET factuursjabloon/9": {
+     "id": 9,
+     "naam": "Standaard"
+    },
+    "GET project/rel?byUser=false&active=true": [
+     {
+      "id": 10,
+      "naam": "Website",
+      "relatieBedrijf": "Bakkerij Jansen",
+      "relatieId": 5
+     }
+    ],
+    "GET uur/factureren/gridtable?offset=0&limit=200&orderBy=&sortDirection=&periodStart=20261101&periodEnd=20261130&zoekenIn=FACTUREREN&nietFacturabel=false&showOpmerkingen=true": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "datum"
+      },
+      {
+       "name": "facturabel"
+      },
+      {
+       "name": "medewerker"
+      },
+      {
+       "name": "project"
+      },
+      {
+       "name": "projectId"
+      },
+      {
+       "name": "activiteit"
+      },
+      {
+       "name": "aantalUren"
+      },
+      {
+       "name": "uurtarief"
+      },
+      {
+       "name": "aantalKilometers"
+      },
+      {
+       "name": "kilometertarief"
+      },
+      {
+       "name": "factuur"
+      },
+      {
+       "name": "opmerkingen"
+      }
+     ],
+     "data": [
+      [
+       7,
+       "2026-11-10T00:00:00",
+       true,
+       "Lisa",
+       "Website",
+       10,
+       "Ontwerp",
+       2,
+       80,
+       null,
+       null,
+       null,
+       "Overleg"
+      ]
+     ]
+    }
+   },
+   "args": {
+    "tot": "2026-11-30",
+    "van": "2026-11-01"
+   }
+  }
+ ],
+ "uren_factuurinstellingen_wijzigen": [
+  {
+   "answers": {
+    "GET eenheid": [
+     {
+      "id": 61,
+      "meervoud": "uren"
+     },
+     {
+      "id": 62,
+      "meervoud": "kilometers"
+     }
+    ],
+    "GET factuursetting/exists": false,
+    "GET factuursjabloon/active": [
+     {
+      "id": 9,
+      "naam": "Standaard"
+     }
+    ]
+   },
+   "args": {
+    "factuursjabloon_id": 9,
+    "km_eenheid_id": 62,
+    "regeltekst": "[PROJECT]",
+    "uur_eenheid_id": 61
+   }
+  }
+ ],
+ "uur_toevoegen": [
+  {
+   "answers": {
+    "GET activiteit/20": {
+     "actief": true,
+     "btwCode": "HOOG_VERK_21",
+     "facturabel": true,
+     "factuurOmschrijving": "Ontwerpwerk",
+     "grootboekRekeningId": 800,
+     "id": 20,
+     "kilometertarief": null,
+     "naam": "Ontwerp",
+     "omschrijving": null,
+     "uurtarief": 80
+    },
+    "GET project/10": {
+     "project": {
+      "actief": true,
+      "facturabel": true,
+      "id": 10,
+      "naam": "Website",
+      "omschrijving": "",
+      "relatieId": 5
+     },
+     "users": [
+      3
+     ]
+    },
+    "GET user/selectlist": [
+     {
+      "id": 3,
+      "naam": "Lisa"
+     },
+     {
+      "id": 4,
+      "naam": "Piet"
+     }
+    ]
+   },
+   "args": {
+    "activiteit_id": 20,
+    "datum": "2026-11-11",
+    "medewerker_id": 3,
+    "opmerkingen": "Ontwerp homepage",
+    "project_id": 10,
+    "uren": 1.5
+   }
+  }
+ ],
+ "uur_verwijderen": [
+  {
+   "answers": {
+    "GET activiteit/20": {
+     "actief": true,
+     "btwCode": "HOOG_VERK_21",
+     "facturabel": true,
+     "factuurOmschrijving": "Ontwerpwerk",
+     "grootboekRekeningId": 800,
+     "id": 20,
+     "kilometertarief": null,
+     "naam": "Ontwerp",
+     "omschrijving": null,
+     "uurtarief": 80
+    },
+    "GET project/10": {
+     "project": {
+      "actief": true,
+      "facturabel": true,
+      "id": 10,
+      "naam": "Website",
+      "omschrijving": "",
+      "relatieId": 5
+     },
+     "users": [
+      3
+     ]
+    },
+    "GET uur/7": {
+     "aantalKilometers": null,
+     "aantalUren": 2,
+     "activiteitId": 20,
+     "datum": "2026-11-10T00:00:00",
+     "gebruikerId": 3,
+     "id": 7,
+     "opmerkingen": "Overleg",
+     "projectId": 10
+    }
+   },
+   "args": {
+    "id": 7
+   }
+  }
+ ],
+ "uur_wijzigen": [
+  {
+   "answers": {
+    "GET activiteit/20": {
+     "actief": true,
+     "btwCode": "HOOG_VERK_21",
+     "facturabel": true,
+     "factuurOmschrijving": "Ontwerpwerk",
+     "grootboekRekeningId": 800,
+     "id": 20,
+     "kilometertarief": null,
+     "naam": "Ontwerp",
+     "omschrijving": null,
+     "uurtarief": 80
+    },
+    "GET project/10": {
+     "project": {
+      "actief": true,
+      "facturabel": true,
+      "id": 10,
+      "naam": "Website",
+      "omschrijving": "",
+      "relatieId": 5
+     },
+     "users": [
+      3
+     ]
+    },
+    "GET uur/7": {
+     "aantalKilometers": null,
+     "aantalUren": 2,
+     "activiteitId": 20,
+     "datum": "2026-11-10T00:00:00",
+     "gebruikerId": 3,
+     "id": 7,
+     "opmerkingen": "Overleg",
+     "projectId": 10
+    }
+   },
+   "args": {
+    "id": 7,
+    "uren": 3
+   }
+  }
+ ],
+ "vastactief_toevoegen": [
+  {
+   "answers": {
+    "GET grootboekrekening/selectlist/BAL": [
+     {
+      "code": "0130",
+      "id": 130,
+      "omschrijving": "Computers"
+     }
+    ],
+    "GET grootboekrekening/selectlist/VW": [
+     {
+      "code": "4700",
+      "id": 470,
+      "omschrijving": "Afschrijving computers"
+     }
+    ],
+    "GET vasteactivagroep": [
+     {
+      "aantalJaren": 3,
+      "grootboekrekeningActivaId": 130,
+      "grootboekrekeningAfschrijvingId": 470,
+      "id": 3,
+      "naam": "Computers"
+     }
+    ]
+   },
+   "args": {
+    "aanschafdatum": "2026-03-15",
+    "aanschafwaarde": 2499,
+    "omschrijving": "MacBook Pro",
+    "restwaarde": 0
+   }
+  }
+ ],
+ "vastactief_verwijderen": [
+  {
+   "answers": {
+    "GET grootboekrekening/selectlist/BAL": [
+     {
+      "code": "0130",
+      "id": 130,
+      "omschrijving": "Computers"
+     }
+    ],
+    "GET grootboekrekening/selectlist/VW": [
+     {
+      "code": "4700",
+      "id": 470,
+      "omschrijving": "Afschrijving computers"
+     }
+    ],
+    "GET vasteactiva/12": {
+     "aanschafDatum": "2026-03-15T00:00:00",
+     "aanschafwaarde": 2499,
+     "aantalJaren": 3,
+     "boekenPer": "J",
+     "geavanceerd": false,
+     "grootboekrekeningBal": 130,
+     "grootboekrekeningVw": 470,
+     "id": 12,
+     "omschrijving": "MacBook Pro",
+     "restwaarde": 0,
+     "vasteActivaGroepId": 3
+    },
+    "GET vasteactivagroep": [
+     {
+      "aantalJaren": 3,
+      "grootboekrekeningActivaId": 130,
+      "grootboekrekeningAfschrijvingId": 470,
+      "id": 3,
+      "naam": "Computers"
+     }
+    ],
+    "GET vasteactivamutatie/gridtable/12?offset=0&limit=200&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "datum"
+      },
+      {
+       "name": "bedrag"
+      },
+      {
+       "name": "datumUitgevoerd"
+      },
+      {
+       "name": "mutatieNr"
+      }
+     ],
+     "data": [
+      [
+       1,
+       "2020-01-31T00:00:00",
+       833,
+       "2020-01-31T00:00:00",
+       4012
+      ],
+      [
+       2,
+       "2020-12-31T00:00:00",
+       833,
+       null,
+       null
+      ],
+      [
+       3,
+       "2099-12-31T00:00:00",
+       833,
+       null,
+       null
+      ]
+     ],
+     "rowCount": 3
+    }
+   },
+   "args": {
+    "id": 12
+   }
+  }
+ ],
+ "vastactief_wijzigen": [
+  {
+   "answers": {
+    "GET grootboekrekening/selectlist/BAL": [
+     {
+      "code": "0130",
+      "id": 130,
+      "omschrijving": "Computers"
+     }
+    ],
+    "GET grootboekrekening/selectlist/VW": [
+     {
+      "code": "4700",
+      "id": 470,
+      "omschrijving": "Afschrijving computers"
+     }
+    ],
+    "GET vasteactiva/12": {
+     "aanschafDatum": "2026-03-15T00:00:00",
+     "aanschafwaarde": 2499,
+     "aantalJaren": 3,
+     "boekenPer": "J",
+     "geavanceerd": false,
+     "grootboekrekeningBal": 130,
+     "grootboekrekeningVw": 470,
+     "id": 12,
+     "omschrijving": "MacBook Pro",
+     "restwaarde": 0,
+     "vasteActivaGroepId": 3
+    },
+    "GET vasteactivagroep": [
+     {
+      "aantalJaren": 3,
+      "grootboekrekeningActivaId": 130,
+      "grootboekrekeningAfschrijvingId": 470,
+      "id": 3,
+      "naam": "Computers"
+     }
+    ]
+   },
+   "args": {
+    "id": 12,
+    "restwaarde": 100
+   }
+  }
+ ]
+}

@@ -166,8 +166,7 @@ impl Keuzes {
             })
             .ok_or_else(|| {
                 format!(
-                    "Grootboekrekening {code:?} kan geen tegenrekening van een product zijn: e-Boekhouden biedt daar alleen actieve rekeningen van de balans en de winst-en-verliesrekening voor aan"
-                )
+                    "Grootboekrekening {code} kan geen tegenrekening van een product zijn: e-Boekhouden biedt daar alleen actieve rekeningen van de balans en de winst-en-verliesrekening voor aan", code = theirs(code))
             })
     }
 
@@ -243,7 +242,8 @@ fn tarief(books: &Books, btwplichtig: bool, code: Option<&str>) -> Result<Tarief
     if !btwplichtig {
         if let Some(code) = code.filter(|c| !c.eq_ignore_ascii_case("GEEN")) {
             return Err(format!(
-                "Deze administratie is niet btw-plichtig: een product krijgt dan geen btw-code (laat {code} weg)"
+                "Deze administratie is niet btw-plichtig: een product krijgt dan geen btw-code (laat {code} weg)",
+                code = theirs(code)
             ));
         }
         return Ok(Tarief::geen());
@@ -353,22 +353,22 @@ pub(super) fn artikel_nieuw(args: &ArtikelToevoegenArgs, k: &Keuzes) -> Result<B
     }
 
     let mut lines = vec![
-        line("Code", &code),
-        line("Omschrijving", shown(&omschrijving)),
+        line("Code", theirs(&code)),
+        line("Omschrijving", theirs(&omschrijving)),
     ];
     if k.btwplichtig {
         lines.push(line("Prijs excl. btw", write::euro(excl)));
         lines.push(line("Prijs incl. btw", write::euro(incl)));
-        lines.push(line("Btw", &tarief.naam));
+        lines.push(line("Btw", theirs(&tarief.naam)));
     } else {
         lines.push(line("Prijs", write::euro(excl)));
     }
-    lines.push(line("Tegenrekening", rekening_naam));
+    lines.push(line("Tegenrekening", theirs(&rekening_naam)));
     if let Some(groep) = groep {
-        lines.push(line("Groep", groep));
+        lines.push(line("Groep", theirs(&groep)));
     }
     if let Some(eenheid) = eenheid {
-        lines.push(line("Eenheid", eenheid));
+        lines.push(line("Eenheid", theirs(&eenheid)));
     }
     if inkoop != 0.0 {
         lines.push(line("Inkoopprijs excl. btw", write::euro(inkoop)));
@@ -381,7 +381,7 @@ pub(super) fn artikel_nieuw(args: &ArtikelToevoegenArgs, k: &Keuzes) -> Result<B
     }
     Ok(Built {
         body: Value::Object(body),
-        title: format!("Product {code} toevoegen"),
+        title: ours!("Product {} toevoegen", theirs(&code)),
         lines,
     })
 }
@@ -401,16 +401,16 @@ pub(super) struct ArtikelWijziging {
 }
 
 /// A group or unit a product has now: its name, or its id when it is no longer in the list.
-fn old_label(id: Option<u64>, look: impl Fn(u64) -> Result<String, String>) -> String {
+fn old_label(id: Option<u64>, look: impl Fn(u64) -> Result<String, String>) -> Words {
     match id {
-        None => "geen".to_owned(),
-        Some(id) => look(id).unwrap_or_else(|_| format!("id {id}")),
+        None => "geen".words(),
+        Some(id) => look(id).map_or_else(|_| ours!("id {}", id), theirs),
     }
 }
 
-fn was_wordt(lines: &mut Vec<Line>, what: &str, was: impl ToString, wordt: impl ToString) {
-    lines.push(line(&format!("{what} was"), was));
-    lines.push(line(&format!("{what} wordt"), wordt));
+fn was_wordt(lines: &mut Vec<Line>, what: &'static str, was: impl Said, wordt: impl Said) {
+    lines.push(line(ours!("{} was", what), was));
+    lines.push(line(ours!("{} wordt", what), wordt));
 }
 
 /// An edit of a product, as `PUT artikel` from the product form: the form's fields, taken from the product as
@@ -429,7 +429,7 @@ pub(super) fn artikel_gewijzigd(
     let old_omschrijving = text_of(now, "omschrijving");
     let mut lines = vec![line(
         "Product",
-        format!("{old_code}: {}", shown(&old_omschrijving)),
+        ours!("{}: {}", theirs(&old_code), theirs(&old_omschrijving)),
     )];
     let mut changed = false;
 
@@ -437,7 +437,7 @@ pub(super) fn artikel_gewijzigd(
     if let Some(new) = &args.code {
         let new = required_text(new, "De code", 20)?;
         if new != code {
-            was_wordt(&mut lines, "Code", &code, &new);
+            was_wordt(&mut lines, "Code", theirs(&code), theirs(&new));
             code = new;
             changed = true;
         }
@@ -449,8 +449,8 @@ pub(super) fn artikel_gewijzigd(
             was_wordt(
                 &mut lines,
                 "Omschrijving",
-                shown(&omschrijving),
-                shown(&new),
+                theirs(&omschrijving),
+                theirs(&new),
             );
             omschrijving = new;
             changed = true;
@@ -463,8 +463,8 @@ pub(super) fn artikel_gewijzigd(
         && new != old_groep
     {
         let wordt = match new {
-            Some(id) => k.groep(id)?,
-            None => "geen".to_owned(),
+            Some(id) => theirs(k.groep(id)?),
+            None => "geen".words(),
         };
         was_wordt(
             &mut lines,
@@ -481,8 +481,8 @@ pub(super) fn artikel_gewijzigd(
         && new != old_eenheid
     {
         let wordt = match new {
-            Some(id) => k.eenheid(id)?,
-            None => "geen".to_owned(),
+            Some(id) => theirs(k.eenheid(id)?),
+            None => "geen".words(),
         };
         was_wordt(
             &mut lines,
@@ -502,8 +502,8 @@ pub(super) fn artikel_gewijzigd(
                 was_wordt(
                     &mut lines,
                     "Tegenrekening",
-                    old_rekening.map_or_else(|| "geen".to_owned(), |id| k.rekening_label(id)),
-                    naam,
+                    old_rekening.map_or("geen".words(), |id| theirs(k.rekening_label(id))),
+                    theirs(naam),
                 );
                 changed = true;
             }
@@ -602,7 +602,7 @@ pub(super) fn artikel_gewijzigd(
                 .btw(&old_btw)
                 .map(|b| b.naam.clone())
                 .unwrap_or_else(|_| old_btw.clone());
-            was_wordt(&mut lines, "Btw", was, &tarief.naam);
+            was_wordt(&mut lines, "Btw", theirs(was), theirs(tarief.naam));
             changed = true;
         }
         btw = tarief.code;
@@ -688,7 +688,7 @@ pub(super) fn artikel_gewijzigd(
     Ok(ArtikelWijziging {
         built: Built {
             body: Value::Object(body),
-            title: format!("Product {old_code} wijzigen"),
+            title: ours!("Product {} wijzigen", theirs(&old_code)),
             lines,
         },
         query,
@@ -704,8 +704,11 @@ pub(super) fn eenheid_nieuw(args: &EenheidToevoegenArgs) -> Result<Built, String
     let meervoud = required_text(&args.meervoud, "Het meervoud", 50)?;
     Ok(Built {
         body: json!({"enkelvoud": enkelvoud, "meervoud": meervoud}),
-        title: format!("Eenheid {enkelvoud} toevoegen"),
-        lines: vec![line("Enkelvoud", &enkelvoud), line("Meervoud", &meervoud)],
+        title: ours!("Eenheid {} toevoegen", theirs(&enkelvoud)),
+        lines: vec![
+            line("Enkelvoud", theirs(&enkelvoud)),
+            line("Meervoud", theirs(&meervoud)),
+        ],
     })
 }
 
@@ -713,7 +716,7 @@ pub(super) fn eenheid_nieuw(args: &EenheidToevoegenArgs) -> Result<Built, String
 pub(super) fn eenheid_gewijzigd(args: &EenheidWijzigenArgs, now: &Value) -> Result<Built, String> {
     let old_enkelvoud = text_of(now, "enkelvoud");
     let old_meervoud = text_of(now, "meervoud");
-    let mut lines = vec![line("Eenheid", &old_enkelvoud)];
+    let mut lines = vec![line("Eenheid", theirs(&old_enkelvoud))];
     let enkelvoud = match &args.enkelvoud {
         Some(new) => required_text(new, "Het enkelvoud", 50)?,
         None => old_enkelvoud.clone(),
@@ -726,17 +729,27 @@ pub(super) fn eenheid_gewijzigd(args: &EenheidWijzigenArgs, now: &Value) -> Resu
         return Err("Een eenheid heeft een enkelvoud en een meervoud nodig".into());
     }
     if enkelvoud != old_enkelvoud {
-        was_wordt(&mut lines, "Enkelvoud", &old_enkelvoud, &enkelvoud);
+        was_wordt(
+            &mut lines,
+            "Enkelvoud",
+            theirs(&old_enkelvoud),
+            theirs(&enkelvoud),
+        );
     }
     if meervoud != old_meervoud {
-        was_wordt(&mut lines, "Meervoud", known(old_meervoud), &meervoud);
+        was_wordt(
+            &mut lines,
+            "Meervoud",
+            known(&old_meervoud),
+            theirs(&meervoud),
+        );
     }
     if lines.len() == 1 {
         return Err("Er is niets gewijzigd: geef aan wat er anders moet".into());
     }
     Ok(Built {
         body: json!({"enkelvoud": enkelvoud, "meervoud": meervoud, "id": args.id}),
-        title: format!("Eenheid {old_enkelvoud} wijzigen"),
+        title: ours!("Eenheid {} wijzigen", theirs(&old_enkelvoud)),
         lines,
     })
 }
@@ -747,8 +760,11 @@ pub(super) fn artikelgroep_nieuw(args: &ArtikelgroepToevoegenArgs) -> Result<Bui
     let omschrijving = required_text(&args.omschrijving, "De omschrijving", 50)?;
     Ok(Built {
         body: json!({"code": code, "omschrijving": omschrijving}),
-        title: format!("Groep {code} toevoegen"),
-        lines: vec![line("Code", &code), line("Omschrijving", &omschrijving)],
+        title: ours!("Groep {} toevoegen", theirs(&code)),
+        lines: vec![
+            line("Code", theirs(&code)),
+            line("Omschrijving", theirs(&omschrijving)),
+        ],
     })
 }
 
@@ -759,7 +775,10 @@ pub(super) fn artikelgroep_gewijzigd(
 ) -> Result<Built, String> {
     let old_code = text_of(now, "code");
     let old_omschrijving = text_of(now, "omschrijving");
-    let mut lines = vec![line("Groep", format!("{old_code} - {old_omschrijving}"))];
+    let mut lines = vec![line(
+        "Groep",
+        ours!("{} - {}", theirs(&old_code), theirs(&old_omschrijving)),
+    )];
     let code = match &args.code {
         Some(new) => required_text(new, "De code", 50)?,
         None => old_code.clone(),
@@ -772,14 +791,14 @@ pub(super) fn artikelgroep_gewijzigd(
         return Err("Een groep heeft een code en een omschrijving nodig".into());
     }
     if code != old_code {
-        was_wordt(&mut lines, "Code", &old_code, &code);
+        was_wordt(&mut lines, "Code", theirs(&old_code), theirs(&code));
     }
     if omschrijving != old_omschrijving {
         was_wordt(
             &mut lines,
             "Omschrijving",
-            known(old_omschrijving),
-            &omschrijving,
+            known(&old_omschrijving),
+            theirs(&omschrijving),
         );
     }
     if lines.len() == 1 {
@@ -787,7 +806,7 @@ pub(super) fn artikelgroep_gewijzigd(
     }
     Ok(Built {
         body: json!({"code": code, "omschrijving": omschrijving, "id": args.id}),
-        title: format!("Groep {old_code} wijzigen"),
+        title: ours!("Groep {} wijzigen", theirs(&old_code)),
         lines,
     })
 }
@@ -1024,10 +1043,10 @@ impl EbMcp {
                 let code = text_of(&now, "code");
                 let built = Built {
                     body: Value::Null,
-                    title: format!("Product {code} verwijderen"),
+                    title: ours!("Product {} verwijderen", theirs(&code)),
                     lines: vec![
-                        line("Product", &code),
-                        line("Omschrijving", shown(&text_of(&now, "omschrijving"))),
+                        line("Product", theirs(&code)),
+                        line("Omschrijving", theirs(text_of(&now, "omschrijving"))),
                         line(
                             "Prijs excl. btw",
                             write::euro(number_of(&now, "prijsExclusief").unwrap_or(0.0)),
@@ -1143,11 +1162,15 @@ impl EbMcp {
                 let enkelvoud = text_of(&now, "enkelvoud");
                 let built = Built {
                     body: Value::Null,
-                    title: format!("Eenheid {enkelvoud} verwijderen"),
+                    title: ours!("Eenheid {} verwijderen", theirs(&enkelvoud)),
                     lines: vec![
                         line(
                             "Eenheid",
-                            format!("{enkelvoud} / {}", text_of(&now, "meervoud")),
+                            ours!(
+                                "{} / {}",
+                                theirs(&enkelvoud),
+                                theirs(text_of(&now, "meervoud"))
+                            ),
                         ),
                         line(
                             "Gevolg",
@@ -1260,11 +1283,15 @@ impl EbMcp {
                 let code = text_of(&now, "code");
                 let built = Built {
                     body: Value::Null,
-                    title: format!("Groep {code} verwijderen"),
+                    title: ours!("Groep {} verwijderen", theirs(&code)),
                     lines: vec![
                         line(
                             "Groep",
-                            format!("{code} - {}", text_of(&now, "omschrijving")),
+                            ours!(
+                                "{} - {}",
+                                theirs(&code),
+                                theirs(text_of(&now, "omschrijving"))
+                            ),
                         ),
                         line(
                             "Gevolg",
@@ -1355,12 +1382,12 @@ mod tests {
                 "prijsExclusief": 100.0, "prijsInclusief": 121.0, "prijsLeading": "EX", "btw": "HOOG_VERK_21",
                 "grootboekrekeningId": 80, "actief": 1})
         );
-        assert_eq!(built.title, "Product UUR toevoegen");
+        assert_eq!(built.title, "Product «UUR» toevoegen");
         assert_eq!(label(&built, "Prijs incl. btw"), Some("121,00"));
-        assert_eq!(label(&built, "Btw"), Some("Hoog 21%"));
-        assert_eq!(label(&built, "Tegenrekening"), Some("8000 Omzet"));
-        assert_eq!(label(&built, "Groep"), Some("DIENST - Diensten"));
-        assert_eq!(label(&built, "Eenheid"), Some("uur"));
+        assert_eq!(label(&built, "Btw"), Some("«Hoog 21%»"));
+        assert_eq!(label(&built, "Tegenrekening"), Some("«8000 Omzet»"));
+        assert_eq!(label(&built, "Groep"), Some("«DIENST - Diensten»"));
+        assert_eq!(label(&built, "Eenheid"), Some("«uur»"));
         assert_eq!(label(&built, "Actief"), None);
 
         // A price incl btw: the excl price is worked out and rounded to cents, and "IN" says which was entered.
@@ -1533,14 +1560,14 @@ mod tests {
                 "btw": "HOOG_VERK_21", "grootboekrekeningId": 80, "actief": 1, "kostenplaatsId": 12})
         );
         assert!(edit.query.is_empty() && !edit.danger);
-        assert_eq!(edit.built.title, "Product UUR wijzigen");
+        assert_eq!(edit.built.title, "Product «UUR» wijzigen");
         assert_eq!(
             label(&edit.built, "Omschrijving was"),
-            Some("Advies per uur")
+            Some("«Advies per uur»")
         );
         assert_eq!(
             label(&edit.built, "Omschrijving wordt"),
-            Some("Advies per uur, op locatie")
+            Some("«Advies per uur, op locatie»")
         );
         assert_eq!(label(&edit.built, "Prijs excl. btw wordt"), None);
 
@@ -1558,10 +1585,13 @@ mod tests {
         assert_eq!(edit.built.body["eenheidId"], 7);
         assert_eq!(edit.built.body["grootboekrekeningId"], 81);
         assert_eq!(edit.built.body["actief"], 0);
-        assert_eq!(label(&edit.built, "Groep was"), Some("DIENST - Diensten"));
+        assert_eq!(label(&edit.built, "Groep was"), Some("«DIENST - Diensten»"));
         assert_eq!(label(&edit.built, "Groep wordt"), Some("geen"));
-        assert_eq!(label(&edit.built, "Eenheid wordt"), Some("stuk"));
-        assert_eq!(label(&edit.built, "Tegenrekening was"), Some("8000 Omzet"));
+        assert_eq!(label(&edit.built, "Eenheid wordt"), Some("«stuk»"));
+        assert_eq!(
+            label(&edit.built, "Tegenrekening was"),
+            Some("«8000 Omzet»")
+        );
         assert_eq!(label(&edit.built, "Actief wordt"), Some("nee"));
     }
 
@@ -1591,8 +1621,8 @@ mod tests {
         assert_eq!(edit.built.body["prijsInclusief"], json!(121.0));
         assert_eq!(edit.built.body["prijsExclusief"], json!(111.01));
         assert_eq!(edit.built.body["prijsLeading"], "IN");
-        assert_eq!(label(&edit.built, "Btw was"), Some("Hoog 21%"));
-        assert_eq!(label(&edit.built, "Btw wordt"), Some("Laag 9%"));
+        assert_eq!(label(&edit.built, "Btw was"), Some("«Hoog 21%»"));
+        assert_eq!(label(&edit.built, "Btw wordt"), Some("«Laag 9%»"));
 
         // A new price entered incl turns the leading price around.
         let args = ArtikelWijzigenArgs {
@@ -1721,7 +1751,7 @@ mod tests {
         assert_eq!(edit.built.body["prijsInclusief"], json!(90.0));
         assert_eq!(edit.built.body["prijsLeading"], "EX");
         assert_eq!(label(&edit.built, "Prijs wordt"), Some("90,00"));
-        assert_eq!(label(&edit.built, "Btw wordt"), Some("Geen btw"));
+        assert_eq!(label(&edit.built, "Btw wordt"), Some("«Geen btw»"));
     }
 
     #[test]
@@ -1733,7 +1763,7 @@ mod tests {
         })
         .unwrap();
         assert_eq!(built.body, json!({"enkelvoud": "dag", "meervoud": "dagen"}));
-        assert_eq!(built.title, "Eenheid dag toevoegen");
+        assert_eq!(built.title, "Eenheid «dag» toevoegen");
         assert!(
             eenheid_nieuw(&EenheidToevoegenArgs {
                 enkelvoud: "dag".into(),
@@ -1768,7 +1798,7 @@ mod tests {
             edit.body,
             json!({"enkelvoud": "uur", "meervoud": "uurtjes", "id": 6})
         );
-        assert_eq!(label(&edit, "Meervoud was"), Some("uren"));
+        assert_eq!(label(&edit, "Meervoud was"), Some("«uren»"));
         assert!(
             eenheid_gewijzigd(
                 &EenheidWijzigenArgs {
@@ -1793,7 +1823,7 @@ mod tests {
             built.body,
             json!({"code": "PROD", "omschrijving": "Producten"})
         );
-        assert_eq!(built.title, "Groep PROD toevoegen");
+        assert_eq!(built.title, "Groep «PROD» toevoegen");
         assert!(
             artikelgroep_nieuw(&ArtikelgroepToevoegenArgs {
                 code: String::new(),
@@ -1818,8 +1848,8 @@ mod tests {
             edit.body,
             json!({"code": "ADVIES", "omschrijving": "Diensten", "id": 4})
         );
-        assert_eq!(edit.title, "Groep DIENST wijzigen");
-        assert_eq!(label(&edit, "Code wordt"), Some("ADVIES"));
+        assert_eq!(edit.title, "Groep «DIENST» wijzigen");
+        assert_eq!(label(&edit, "Code wordt"), Some("«ADVIES»"));
         assert!(
             artikelgroep_gewijzigd(
                 &ArtikelgroepWijzigenArgs {
@@ -1870,7 +1900,7 @@ mod tests {
         )
         .unwrap_err();
         assert!(
-            err.contains("\"1300\"") && err.contains("actieve rekeningen"),
+            err.contains("«1300»") && err.contains("actieve rekeningen"),
             "{err}"
         );
         let err = artikel_gewijzigd(
@@ -1910,11 +1940,11 @@ mod tests {
         .unwrap();
         assert_eq!(
             label(&edit.built, "Tegenrekening was"),
-            Some("1300 Debiteuren")
+            Some("«1300 Debiteuren»")
         );
         assert_eq!(
             label(&edit.built, "Tegenrekening wordt"),
-            Some("8100 Omzet advies")
+            Some("«8100 Omzet advies»")
         );
     }
 

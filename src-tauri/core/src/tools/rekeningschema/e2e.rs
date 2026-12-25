@@ -384,7 +384,7 @@ async fn grootboekrekeningen_change_only_after_approval() {
     let (_, status) = h
         .decide(
             false,
-            "Grootboekrekening toevoegen: 4560 Telefoonkosten",
+            "Grootboekrekening toevoegen: «4560 Telefoonkosten»",
             false,
         )
         .await;
@@ -396,13 +396,13 @@ async fn grootboekrekeningen_change_only_after_approval() {
     let (proposal, status) = h
         .decide(
             true,
-            "Grootboekrekening toevoegen: 4560 Telefoonkosten",
+            "Grootboekrekening toevoegen: «4560 Telefoonkosten»",
             false,
         )
         .await;
     assert_eq!(status, Status::Done);
     assert!(
-        has_line(&proposal, "Groep", "KOST Kosten"),
+        has_line(&proposal, "Groep", "«KOST Kosten»"),
         "{:?}",
         proposal.lines
     );
@@ -441,7 +441,7 @@ async fn grootboekrekeningen_change_only_after_approval() {
     assert!(!is_error, "{text}");
     waiting(&text);
     let (proposal, status) = h
-        .decide(true, "Grootboekrekening wijzigen: 4550 Bankkosten", true)
+        .decide(true, "Grootboekrekening wijzigen: «4550 Bankkosten»", true)
         .await;
     assert_eq!(status, Status::Done);
     assert!(
@@ -467,7 +467,11 @@ async fn grootboekrekeningen_change_only_after_approval() {
     assert!(!is_error, "{text}");
     waiting(&text);
     let (_, status) = h
-        .decide(true, "Grootboekrekening verwijderen: 4550 Bankkosten", true)
+        .decide(
+            true,
+            "Grootboekrekening verwijderen: «4550 Bankkosten»",
+            true,
+        )
         .await;
     assert_eq!(status, Status::Done);
     assert_eq!(h.changes().last().unwrap().0, "DELETE grootboekrekening/45");
@@ -495,7 +499,7 @@ async fn rekeninggroepen_change_only_after_approval() {
     )
     .await;
     let (_, status) = h
-        .decide(false, "Rekeninggroep toevoegen: REIS Reiskosten", false)
+        .decide(false, "Rekeninggroep toevoegen: «REIS Reiskosten»", false)
         .await;
     assert_eq!(status, Status::Refused);
     assert!(h.changes().is_empty());
@@ -504,7 +508,7 @@ async fn rekeninggroepen_change_only_after_approval() {
         json!({"code": "REIS", "naam": "Reiskosten"}),
     )
     .await;
-    h.decide(true, "Rekeninggroep toevoegen: REIS Reiskosten", false)
+    h.decide(true, "Rekeninggroep toevoegen: «REIS Reiskosten»", false)
         .await;
     assert_eq!(
         h.changes(),
@@ -545,10 +549,14 @@ async fn rekeninggroepen_change_only_after_approval() {
     h.call("rekeninggroep_wijzigen", json!({"id": 7, "code": "ALG"}))
         .await;
     let (proposal, _) = h
-        .decide(true, "Rekeninggroep wijzigen: KOST Kosten", true)
+        .decide(true, "Rekeninggroep wijzigen: «KOST Kosten»", true)
         .await;
     assert!(
-        has_line(&proposal, "Rekeningen in deze groep", "1: 4550 Bankkosten"),
+        has_line(
+            &proposal,
+            "Rekeningen in deze groep",
+            "1: «4550 Bankkosten»"
+        ),
         "{:?}",
         proposal.lines
     );
@@ -562,10 +570,14 @@ async fn rekeninggroepen_change_only_after_approval() {
 
     h.call("rekeninggroep_verwijderen", json!({"id": 7})).await;
     let (proposal, _) = h
-        .decide(true, "Rekeninggroep verwijderen: KOST Kosten", true)
+        .decide(true, "Rekeninggroep verwijderen: «KOST Kosten»", true)
         .await;
     assert!(
-        has_line(&proposal, "Rekeningen in deze groep", "1: 4550 Bankkosten"),
+        has_line(
+            &proposal,
+            "Rekeningen in deze groep",
+            "1: «4550 Bankkosten»"
+        ),
         "{:?}",
         proposal.lines
     );
@@ -599,7 +611,7 @@ async fn kostenplaatsen_change_only_after_approval_and_go_on_a_mutatie_line() {
     let (_, status) = h
         .decide(
             false,
-            "Kostenplaats toevoegen: Projecten>Noord>Groningen",
+            "Kostenplaats toevoegen: «Projecten>Noord>Groningen»",
             false,
         )
         .await;
@@ -612,7 +624,7 @@ async fn kostenplaatsen_change_only_after_approval_and_go_on_a_mutatie_line() {
     .await;
     h.decide(
         true,
-        "Kostenplaats toevoegen: Projecten>Noord>Groningen",
+        "Kostenplaats toevoegen: «Projecten>Noord>Groningen»",
         false,
     )
     .await;
@@ -629,7 +641,7 @@ async fn kostenplaatsen_change_only_after_approval_and_go_on_a_mutatie_line() {
         json!({"id": 502, "inactief": true}),
     )
     .await;
-    h.decide(true, "Kostenplaats wijzigen: Projecten>Noord", false)
+    h.decide(true, "Kostenplaats wijzigen: «Projecten>Noord»", false)
         .await;
     assert_eq!(
         h.changes()[1],
@@ -644,10 +656,10 @@ async fn kostenplaatsen_change_only_after_approval_and_go_on_a_mutatie_line() {
     let (_, text) = h.call("kostenplaats_verwijderen", json!({"id": 501})).await;
     waiting(&text);
     let (proposal, _) = h
-        .decide(true, "Kostenplaats verwijderen: Projecten", true)
+        .decide(true, "Kostenplaats verwijderen: «Projecten»", true)
         .await;
     assert!(
-        has_line(&proposal, "Eronder", "Projecten>Noord"),
+        has_line(&proposal, "Eronder", "«Projecten>Noord»"),
         "{:?}",
         proposal.lines
     );
@@ -680,7 +692,7 @@ async fn kostenplaatsen_change_only_after_approval_and_go_on_a_mutatie_line() {
             .proposal
             .lines
             .iter()
-            .any(|l| l.label == "Regel 1" && l.value.contains("kostenplaats Projecten>Noord")),
+            .any(|l| l.label == "Regel 1" && l.value.contains(", kostenplaats «Projecten>Noord»")),
         "{:?}",
         history.proposal.lines
     );
@@ -710,7 +722,7 @@ async fn an_edited_mutatie_keeps_or_names_its_kostenplaats() {
     assert!(
         last_lines(&h)
             .iter()
-            .any(|l| l.label == "Regel 1" && l.value.contains("kostenplaats Projecten>Noord")),
+            .any(|l| l.label == "Regel 1" && l.value.contains(", kostenplaats «Projecten>Noord»")),
         "{:?}",
         last_lines(&h)
     );
@@ -730,13 +742,14 @@ async fn an_edited_mutatie_keeps_or_names_its_kostenplaats() {
     assert!(
         lines
             .iter()
-            .any(|l| l.label == "Regel 1" && l.value.ends_with("kostenplaats Projecten")),
+            .any(|l| l.label == "Regel 1" && l.value.ends_with("kostenplaats «Projecten»")),
         "{lines:?}"
     );
     assert!(
         lines
             .iter()
-            .any(|l| l.label == "Kostenplaats" && l.value == "kostenplaats Projecten>Noord vervalt"),
+            .any(|l| l.label == "Kostenplaats"
+                && l.value == "kostenplaats «Projecten>Noord» vervalt"),
         "{lines:?}"
     );
 
@@ -753,7 +766,7 @@ async fn an_edited_mutatie_keeps_or_names_its_kostenplaats() {
     assert!(
         last_lines(&h)
             .iter()
-            .any(|l| l.value == "kostenplaats Projecten>Noord vervalt"),
+            .any(|l| l.value == "kostenplaats «Projecten>Noord» vervalt"),
         "{:?}",
         last_lines(&h)
     );

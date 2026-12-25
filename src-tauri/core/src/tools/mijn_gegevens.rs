@@ -266,13 +266,13 @@ impl Geslacht {
 }
 
 /// A geslacht code as the user reads it.
-fn geslacht_naam(code: &str) -> String {
+fn geslacht_naam(code: &str) -> Words {
     match code {
         "m" => "man".into(),
         "v" => "vrouw".into(),
         "a" => "afdeling".into(),
         "b" | "" => "geen".into(),
-        other => other.into(),
+        other => theirs(other),
     }
 }
 
@@ -483,7 +483,7 @@ fn btw_id_ok(value: &str) -> bool {
 }
 
 /// An IBAN by ISO 13616: country, check digits, the right length for a Dutch one, and 1 modulo 97.
-fn iban_ok(value: &str) -> bool {
+pub(super) fn iban_ok(value: &str) -> bool {
     let b = value.as_bytes();
     if !(15..=34).contains(&b.len())
         || !b[..2].iter().all(u8::is_ascii_uppercase)
@@ -504,7 +504,7 @@ fn clean(field: &Field, raw: &str) -> Result<String, String> {
         Check::Text | Check::Geslacht => raw.to_owned(),
         Check::Email if raw.is_empty() => String::new(),
         Check::Email => {
-            email(raw, label).map_err(|_| format!("{raw} is geen geldig e-mailadres"))?
+            email(raw, label).map_err(|_| format!("{} is geen geldig e-mailadres", theirs(raw)))?
         }
         Check::Postcode => postcode(raw),
         Check::Kvk => {
@@ -541,7 +541,7 @@ fn clean(field: &Field, raw: &str) -> Result<String, String> {
                 .collect::<String>()
                 .to_ascii_uppercase();
             if !value.is_empty() && !iban_ok(&value) {
-                return Err(format!("{value} is geen geldig IBAN"));
+                return Err(format!("{} is geen geldig IBAN", theirs(&value)));
             }
             value
         }
@@ -552,7 +552,8 @@ fn clean(field: &Field, raw: &str) -> Result<String, String> {
                     || !value.chars().all(|c| c.is_ascii_alphanumeric()))
             {
                 return Err(format!(
-                    "{value} is geen geldige BIC: die heeft 8 of 11 letters en cijfers"
+                    "{} is geen geldige BIC: die heeft 8 of 11 letters en cijfers",
+                    theirs(&value)
                 ));
             }
             value
@@ -568,17 +569,15 @@ fn clean(field: &Field, raw: &str) -> Result<String, String> {
 }
 
 /// A value of a field for the approval window.
-fn shown(field: &Field, value: Option<&Value>) -> String {
+fn shown(field: &Field, value: Option<&Value>) -> Words {
     let Some(value) = value else {
         return "onbekend".into();
     };
     let value = text(value);
     if field.check == Check::Geslacht {
         geslacht_naam(&value)
-    } else if value.trim().is_empty() {
-        "(leeg)".into()
     } else {
-        value
+        theirs(value)
     }
 }
 
@@ -612,9 +611,9 @@ fn merge(
         if before.map(text).unwrap_or_default() == value {
             continue;
         }
-        lines.push(line(&format!("{} was", field.label), shown(field, before)));
+        lines.push(line(ours!("{} was", field.label), shown(field, before)));
         lines.push(line(
-            &format!("{} wordt", field.label),
+            ours!("{} wordt", field.label),
             shown(field, Some(&json!(value))),
         ));
         body.insert(key.into(), json!(value));
@@ -802,32 +801,32 @@ impl EbMcp {
                     let before = merged.body.get("bic").cloned();
                     if !iban.is_empty() {
                         let bic_field = &BIC;
-                        let stays = format!(
+                        let stays = ours!(
                             "de BIC blijft {}; geef de BIC zelf mee als die niet bij het nieuwe IBAN past",
-                            before.as_ref().map(text).filter(|b| !b.is_empty()).unwrap_or_else(|| "leeg".into())
+                            theirs_or(before.as_ref().map(text).unwrap_or_default(), "leeg")
                         );
                         let looked_up = this.fetch(&run, "bic", vec![("iban".into(), iban)]).await;
                         match looked_up {
                             Err(_) => merged.lines.push(line(
                                 "BIC",
-                                format!("EB MCP kon de BIC bij het nieuwe IBAN niet opzoeken; {stays}"),
+                                ours!("EB MCP kon de BIC bij het nieuwe IBAN niet opzoeken; {}", stays),
                             )),
                             Ok(answer) => {
                                 let found = answer.as_str().map(str::trim).unwrap_or_default().to_owned();
                                 if found.is_empty() {
                                     merged.lines.push(line(
                                         "BIC",
-                                        format!("e-Boekhouden vond geen BIC bij het nieuwe IBAN; {stays}"),
+                                        ours!("e-Boekhouden vond geen BIC bij het nieuwe IBAN; {}", stays),
                                     ));
                                 } else {
                                     match clean(bic_field, &found) {
                                         Err(_) => merged.lines.push(line(
                                             "BIC",
-                                            format!("e-Boekhouden gaf bij het nieuwe IBAN geen geldige BIC ({found}); {stays}"),
+                                            ours!("e-Boekhouden gaf bij het nieuwe IBAN geen geldige BIC ({}); {}", theirs(&found), stays),
                                         )),
                                         Ok(bic) if Some(bic.as_str()) != before.as_ref().and_then(Value::as_str) => {
                                             merged.lines.push(line("BIC was", shown(bic_field, before.as_ref())));
-                                            merged.lines.push(line("BIC wordt", format!("{bic} (opgezocht bij het nieuwe IBAN)")));
+                                            merged.lines.push(line("BIC wordt", ours!("{} (opgezocht bij het nieuwe IBAN)", theirs(&bic))));
                                             merged.body.insert("bic".into(), json!(bic));
                                             merged.changed.push("bic");
                                         }
@@ -839,7 +838,7 @@ impl EbMcp {
                     }
                 }
                 let mut lines = vec![
-                    line("Account", &run.account.label),
+                    line("Account", theirs(&run.account.label)),
                     line(
                         "Scherm",
                         "Beheer > Mijn gegevens: de bedrijfsgegevens van deze administratie in e-Boekhouden",
@@ -852,7 +851,7 @@ impl EbMcp {
                 ));
                 let built = Built {
                     body: Value::Object(merged.body),
-                    title: format!("Bedrijfsgegevens wijzigen: {}", known(naam)),
+                    title: ours!("Bedrijfsgegevens wijzigen: {}", known(&naam)),
                     lines,
                 };
                 this.approve(&run, TOOL, &built, true).await?;
@@ -936,7 +935,7 @@ impl EbMcp {
                 let read = this.fetch(&run, FACTUURADRES, Vec::new()).await?;
                 let mut merged = merge(&read, FACTUUR, &[], given)?;
                 let mut lines = vec![
-                    line("Account", &run.account.label),
+                    line("Account", theirs(&run.account.label)),
                     line(
                         "Scherm",
                         "Beheer > Mijn gegevens > Factuuradres: waar e-Boekhouden zijn eigen facturen voor het abonnement heen stuurt",

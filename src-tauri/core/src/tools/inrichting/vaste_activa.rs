@@ -183,7 +183,7 @@ impl ActivaContext {
     fn groepen_lijst(&self) -> String {
         self.groepen
             .iter()
-            .map(|g| format!("{} ({})", g.id, g.naam))
+            .map(|g| format!("{} ({})", g.id, theirs(&g.naam)))
             .collect::<Vec<_>>()
             .join(", ")
     }
@@ -231,13 +231,13 @@ impl Activum {
         if !ctx.balans.iter().any(|k| k.id == self.activa) {
             return Err(format!(
                 "De rekening activa ({}) is geen actieve balansrekening: geef met rekening_activa de code van een balansrekening",
-                rekening_naam(&ctx.balans, self.activa)
+                theirs(rekening_naam(&ctx.balans, self.activa))
             ));
         }
         if !ctx.kosten.iter().any(|k| k.id == self.afschrijving) {
             return Err(format!(
                 "De rekening afschrijvingen ({}) is geen actieve winst-en-verliesrekening: geef met rekening_afschrijvingen de code van een winst-en-verliesrekening",
-                rekening_naam(&ctx.kosten, self.afschrijving)
+                theirs(rekening_naam(&ctx.kosten, self.afschrijving))
             ));
         }
         Ok(())
@@ -268,19 +268,22 @@ impl Activum {
         Value::Object(body)
     }
 
-    fn fields(&self, ctx: &ActivaContext) -> Vec<(&'static str, String)> {
+    fn fields(&self, ctx: &ActivaContext) -> Vec<(&'static str, Words)> {
         let mut fields = vec![
-            ("Groep", ctx.groep_naam(self.groep)),
-            ("Omschrijving", self.omschrijving.clone()),
+            ("Groep", theirs(ctx.groep_naam(self.groep))),
+            ("Omschrijving", theirs(&self.omschrijving)),
             ("Aanschafdatum", dutch(self.aanschafdatum)),
             ("Aanschafwaarde", write::euro(self.aanschafwaarde)),
             ("Restwaarde", write::euro(self.restwaarde)),
-            ("Afschrijven in", format!("{} jaar", self.jaren)),
-            ("Afschrijvingen boeken per", self.per.naam().to_owned()),
-            ("Rekening activa", rekening_naam(&ctx.balans, self.activa)),
+            ("Afschrijven in", ours!("{} jaar", self.jaren)),
+            ("Afschrijvingen boeken per", self.per.naam().words()),
+            (
+                "Rekening activa",
+                theirs(rekening_naam(&ctx.balans, self.activa)),
+            ),
             (
                 "Rekening afschrijvingen",
-                rekening_naam(&ctx.kosten, self.afschrijving),
+                theirs(rekening_naam(&ctx.kosten, self.afschrijving)),
             ),
         ];
         if let Some(start) = self.start {
@@ -438,7 +441,7 @@ fn vastactief_nieuw(args: &VastactiefToevoegenArgs, ctx: &ActivaContext) -> Resu
     ));
     Ok(Built {
         body: activum.body(None),
-        title: format!("Vast actief toevoegen: {}", activum.omschrijving),
+        title: ours!("Vast actief toevoegen: {}", theirs(&activum.omschrijving)),
         lines,
     })
 }
@@ -461,7 +464,7 @@ fn vastactief_gewijzigd(
         let missing = |wat: &str, arg: &str| {
             format!(
                 "Groep {} heeft geen {wat}; e-Boekhouden maakt dat veld dan leeg. Geef {arg} mee",
-                groep.naam
+                theirs(&groep.naam)
             )
         };
         activum.jaren = match (groep.jaren, args.afschrijven_in_jaren) {
@@ -527,7 +530,7 @@ fn vastactief_gewijzigd(
     if changed.is_empty() && !recalc {
         return Err("Er is niets gewijzigd: geef aan wat er anders moet".into());
     }
-    let mut lines = vec![line("Vast actief", &before.omschrijving)];
+    let mut lines = vec![line("Vast actief", theirs(&before.omschrijving))];
     lines.extend(changed);
     lines.extend(activum.warning());
     match (recalc, schema) {
@@ -549,7 +552,7 @@ fn vastactief_gewijzigd(
     let id = now.get("id").and_then(Value::as_u64).unwrap_or(args.id);
     Ok(Built {
         body: activum.body(Some(id)),
-        title: format!("Vast actief wijzigen: {}", before.omschrijving),
+        title: ours!("Vast actief wijzigen: {}", theirs(&before.omschrijving)),
         lines,
     })
 }
@@ -563,7 +566,7 @@ struct Schema {
 
 impl Schema {
     /// Every line of the schedule, and which were booked as what. An error when not all of them were read.
-    fn beschrijving(&self) -> Result<String, String> {
+    fn beschrijving(&self) -> Result<Words, String> {
         crate::listed::all_named(
             "regels in dit afschrijfschema",
             self.aantal,
@@ -572,26 +575,23 @@ impl Schema {
         if self.rows.is_empty() {
             return Ok("geen regels".into());
         }
-        Ok(self
-            .rows
-            .iter()
-            .map(|row| {
-                let geboekt = match row.get("mutatieNr").and_then(read_u64).filter(|nr| *nr > 0) {
-                    Some(nr) => format!("geboekt als mutatie {nr}"),
-                    None => "nog niet geboekt".into(),
-                };
-                format!(
-                    "{}: {}, {geboekt}",
-                    row.get("datum")
-                        .and_then(date_of)
-                        .map_or("datum onbekend".into(), dutch),
-                    row.get("bedrag")
-                        .and_then(read_f64)
-                        .map_or("bedrag onbekend".into(), write::euro)
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n"))
+        let rows = self.rows.iter().map(|row| {
+            let geboekt = match row.get("mutatieNr").and_then(read_u64).filter(|nr| *nr > 0) {
+                Some(nr) => ours!("geboekt als mutatie {}", nr),
+                None => "nog niet geboekt".into(),
+            };
+            ours!(
+                "{} op {}, {}",
+                row.get("bedrag")
+                    .and_then(read_f64)
+                    .map_or("bedrag onbekend".words(), write::euro),
+                row.get("datum")
+                    .and_then(date_of)
+                    .map_or("datum onbekend".words(), dutch),
+                geboekt
+            )
+        });
+        Ok(Words::join(rows, "\n"))
     }
 
     /// The rows with a date up to `vandaag` that were not carried out yet: date and amount. A row whose date or
@@ -639,7 +639,7 @@ fn vastactief_weg(now: &Value, schema: &Schema, ctx: &ActivaContext) -> Result<B
     ));
     Ok(Built {
         body: Value::Null,
-        title: format!("Vast actief verwijderen: {}", activum.omschrijving),
+        title: ours!("Vast actief verwijderen: {}", theirs(&activum.omschrijving)),
         lines,
     })
 }
@@ -657,17 +657,21 @@ fn afschrijvingen_boeken_built(
         per_activum.iter().filter(|(_, d)| !d.is_empty()).collect();
     let mut lines = vec![line(
         "Klaar volgens e-Boekhouden",
-        format!("{due} afschrijvingen"),
+        ours!("{} afschrijvingen", due),
     )];
     for (at, (naam, regels)) in with_lines.iter().enumerate() {
-        let parts: Vec<String> = regels
+        let parts = regels
             .iter()
-            .map(|(datum, bedrag)| format!("{}: {}", dutch(*datum), write::euro(*bedrag)))
-            .collect();
+            .map(|(datum, bedrag)| ours!("{} op {}", write::euro(*bedrag), dutch(*datum)));
         let som: f64 = regels.iter().map(|(_, b)| b).sum();
         lines.push(line(
-            &format!("Activum {}", at + 1),
-            format!("{naam}: {} (samen {})", parts.join("; "), write::euro(som)),
+            ours!("Activum {}", at + 1),
+            ours!(
+                "samen {} ({}): {}",
+                write::euro(som),
+                Words::join(parts, "; "),
+                theirs(naam)
+            ),
         ));
     }
     let found: usize = with_lines.iter().map(|(_, r)| r.len()).sum();
@@ -678,7 +682,7 @@ fn afschrijvingen_boeken_built(
         .sum();
     lines.push(line(
         "Totaal",
-        format!("{found} afschrijvingen, samen {}", write::euro(totaal)),
+        ours!("{} afschrijvingen, samen {}", found, write::euro(totaal)),
     ));
     lines.push(line(
         "Gevolg",
@@ -690,7 +694,7 @@ fn afschrijvingen_boeken_built(
     ));
     Ok(Built {
         body: Value::Null,
-        title: format!("{due} afschrijvingen boeken"),
+        title: ours!("{} afschrijvingen boeken", due),
         lines,
     })
 }
@@ -1076,7 +1080,7 @@ mod tests {
         built
             .lines
             .iter()
-            .map(|l| (l.label.clone(), l.value.clone()))
+            .map(|l| (l.label.to_string(), l.value.to_string()))
             .collect()
     }
 
@@ -1089,14 +1093,14 @@ mod tests {
                    "aanschafwaarde": 2499.0, "restwaarde": 0.0, "aantalJaren": 3, "boekenPer": "J",
                    "grootboekrekeningBal": 130, "grootboekrekeningVw": 470, "geavanceerd": false})
         );
-        assert_eq!(built.title, "Vast actief toevoegen: MacBook Pro");
+        assert_eq!(built.title, "Vast actief toevoegen: «MacBook Pro»");
         let lines = label_values(&built);
-        assert!(lines.contains(&("Groep".into(), "Computers".into())));
+        assert!(lines.contains(&("Groep".into(), "«Computers»".into())));
         assert!(lines.contains(&("Aanschafdatum".into(), "15-03-2026".into())));
         assert!(lines.contains(&("Aanschafwaarde".into(), "2499,00".into())));
         assert!(lines.contains(&(
             "Rekening afschrijvingen".into(),
-            "4700 Afschrijving computers".into()
+            "«4700 Afschrijving computers»".into()
         )));
         assert!(!lines.iter().any(|(l, _)| l == "Let op"));
     }
@@ -1252,7 +1256,7 @@ mod tests {
                    "grootboekrekeningBal": 130, "grootboekrekeningVw": 470, "geavanceerd": false})
         );
         let lines = label_values(&built);
-        assert_eq!(lines[0], ("Vast actief".into(), "MacBook Pro".into()));
+        assert_eq!(lines[0], ("Vast actief".into(), "«MacBook Pro»".into()));
         assert!(lines.contains(&("Restwaarde was".into(), "0,00".into())));
         assert!(lines.contains(&("Restwaarde wordt".into(), "250,00".into())));
         assert!(
@@ -1323,10 +1327,10 @@ mod tests {
         assert_eq!(built.body["grootboekrekeningBal"], 131);
         assert_eq!(built.body["grootboekrekeningVw"], 471);
         let lines = label_values(&built);
-        assert!(lines.contains(&("Groep wordt".into(), "Inventaris".into())));
+        assert!(lines.contains(&("Groep wordt".into(), "«Inventaris»".into())));
         assert!(lines.contains(&(
             "Afschrijfschema nu".into(),
-            schema().beschrijving().unwrap()
+            schema().beschrijving().unwrap().to_string()
         )));
         assert!(
             lines
@@ -1410,7 +1414,7 @@ mod tests {
     #[test]
     fn deleting_shows_the_whole_schedule() {
         let built = vastactief_weg(&now(), &schema(), &ctx()).unwrap();
-        assert_eq!(built.title, "Vast actief verwijderen: MacBook Pro");
+        assert_eq!(built.title, "Vast actief verwijderen: «MacBook Pro»");
         let lines = label_values(&built);
         let schedule = &lines
             .iter()
@@ -1482,11 +1486,11 @@ mod tests {
         let lines = label_values(&built);
         assert!(lines.contains(&(
             "Activum 1".into(),
-            "MacBook Pro: 30-06-2026: 416,50; 12-11-2026: 10,00 (samen 426,50)".into()
+            "samen 426,50 (416,50 op 30-06-2026; 10,00 op 12-11-2026): «MacBook Pro»".into()
         )));
         assert!(lines.contains(&(
             "Activum 2".into(),
-            "Bus: 31-01-2026: 300,00 (samen 300,00)".into()
+            "samen 300,00 (300,00 op 31-01-2026): «Bus»".into()
         )));
         assert!(!lines.iter().any(|(_, v)| v.contains("Bureau")));
         assert!(lines.contains(&("Totaal".into(), "3 afschrijvingen, samen 726,50".into())));
@@ -1520,12 +1524,12 @@ mod tests {
             let one = &lines
                 .iter()
                 .find(|(l, v)| {
-                    *l == format!("Activum {}", i + 1) && v.starts_with(&format!("Bus {i}: "))
+                    *l == format!("Activum {}", i + 1) && v.ends_with(&format!(": «Bus {i}»"))
                 })
                 .unwrap()
                 .1;
             assert!(
-                one.matches("-2026: 1,00").count() == 8 && one.contains("samen 8,00"),
+                one.matches("1,00 op ").count() == 8 && one.contains("8,00"),
                 "{one}"
             );
         }

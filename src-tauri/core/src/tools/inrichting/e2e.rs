@@ -331,7 +331,7 @@ async fn an_importregel_goes_out_only_when_approved_and_running_them_always_asks
     assert_eq!(proposal.id, id);
     assert_eq!(
         proposal.title,
-        "Importregel toevoegen: \"Triodos\" (afschrijving)"
+        "Importregel toevoegen: «\"Triodos\" (afschrijving)»"
     );
     assert!(!proposal.danger);
     assert!(h.seen().is_empty(), "nothing goes out before the answer");
@@ -477,7 +477,7 @@ async fn a_vast_actief_is_added_after_approval_and_deleting_always_asks() {
             .any(|l| l.label == "Afschrijfschema nu"
                 && l.value.lines().count() == 3
                 && l.value
-                    .starts_with("31-01-2020: 833,00, geboekt als mutatie 4012")),
+                    .starts_with("833,00 op 31-01-2020, geboekt als mutatie 4012")),
         "{:?}",
         proposal.lines
     );
@@ -530,7 +530,7 @@ async fn booking_depreciations_shows_the_due_lines_and_always_asks() {
     assert!(
         lines.contains(&(
             "Activum 1",
-            "MacBook Pro: 31-12-2020: 833,00 (samen 833,00)"
+            "samen 833,00 (833,00 op 31-12-2020): «MacBook Pro»"
         )),
         "{lines:?}"
     );
@@ -643,7 +643,7 @@ async fn the_beginbalans_changes_only_in_balance_and_always_asks() {
     assert!(proposal.danger);
     assert!(
         proposal.lines.iter().any(|l| l.label == "Rekening"
-            && l.value == "1010 Bank: activa was 1000,00, wordt 1200,00; passiva blijft 0,00"),
+            && l.value == "activa was 1000,00, wordt 1200,00; passiva blijft 0,00: «1010 Bank»"),
         "{:?}",
         proposal.lines
     );
@@ -726,10 +726,10 @@ async fn a_bankregel_opmerking_goes_out_only_when_approved() {
         [
             (
                 "Bankregel",
-                "06-11-2026, -2,00: BCK*Parkeergarage Dams Groningen (id 465233844)"
+                "-2,00 van 06-11-2026 (id 465233844): «BCK*Parkeergarage Dams Groningen»"
             ),
             ("Opmerking nu", "(geen)"),
-            ("Nieuwe opmerking", "wacht op factuur"),
+            ("Nieuwe opmerking", "«wacht op factuur»"),
         ]
     );
     assert!(h.state.approvals.decide(id, false, 1));

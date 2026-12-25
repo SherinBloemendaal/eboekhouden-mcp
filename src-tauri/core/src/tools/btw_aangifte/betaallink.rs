@@ -31,12 +31,12 @@ fn truthy(row: &Value, key: &str) -> bool {
 }
 
 /// The kind of a sent return in plain words.
-fn soort_naam(row: &Value) -> String {
+fn soort_naam(row: &Value) -> Words {
     match text_of(row, "soort").as_str() {
-        "OB" => "btw-aangifte".to_owned(),
-        "SUP" => "suppletie".to_owned(),
-        "" => "aangifte".to_owned(),
-        other => other.to_owned(),
+        "OB" => "btw-aangifte".words(),
+        "SUP" => "suppletie".words(),
+        "" => "aangifte".words(),
+        other => theirs(other),
     }
 }
 
@@ -107,12 +107,10 @@ fn voorstel(row: &Value, bedrag: Option<f64>) -> Built {
     let soort = soort_naam(row);
     let periode = known(text_of(row, "periode"));
     let mut lines = vec![
-        line("Aangifte", format!("{soort} {periode}")),
+        line("Aangifte", ours!("{} {}", &soort, periode)),
         line(
             "Te betalen",
-            bedrag
-                .map(write::euro)
-                .unwrap_or_else(|| "onbekend".to_owned()),
+            bedrag.map(write::euro).unwrap_or("onbekend".words()),
         ),
     ];
     if text_of(row, "lastPayStatus") == "Open" {
@@ -131,7 +129,7 @@ fn voorstel(row: &Value, bedrag: Option<f64>) -> Built {
     ));
     Built {
         body: Value::Null,
-        title: format!("Betaallink opvragen: {soort} {periode}"),
+        title: ours!("Betaallink opvragen: {} {}", &soort, periode),
         lines,
     }
 }
@@ -241,7 +239,7 @@ mod tests {
         assert!(refused(json!({"lastPayStatus": "Te ontvangen"})).contains("geld terug"));
         assert!(
             refused(json!({"soort": "SUP", "canPay": 0}))
-                .starts_with("Deze suppletie (3e kwartaal 2026)")
+                .starts_with("Deze suppletie («3e kwartaal 2026»)")
         );
     }
 
@@ -263,7 +261,7 @@ mod tests {
         let built = voorstel(&row(json!({"lastPayStatus": "Open"})), Some(1234.5));
         assert_eq!(
             built.title,
-            "Betaallink opvragen: btw-aangifte 3e kwartaal 2026"
+            "Betaallink opvragen: btw-aangifte «3e kwartaal 2026»"
         );
         assert_eq!(built.body, Value::Null);
         let lines: Vec<(&str, &str)> = built
@@ -271,7 +269,7 @@ mod tests {
             .iter()
             .map(|l| (l.label.as_str(), l.value.as_str()))
             .collect();
-        assert!(lines.contains(&("Aangifte", "btw-aangifte 3e kwartaal 2026")));
+        assert!(lines.contains(&("Aangifte", "btw-aangifte «3e kwartaal 2026»")));
         assert!(lines.contains(&("Te betalen", "1234,50")));
         assert!(
             lines

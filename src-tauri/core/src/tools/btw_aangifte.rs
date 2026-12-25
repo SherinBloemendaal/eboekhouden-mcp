@@ -265,10 +265,14 @@ fn number(value: Option<&Value>) -> Result<f64, String> {
             .ok_or_else(|| "e-Boekhouden gaf een bedrag dat EB MCP niet kan lezen".to_owned()),
         Some(Value::String(text)) if text.trim().is_empty() => Ok(0.0),
         Some(Value::String(text)) => text.trim().replace(',', ".").parse().map_err(|_| {
-            format!("e-Boekhouden gaf een bedrag dat EB MCP niet kan lezen: {text:?}")
+            format!(
+                "e-Boekhouden gaf een bedrag dat EB MCP niet kan lezen: {}",
+                theirs(text)
+            )
         }),
         Some(other) => Err(format!(
-            "e-Boekhouden gaf een bedrag dat EB MCP niet kan lezen: {other}"
+            "e-Boekhouden gaf een bedrag dat EB MCP niet kan lezen: {}",
+            theirs(other.to_string())
         )),
     }
 }
@@ -366,11 +370,11 @@ impl BtwPeriode {
         (self.jaar, last, days_in((self.jaar, last)))
     }
 
-    fn naam(self) -> String {
+    fn naam(self) -> Words {
         match self.soort {
-            "M" => format!("{} {}", MAANDEN[(self.id - 1) as usize], self.jaar),
-            "K" => format!("{}e kwartaal {}", self.id, self.jaar),
-            _ => format!("jaar {}", self.jaar),
+            "M" => ours!("{} {}", MAANDEN[(self.id - 1) as usize], self.jaar),
+            "K" => ours!("{}e kwartaal {}", self.id, self.jaar),
+            _ => ours!("jaar {}", self.jaar),
         }
     }
 
@@ -499,15 +503,15 @@ impl IcpPeriode {
         }
     }
 
-    fn naam(self) -> String {
+    fn naam(self) -> Words {
         match self.soort {
-            "M" => format!("{} {}", MAANDEN[(self.id - 1) as usize], self.jaar),
+            "M" => ours!("{} {}", MAANDEN[(self.id - 1) as usize], self.jaar),
             "2M" => {
                 let first = self.first_month() as usize;
-                format!("{}/{} {}", MAANDEN[first - 1], MAANDEN[first], self.jaar)
+                ours!("{}/{} {}", MAANDEN[first - 1], MAANDEN[first], self.jaar)
             }
-            "K" => format!("{}e kwartaal {}", self.id, self.jaar),
-            _ => format!("jaar {}", self.jaar),
+            "K" => ours!("{}e kwartaal {}", self.id, self.jaar),
+            _ => ours!("jaar {}", self.jaar),
         }
     }
 

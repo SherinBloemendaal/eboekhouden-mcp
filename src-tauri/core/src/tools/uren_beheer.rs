@@ -943,7 +943,7 @@ impl EbMcp {
                     .get("bedrijf")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
-                let built = project_nieuw(&args, &known(naam.to_owned()), &gebruikers)?;
+                let built = project_nieuw(&args, known(naam), &gebruikers)?;
                 this.approve(&run, TOOL, &built, false).await?;
                 this.change(&run, "POST", "project", Some(&built.body))
                     .await
@@ -1056,10 +1056,10 @@ impl EbMcp {
                 };
                 let built = Built {
                     body: Value::Null,
-                    title: format!("Project verwijderen: {naam}"),
+                    title: ours!("Project verwijderen: {}", theirs(&naam)),
                     lines: vec![
-                        line("Project", &naam),
-                        line("Relatie", relatie),
+                        line("Project", theirs(&naam)),
+                        line("Relatie", theirs(&relatie)),
                         line("Omschrijving", known(text("omschrijving"))),
                         line(
                             "Gevolg",
@@ -1225,16 +1225,16 @@ impl EbMcp {
                 let naam = text("naam");
                 let built = Built {
                     body: Value::Null,
-                    title: format!("Activiteit verwijderen: {naam}"),
+                    title: ours!("Activiteit verwijderen: {}", theirs(&naam)),
                     lines: vec![
-                        line("Activiteit", &naam),
+                        line("Activiteit", theirs(&naam)),
                         line("Omschrijving", known(text("omschrijving"))),
                         line(
                             "Uurtarief",
                             activiteit
                                 .get("uurtarief")
                                 .and_then(Value::as_f64)
-                                .map_or("onbekend".to_owned(), write::euro),
+                                .map_or("onbekend".words(), write::euro),
                         ),
                         line(
                             "Gevolg",
@@ -1408,7 +1408,9 @@ impl EbMcp {
                     .get("relatieId")
                     .and_then(Value::as_u64)
                     .filter(|r| *r != 0)
-                    .ok_or_else(|| Halt::Error(format!("Factuur {nummer} heeft geen relatie")))?;
+                    .ok_or_else(|| {
+                        Halt::Error(format!("Factuur {} heeft geen relatie", theirs(&nummer)))
+                    })?;
                 let mut dagen = Vec::new();
                 for (id, uur) in &uren {
                     let dag = uur.get("datum").and_then(datum_of).ok_or_else(|| {

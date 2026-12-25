@@ -322,7 +322,7 @@ async fn a_payment_says_that_its_invoice_still_waits() {
     let one = open.proposal(id).await;
     let warning = json!({
         "kind": "invoice_waits", "mutation": null, "proposals": [invoice.to_string()],
-        "text": format!("factuur HE-26-4417 moet eerst geboekt zijn: dat is voorstel {invoice}")
+        "text": format!("eerst moet voorstel {invoice} geboekt zijn, dat is factuur «HE-26-4417»")
     });
     assert_eq!(invoice_waits(&one), std::slice::from_ref(&warning));
     let words = one["words"].as_array().unwrap();

@@ -187,7 +187,7 @@ impl RegelContext {
             .find(|b| b.code.eq_ignore_ascii_case(code))
             .ok_or_else(|| {
                 format!(
-                    "Btw-code {code:?} biedt het formulier vandaag niet aan bij {}{}. Kies uit: {}",
+                    "Btw-code {code} biedt het formulier vandaag niet aan bij {}{}. Kies uit: {}",
                     soort.naam(),
                     if self.uitgebreid {
                         ""
@@ -196,9 +196,10 @@ impl RegelContext {
                     },
                     allowed
                         .iter()
-                        .map(|b| b.code.as_str())
+                        .map(|b| theirs(&b.code).to_string())
                         .collect::<Vec<_>>()
-                        .join(", ")
+                        .join(", "),
+                    code = theirs(code)
                 )
             })
     }
@@ -285,28 +286,28 @@ impl Regel {
     }
 
     /// The rule in the words of the form, for the approval window.
-    fn fields(&self, ctx: &RegelContext) -> Vec<(&'static str, String)> {
-        let mut fields = Vec::new();
+    fn fields(&self, ctx: &RegelContext) -> Vec<(&'static str, Words)> {
+        let mut fields: Vec<(&'static str, Words)> = Vec::new();
         if let Some(text) = &self.omschrijving {
-            fields.push(("Omschrijving bevat", text.clone()));
+            fields.push(("Omschrijving bevat", theirs(text)));
         }
         if let Some(text) = &self.omschrijving2 {
-            fields.push(("En bevat ook", text.clone()));
+            fields.push(("En bevat ook", theirs(text)));
         }
-        fields.push(("Soort bankregel", self.bij_af.api().to_owned()));
+        fields.push(("Soort bankregel", self.bij_af.api().words()));
         if let Some(van) = self.bedrag_van {
             fields.push(("Bedrag vanaf", write::euro(van)));
         }
         if let Some(tot) = self.bedrag_tot {
             fields.push(("Bedrag tot en met", write::euro(tot)));
         }
-        fields.push(("Boeken als", self.soort.naam().to_owned()));
+        fields.push(("Boeken als", self.soort.naam().words()));
         fields.push((
             "Tegenrekening",
-            rekening_naam(&ctx.rekeningen, self.tegenrekening),
+            theirs(rekening_naam(&ctx.rekeningen, self.tegenrekening)),
         ));
-        fields.push(("Btw-code", ctx.btw_naam(&self.btw_code)));
-        fields.push(("Actief", ja_nee(self.actief).to_owned()));
+        fields.push(("Btw-code", theirs(ctx.btw_naam(&self.btw_code))));
+        fields.push(("Actief", ja_nee(self.actief).words()));
         fields
     }
 
@@ -341,11 +342,7 @@ impl Regel {
         (RegelSoort::voor(self.bij_af) != self.soort).then(|| {
             line(
                 "Let op",
-                format!(
-                    "een {} wordt geboekt als {}; meestal hoort bij een bijschrijving Geld ontvangen en bij een afschrijving Geld uitgegeven",
-                    self.bij_af.api().to_lowercase(),
-                    self.soort.naam()
-                ),
+                ours!("een {} wordt geboekt als {}; meestal hoort bij een bijschrijving Geld ontvangen en bij een afschrijving Geld uitgegeven", words::field(&self.bij_af.api().to_lowercase()), self.soort.naam()),
             )
         })
     }
@@ -423,7 +420,7 @@ fn importregel_nieuw(args: &ImportregelToevoegenArgs, ctx: &RegelContext) -> Res
     ));
     Ok(Built {
         body: regel.body(None),
-        title: format!("Importregel toevoegen: {}", regel.naam()),
+        title: ours!("Importregel toevoegen: {}", theirs(regel.naam())),
         lines,
     })
 }
@@ -503,7 +500,7 @@ fn importregel_gewijzigd(
         None => {}
     }
     regel.check()?;
-    let mut lines = vec![line("Importregel", before.naam())];
+    let mut lines = vec![line("Importregel", theirs(before.naam()))];
     let changed = changes(&before.fields(ctx), &regel.fields(ctx));
     if changed.is_empty() {
         return Err("Er is niets gewijzigd: geef aan wat er anders moet".into());
@@ -519,7 +516,7 @@ fn importregel_gewijzigd(
     let id = now.get("id").and_then(Value::as_u64).unwrap_or(args.id);
     Ok(Built {
         body: regel.body(Some(id)),
-        title: format!("Importregel wijzigen: {}", before.naam()),
+        title: ours!("Importregel wijzigen: {}", theirs(before.naam())),
         lines,
     })
 }
@@ -537,7 +534,7 @@ fn importregel_weg(now: &Value, ctx: &RegelContext) -> Result<Built, String> {
     ));
     Ok(Built {
         body: Value::Null,
-        title: format!("Importregel verwijderen: {}", regel.naam()),
+        title: ours!("Importregel verwijderen: {}", theirs(regel.naam())),
         lines,
     })
 }
@@ -565,11 +562,11 @@ fn importregels_verwerken_built(
             .and_then(Value::as_str)
             .unwrap_or_default();
         lines.push(line(
-            &format!("Bankregel {}", at + 1),
+            ours!("Bankregel {}", at + 1),
             if rekening.is_empty() {
                 bankregel.label()
             } else {
-                format!("{}, op {rekening}", bankregel.label())
+                ours!("{}, op {}", bankregel.label(), theirs(rekening))
             },
         ));
     }
@@ -578,7 +575,7 @@ fn importregels_verwerken_built(
     }
     for (at, row) in regels.iter().enumerate() {
         lines.push(line(
-            &format!("Importregel {}", at + 1),
+            ours!("Importregel {}", at + 1),
             crate::listed::cells(row, &["id"]),
         ));
     }
@@ -633,13 +630,6 @@ fn bankregel_opmerking_built(
         });
     }
     body.insert("opmerking".into(), json!(nieuw));
-    let shown = |text: &str| {
-        if text.is_empty() {
-            "(geen)".to_owned()
-        } else {
-            text.to_owned()
-        }
-    };
     let what = if nieuw.is_empty() {
         "Opmerking bij bankregel wissen"
     } else {
@@ -647,11 +637,11 @@ fn bankregel_opmerking_built(
     };
     Ok(Built {
         body: Value::Object(body),
-        title: format!("{what}: {}", write::euro(bankregel.bedrag)),
+        title: ours!("{}: {}", what, write::euro(bankregel.bedrag)),
         lines: vec![
             line("Bankregel", bankregel.label()),
-            line("Opmerking nu", shown(&nu)),
-            line("Nieuwe opmerking", shown(nieuw)),
+            line("Opmerking nu", theirs_or(&nu, "(geen)")),
+            line("Nieuwe opmerking", theirs_or(nieuw, "(geen)")),
         ],
     })
 }
@@ -989,7 +979,7 @@ mod tests {
         built
             .lines
             .iter()
-            .map(|l| (l.label.clone(), l.value.clone()))
+            .map(|l| (l.label.to_string(), l.value.to_string()))
             .collect()
     }
 
@@ -1003,12 +993,12 @@ mod tests {
         );
         assert_eq!(
             built.title,
-            "Importregel toevoegen: \"Triodos\" (afschrijving)"
+            "Importregel toevoegen: «\"Triodos\" (afschrijving)»"
         );
         let lines = label_values(&built);
         assert!(lines.contains(&("Boeken als".into(), "Geld uitgegeven".into())));
-        assert!(lines.contains(&("Tegenrekening".into(), "4550 Bankkosten".into())));
-        assert!(lines.contains(&("Btw-code".into(), "GEEN (Geen btw)".into())));
+        assert!(lines.contains(&("Tegenrekening".into(), "«4550 Bankkosten»".into())));
+        assert!(lines.contains(&("Btw-code".into(), "«GEEN (Geen btw)»".into())));
         assert!(!lines.iter().any(|(l, _)| l == "Let op"));
     }
 
@@ -1123,11 +1113,11 @@ mod tests {
             lines[0],
             (
                 "Importregel".into(),
-                "\"Triodos\" en vanaf 5,00 (afschrijving)".into()
+                "«\"Triodos\" en vanaf 5,00 (afschrijving)»".into()
             )
         );
-        assert!(lines.contains(&("Tegenrekening was".into(), "4550 Bankkosten".into())));
-        assert!(lines.contains(&("Tegenrekening wordt".into(), "1010 Bank".into())));
+        assert!(lines.contains(&("Tegenrekening was".into(), "«4550 Bankkosten»".into())));
+        assert!(lines.contains(&("Tegenrekening wordt".into(), "«1010 Bank»".into())));
         assert!(lines.contains(&("Bedrag vanaf was".into(), "5,00".into())));
         assert!(lines.contains(&("Bedrag vanaf wordt".into(), "(leeg)".into())));
         assert!(!lines.iter().any(|(l, _)| l.starts_with("Btw")));
@@ -1282,7 +1272,7 @@ mod tests {
         assert_eq!(built.body, Value::Null);
         assert_eq!(
             built.title,
-            "Importregel verwijderen: \"Triodos\" en vanaf 5,00 (afschrijving)"
+            "Importregel verwijderen: «\"Triodos\" en vanaf 5,00 (afschrijving)»"
         );
         assert!(
             built
@@ -1314,11 +1304,11 @@ mod tests {
         let value = |label: &str| &lines.iter().find(|(l, _)| l == label).unwrap().1;
         assert_eq!(
             value("Bankregel 1"),
-            "06-11-2026, -2,00: Parkeergarage (id 7), op NL20INGB0001234567"
+            "-2,00 van 06-11-2026 (id 7): «Parkeergarage», op «NL20INGB0001234567»"
         );
         assert_eq!(
             value("Bankregel 2"),
-            "07-11-2026, 121,00: Factuur F1 (id 8)"
+            "121,00 van 07-11-2026 (id 8): «Factuur F1»"
         );
         for part in ["Afschrijving", "Triodos", "5,00", "4550"] {
             assert!(value("Importregel 1").contains(part), "{part}");
@@ -1363,10 +1353,11 @@ mod tests {
             vec![
                 (
                     "Bankregel".into(),
-                    "06-11-2026, -2,00: BCK*Parkeergarage Dams Groningen (id 465233844)".into()
+                    "-2,00 van 06-11-2026 (id 465233844): «BCK*Parkeergarage Dams Groningen»"
+                        .into()
                 ),
                 ("Opmerking nu".into(), "(geen)".into()),
-                ("Nieuwe opmerking".into(), "wacht op factuur".into()),
+                ("Nieuwe opmerking".into(), "«wacht op factuur»".into()),
             ]
         );
 

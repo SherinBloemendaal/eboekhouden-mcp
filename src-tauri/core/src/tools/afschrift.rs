@@ -87,7 +87,8 @@ const TOO_BIG: &str = "Het bestand is groter dan 5 MB; splits het in delen";
 fn checked(name: String, bytes: Vec<u8>) -> Result<(String, Vec<u8>), String> {
     if bytes.starts_with(b"%PDF") || bytes.starts_with(b"PK") || bytes.contains(&0) {
         return Err(format!(
-            "{name} is geen csv: EB MCP leest een afschrift als tekst met een regel per boeking. Exporteer het bij de bank als csv."
+            "{name} is geen csv: EB MCP leest een afschrift als tekst met een regel per boeking. Exporteer het bij de bank als csv.",
+            name = theirs(&name)
         ));
     }
     Ok((name, bytes))
@@ -160,16 +161,16 @@ fn statement_of(
                 "e-Boekhouden biedt in deze administratie geen rekening aan om een afschrift op in te lezen".to_owned()
             } else {
                 format!(
-                    "Op rekening {code:?} kan e-Boekhouden geen afschrift inlezen. Het biedt aan: {}",
-                    ledgers.iter().map(Ledger::label).collect::<Vec<_>>().join(", ")
-                )
+                    "Op rekening {code} kan e-Boekhouden geen afschrift inlezen. Het biedt aan: {}",
+                    ledgers.iter().map(|l| theirs(l.label()).to_string()).collect::<Vec<_>>().join(", "), code = theirs(code))
             }
         })?;
     statement.ledgers = ledgers;
     let totals = statement.totals(&statement.rows());
     if totals.lines == 0 {
         return Err(format!(
-            "{name} heeft geen regel met een datum en een bedrag in de gekozen kolommen. Er is niets voorgelegd."
+            "{name} heeft geen regel met een datum en een bedrag in de gekozen kolommen. Er is niets voorgelegd.",
+            name = theirs(name)
         ));
     }
     Ok(statement)
@@ -585,7 +586,7 @@ mod tests {
                     rekening: "1830".into(),
                     ..args()
                 },
-                "Het biedt aan: 1010 Bank, 1820 Credit card",
+                "Het biedt aan: «1010 Bank», «1820 Credit card»",
             ),
             (
                 AfschriftInlezenArgs {
@@ -596,7 +597,7 @@ mod tests {
                     }),
                     ..args()
                 },
-                "geen kolom \"Boekdatum\"",
+                "geen kolom «Boekdatum»",
             ),
             (
                 AfschriftInlezenArgs {

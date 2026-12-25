@@ -708,8 +708,8 @@ async fn an_invoice_of_a_bulk_mail_that_was_cut_off_is_remembered() {
             lines
                 .iter()
                 .any(|l| l.label == "Let op, al eerder verstuurd"
-                    && l.value
-                        .contains(&format!("factuur F00013 in voorstel {id}"))),
+                    && l.value.contains(&format!("voorstel {id} (gevraagd op "))
+                    && l.value.contains("«factuur F00013»")),
             "{lines:?}"
         );
     }

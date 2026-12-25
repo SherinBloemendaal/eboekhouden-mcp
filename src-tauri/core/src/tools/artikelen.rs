@@ -120,15 +120,6 @@ fn euros(value: f64, what: &str) -> Result<f64, String> {
     Ok(write::round_cents(value))
 }
 
-/// A text for the approval, whole.
-fn shown(text: &str) -> String {
-    if text.is_empty() {
-        "(leeg)".to_owned()
-    } else {
-        text.to_owned()
-    }
-}
-
 /// A text field of a record read from e-Boekhouden ("" when it is missing or null).
 fn text_of(record: &Value, key: &str) -> String {
     record
@@ -172,8 +163,7 @@ mod tests {
     #[test]
     fn a_long_description_stands_whole_in_the_proposal() {
         let long = "x".repeat(2000);
-        assert_eq!(shown(&long), long);
-        assert_eq!(shown(""), "(leeg)");
+        assert_eq!(theirs(&long), format!("«{long}»"));
     }
 
     const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -466,7 +456,7 @@ mod tests {
         assert!(!is_error, "{text}");
         let id = waiting_id(&text);
         let up = proposal(id);
-        assert_eq!(up.title, "Product UUR2 toevoegen");
+        assert_eq!(up.title, "Product «UUR2» toevoegen");
         assert!(!up.danger);
         assert!(
             up.lines
@@ -546,7 +536,7 @@ mod tests {
         let id = waiting_id(&text);
         let up = proposal(id);
         assert!(up.danger);
-        assert_eq!(up.title, "Eenheid uur verwijderen");
+        assert_eq!(up.title, "Eenheid «uur» verwijderen");
         assert!(state.approvals.decide(id, false, 4));
         settled(&state, id).await;
         assert_eq!(changed().len(), before, "a refused delete sends nothing");
@@ -600,13 +590,11 @@ mod tests {
         assert!(up.danger);
         assert_eq!(
             up.title,
-            "Standaard factuur Maandelijks onderhoud verwijderen"
+            "Standaard factuur «Maandelijks onderhoud» verwijderen"
         );
         assert!(
-            up.lines
-                .iter()
-                .any(|l| l.label == "Regel 1"
-                    && l.value == "1 x Onderhoud: 50,00 per stuk excl. btw"),
+            up.lines.iter().any(|l| l.label == "Regel 1"
+                && l.value == "1 x voor 50,00 per stuk excl. btw: «Onderhoud»"),
             "{:?}",
             up.lines
         );

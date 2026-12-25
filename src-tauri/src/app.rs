@@ -1409,7 +1409,7 @@ pub fn run() {
 mod tests {
     use super::*;
 
-    fn proposal(id: u64, title: &str) -> approvals::Proposal {
+    fn proposal(id: u64, title: &'static str) -> approvals::Proposal {
         approvals::Proposal {
             revision: 1,
             stopped: None,
@@ -1524,7 +1524,7 @@ mod tests {
     #[test]
     fn a_click_on_a_notification_opens_its_own_proposal() {
         let one = [proposal(8, "Derde")];
-        let many: Vec<_> = (10..15).map(|n| proposal(n, &format!("Nr {n}"))).collect();
+        let many: Vec<_> = (10..15).map(|n| proposal(n, "Nog een")).collect();
         // A click opens the one proposal, or the page with all of them.
         assert_eq!(notification_route(&one), "/akkoord?open=8");
         assert_eq!(notification_route(&many), "/akkoord");

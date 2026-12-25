@@ -468,7 +468,7 @@ fn statement_record(clock: &Clock, sheet: &statement::Statement) -> ApprovalDeta
                 STATEMENT_ID,
                 KORENBLOEM,
                 "afschrift_inlezen",
-                sheet.title(),
+                sheet.title().to_string(),
                 Vec::new(),
                 None,
                 ApprovalStatus::Waiting,
@@ -480,8 +480,8 @@ fn statement_record(clock: &Clock, sheet: &statement::Statement) -> ApprovalDeta
         .lines()
         .into_iter()
         .map(|line| ProposalLine {
-            label: line.label,
-            value: line.value,
+            label: line.label.to_string(),
+            value: line.value.to_string(),
         })
         .collect();
     proposal.statement = Some(sheet.info().into());

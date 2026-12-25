@@ -18,6 +18,7 @@ use tokio_tungstenite::tungstenite::protocol::Role;
 use url::Url;
 
 use crate::ebapi::{auth_token, cookie_header, with_set_cookies};
+use crate::words::theirs;
 
 /// SignalR's record separator.
 const RS: char = '\u{1e}';
@@ -63,22 +64,22 @@ pub fn outcome_of(message: &str) -> Option<Outcome> {
                 })
                 .unwrap_or_else(|| "e-Boekhouden gaf een fout zonder uitleg".into());
             Some(if target == "unhandledError" {
-                Outcome::Unclear(text)
+                Outcome::Unclear(theirs(text).to_string())
             } else {
                 Outcome::Refused(text)
             })
         }
         // The hub closed the connection, or completed the call with an error of its own.
         (Some(7), _) => Some(Outcome::Unclear(
-            json.get("error")
-                .and_then(Value::as_str)
-                .unwrap_or("e-Boekhouden sloot de verbinding")
-                .to_owned(),
+            json.get("error").and_then(Value::as_str).map_or_else(
+                || "e-Boekhouden sloot de verbinding".to_owned(),
+                |error| theirs(error).to_string(),
+            ),
         )),
         (Some(3), _) => json
             .get("error")
             .and_then(Value::as_str)
-            .map(|e| Outcome::Unclear(e.to_owned())),
+            .map(|e| Outcome::Unclear(theirs(e).to_string())),
         _ => None,
     }
 }
@@ -186,7 +187,10 @@ pub async fn invoke(
                         .ok()
                         .and_then(|j| j.get("error").and_then(Value::as_str).map(str::to_owned))
                     {
-                        return Err(format!("e-Boekhouden weigerde de verbinding: {error}"));
+                        return Err(format!(
+                            "e-Boekhouden weigerde de verbinding: {}",
+                            theirs(error)
+                        ));
                     }
                     let call = json!({"type": 1, "invocationId": "0", "target": target, "arguments": [argument]});
                     // Once more: getting this far took a few calls, each of up to half a minute.

@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 
 use crate::approvals::{Line, line};
 use crate::readable;
+use crate::words::{Said, Words, figures, theirs};
 
 /// Year, month, day.
 pub type Date = (i32, u32, u32);
@@ -239,8 +240,8 @@ pub fn iso((y, m, d): Date) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-pub fn dutch((y, m, d): Date) -> String {
-    format!("{d:02}-{m:02}-{y:04}")
+pub fn dutch((y, m, d): Date) -> Words {
+    figures(format!("{d:02}-{m:02}-{y:04}"))
 }
 
 /// An amount in cents, as banks write it: "-24,00", "2.000,04", "1,234.56", "12.5", "€ 3,10", "3,10-", "+5".
@@ -316,7 +317,7 @@ pub fn amount(text: &str) -> Option<i64> {
 }
 
 /// Cents as "1.234,56" or "-24,00".
-pub fn euro(cents: i64) -> String {
+pub fn euro(cents: i64) -> Words {
     let (sign, cents) = (if cents < 0 { "-" } else { "" }, cents.unsigned_abs());
     let whole = (cents / 100).to_string();
     let mut grouped = String::new();
@@ -326,7 +327,7 @@ pub fn euro(cents: i64) -> String {
         }
         grouped.push(c);
     }
-    format!("{sign}{grouped},{:02}", cents % 100)
+    figures(format!("{sign}{grouped},{:02}", cents % 100))
 }
 
 /// Which columns of the file mean what, and where the lines begin.
@@ -701,7 +702,12 @@ impl Statement {
     /// A rule from a tool's arguments.
     pub fn rule_of(&self, arg: &SkipArg, by: By) -> Result<Rule, String> {
         let day = |text: &str| {
-            date(text).ok_or_else(|| format!("{text:?} is geen datum; schrijf JJJJ-MM-DD"))
+            date(text).ok_or_else(|| {
+                format!(
+                    "{text} is geen datum; schrijf JJJJ-MM-DD",
+                    text = theirs(text)
+                )
+            })
         };
         let mut tests = Vec::new();
         if let Some(text) = arg.omschrijving_bevat.as_deref().map(str::trim) {
@@ -742,7 +748,12 @@ impl Statement {
         {
             Some("bij") => tests.push(Test::Incoming),
             Some("af") => tests.push(Test::Outgoing),
-            Some(other) => return Err(format!("richting is \"bij\" of \"af\", niet {other:?}")),
+            Some(other) => {
+                return Err(format!(
+                    "richting is \"bij\" of \"af\", niet {other}",
+                    other = theirs(other)
+                ));
+            }
             None => {}
         }
         if arg.wegvallend == Some(true) {
@@ -821,8 +832,8 @@ impl Statement {
     }
 
     /// The title of the proposal, which follows what the user ticks.
-    pub fn title(&self) -> String {
-        format!("Afschrift inlezen: {}", self.file_name)
+    pub fn title(&self) -> Words {
+        ours!("Afschrift inlezen: {}", theirs(&self.file_name))
     }
 
     /// The proposal's lines: what the queue shows of the statement.
@@ -831,10 +842,10 @@ impl Statement {
         let totals = self.totals(&rows);
         let plural = |n: usize| if n == 1 { "regel" } else { "regels" };
         let mut lines = vec![
-            line("Bestand", &self.file_name),
+            line("Bestand", theirs(&self.file_name)),
             line(
                 "Herkend als",
-                format!(
+                ours!(
                     "csv met {}, {} {} met een datum en een bedrag",
                     self.table.delimiter_name(),
                     totals.lines,
@@ -843,61 +854,64 @@ impl Statement {
             ),
             line(
                 "Rekening",
-                self.ledgers
-                    .get(self.ledger)
-                    .map(Ledger::label)
-                    .unwrap_or_default(),
+                theirs(
+                    self.ledgers
+                        .get(self.ledger)
+                        .map(Ledger::label)
+                        .unwrap_or_default(),
+                ),
             ),
         ];
         let period = match (&totals.first, &totals.last) {
-            (Some(first), Some(last)) => format!(
+            (Some(first), Some(last)) => ours!(
                 ", {} t/m {}",
                 date(first).map(dutch).unwrap_or_default(),
                 date(last).map(dutch).unwrap_or_default()
             ),
-            _ => String::new(),
+            _ => Words::default(),
         };
         lines.push(line(
             "Gaat mee",
-            format!(
-                "{} {}{period}, samen {}",
+            ours!(
+                "{}, {} {}{}",
+                euro(totals.cents),
                 totals.included,
                 plural(totals.included),
-                euro(totals.cents)
+                period
             ),
         ));
         if totals.skipped > 0 {
-            let mut parts: Vec<String> = self
+            let mut parts: Vec<Words> = self
                 .rules
                 .iter()
                 .enumerate()
                 .filter(|(i, rule)| rule.on && totals.per_rule[*i] > 0)
                 .map(|(i, rule)| {
-                    format!(
+                    ours!(
                         "{} ({})",
-                        rule.label(&self.table.header),
+                        theirs(rule.label(&self.table.header)),
                         totals.per_rule[i]
                     )
                 })
                 .collect();
             let by_hand = rows.iter().filter(|r| r.out == Some(Out::User)).count();
             if by_hand > 0 {
-                parts.push(format!("zelf uitgezet ({by_hand})"));
+                parts.push(ours!("zelf uitgezet ({})", by_hand));
             }
             lines.push(line(
                 "Overgeslagen",
-                format!(
+                ours!(
                     "{} {}: {}",
                     totals.skipped,
                     plural(totals.skipped),
-                    parts.join(", ")
+                    Words::join(parts, ", ")
                 ),
             ));
         }
         if totals.unreadable > 0 {
             lines.push(line(
                 "Niet te lezen",
-                format!(
+                ours!(
                     "{} {} zonder datum of bedrag",
                     totals.unreadable,
                     plural(totals.unreadable)
@@ -913,24 +927,24 @@ impl Statement {
             },
         ));
         // Every one of them: a yes is to these lines and not to how many there are.
-        let along: Vec<String> = rows
+        let along: Vec<Words> = rows
             .iter()
             .filter(|row| row.included)
             .map(|row| {
-                format!(
-                    "{}: € {}, {}",
+                ours!(
+                    "€ {} op {}: {}",
+                    row.cents.map(euro).unwrap_or_default(),
                     row.date
                         .as_deref()
                         .and_then(date)
                         .map(dutch)
                         .unwrap_or_default(),
-                    row.cents.map(euro).unwrap_or_default(),
-                    readable::one_line(&row.description)
+                    theirs(readable::on_one_line(&row.description))
                 )
             })
             .collect();
         if !along.is_empty() {
-            lines.push(line("De regels die meegaan", along.join("\n")));
+            lines.push(line("De regels die meegaan", Words::join(along, "\n")));
         }
         lines
     }
@@ -938,14 +952,14 @@ impl Statement {
     /// Takes over what this statement has from e-Boekhouden and from the call, as `made` has it from a moment ago. What the user
     /// left on the sheet stays. What the account it is read in on was called and is called, when that is another: an account
     /// is known by its id, since that is where the lines go.
-    pub fn renew(&mut self, made: &Statement) -> Option<(String, String)> {
+    pub fn renew(&mut self, made: &Statement) -> Option<(Words, Words)> {
         let was = self.ledgers.get(self.ledger).cloned();
         let same = |l: &Ledger| was.as_ref().is_some_and(|was| was.id == l.id);
         self.ledger = made.ledgers.iter().position(same).unwrap_or(made.ledger);
         self.ledgers = made.ledgers.clone();
         self.file_name = made.file_name.clone();
         let now = self.ledgers.get(self.ledger).cloned();
-        let label = |ledger: Option<Ledger>| ledger.map_or_else(String::new, |l| l.label());
+        let label = |ledger: Option<Ledger>| ledger.map_or("(geen)".words(), |l| theirs(l.label()));
         (was != now).then(|| (label(was), label(now)))
     }
 
@@ -1277,8 +1291,9 @@ impl Statement {
             .position(|h| h.trim().eq_ignore_ascii_case(name.trim()))
             .ok_or_else(|| {
                 format!(
-                    "Het bestand heeft geen kolom {name:?}; de kolommen zijn: {}",
-                    self.table.header.join(", ")
+                    "Het bestand heeft geen kolom {name}; de kolommen zijn: {}",
+                    Words::join(self.table.header.iter().map(theirs), ", "),
+                    name = theirs(name)
                 )
             })
     }
@@ -1591,7 +1606,7 @@ mod tests {
             statement
                 .column("Saldo")
                 .unwrap_err()
-                .contains("Datum, Omschrijving, Bedrag")
+                .contains("«Datum», «Omschrijving», «Bedrag»")
         );
     }
 
@@ -1745,19 +1760,19 @@ mod tests {
         let lines: Vec<(String, String)> = statement
             .lines()
             .into_iter()
-            .map(|l| (l.label, l.value))
+            .map(|l| (l.label.to_string(), l.value.to_string()))
             .collect();
-        assert_eq!(lines[2], ("Rekening".into(), "1820 Credit card".into()));
+        assert_eq!(lines[2], ("Rekening".into(), "«1820 Credit card»".into()));
         assert_eq!(
             lines[3],
             (
                 "Gaat mee".into(),
-                "2 regels, 19-10-2026 t/m 26-10-2026, samen 0,00".into()
+                "0,00, 2 regels, 19-10-2026 t/m 26-10-2026".into()
             )
         );
         assert_eq!(
             lines[4].1,
-            "4 regels: Datum t/m 07-06-2026 (1), Omschrijving bevat BETALING ONTVANGEN (1), Omschrijving bevat kosten (1), zelf uitgezet (1)"
+            "4 regels: «Datum t/m 07-06-2026» (1), «Omschrijving bevat BETALING ONTVANGEN» (1), «Omschrijving bevat kosten» (1), zelf uitgezet (1)"
         );
         // Each line that goes along, and none that does not.
         let along = lines.last().unwrap();
@@ -1766,8 +1781,8 @@ mod tests {
         assert!(
             along
                 .1
-                .starts_with("26-10-2026: € 2.000,04, BETALING ONTVANGEN")
-                && along.1.contains("\n19-10-2026: € -2.000,04, CORRECTIE"),
+                .starts_with("€ 2.000,04 op 26-10-2026: «BETALING ONTVANGEN")
+                && along.1.contains("\n€ -2.000,04 op 19-10-2026: «CORRECTIE"),
             "{}",
             along.1
         );

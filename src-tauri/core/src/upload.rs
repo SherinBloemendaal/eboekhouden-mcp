@@ -10,6 +10,8 @@
 
 use base64::Engine;
 
+use crate::words::{Words, theirs};
+
 /// The web app's own limit, as for a file by path or in base64.
 const MAX: u64 = 5120 * 1024;
 
@@ -33,10 +35,11 @@ impl Fetched {
     }
 
     /// The approval line for the file: the upload id and the start of its hash, so the yes covers this file.
-    pub fn line(&self, id: &str) -> String {
-        format!(
-            "{id} (sha256 {})",
-            &self.sha256[..self.sha256.len().min(12)]
+    pub fn line(&self, id: &str) -> Words {
+        ours!(
+            "{} (sha256 {})",
+            theirs(id),
+            theirs(&self.sha256[..self.sha256.len().min(12)])
         )
     }
 }
@@ -79,7 +82,8 @@ pub(crate) async fn fetch(id: &str) -> Result<Fetched, String> {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
     {
         return Err(format!(
-            "{id} is geen upload_id: dat begint met up_ en komt uit uploads.link_maken"
+            "{} is geen upload_id: dat begint met up_ en komt uit uploads.link_maken",
+            theirs(id)
         ));
     }
     let (base, token) = config()?;
@@ -230,7 +234,7 @@ mod tests {
             b"%PDF-1.7 bon"
         );
         // Of the bytes that came, and not what the service says of them.
-        assert_eq!(f.line("up_goed"), "up_goed (sha256 1c76e1a26952)");
+        assert_eq!(f.line("up_goed"), "«up_goed» (sha256 «1c76e1a26952»)");
         assert!(fetch("up_weg").await.unwrap_err().contains("verlopen"));
     }
 }
