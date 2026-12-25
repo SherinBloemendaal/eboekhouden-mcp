@@ -871,15 +871,11 @@ async fn a_mail_that_went_to_some_is_not_said_not_to_have_gone() {
         let said = open.confirm("/proposals", &statement).await.json();
         let outcome = if count == 0 { "not_done" } else { "not_known" };
         assert_eq!(said["parts"][0]["outcome"], outcome);
-        let error = open
-            .fake
-            .state
-            .approvals
-            .get(id)
-            .unwrap()
-            .record
-            .error
-            .unwrap();
+        let record = open.fake.state.approvals.get(id).unwrap().record;
+        let (status, error) = (record.status, record.error.or(record.note).unwrap());
+        // In the history too, so a mail of the same invoice says so before it is asked.
+        let unknown = matches!(status, Status::Unknown);
+        assert_eq!(unknown, count == 1, "{status:?}");
         assert!(error.contains(words), "{error}");
         assert_eq!(open.fake.sent().len(), 1, "and it goes no further");
     }

@@ -1155,12 +1155,10 @@ impl Run {
     }
 
     /// e-Boekhouden took the last request and answered in words that it did not do it. When the same `answer` says that something of it was
-    /// done, to one of several addresses, that stays.
+    /// done, to one of several addresses, that stays: then nobody knows which part.
     fn said_no(&self, answer: &Value, why: String) -> Halt {
         if some_was_done(answer) {
-            return Halt::Error(format!(
-                "{why}. Een deel kan wel zijn gedaan: kijk in e-Boekhouden voordat iemand het opnieuw probeert"
-            ));
+            return self.nobody_knows(format!("{why}. Een deel kan wel zijn gedaan"));
         }
         if let Some(write) = &self.write {
             write.progress().last_done = false;
@@ -5592,7 +5590,14 @@ impl EbMcp {
                         "De gebruiker heeft het goedgekeurd; is de wijziging fout, herstel haar dan met een nieuwe wijziging.",
                     approvals::Status::Unknown =>
                         "De gebruiker heeft het goedgekeurd en of het is uitgevoerd, is niet zeker: kijk eerst in e-Boekhouden.",
-                    _ => "Er is niets gewijzigd in e-Boekhouden.",
+                    // It can have failed halfway, with a part of it done.
+                    approvals::Status::Failed =>
+                        "Het is geprobeerd en ging mis. Een deel kan wel zijn uitgevoerd: kijk met akkoord_status wat er in fout staat, voordat je iets opnieuw doet.",
+                    approvals::Status::Waiting
+                    | approvals::Status::Refused
+                    | approvals::Status::Lapsed
+                    | approvals::Status::Withdrawn
+                    | approvals::Status::Returned => "Er is niets gewijzigd in e-Boekhouden.",
                 }
             )),
         }
