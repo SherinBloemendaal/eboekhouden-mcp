@@ -154,6 +154,9 @@ pub struct AppState {
     pub at_turn: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     #[cfg(test)]
     pub look_wait: Mutex<Option<Duration>>,
+    /// How long a yes to a question counts, as if the machine slept while it was open.
+    #[cfg(test)]
+    pub answer_wait: Mutex<Option<Duration>>,
     /// And right after its first request came back, or was held back.
     #[cfg(test)]
     pub after_turn: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
@@ -237,6 +240,8 @@ impl AppState {
             at_turn: Mutex::default(),
             #[cfg(test)]
             look_wait: Mutex::default(),
+            #[cfg(test)]
+            answer_wait: Mutex::default(),
             #[cfg(test)]
             after_turn: Mutex::default(),
             yeses: OnceLock::new(),
@@ -348,6 +353,12 @@ impl AppState {
     #[cfg(test)]
     pub(crate) fn runs_on(&self, ms: u64) {
         self.clock.ran.fetch_add(ms, Ordering::SeqCst);
+    }
+
+    /// The time in seconds since 1970, when it can be believed for throwing something away.
+    #[cfg(unix)]
+    pub(crate) fn believed_s(&self) -> Option<u64> {
+        self.clock.see(now_ms()).map(|now| now / 1000)
     }
 
     pub(crate) fn minute_at(&self, now: u64) {

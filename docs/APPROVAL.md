@@ -311,6 +311,15 @@ A proposal waits seven days, then it lapses. A question that nobody answers is n
 own answer to the question (or a window) approves it, never `akkoord_geven`. Where `akkoord_geven` does approve, a yes counts for half
 an hour, and `wacht_tot` says that moment.
 
+**These times go by two clocks** (`core/src/until.rs`), and are over as soon as either says so: that of the machine, and one that nobody sets and that goes on while the machine sleeps. The clock of tokio stands
+still then on a Mac, so 10 seconds between a look and its request could be a night.
+- The 10 seconds within which a change leaves after its look. After a sleep it is looked at once more. A series (`facturen_mailen`) that began stops there, says which went, and is not tried again.
+- The five minutes for an answer to a question. A yes that comes later is no answer, and it goes on waiting; a no is a no at any time.
+- The half hour for a word in the chat. After a restart what is left of it is told by the clock of the machine alone.
+- A yes from a question or the chat is good for half an hour until its first request leaves. One from the window of the app has no end: who closes the laptop finds it carried out when it opens again, after a new look.
+
+A change without a yes (`auto`) has none of these.
+
 **A file is believed no further than it can be checked.** Its SHA-256 says that it is whole, and not who wrote it. So the title and the
 lines the user reads are made from what is compared after his yes, the company's name comes from the account list, and how it is
 asked from the tool and the settings. It waits until seven days from now at most, also when a clock ran ahead. That there was a warning, or a look that failed, is kept, and the words for it are made anew. A copy under another number is set

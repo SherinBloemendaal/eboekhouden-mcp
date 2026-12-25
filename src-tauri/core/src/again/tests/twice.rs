@@ -1453,3 +1453,36 @@ async fn a_bank_line_stays_used_when_the_history_is_cleared() {
     assert_eq!(fake.ended(edit).await.status, Status::Done);
     assert!(done_already(&fake, waits).is_some());
 }
+
+/// Two yeses in the chat at one moment, and the first one has it. The second hears that it does not wait any more, and never that nothing was changed
+/// and that it can be asked anew: that would book it twice.
+#[tokio::test]
+async fn a_second_yes_in_the_chat_does_not_say_that_nothing_was_changed() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let id = fake
+        .talk()
+        .await
+        .call("mutatie_toevoegen", booking())
+        .await
+        .id();
+    let tools = crate::tools::EbMcp::new(fake.state.clone());
+    let approvals = &fake.state.approvals;
+    let asked_at = approvals.get(id).unwrap().record.proposal.asked_at;
+    assert_eq!(tools.too_old_for_chat(id, asked_at, asked_at), None);
+    fake.answer("POST mutatie", json!({"__wait": true}));
+    assert!(approvals.decide(id, true, now_ms()));
+    let running = |status| matches!(status, Status::Running);
+    assert!(running(approvals.get(id).unwrap().record.status));
+    // By either clock.
+    for now in [asked_at, asked_at + 31 * 60 * 1000] {
+        let said = tools.too_old_for_chat(id, asked_at, now).unwrap();
+        assert!(
+            said.contains("wacht niet meer op akkoord") && !said.contains("niets gewijzigd"),
+            "{said}"
+        );
+        assert!(running(approvals.get(id).unwrap().record.status));
+    }
+    fake.go_on.add_permits(1);
+    assert_eq!(fake.ended(id).await.status, Status::Done);
+    assert_eq!(fake.sent().len(), 1);
+}

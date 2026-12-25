@@ -807,6 +807,12 @@ async fn each_proposal_says_how_it_can_be_approved() {
         open.proposal(asked).await["ways"],
         json!(["client", "chat"])
     );
+    // The machine slept since, or its clock was set back.
+    state.approvals.asked_long_ago(asked);
+    assert_eq!(open.proposal(asked).await["ways"], json!(["client"]));
+    let mut again = booking();
+    again["omschrijving"] = json!("Parkeren, en nog eens");
+    let asked = talk.call("mutatie_toevoegen", again).await.id();
     state.approvals.put_question(asked, None).unwrap();
     assert_eq!(open.proposal(asked).await["ways"], json!(["client"]));
     // What is too long for a question can be asked of him nowhere but in a window.

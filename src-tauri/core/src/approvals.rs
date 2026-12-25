@@ -41,6 +41,8 @@ use crate::readable;
 use crate::reqlog::{APP_VERSION, MASK, Outcome, RequestLog, shorten, without_pay_links};
 use crate::state::now_ms;
 use crate::statement::Statement;
+use crate::tools::CHAT_APPROVAL_MAX;
+use crate::until::{Now, Until};
 use crate::words::{Said, Words, figures, message, theirs};
 use crate::write::Soort;
 
@@ -1309,7 +1311,7 @@ struct Yes {
 /// Until when a yes is good, and what the mark of the last stop was when it was asked for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Good {
-    pub until: u64,
+    pub until: Until,
     pub stop_mark: String,
 }
 
@@ -1440,7 +1442,9 @@ struct Waiting {
     /// The mark of the last stop when that yes was given (`Yeses::mark`). `None`: there was one, and then it counts for nothing.
     stop_mark: Option<String>,
     /// Until when that yes is good, for one that ends by itself.
-    until: Option<u64>,
+    until: Option<Until>,
+    /// Until when a word in the chat counts as a yes to it (`akkoord_geven`).
+    chat: Until,
     /// Its first request was let go under that yes, so nobody can stop it any more.
     left: bool,
     /// Its question was put to the user by an AI client: only an answer to that question, or a window, may
@@ -1497,6 +1501,8 @@ pub struct Whole {
     pub before: bool,
     /// Its question went to the user by an AI client: no word in the chat counts for it any more.
     pub by_question: bool,
+    /// It was asked too long ago for a word in the chat.
+    pub too_late_in_chat: bool,
     /// What kind of mutation it books, and which one it changes.
     pub soort: Option<Soort>,
     pub changes: Option<u64>,
@@ -1640,7 +1646,11 @@ impl Waiting {
     }
 
     /// A proposal from its file.
-    fn from_saved(saved: proposals::Again, bytes: Option<Arc<[u8]>>) -> Result<Self, String> {
+    fn from_saved(
+        saved: proposals::Again,
+        bytes: Option<Arc<[u8]>>,
+        asked_at: u64,
+    ) -> Result<Self, String> {
         let source = match (saved.source, &bytes) {
             (Some(source), Some(bytes)) => Some(source.whole(bytes.clone())),
             _ => None,
@@ -1697,6 +1707,7 @@ impl Waiting {
             yes: 0,
             stop_mark: None,
             until: None,
+            chat: Now::here().of_before(asked_at, CHAT_APPROVAL_MAX),
             left: false,
             by_question: saved.by_question,
             asked: saved.asked,
@@ -2388,6 +2399,7 @@ impl Approvals {
                 yes: 0,
                 stop_mark: None,
                 until: None,
+                chat: Now::here().within(CHAT_APPROVAL_MAX),
                 left: false,
                 file_hash: kept.source.as_ref().map(|s| hex(&s.bytes)),
                 by_question: false,
@@ -3145,7 +3157,7 @@ impl Approvals {
             return Err(NotLeft::Over);
         }
         let until = inner.running.get(&id).and_then(|waiting| waiting.until);
-        if until.is_some_and(|until| now_ms() >= until) {
+        if until.is_some_and(|until| until.is_over(Now::here())) {
             return Err(NotLeft::Expired);
         }
         // No yes outlives a stop, also not when that is over by now.
@@ -3162,11 +3174,26 @@ impl Approvals {
         Ok(())
     }
 
+    /// As if the machine slept since it was asked, or its clock was set back.
+    #[cfg(test)]
+    pub fn asked_long_ago(&self, id: u64) {
+        let mut inner = self.lock();
+        let waiting = inner.pending.get_mut(&id).unwrap();
+        waiting.chat = Now::here().within(std::time::Duration::ZERO);
+    }
+
+    /// How long a word in the chat still counts for it: nothing for one that does not wait.
+    pub fn left_in_chat(&self, id: u64) -> std::time::Duration {
+        let inner = self.lock();
+        let waiting = inner.pending.get(&id);
+        waiting.map_or_else(Default::default, |waiting| waiting.chat.left(Now::here()))
+    }
+
     /// Whether the yes that has it running was good until a moment that is over by now.
     pub fn is_over(&self, id: u64) -> bool {
         let inner = self.lock();
         let until = inner.running.get(&id).and_then(|waiting| waiting.until);
-        until.is_some_and(|until| now_ms() >= until)
+        until.is_some_and(|until| until.is_over(Now::here()))
     }
 
     /// The request did not leave after all.
@@ -3649,6 +3676,11 @@ impl Approvals {
             waiting.pays = pays;
             (waiting.stop_mark, waiting.until) = match yes.good {
                 Some(good) => (Some(good.stop_mark), Some(good.until)),
+                // Said in an AI client it is for now, and not for when the machine wakes up tomorrow.
+                None if matches!(yes.place, Place::Chat | Place::Question) => (
+                    self.stop_mark(),
+                    Some(Now::here().within(CHAT_APPROVAL_MAX)),
+                ),
                 None => (self.stop_mark(), None),
             };
             waiting.seen = waiting.kept.shown.clone();
@@ -3874,6 +3906,7 @@ impl Approvals {
             before: proposal.stopped.as_ref().is_some_and(|s| s.before)
                 || waiting.is_some_and(|w| w.blocked),
             by_question: waiting.is_some_and(|w| w.by_question),
+            too_late_in_chat: waiting.is_some_and(|w| w.chat.is_over(Now::here())),
             soort: waiting.and_then(|w| soort_of(&w.kept.shown.body)),
             changes: detail.args["nr"]
                 .as_u64()
@@ -4897,7 +4930,9 @@ impl Approvals {
             let waiting = saved
                 .waiting
                 .ok_or_else(|| "it does not say what waits".to_owned())
-                .and_then(|again| Waiting::from_saved(again, bytes));
+                .and_then(|again| {
+                    Waiting::from_saved(again, bytes, detail.record.proposal.asked_at)
+                });
             match waiting {
                 Ok(mut waiting) => {
                     believed(&mut detail, &mut waiting, now);
@@ -5780,7 +5815,7 @@ mod tests {
         for (asked_for, leaves) in [("a", Err(NotLeft::Stopped)), ("b", Ok(()))] {
             let (proposal, _told) = up(&approvals, ask(Uuid::nil(), asked_for), of(asked_for), 1);
             let good = Good {
-                until: now_ms() + 60_000,
+                until: Now::here().until(std::time::Duration::from_secs(60)),
                 stop_mark: asked_for.into(),
             };
             let given = approvals.approve_same(&[proposal.id], &good, &|_, _| true, 2);
@@ -5791,6 +5826,70 @@ mod tests {
                 leaves,
                 "{asked_for}"
             );
+        }
+    }
+
+    /// A yes said in an AI client is for now. One in the window of the app stays until its turn, also when a laptop was closed in between.
+    #[test]
+    fn a_yes_in_an_ai_client_ends_by_itself() {
+        for (place, ends) in [
+            (Some(Place::Chat), true),
+            (Some(Place::Question), true),
+            (None, false),
+        ] {
+            let (approvals, mut work) = running();
+            let (proposal, _told) = up(&approvals, ask(Uuid::nil(), "Tol"), technical(), 1);
+            let id = proposal.id;
+            let given = match place {
+                Some(place) => approvals.approve_in_chat(id, Some(1), place, "ja".into(), 2),
+                None => approvals.approve_shown(id, 1, 2),
+            };
+            assert_eq!(given, Ok(()));
+            let yes = turn(&mut work);
+            let until = approvals.lock().running[&id].until;
+            assert_eq!(until.is_some(), ends);
+            if let Some(until) = until {
+                let left = until.left(Now::here());
+                assert!(left <= CHAT_APPROVAL_MAX && left > CHAT_APPROVAL_MAX / 2);
+                // The machine slept before its turn came.
+                approvals.lock().running.get_mut(&id).unwrap().until =
+                    Some(Now::here().within(std::time::Duration::ZERO));
+                assert_eq!(approvals.sending(id, Some(yes)), Err(NotLeft::Expired));
+            } else {
+                assert_eq!(approvals.sending(id, Some(yes)), Ok(()));
+            }
+        }
+    }
+
+    /// The last look at the time, in the step in which the request leaves, goes by both clocks: also when the one of the machine was set back since.
+    #[test]
+    fn nothing_begins_to_leave_when_either_clock_says_it_is_over() {
+        let here = Now::here();
+        let minute = std::time::Duration::from_secs(60);
+        for (what, until, leaves) in [
+            ("neither", here.until(minute), Ok(())),
+            (
+                "the time that went by",
+                Now::at(1 << 40, 0).until(std::time::Duration::ZERO),
+                Err(NotLeft::Expired),
+            ),
+            (
+                "the clock of the machine",
+                Now::at(1, 1 << 40).until(minute),
+                Err(NotLeft::Expired),
+            ),
+        ] {
+            let (approvals, mut work) = running();
+            let (proposal, _told) = up(&approvals, ask(Uuid::nil(), what), technical(), 1);
+            let good = Good {
+                until,
+                stop_mark: approvals.stop_mark().unwrap(),
+            };
+            let given = approvals.approve_same(&[proposal.id], &good, &|_, _| true, 2);
+            assert!(given[0].1.is_some());
+            let yes = turn(&mut work);
+            assert_eq!(approvals.is_over(proposal.id), leaves.is_err(), "{what}");
+            assert_eq!(approvals.sending(proposal.id, Some(yes)), leaves, "{what}");
         }
     }
 

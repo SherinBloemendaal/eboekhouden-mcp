@@ -120,7 +120,8 @@ impl Ways {
             return Vec::new();
         }
         let until = proposal.asked_at + crate::tools::CHAT_APPROVAL_MAX.as_millis() as u64;
-        let chat = self.chat && !proposal.danger && !whole.by_question && self.now <= until;
+        let in_time = self.now <= until && !whole.too_late_in_chat;
+        let chat = self.chat && !proposal.danger && !whole.by_question && in_time;
         // One that is too long for a question is not put as one (`question::too_long`). With the most that can stand above it, for how
         // often it will have been put by then is not known.
         let most = Put {

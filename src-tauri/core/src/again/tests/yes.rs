@@ -221,6 +221,64 @@ async fn a_ticket_is_good_once_and_only_with_a_good_check() {
     }
 }
 
+/// Its time is over: by the word of the checker, by our own look before it is asked, and by the one after it, that took too long. Each throws the ticket
+/// away and says so, once: of a ticket that is not there any more nobody knows here what became of it.
+#[tokio::test]
+async fn a_yes_that_is_over_says_so_once() {
+    for (otherwise, life, pause, signature) in [
+        ("echo '{\"good\": false, \"why\": \"over\"}'", 60, 0, "late"),
+        (NO, 1, 1_100, "good"),
+        (
+            "sleep 2.2; echo '{\"good\": true, \"device\": \"x\"}'",
+            // Whole seconds count in a statement, so more than one is left when the checker is asked.
+            2,
+            0,
+            "slow",
+        ),
+    ] {
+        let fake = Fake::new(Rights::ASK).await.serve(false).await;
+        let id = fake.talk().await.call("factuur_mailen", mail()).await.id();
+        let checker = checker(&fake, otherwise);
+        let life = Duration::from_secs(life);
+        fake.state.open_yeses_for(&fake.dir, Some(checker), life);
+        let open = Open::new(fake).await;
+        let statement = open.ask(&[id]).await;
+        tokio::time::sleep(Duration::from_millis(pause)).await;
+        let given = given(&statement, signature);
+        let said = open.give("/proposals/confirm", &given).await;
+        assert_eq!(said.refused(), is(409, "no_approval"), "{signature}");
+        assert_eq!(said.json()["reason"], "over", "{signature}");
+        let again = open.give("/proposals/confirm", &given).await;
+        assert_eq!(again.refused(), is(409, "no_approval"), "{signature}");
+        assert_eq!(again.json()["reason"], Value::Null, "{signature}");
+        // Nothing began: it waits, no try is written down, and nothing went out.
+        assert!(open.tries().await.is_empty() && open.fake.sent().is_empty());
+        assert_eq!(open.fake.state.approvals.count(), 1);
+    }
+}
+
+/// Two calls with one yes that the checker finds over at one moment: one of them had the ticket.
+#[tokio::test]
+async fn of_two_that_are_over_one_says_so() {
+    let fake = Fake::new(Rights::ASK).await;
+    let checker = checker(
+        &fake,
+        "sleep 0.3; echo '{\"good\": false, \"why\": \"over\"}'",
+    );
+    fake.state.open_yeses(&fake.dir, Some(checker));
+    let open = Open::new(fake).await;
+    let given = given(&open.prepare("/test", test_draws()).await, "late");
+    let (one, other) = tokio::join!(
+        open.give("/test/confirm", &given),
+        open.give("/test/confirm", &given)
+    );
+    let reasons = [&one, &other].map(|said| {
+        assert_eq!(said.refused(), is(409, "no_approval"));
+        said.json()["reason"].clone()
+    });
+    assert!(reasons.contains(&json!("over")) && reasons.contains(&Value::Null));
+}
+
 /// Whatever the checker does but its one good line is no, and leaves the ticket.
 #[tokio::test]
 async fn anything_else_of_the_checker_is_no() {
@@ -515,7 +573,7 @@ async fn a_yes_that_is_over_does_not_leave() {
     let waits = open.proposal(first).await;
     assert_eq!(waits["state"], "waiting");
     let words = waits["words"][0]["value"].as_str().unwrap();
-    assert!(words.contains("een paar minuten geldig"), "{words}");
+    assert!(words.contains("maar een beperkte tijd geldig"), "{words}");
     // One that is over before it is given is no yes at all.
     let statement = open.ask(&[first]).await;
     tokio::time::sleep(Duration::from_millis(3100)).await;

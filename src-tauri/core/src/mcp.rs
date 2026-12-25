@@ -1101,21 +1101,27 @@ mod tests {
         );
         assert_eq!(seen.lock().unwrap().len(), 1);
 
-        // A proposal older than the half hour is taken back instead of approved.
+        // A proposal older than the half hour is taken back instead of approved. By the clock of the machine, and by the time that went by when
+        // that clock was set back or the machine slept.
         let booking_again = booking.clone();
-        let (_, text) = call(7, "mutatie_toevoegen", booking).await;
-        let old = waiting_id(&text);
-        state.approvals.age_for_test(old, 31 * 60 * 1000);
-        let (is_error, text) = call(
-            8,
-            "akkoord_geven",
-            serde_json::json!({"voorstel_id": old, "antwoord_van_de_gebruiker": "ja"}),
-        )
-        .await;
-        assert!(is_error && text.contains("ouder dan 30 minuten"), "{text}");
-        let record = settled(&state, old).await;
-        assert_eq!(record.status, crate::approvals::Status::Withdrawn);
-        assert_eq!(seen.lock().unwrap().len(), 1, "nothing more went out");
+        for (nth, by_the_clock) in [(7, true), (17, false)] {
+            let (_, text) = call(nth, "mutatie_toevoegen", booking.clone()).await;
+            let old = waiting_id(&text);
+            match by_the_clock {
+                true => state.approvals.age_for_test(old, 31 * 60 * 1000),
+                false => state.approvals.asked_long_ago(old),
+            }
+            let (is_error, text) = call(
+                nth + 1,
+                "akkoord_geven",
+                serde_json::json!({"voorstel_id": old, "antwoord_van_de_gebruiker": "ja"}),
+            )
+            .await;
+            assert!(is_error && text.contains("ouder dan 30 minuten"), "{text}");
+            let record = settled(&state, old).await;
+            assert_eq!(record.status, crate::approvals::Status::Withdrawn);
+            assert_eq!(seen.lock().unwrap().len(), 1, "nothing more went out");
+        }
 
         // The user's words cannot be checked on a server, so the chat approves adding and changing only: a
         // deletion, something that goes out or a far-reaching change stays where it is.

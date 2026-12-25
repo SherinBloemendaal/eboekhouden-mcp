@@ -1,6 +1,7 @@
 //! Calls to e-Boekhouden's internal API (`/v1/api/...`), GET only, with the
 //! session's cookies, a rate limit per account and a shared back-off after errors.
 
+use crate::until::{Now, Until};
 use crate::words::theirs;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -1522,7 +1523,7 @@ pub struct Seen {
     /// The first call that said nothing about what e-Boekhouden has (`ApiCall::unread`): why, and in its own words.
     pub unread: std::sync::Mutex<Option<(Unread, String)>>,
     /// When the last call ended.
-    pub last: std::sync::Mutex<Option<TokioInstant>>,
+    pub last: std::sync::Mutex<Option<Now>>,
 }
 
 tokio::task_local! {
@@ -1537,7 +1538,7 @@ pub async fn watching<T>(seen: Arc<Seen>, run: impl Future<Output = T>) -> T {
 /// Notes a call for the run that made it, if anyone watches it.
 pub fn saw(call: &ApiCall, had_session: bool) {
     let _ = SEEN.try_with(|seen| {
-        *seen.last.lock().unwrap_or_else(|e| e.into_inner()) = Some(TokioInstant::now());
+        *seen.last.lock().unwrap_or_else(|e| e.into_inner()) = Some(Now::here());
         if call.unread() {
             seen.unread
                 .lock()
@@ -1558,12 +1559,13 @@ pub fn saw(call: &ApiCall, had_session: bool) {
 
 tokio::task_local! {
     /// The moment by which the running task's call must have left (`leaving_by`).
-    static LEAVE_BY: TokioInstant;
+    static LEAVE_BY: Until;
 }
 
 /// Runs `call`, which stops before it leaves when that is not possible by `by`: a change that follows a look at
-/// what is there now goes right after it or not at all, however long the rate limit or a new sign-in takes.
-pub async fn leaving_by<T>(by: TokioInstant, call: impl Future<Output = T>) -> T {
+/// what is there now goes right after it or not at all, however long the rate limit or a new sign-in takes. A machine that slept in
+/// between did not look a moment ago.
+pub async fn leaving_by<T>(by: Until, call: impl Future<Output = T>) -> T {
     LEAVE_BY.scope(by, call).await
 }
 
@@ -1589,9 +1591,7 @@ pub fn is_a_change() -> bool {
 
 /// How long the running task's call has left; `None` when nothing limits it.
 fn left() -> Option<Duration> {
-    LEAVE_BY
-        .try_with(|by| by.saturating_duration_since(TokioInstant::now()))
-        .ok()
+    LEAVE_BY.try_with(|by| by.left(Now::here())).ok()
 }
 
 /// Whether the running task's call may still leave: asked right before it does.
@@ -1603,7 +1603,7 @@ pub(crate) fn may_leave() -> Result<(), String> {
 }
 
 /// Why a change did not leave: the look before it was too long ago by the time its turn came.
-pub const TOO_LATE: &str = "Er is niets verstuurd: tussen het nakijken en het versturen zat te veel tijd, omdat EB MCP op zijn beurt bij e-Boekhouden wachtte.";
+pub const TOO_LATE: &str = "Er is niets verstuurd: tussen het nakijken en het versturen zat te veel tijd. EB MCP wachtte op zijn beurt bij e-Boekhouden, of de computer sliep.";
 
 /// Runs `calls` in the lane of `account`: its calls to e-Boekhouden count against that account's own minute and its
 /// own places at a time. Calls made outside any lane (a sign-in, which has no account's session yet) share one lane.
@@ -1862,6 +1862,23 @@ mod tests {
         assert!(call.ok(), "{call:?}");
         assert_eq!(call.rows, Some(2));
         assert!(call.bytes > 0);
+    }
+
+    /// The look before a change was a moment ago by the clock that stands still while the machine sleeps, and hours ago by the one that does not.
+    #[tokio::test]
+    async fn a_change_does_not_leave_on_a_look_of_before_a_sleep() {
+        let client = EbClient::new(&mock().await);
+        let (cookies, ten) = (cookies(), Duration::from_secs(10));
+        for (by, leaves) in [
+            (Now::here().within(ten), true),
+            (Now::at(1 << 40, 0).within(Duration::ZERO), false),
+            (Now::at(1, 1 << 40).within(ten), false),
+        ] {
+            let send = client.send(&cookies, "POST", "import/verwerk", &[], None);
+            let call = leaving_by(by, send).await;
+            assert_eq!(call.went, leaves, "{by:?}");
+            assert_eq!(call.error.as_deref() == Some(TOO_LATE), !leaves);
+        }
     }
 
     #[tokio::test]

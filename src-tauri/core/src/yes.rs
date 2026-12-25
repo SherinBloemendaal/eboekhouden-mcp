@@ -22,6 +22,7 @@
 //! each stop, and stays when the stop is over. A yes keeps the mark that was there when it was
 //! asked for, and is worth nothing once there is another ([`Yeses::mark`]).
 
+use crate::until::{Now, Until};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -154,14 +155,14 @@ pub struct Says {
 
 impl Says {
     /// The statement itself. This is the one place it is written, and it is written once.
-    fn statement(&self, ticket: &str, until: u64) -> String {
+    fn statement(&self, ticket: &str, until: Until) -> String {
         json!({
             "format": FORMAT,
             "action": self.form.action,
             "server": SERVER,
             "form": self.form.form,
             "ticket": ticket,
-            "expires": stamp(until),
+            "expires": stamp(until.stamp()),
             "about": self.about,
             "mark": self.mark,
         })
@@ -178,6 +179,8 @@ pub enum No {
     Stopped,
     /// The ticket is not one of its own, is over, or was used.
     NoApproval,
+    /// The ticket was there and its time was over. It is thrown away in the same step, so nothing was done with it and nothing will be.
+    Over,
     /// The check is not good, with the word of the checker when it gave one.
     Refused(Option<&'static str>),
     /// So many other yeses were being checked that this one was not looked at.
@@ -194,11 +197,20 @@ impl No {
         match self {
             No::Off => (403, "confirm_off"),
             No::Stopped => (403, "stopped"),
-            No::NoApproval => (409, "no_approval"),
+            No::NoApproval | No::Over => (409, "no_approval"),
             No::Refused(_) => (403, "proof_refused"),
             No::Busy => (503, "busy"),
             No::AppTooOld => (409, "app_too_old"),
             No::TooLarge => (409, "too_large"),
+        }
+    }
+
+    /// More than the code says, as a word a program acts on.
+    pub fn reason(self) -> Option<&'static str> {
+        match self {
+            No::Over => Some(OVER),
+            No::Refused(why) => why,
+            _ => None,
         }
     }
 
@@ -210,6 +222,9 @@ impl No {
             }
             No::NoApproval => {
                 "Er is niets gebeurd: dit akkoord is niet voorbereid, te oud of al gebruikt. Vraag het opnieuw."
+            }
+            No::Over => {
+                "Er is niets gebeurd: de tijd van dit akkoord is voorbij. Vraag het opnieuw."
             }
             No::Refused(_) => {
                 "Er is niets gebeurd: niet is gebleken dat dit akkoord van de eigenaar is."
@@ -290,7 +305,10 @@ pub struct Checker {
 }
 
 /// The words it has for a no.
-const WHYS: [&str; 5] = ["list", "device", "may", "statement", "signature"];
+const WHYS: [&str; 6] = ["list", "device", "may", "statement", "signature", OVER];
+
+/// The one of them that is about the time, and comes after the signature: nobody gets this far who cannot sign.
+const OVER: &str = "over";
 
 impl Checker {
     /// The one of root.
@@ -327,7 +345,10 @@ impl Checker {
             return Err(No::Busy);
         }
         match tokio::time::timeout_at(until, self.ask(question.as_bytes())).await {
-            Ok(Some(line)) => heard(&line).map_err(No::Refused),
+            Ok(Some(line)) => heard(&line).map_err(|why| match why {
+                Some(OVER) => No::Over,
+                why => No::Refused(why),
+            }),
             _ => Err(No::Refused(None)),
         }
     }
@@ -408,7 +429,7 @@ struct Kept {
     says: Says,
     /// The very bytes the app was given.
     statement: String,
-    until: u64,
+    until: Until,
 }
 
 /// A yes that was good. Its ticket is gone.
@@ -419,8 +440,8 @@ pub struct Taken {
     pub device: String,
     /// A fingerprint of the signature.
     pub proof: String,
-    /// When its time is over, in seconds since 1970.
-    pub until: u64,
+    /// When its time is over, by both clocks.
+    pub until: Until,
     /// The mark of the last stop when it was asked for: what an action holds against the one of
     /// the moment, as late as it can.
     pub mark: String,
@@ -470,8 +491,8 @@ impl Taken {
 
     /// Whether its time is over. An action looks at this in the same step in which it writes
     /// down that it begins.
-    pub fn over(&self, now: u64) -> bool {
-        now >= self.until
+    pub fn over(&self, now: Now) -> bool {
+        self.until.is_over(now)
     }
 }
 
@@ -563,7 +584,7 @@ impl Yeses {
     /// that takes. It waits for nobody but the disk, so that lock may be one that blocks.
     pub fn still(&self, taken: &Taken, now: &Says) -> Result<(), Lost> {
         let held = self.held();
-        if taken.over(now_s()) {
+        if taken.over(Now::here()) {
             return Err(Lost::Expired);
         }
         if !taken.holds(now) {
@@ -600,11 +621,11 @@ impl Yeses {
     /// ones about the same thing stay: the computer would else end the yes that is being given
     /// on the phone.
     pub fn keep(&self, thing: &str, says: Says) -> Result<String, No> {
-        self.keep_at(thing, says, now_s())
+        self.keep_at(thing, says, Now::here())
     }
 
-    fn keep_at(&self, thing: &str, says: Says, now: u64) -> Result<String, No> {
-        let (ticket, until) = (crate::secrets::new_token(), now + self.life.as_secs());
+    fn keep_at(&self, thing: &str, says: Says, now: Now) -> Result<String, No> {
+        let (ticket, until) = (crate::secrets::new_token(), now.until(self.life));
         let statement = says.statement(&ticket, until);
         if statement.len() > MOST {
             return Err(No::TooLarge);
@@ -616,13 +637,13 @@ impl Yeses {
             None if Form::through_a_stop(says.form.action) => String::new(),
             None => return Err(No::Stopped),
         };
-        held.tickets.retain(|_, one| one.until > now);
+        held.tickets.retain(|_, one| !one.until.is_over(now));
         // The one that ends first makes room.
         while held.tickets.len() >= KEPT {
             let first = held
                 .tickets
                 .iter()
-                .min_by_key(|(_, one)| one.until)
+                .min_by_key(|(_, one)| one.until.order())
                 .map(|(ticket, _)| ticket.clone());
             first.and_then(|ticket| held.tickets.remove(&ticket));
         }
@@ -639,14 +660,18 @@ impl Yeses {
         Ok(statement)
     }
 
-    /// The statement of a ticket, when it is one of this action and this thing and its time is
-    /// not over.
-    fn kept(&self, action: &str, thing: &str, ticket: &str, now: u64) -> Option<String> {
-        self.held()
-            .tickets
-            .get(ticket)
-            .filter(|one| one.says.form.action == action && one.thing == thing && one.until > now)
-            .map(|one| one.statement.clone())
+    /// The statement of a ticket, when it is one of this action and this thing. One whose time is
+    /// over is thrown away here, and that is said.
+    fn kept(&self, action: &str, thing: &str, ticket: &str, now: Now) -> Result<String, No> {
+        let mut held = self.held();
+        let kept = held.tickets.get(ticket);
+        let kept = kept.filter(|one| one.says.form.action == action && one.thing == thing);
+        let kept = kept.ok_or(No::NoApproval)?;
+        if kept.until.is_over(now) {
+            held.tickets.remove(ticket);
+            return Err(No::Over);
+        }
+        Ok(kept.statement.clone())
     }
 
     /// Take the yes to an action on `thing`: have it checked and use its ticket up. The ticket
@@ -656,14 +681,22 @@ impl Yeses {
     /// The caller asked [`Yeses::takes`] first.
     pub async fn take(&self, action: &str, thing: &str, given: Given) -> Result<Taken, No> {
         let checker = self.checker.as_ref().ok_or(No::Off)?;
-        let statement = self
-            .kept(action, thing, &given.ticket, now_s())
-            .ok_or(No::NoApproval)?;
-        let device = checker
+        let statement = self.kept(action, thing, &given.ticket, Now::here())?;
+        let checked = checker
             .check(&self.running, action, &given, &statement)
-            .await?;
+            .await;
+        // Good or over, the ticket is gone. When another call took it while the program ran, or a stop, this one says nothing of what became
+        // of it.
+        if !matches!(checked, Ok(_) | Err(No::Over)) {
+            return Err(checked.err().unwrap_or(No::NoApproval));
+        }
         let mut held = self.held();
         let kept = held.tickets.remove(&given.ticket).ok_or(No::NoApproval)?;
+        let device = checked?;
+        // The program knows the clock of the machine alone, and it took some time.
+        if kept.until.is_over(Now::here()) {
+            return Err(No::Over);
+        }
         Ok(Taken {
             proof: crate::proposals::sha256(given.signature.as_bytes()),
             ticket: given.ticket,
@@ -716,7 +749,7 @@ impl Yeses {
     /// ends.
     pub fn resume(&self, taken: &Taken) -> Ended {
         let mut held = self.held();
-        if taken.over(now_s()) {
+        if taken.over(Now::here()) {
             return Ended::not_done(EXPIRED);
         }
         let Stopped::At(at) = self.stopped_as(&held) else {
@@ -915,7 +948,7 @@ mod tests {
     }
 
     /// As a good check leaves it.
-    fn taken(yeses: &Yeses, says: Says, until: u64) -> Taken {
+    fn taken(yeses: &Yeses, says: Says, until: Until) -> Taken {
         Taken {
             ticket: "t".into(),
             device: "d".into(),
@@ -931,25 +964,69 @@ mod tests {
     fn a_ticket_is_good_for_its_action_its_thing_and_its_time() {
         let home = Home::new();
         let yeses = yeses(home.path());
-        let statement = yeses.keep_at("a", says("x"), 100).unwrap();
+        let began = Now::at(100, 7);
+        let statement = yeses.keep_at("a", says("x"), began).unwrap();
         let ticket = ticket(&statement);
         let kept = |action, thing, now| yeses.kept(action, thing, &ticket, now);
         // The very bytes the app was given.
-        assert_eq!(
-            kept("level", "a", 100 + 5 * 60 - 1),
-            Some(statement.clone())
-        );
-        assert_eq!(kept("level", "a", 100 + 5 * 60), None);
-        assert_eq!(kept("level", "b", 100), None);
-        assert_eq!(kept("send", "a", 100), None);
-        assert_eq!(yeses.kept("level", "a", "x", 100), None);
+        assert_eq!(kept("level", "a", Now::at(399, 306)), Ok(statement.clone()));
+        // Of another thing or action it says nothing, and leaves it.
+        let late = Now::at(400, 307);
+        assert_eq!(kept("level", "b", late), Err(No::NoApproval));
+        assert_eq!(kept("send", "a", late), Err(No::NoApproval));
+        assert_eq!(yeses.kept("level", "a", "x", late), Err(No::NoApproval));
+        assert_eq!(kept("level", "a", began), Ok(statement.clone()));
+        // Over: thrown away and said, and then there is nothing to say it of.
+        assert_eq!(kept("level", "a", late), Err(No::Over));
+        assert_eq!(kept("level", "a", began), Err(No::NoApproval));
         let all: Value = serde_json::from_str(&statement).unwrap();
         assert_eq!(all["expires"], stamp(100 + 5 * 60));
         assert_eq!(all["server"], "books");
         assert!(ticket.len() >= 32 && ticket.bytes().all(|b| b.is_ascii_hexdigit()));
         assert_ne!(
             ticket,
-            self::ticket(&yeses.keep_at("a", says("x"), 100).unwrap())
+            self::ticket(&yeses.keep_at("a", says("x"), began).unwrap())
+        );
+    }
+
+    /// Somebody sets the clock of the machine back while the yes is on its way, or the machine sleeps: at none of the places that look at the time it
+    /// is good for longer.
+    #[test]
+    fn a_clock_that_is_set_back_makes_no_yes_longer() {
+        let home = Home::new();
+        let yeses = yeses(home.path());
+        let began = Now::at(10_000, 50);
+        for (now, over) in [
+            (Now::at(5_000, 349), false),
+            (Now::at(5_000, 350), true),
+            (Now::at(10_300, 60), true),
+        ] {
+            let ticket = ticket(&yeses.keep_at("a", says("x"), began).unwrap());
+            let kept = yeses.kept("level", "a", &ticket, now);
+            assert_eq!(kept.is_err(), over, "{now:?}");
+            assert_eq!(taken(&yeses, says("x"), began.until(LIFE)).over(now), over);
+        }
+        // What is thrown away for room goes by both as well.
+        yeses.keep_at("b", says("x"), Now::at(5_000, 350)).unwrap();
+        assert_eq!(yeses.held().tickets.len(), 1);
+        // The one that ends first by the clock nobody sets, also when the other one says it is the last.
+        let ends = |wall, gone| Now::at(wall, gone).until(LIFE).order();
+        assert!(ends(9_000, 60) < ends(5_000, 61));
+        assert!(ends(5_000, 60) < ends(5_001, 60));
+    }
+
+    /// The word a server gives with it, and the code the app knows already.
+    #[test]
+    fn over_is_said_as_no_approval_with_a_reason() {
+        assert_eq!(No::Over.code(), (409, "no_approval"));
+        assert_eq!(No::Over.reason(), Some("over"));
+        assert_eq!(No::NoApproval.code(), (409, "no_approval"));
+        assert_eq!(No::NoApproval.reason(), None);
+        assert_eq!(No::Refused(Some("may")).reason(), Some("may"));
+        assert_eq!(No::Refused(None).reason(), None);
+        assert_eq!(
+            heard(b"{\"good\":false,\"why\":\"over\"}\n"),
+            Err(Some(OVER))
         );
     }
 
@@ -960,15 +1037,25 @@ mod tests {
         // The second ends first, and is not the oldest one.
         let at = |n: u64| if n == 1 { 1_000 } else { 1_001 + n };
         let all: Vec<String> = (0..=KEPT as u64)
-            .map(|n| ticket(&yeses.keep_at("a", says("x"), at(n)).unwrap()))
+            .map(|n| {
+                ticket(
+                    &yeses
+                        .keep_at("a", says("x"), Now::at(at(n), at(n)))
+                        .unwrap(),
+                )
+            })
             .collect();
         assert_eq!(yeses.held().tickets.len(), KEPT);
         for (n, ticket) in all.iter().enumerate() {
-            let there = yeses.kept("level", "a", ticket, 1_100).is_some();
+            let there = yeses
+                .kept("level", "a", ticket, Now::at(1_100, 1_100))
+                .is_ok();
             assert_eq!(there, n != 1, "{n}");
         }
         // The ones whose time is over go by themselves.
-        yeses.keep_at("a", says("x"), 5_000).unwrap();
+        yeses
+            .keep_at("a", says("x"), Now::at(5_000, 5_000))
+            .unwrap();
         assert_eq!(yeses.held().tickets.len(), 1);
     }
 
@@ -1025,6 +1112,7 @@ mod tests {
             "{\"good\":false,\"device\":\"x\"}",
             "{\"good\":true,\"why\":\"list\"}",
             "{\"good\":false,\"why\":\"later\"}",
+            "{\"good\":true,\"why\":\"over\"}",
             "{\"good\":true,\"device\":\"x\",\"why\":\"list\"}",
             "{\"good\":true,\"device\":\"x\",\"also\":1}",
             "{\"good\":false,\"good\":true,\"device\":\"x\"}",
@@ -1216,10 +1304,14 @@ mod tests {
         let yeses = yeses(home.path());
         assert_eq!(yeses.resumes(RESUME), Err(NotStopped::Goes));
         yeses.stop().unwrap();
-        let far = u64::MAX;
+        let far = Now::here().until(LIFE);
         let given = taken(&yeses, yeses.resumes(RESUME).unwrap(), far);
         // Its time is over.
-        let late = taken(&yeses, yeses.resumes(RESUME).unwrap(), now_s());
+        let late = taken(
+            &yeses,
+            yeses.resumes(RESUME).unwrap(),
+            Now::here().until(Duration::ZERO),
+        );
         assert_eq!(yeses.resume(&late), Ended::not_done(EXPIRED));
         // Of another moment.
         let other = taken(&yeses, resumes(RESUME, 5), far);
@@ -1241,7 +1333,7 @@ mod tests {
         let home = Home::new();
         let yeses = yeses(home.path());
         let of = |says: &Says, until| taken(&yeses, says.clone(), until);
-        let (now, far) = (now_s(), u64::MAX);
+        let (now, far) = (Now::here().until(Duration::ZERO), Now::here().until(LIFE));
         assert_eq!(yeses.still(&of(&says("x"), far), &says("x")), Ok(()));
         assert_eq!(
             yeses.still(&of(&says("x"), now), &says("x")),
