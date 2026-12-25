@@ -124,7 +124,7 @@ therefore what is held against the second look.** Five places have to know it, a
 **Which tools.** `mutatie_toevoegen` and `mutatie_wijzigen` (a booking), `factuur_mailen` (a mail, with `totaal` of the invoice), `factuur_verwerken` (who and how much, from the row it
 reads already), `factuur_toevoegen`, `factuur_wijzigen` and `factuur_crediteren` (who). Everything else keeps its words. `for_good` follows from the kind: everything but `change`.
 
-**The name of a relatie** is read (`GET relatie/{id}`) for each relatie in the request, and stands in the words as well: "812 Houthandel De Eik", since those are
+**The name of a relatie** is read (`GET relatie/{id}`) for each relatie in the request, and stands in the words as well: "812 «Houthandel De Eik»", since those are
 what the question in the client shows today.
 
 - It is read before the bank line, whose reading begins the 10 seconds in which the change has to leave.
@@ -132,7 +132,7 @@ what the question in the client shows today.
   answer (204). One that the old mutation names keeps its number: it may be gone. So does every relatie where this user may not see them (403), as before there were names. Any other failure is no look.
 - An edit writes the whole mutation or invoice, so that is read once more after the names, as the last: what somebody else changed meanwhile is not put back.
 - A payment of more than ten relaties keeps the numbers: each name is a read, and there are 60 a minute.
-- **What waited since 0.10.0** becomes a new version at its yes, for every tool that has facts or other words now. Nothing is sent and it is asked again, as APPROVAL.md has it for another version of the program. The release notes say so. No special case for it.
+- **What waited since 0.10.0** becomes a new version at its yes, for every tool that has facts or other words now. Nothing is sent and it is asked again, as APPROVAL.md has it for another version of the program. The release notes say so. Since 0.14.1 a proposal in the words of an older version lapses at the start (APPROVAL.md).
 
 **The vat is said when it is sure and otherwise not.** e-Boekhouden works it out itself, and how it rounds is written nowhere. So:
 
@@ -189,6 +189,9 @@ Three pull requests: the queue (a no and a sending back for one version, the mar
 
 **The translation** (`owner/shapes.rs`) is one way and in one place: `ask` to `asks`, `auto` to `self`, `delete` to `remove`. All text of others goes through `readable`, as in the windows. It
 is the only file that knows the shapes of Gideon.
+
+**What somebody else wrote** stands between « and » in every text that is a sentence or a row of EB MCP: `words`, `warnings`, `what`, `stopped` (APPROVAL.md, "What the user reads hides nothing"). A field
+that holds only a name (`about`, a relatie, a ledger, a file) has no signs around it, and its blanks and hidden characters are counted and numbered. An error (`said`) is to be shown as somebody else's.
 
 **`warnings`** are the lines the queue adds, by their kind, and each line of a tool that begins with "Let op". The kind comes from where the line is made and not from its words. They
 stay in `words` as well. A warning names the other proposals it is about (`proposals`), only those that can still be opened, and the mutation that the one it is about made. A yes says only the kind and the words of it.
