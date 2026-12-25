@@ -1486,3 +1486,50 @@ async fn a_second_yes_in_the_chat_does_not_say_that_nothing_was_changed() {
     assert_eq!(fake.ended(id).await.status, Status::Done);
     assert_eq!(fake.sent().len(), 1);
 }
+
+/// Of a change that went wrong halfway nobody hears that nothing was changed when it is taken back: the whole of it would be done again.
+#[tokio::test]
+async fn taking_back_what_failed_does_not_say_that_nothing_was_changed() {
+    for gone in [1, 0] {
+        let fake = Fake::new(Rights::ASK).await.serve(false).await;
+        two_invoices(&fake);
+        let talk = fake.talk().await;
+        let id = talk.call("facturen_mailen", bulk()).await.id();
+        if gone == 1 {
+            let changed = json!([{"id": 13, "prijs": 900.0}]);
+            let (at, sent) = ("GET factuuritem/griditems 13", "POST factuur/mail");
+            fake.meanwhile(sent, 1, at, changed);
+        } else {
+            let no =
+                json!({"sendCount": 0, "errorCount": 1, "errorMessage": "Dit adres bestaat niet"});
+            fake.answer("POST factuur/mail", no);
+        }
+        assert!(fake.state.approvals.decide(id, true, now_ms()));
+        assert_eq!(fake.ended(id).await.status, Status::Failed);
+        assert_eq!(fake.state.approvals.get(id).unwrap().some_done, gone == 1);
+        let back = talk
+            .call("akkoord_intrekken", json!({"voorstel_id": id}))
+            .await;
+        assert!(back.error && back.text.contains("(status: mislukt)"));
+        assert!(
+            back.text.contains("Een deel kan wel zijn uitgevoerd")
+                && back.text.contains("akkoord_status")
+                && !back.text.contains("niets gewijzigd"),
+            "{}",
+            back.text
+        );
+    }
+    // The user said no: then it is nothing.
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let talk = fake.talk().await;
+    let id = talk.call("mutatie_toevoegen", booking()).await.id();
+    assert!(fake.state.approvals.decide(id, false, now_ms()));
+    let back = talk
+        .call("akkoord_intrekken", json!({"voorstel_id": id}))
+        .await;
+    assert!(
+        back.error && back.text.contains("Er is niets gewijzigd"),
+        "{}",
+        back.text
+    );
+}
