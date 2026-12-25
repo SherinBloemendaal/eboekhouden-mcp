@@ -30,19 +30,19 @@
     },
     {
       "label": "Rekening",
-      "value": "1010 Bank"
+      "value": "«1010 Bank»"
     },
     {
       "label": "Bankregel",
-      "value": "21-12-2026, -38,40: BAKKERIJ ZONNEVELD DUINZICHT (id 765); deze boeking verwerkt hem"
+      "value": "deze boeking verwerkt hem: -38,40 van 21-12-2026 (id 765): «BAKKERIJ ZONNEVELD DUINZICHT»"
     },
     {
       "label": "Bedragen",
-      "value": "inclusief btw"
+      "value": "incl. btw"
     },
     {
       "label": "Regel 1",
-      "value": "4550 Kantinekosten: 38,40 (BTW laag 9%)"
+      "value": "38,40 op «4550 Kantinekosten», btw «BTW laag 9%»"
     },
     {
       "label": "Totaal",

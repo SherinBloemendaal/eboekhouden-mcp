@@ -9,7 +9,7 @@
   },
   "right": "send",
   "about": "Zorggroep Het Lage Land",
-  "what": "Factuur 2026-0141 mailen",
+  "what": "Factuur «2026-0141» mailen",
   "total": "369050",
   "client": "Claude",
   "label": "Facturen december",
@@ -24,27 +24,27 @@
   "words": [
     {
       "label": "Aan",
-      "value": "Zorggroep Het Lage Land <administratie@lageland-zorg.example>"
+      "value": "«Zorggroep Het Lage Land» <«administratie@lageland-zorg.example»>"
     },
     {
       "label": "Van",
-      "value": "Noordduin Bouw <facturen@noordduin.example>"
+      "value": "«Noordduin Bouw» <«facturen@noordduin.example»>"
     },
     {
       "label": "Onderwerp",
-      "value": "Factuur 2026-0141 van Noordduin Bouw"
+      "value": "«Factuur 2026-0141 van Noordduin Bouw»"
     },
     {
       "label": "Tekst",
-      "value": "Beste administratie,\n\nIn de bijlage staat factuur 2026-0141 voor het herstel van de gevel aan de noordkant.\n\nWe krijgen het bedrag graag binnen 30 dagen.\n\nMet vriendelijke groet,\nNoordduin Bouw"
+      "value": "«Beste administratie,\n\nIn de bijlage staat factuur 2026-0141 voor het herstel van de gevel aan de noordkant.\n\nWe krijgen het bedrag graag binnen 30 dagen.\n\nMet vriendelijke groet,\nNoordduin Bouw»"
     },
     {
       "label": "Link",
-      "value": "\"Bekijk online\" gaat naar https://facturen.noordduin.example/2026-0141"
+      "value": "«Bekijk online» gaat naar «https://facturen.noordduin.example/2026-0141»"
     },
     {
       "label": "Bijlage",
-      "value": "factuur 2026-0141 als pdf, van 22-12-2026, betalen binnen 30 dagen"
+      "value": "factuur «2026-0141» als pdf, van 22-12-2026, betalen binnen 30 dagen"
     },
     {
       "label": "Totaal van de factuur",
