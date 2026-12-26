@@ -112,7 +112,7 @@ struct AccountsView: View {
                 }
                 .padding(.vertical, 4)
             }
-            .width(min: 270, ideal: 290)
+            .width(min: 262, ideal: 282)
             TableColumn("Administratie") { view in
                 Text(view.account.administration ?? "Na eerste keer inloggen")
                     .foregroundStyle(view.account.administration == nil ? .secondary : .primary)
@@ -132,12 +132,12 @@ struct AccountsView: View {
                         .help(view.account.store == .onePassword ? AccountTexts.opLabel(view.account) : "")
                 }
             }
-            .width(min: 150, ideal: 160)
+            .width(min: 150, ideal: 150)
             TableColumn("Sessie") { view in
                 SessionCell(app: app, view: view) { watching = view.account.id }
             }
             // "Bezig met inloggen…" and "Wacht op zijn beurt…" whole.
-            .width(min: 168, ideal: 172)
+            .width(min: 162, ideal: 162)
             TableColumn("") { view in
                 RowActions(app: app, view: view) {
                     editing = view
