@@ -809,12 +809,15 @@ impl Service {
     /// Leegmaken empties the log on disk too, so it waits off the async threads for a save that may be running.
     pub async fn log_clear(&self) -> Result<(), String> {
         let state = self.state.clone();
-        self.runtime
+        let cleared = self
+            .runtime
             .spawn_blocking(move || state.log.clear())
             .await
             .map_err(|e| format!("Leegmaken lukte niet: {e}"))?;
         let _ = self.state.events.send(AppEvent::LogChanged);
-        Ok(())
+        cleared.map_err(|e| {
+            format!("De verzoeken zijn hier weg, maar staan nog op deze computer: {e}. EB MCP probeert het vanzelf opnieuw. Zie je ze na een herstart weer, maak ze dan nog eens leeg.")
+        })
     }
 
     /// A debug export of the request log for a bug report: one gzip file in Downloads (or, when that fails, the

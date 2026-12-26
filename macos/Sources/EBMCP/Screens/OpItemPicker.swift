@@ -108,15 +108,14 @@ struct OpItemPicker: View {
 
     private func row(_ item: OpItem) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: "key.fill").foregroundStyle(.tint)
+            PickerSign(name: "key.fill")
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.title.isEmpty ? "Zonder titel" : item.title).lineLimit(1)
                 Text(item.username.isEmpty ? "Geen gebruikersnaam" : item.username).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 6)
             if !item.vault.isEmpty { Chip(text: item.vault) }
-            Image(systemName: "checkmark")
-                .foregroundStyle(.tint)
+            PickerSign(name: "checkmark")
                 .opacity(item.reference == current ? 1 : 0)
         }
         .tag(item.reference)
@@ -146,5 +145,15 @@ struct OpItemPicker: View {
             failure = .Other(message: message(of: error))
             loading = false
         }
+    }
+}
+
+/// A sign of a row in the accent colour, and in the colour of the row on one that is chosen: blue on blue does not show.
+private struct PickerSign: View {
+    let name: String
+    @Environment(\.backgroundProminence) private var prominence
+
+    var body: some View {
+        Image(systemName: name).foregroundStyle(prominence == .increased ? AnyShapeStyle(.primary) : AnyShapeStyle(.tint))
     }
 }

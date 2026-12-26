@@ -98,21 +98,23 @@ struct AccountsView: View {
         Table(app.accounts, selection: $selection) {
             TableColumn("Account") { view in
                 HStack(spacing: 10) {
-                    Avatar(label: view.account.label, muted: view.session == nil)
+                    Avatar(label: view.account.label, muted: view.session?.expired ?? true)
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: 6) {
                             Text(view.account.label).fontWeight(.medium).lineLimit(1)
                             if let chip = AccountTexts.chip(view.account.rights) {
+                                // Whole beside a long name: what an AI client may do here counts more than the end of the name.
                                 Chip(text: chip.label, tone: chip.warns ? .warn : .info)
+                                    .fixedSize()
                                     .help(AccountTexts.summary(view.account.rights))
                             }
                         }
-                        Text(userLine(view.account)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text(userLine(view.account)).font(.caption).foregroundStyle(.secondary).lineLimit(1).help(userLine(view.account))
                     }
                 }
                 .padding(.vertical, 4)
             }
-            .width(min: 270, ideal: 290)
+            .width(min: 260, ideal: 266)
             TableColumn("Administratie") { view in
                 Text(view.account.administration ?? "Na eerste keer inloggen")
                     .foregroundStyle(view.account.administration == nil ? .secondary : .primary)
@@ -129,13 +131,15 @@ struct AccountsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                        .help(view.account.store == .onePassword ? AccountTexts.opLabel(view.account) : "")
                 }
             }
-            .width(min: 150, ideal: 160)
+            .width(min: 150, ideal: 150)
             TableColumn("Sessie") { view in
                 SessionCell(app: app, view: view) { watching = view.account.id }
             }
-            .width(min: 140, ideal: 150)
+            // "Bezig met inloggen…" and "Wacht op zijn beurt…" whole.
+            .width(min: 162, ideal: 162)
             TableColumn("") { view in
                 RowActions(app: app, view: view) {
                     editing = view
@@ -144,7 +148,7 @@ struct AccountsView: View {
                 }
             }
             // As wide as its buttons: the room it had beyond them goes to the administration name.
-            .width(124)
+            .width(112)
         }
         .contextMenu(forSelectionType: String.self) { ids in
             if let id = ids.first, let view = app.account(id) {
@@ -214,7 +218,7 @@ struct AccountsView: View {
         VStack(spacing: 8) {
             ForEach(app.accounts.filter { app.accountErrors[$0.account.id] != nil }, id: \.account.id) { view in
                 Note(text: "\(view.account.label): \(app.accountErrors[view.account.id] ?? "")", tone: .bad)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .transition(Motion.slide(.top))
             }
         }
         .padding(.horizontal, 16)
@@ -343,9 +347,11 @@ private struct RowActions: View {
                         .buttonStyle(.bordered)
                         .transition(.opacity)
                 } else if view.session?.expired == true {
-                    Button { app.signIn(view.account.id) } label: { BusyLabel(title: "Opnieuw inloggen", busy: view.signingIn) }
+                    // "Sessie verlopen" stands beside it; the longer words were cut to "Opnieuw in…" here.
+                    Button { app.signIn(view.account.id) } label: { BusyLabel(title: "Inloggen", busy: view.signingIn) }
                         .buttonStyle(.borderedProminent)
                         .disabled(view.signingIn)
+                        .accessibilityLabel("Opnieuw inloggen bij \(view.account.label)")
                         .transition(.opacity)
                 } else {
                     Button { app.signIn(view.account.id) } label: { BusyLabel(title: "Inloggen", busy: view.signingIn) }

@@ -33,6 +33,7 @@ struct StatusColorTests {
             case .warn: (0xFF9500, 0xFF9F0A, 0.14)
             case .ok: (0x34C759, 0x30D158, 0.14)
             case .bad: (0xFF3B30, 0xFF453A, 0.12)
+            case .mcp: (0xCB30E0, 0xDB34F2, 0.13)
             }
             for row in rows.light {
                 #expect(contrast(status.light, wash: wash.light, strength: wash.strength, row: row) >= 4.5, "\(status) light")

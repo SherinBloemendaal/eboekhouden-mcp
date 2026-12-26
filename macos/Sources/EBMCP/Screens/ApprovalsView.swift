@@ -95,7 +95,7 @@ struct QueuePane: View {
                     Button("Sluiten") { withAnimation { self.feedback = nil } }
                 }
                 .padding([.horizontal, .top], 16)
-                .transition(.move(edge: .top).combined(with: .opacity))
+                .transition(Motion.slide(.top))
             }
             if queue.isEmpty {
                 ContentUnavailableView {
@@ -120,7 +120,9 @@ struct QueuePane: View {
                             .transition(.opacity)
                         }
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    // Without a least size of its own: SwiftUI measures its height at no width at all, which is higher than the
+                    // smallest window, and the whole screen then slides up under the title bar and the answers out of sight.
+                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .bottom)
                     .animation(.easeOut(duration: 0.15), value: current)
                 }
                 .transition(.opacity)
@@ -187,7 +189,7 @@ struct QueuePane: View {
             ForEach(queue) { proposal in
                 QueueRow(proposal: proposal, signedOut: app.signedOut.contains(proposal.accountId), now: app.now)
                     .tag(proposal.id)
-                    .transition(.opacity.combined(with: .move(edge: .leading)))
+                    .transition(Motion.slide(.leading))
             }
         }
         .animation(.easeOut(duration: 0.2), value: queue.map(\.id))
@@ -267,14 +269,19 @@ private struct QueueRow: View {
         HStack(alignment: .top, spacing: 10) {
             KindMark(tool: proposal.tool, danger: proposal.danger)
             VStack(alignment: .leading, spacing: 2) {
-                Text(parts.what).fontWeight(.medium).lineLimit(2)
+                TitleText(title: parts.what, lines: 2).fontWeight(.medium)
                 if let subject = parts.subject {
-                    Text(subject).lineLimit(1)
+                    TitleText(title: subject)
                 }
-                Text("\(proposal.account) · \(ApprovalTexts.ago(proposal.askedAt, now: now))")
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                // The age stays whole beside a long account.
+                HStack(spacing: 0) {
+                    Text(proposal.account).lineLimit(1)
+                    Text(" · \(ApprovalTexts.ago(proposal.askedAt, now: now))").fixedSize()
+                }
+                .font(.caption).foregroundStyle(.secondary)
                 if proposal.danger || signedOut {
-                    HStack(spacing: 4) {
+                    // In rows: what cannot be undone is never cut short to make room for the other.
+                    Flow(spacing: 4) {
                         if proposal.danger { Chip(text: "Niet terug te draaien", tone: .bad) }
                         if signedOut { Chip(text: "Niet ingelogd", tone: .warn) }
                     }
@@ -289,18 +296,21 @@ private struct QueueRow: View {
 }
 
 /// The kind of change as a small symbol: something new on the accent colour, one that cannot be undone in red.
+/// White on a row that is chosen: blue or red on its blue does not show.
 struct KindMark: View {
     let tool: String
     let danger: Bool
+    @Environment(\.backgroundProminence) private var prominence
 
     var body: some View {
         let kind = ApprovalTexts.symbol(tool: tool)
+        let chosen = prominence == .increased
         Image(systemName: kind.name)
             .font(.system(size: 13, weight: .medium))
             .frame(width: 28, height: 28)
-            .foregroundStyle(danger ? AnyShapeStyle(.red) : kind.adds ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+            .foregroundStyle(chosen ? AnyShapeStyle(.white) : danger ? AnyShapeStyle(.red) : kind.adds ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
             .background(
-                danger ? AnyShapeStyle(.red.opacity(0.12)) : kind.adds ? AnyShapeStyle(.tint.opacity(0.12)) : AnyShapeStyle(.fill.tertiary),
+                chosen ? AnyShapeStyle(.white.opacity(0.2)) : danger ? AnyShapeStyle(.red.opacity(0.12)) : kind.adds ? AnyShapeStyle(.tint.opacity(0.12)) : AnyShapeStyle(.fill.tertiary),
                 in: .rect(cornerRadius: 7)
             )
             .accessibilityHidden(true)
@@ -330,17 +340,17 @@ private struct ProposalDetail: View {
                 VStack(alignment: .leading, spacing: 16) {
                     header
                     if proposal.danger {
-                        Note(text: "Dit is niet terug te draaien vanuit EB MCP.", tone: .bad)
+                        Note(text: "Dit is niet terug te draaien vanuit EB MCP.", tone: .bad, narrow: true)
                     }
                     if app.signedOut.contains(proposal.accountId) {
-                        Note(text: "\(proposal.account) is niet ingelogd in EB MCP. Log eerst in bij Accounts: EB MCP kijkt een wijziging eerst na in e-Boekhouden en verstuurt haar anders niet.", tone: .warn)
+                        Note(text: "\(proposal.account) is niet ingelogd in EB MCP. Log eerst in bij Accounts: EB MCP kijkt een wijziging eerst na in e-Boekhouden en verstuurt haar anders niet.", tone: .warn, narrow: true)
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         SectionLabel("Wat er verandert")
                         ProposalLines(lines: proposal.lines)
                     }
                     if proposal.statement != nil {
-                        Note(text: "Er is nog niets ingelezen. Wat meegaat kies jij hier, niet de AI-client: \(proposal.client) deed alleen een voorstel voor wat eruit kan.", tone: .info) {
+                        Note(text: "Er is nog niets ingelezen. Wat meegaat kies jij hier, niet de AI-client: \(proposal.client) deed alleen een voorstel voor wat eruit kan.", tone: .info, narrow: true) {
                             Button("Regels controleren", action: checkLines)
                                 .buttonStyle(.borderedProminent)
                                 .controlSize(.small)
@@ -381,30 +391,54 @@ private struct ProposalDetail: View {
         VStack(alignment: .leading, spacing: 12) {
             if returning == proposal.id {
                 ReturnBox(client: proposal.client, busy: busy == .giveBack, send: giveBack) { returning = nil }
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .transition(Motion.slide(.bottom))
             }
-            HStack(spacing: 8) {
-                Text("Voorstel #\(proposal.id), \(position) van \(app.approvals.count) in de wachtrij")
-                    .font(.callout).foregroundStyle(.secondary)
-                Spacer()
-                Button(role: .destructive) { decide(false) } label: { BusyLabel(title: "Weigeren", busy: busy == .refuse) }
-                    .disabled(busy != nil || locked)
-                Button { withAnimation(.easeOut(duration: 0.2)) { returning = proposal.id } } label: {
-                    Label("Terug naar \(proposal.client)", systemImage: "arrowshape.turn.up.left")
+            // Every answer has a line of its own rather than being cut: beside where it stands, below it, or below each other.
+            // Only the buttons decide which, and they stay where they are when the count beside them changes: it takes all the
+            // width there is and grows upward.
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .bottom, spacing: 8) {
+                    place.frame(minWidth: 110, idealWidth: 110, maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                    answers.fixedSize()
                 }
-                .disabled(busy != nil || locked || returning == proposal.id)
-                Button { decide(true) } label: {
-                    BusyLabel(title: proposal.statement.map { "Inlezen (\($0.included))" } ?? "Goedkeuren", busy: busy == .approve)
+                VStack(alignment: .trailing, spacing: 8) {
+                    place.frame(idealWidth: 0, maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 8) { answers }.fixedSize()
                 }
-                // No keyboard shortcut: Return must never approve, least of all a change that cannot be undone.
-                .buttonStyle(.borderedProminent)
-                .tint(proposal.danger && proposal.statement == nil ? .red : nil)
-                .disabled(busy != nil || locked || returning == proposal.id)
+                VStack(alignment: .leading, spacing: 8) {
+                    place
+                    answers
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .controlSize(.large)
         }
         .padding(16)
+        // As tall as it needs, and the lines above it scroll in what is left: in a low window half of it would else be too little,
+        // and the answers would slide down past the edge when the box opens.
+        .fixedSize(horizontal: false, vertical: true)
         .animation(.easeOut(duration: 0.2), value: returning)
+    }
+
+    private var place: some View {
+        Text("Voorstel #\(proposal.id), \(position) van \(app.approvals.count) in de wachtrij")
+            .font(.callout).foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder private var answers: some View {
+        Button(role: .destructive) { decide(false) } label: { BusyLabel(title: "Weigeren", busy: busy == .refuse) }
+            .disabled(busy != nil || locked)
+        Button { withAnimation(.easeOut(duration: 0.2)) { returning = proposal.id } } label: {
+            Label("Terug naar \(proposal.client)", systemImage: "arrowshape.turn.up.left")
+        }
+        .disabled(busy != nil || locked || returning == proposal.id)
+        Button { decide(true) } label: {
+            BusyLabel(title: proposal.statement.map { "Inlezen (\($0.included))" } ?? "Goedkeuren", busy: busy == .approve)
+        }
+        // No keyboard shortcut: Return must never approve, least of all a change that cannot be undone.
+        .buttonStyle(.borderedProminent)
+        .tint(proposal.danger && proposal.statement == nil ? .red : nil)
+        .disabled(busy != nil || locked || returning == proposal.id)
     }
 }
 
@@ -421,7 +455,9 @@ struct ProposalLines: View {
                         .fontWeight(warns ? .semibold : nil)
                         .foregroundStyle(warns ? AnyShapeStyle(StatusColor.warn.color) : AnyShapeStyle(.secondary))
                         .gridColumnAlignment(.trailing)
+                    // All the room there is: a grid gives a column no more than it asks for, and a date then wraps halfway.
                     Text(line.value).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
@@ -468,11 +504,18 @@ struct ReturnBox: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Text("Wat moet \(client) anders doen?").fontWeight(.medium)
-                HelpTip(text: "\(client) krijgt je tekst als antwoord op zijn aanroep\(statement ? ", samen met wat je in dit scherm hebt aangepast: de regels, de vinkjes en de kolommen" : ""). Dit voorstel gaat uit de wachtrij en staat in Geschiedenis als Teruggestuurd; \(client) kan een nieuw voorstel doen.")
-                Spacer()
-                Chip(text: "Er wordt niets gewijzigd")
+            // What it promises is never cut: below the question where there is no room beside it.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    question
+                    Spacer()
+                    promise
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) { question }
+                    promise
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             TextField("Bijvoorbeeld: deze regels horen op een andere rekening", text: $remark, axis: .vertical)
                 .lineLimit(3...6)
@@ -495,6 +538,15 @@ struct ReturnBox: View {
         .padding(12)
         .background(.fill.quinary, in: .rect(cornerRadius: 10))
         .onAppear { focused = true }
+    }
+
+    @ViewBuilder private var question: some View {
+        Text("Wat moet \(client) anders doen?").fontWeight(.medium)
+        HelpTip(text: "\(client) krijgt je tekst als antwoord op zijn aanroep\(statement ? ", samen met wat je in dit scherm hebt aangepast: de regels, de vinkjes en de kolommen" : ""). Dit voorstel gaat uit de wachtrij en staat in Geschiedenis als Teruggestuurd; \(client) kan een nieuw voorstel doen.")
+    }
+
+    private var promise: some View {
+        Chip(text: "Er wordt niets gewijzigd", wraps: true)
     }
 }
 
@@ -613,10 +665,11 @@ private struct HistoryPane: View {
             TableColumn("Gevraagd") { record in
                 Text(ApprovalTexts.stamp(record.proposal.askedAt)).monospacedDigit().foregroundStyle(.secondary)
             }
-            .width(min: 90, ideal: 110, max: 130)
+            .width(104)
             TableColumn("Wijziging") { record in
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(record.proposal.title).lineLimit(1)
+                    // One line: a row of a table does not grow, and a second line would be cut through a name.
+                    TitleText(title: record.proposal.title)
                     Text("Voorstel \(record.proposal.id) · \(record.proposal.account)\(record.proposal.client.isEmpty ? "" : " · \(record.proposal.client)")")
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -624,12 +677,15 @@ private struct HistoryPane: View {
             }
             TableColumn("Status") { record in
                 let state = ApprovalTexts.status(record)
-                HStack(spacing: 4) {
+                // Below each other beside an open change: the title needs the room, to say to whom a mail goes.
+                let place = selected == nil ? AnyLayout(HStackLayout(spacing: 4)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                place {
                     if record.decision == .auto { Chip(text: "Zonder akkoord") }
                     Chip(state.label, status: state.tone)
                 }
             }
-            .width(min: 120, ideal: 190, max: 220)
+            // "Zonder akkoord" beside "Uitgevoerd"; what the change was gets the rest.
+            .width(selected == nil ? 184 : 112)
         }
     }
 }
@@ -798,34 +854,6 @@ private struct RecordDetail: View {
     }
 }
 
-/// JSON as the core gave it, laid out to read.
-enum Json {
-    static func pretty(_ text: String, indent: Int = 0) -> String {
-        guard let data = text.data(using: .utf8),
-              let value = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]),
-              let out = try? JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys, .fragmentsAllowed, .withoutEscapingSlashes]),
-              let pretty = String(data: out, encoding: .utf8)
-        else { return text }
-        guard indent > 0 else { return pretty }
-        return pretty.replacingOccurrences(of: "\n", with: "\n" + String(repeating: " ", count: indent))
-    }
-
-    /// The JSON on one line, for a table cell: `{"code":"STAD01","naam":"Café Het Stadsplein"}`.
-    static func line(_ text: String) -> String {
-        guard let data = text.data(using: .utf8),
-              let value = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]),
-              let out = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .fragmentsAllowed, .withoutEscapingSlashes]),
-              let line = String(data: out, encoding: .utf8)
-        else { return text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: " ") }
-        return line
-    }
-
-    static func isEmpty(_ text: String) -> Bool {
-        let trimmed = text.trimmingCharacters(in: .whitespaces)
-        return trimmed.isEmpty || trimmed == "null"
-    }
-}
-
 struct JsonBlock: View {
     let title: String
     let json: String
@@ -864,12 +892,12 @@ private struct ApproveAllSheet: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text("\(ApprovalTexts.changes(pending.proposals.count)) goedkeuren?")
                     .font(.title3.weight(.semibold))
-                Text("Voor \(ApprovalTexts.names(pending.proposals.map(\.account))). EB MCP voert ze daarna een voor een uit in e-Boekhouden.")
+                Text("\(Words.stop("Voor \(ApprovalTexts.names(pending.proposals.map(\.account)))")) EB MCP voert ze daarna een voor een uit in e-Boekhouden.")
                     .fixedSize(horizontal: false, vertical: true)
                 rows
                 ForEach(notes, id: \.text) { note in
                     Text(note.text)
-                        .foregroundStyle(note.danger ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
+                        .statusText(note.danger ? .bad : nil)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -949,7 +977,7 @@ private struct ApproveAllSheet: View {
                     .frame(minWidth: 28, alignment: .trailing)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(proposal.title)
-                        .foregroundStyle(proposal.danger ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
+                        .statusText(proposal.danger ? .bad : nil)
                         .fixedSize(horizontal: false, vertical: true)
                     Text(proposal.account).font(.callout).foregroundStyle(.secondary)
                 }
@@ -957,7 +985,7 @@ private struct ApproveAllSheet: View {
                 if proposal.danger {
                     Label("Niet terug te draaien", systemImage: "exclamationmark.triangle.fill")
                         .font(.caption)
-                        .foregroundStyle(.red)
+                        .statusText(.bad)
                         .fixedSize()
                 }
             }

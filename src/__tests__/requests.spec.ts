@@ -43,6 +43,7 @@ let entries: Entry[] = []
 let onApproval: (id: number) => Promise<Partial<ApprovalDetail>> = async (id) => ({ id, decision: 'approved', bulk: false })
 let onExport: () => Promise<string> = async () => '/tmp/eb-mcp-export.json'
 let onReveal: (path: string) => Promise<void> = async () => {}
+let onClear: () => Promise<void> = async () => {}
 let toolbar: HTMLElement
 const mounted: { unmount(): void }[] = []
 
@@ -52,6 +53,7 @@ beforeEach(() => {
   invoke.mockImplementation(async (command: string, args?: { id: number }) => {
     if (command === 'log_list') return entries
     if (command === 'log_get') return entries.find((e) => e.id === args?.id) ?? null
+    if (command === 'log_clear') return onClear()
     if (command === 'log_export') return onExport()
     if (command === 'log_export_reveal') return onReveal((args as unknown as { path: string }).path)
     if (command === 'approval_get') return onApproval(args!.id)
@@ -69,6 +71,7 @@ afterEach(() => {
   log.loaded = false
   onExport = async () => '/tmp/eb-mcp-export.json'
   onReveal = async () => {}
+  onClear = async () => {}
   onApproval = async (id) => ({ id, decision: 'approved', bulk: false })
 })
 
@@ -144,6 +147,38 @@ describe('the detail of an entry', () => {
     expect(wrapper.find('.facts').exists()).toBe(true)
     expect(wrapper.find('.facts .version').exists()).toBe(false)
     expect(wrapper.find('.facts').text()).not.toContain('App-versie')
+  })
+})
+
+describe('Leegmaken', () => {
+  const button = (root: ParentNode, name: string) => [...root.querySelectorAll('button')].find((b) => b.textContent?.trim() === name)!
+  async function clear() {
+    button(toolbar, 'Leegmaken').click()
+    await flushPromises()
+    button(document.querySelector('[role="alertdialog"]')!, 'Leegmaken').click()
+    await flushPromises()
+  }
+
+  it('empties the list', async () => {
+    onClear = async () => { entries = [] }
+    const wrapper = await page()
+    await clear()
+    expect(invoke).toHaveBeenCalledWith('log_clear')
+    expect(log.entries).toEqual([])
+    expect(wrapper.find('.clear-error').exists()).toBe(false)
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull()
+  })
+
+  it('says so when it could not be saved, and shows what is left', async () => {
+    onClear = async () => {
+      entries = []
+      throw 'De verzoeken zijn hier weg, maar staan nog op deze computer'
+    }
+    const wrapper = await page()
+    await clear()
+    expect(wrapper.find('.clear-error').text()).toContain('staan nog op deze computer')
+    expect(log.entries).toEqual([])
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull()
   })
 })
 

@@ -112,8 +112,7 @@ pub fn requests_clear(data: &std::path::Path) -> Result<String, String> {
     let log = crate::reqlog::RequestLog::default();
     log.open_with(file, &history.waiting_log_ids());
     let gone = log.len();
-    log.clear();
-    if log.dirty() {
+    if log.clear().is_err() {
         return Err("De verzoeken konden niet worden geschreven, dus ze staan er nog. Kijk of de datamap vol is of niet te beschrijven.".into());
     }
     Ok(format!(

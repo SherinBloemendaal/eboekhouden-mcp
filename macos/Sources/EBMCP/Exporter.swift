@@ -64,19 +64,19 @@ struct ExportNote: View {
                     Button("Sluiten") { exporter.close() }
                 }
                 .padding([.horizontal, .top], 16)
-                .transition(.move(edge: .top).combined(with: .opacity))
+                .transition(Motion.slide(.top))
             }
             if let error = exporter.revealError {
                 Note(text: error, tone: .bad)
                     .padding([.horizontal, .top], 16)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .transition(Motion.slide(.top))
             }
             if let error = exporter.error {
                 Note(text: error, tone: .bad) {
                     Button("Sluiten") { exporter.close() }
                 }
                 .padding([.horizontal, .top], 16)
-                .transition(.move(edge: .top).combined(with: .opacity))
+                .transition(Motion.slide(.top))
             }
         }
         .animation(.easeOut(duration: 0.2), value: exporter.path)

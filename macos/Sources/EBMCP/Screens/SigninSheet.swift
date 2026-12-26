@@ -18,7 +18,7 @@ struct SigninSheet: View {
             if let view {
                 Text("Inloggen bij \(view.account.label)").font(.title3.weight(.semibold))
                 HStack(spacing: 10) {
-                    Avatar(label: view.account.label, size: 32)
+                    Avatar(label: view.account.label, size: 32, muted: view.session?.expired ?? true)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(view.account.label).fontWeight(.medium)
                         Text(view.account.store == .onePassword ? "1Password" : "Sleutelhanger").font(.caption).foregroundStyle(.secondary)

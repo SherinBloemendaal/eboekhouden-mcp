@@ -56,6 +56,9 @@ final class AppModel {
     var panelSignins: Set<String> = []
     /// Running sign-ins that asked for a code: the panel shows their steps wherever they started.
     private(set) var codeAsked: Set<String> = []
+    /// How far the last sign-in of each account came. Kept here and not in the sheet: one opened after the end never saw the
+    /// steps, and gave the blame to the first.
+    private(set) var signinProgress: [String: SigninProgress] = [:]
     /// Why signing an account in or out did not start, until the next try.
     private(set) var accountErrors: [String: String] = [:]
     /// Something the core noticed at startup (a damaged accounts.json it set aside), until it is closed.
@@ -83,6 +86,10 @@ final class AppModel {
         screen = Launch.firstScreen ?? .dashboard
         notice = Launch.showsFirstWeek ? core.forgettingNotice() : core.startupNotice()
         reload()
+        // The scenes begin with sign-ins that ended already; those of the demo failed at e-Boekhouden.
+        if Launch.demoScene != nil {
+            for view in accounts where AccountTexts.hasEnded(view.signin?.step) { signinProgress[view.account.id, default: .init()].update(.submit) }
+        }
         // `--demo --pane signin`: the demo's sign-in of Groenrijk, which asks for a code, started from the panel.
         if Launch.isDemo, Launch.firstPane == "signin", let groenrijk = accounts.first(where: { $0.session == nil }) {
             panelSignins.insert(groenrijk.account.id)
@@ -132,6 +139,9 @@ final class AppModel {
         case .logChanged:
             refreshLook()
             readLogSoon()
+        case .signin(let event):
+            signinProgress[event.accountId, default: .init()].update(event.step)
+            reload()
         case .signinAfterPrompt:
             let running = Set(accounts.filter { AccountTexts.isRunning($0.signin?.step) }.map(\.account.id))
             Refocus.afterPrompt(panelSignin: !panelSignins.isDisjoint(with: running))
@@ -167,8 +177,9 @@ final class AppModel {
 
     /// Empties the request log; the dashboard keeps counting.
     func clearLog() async throws {
+        // Also after an error: what could not be saved is still gone here.
+        defer { log = core.logList() }
         try await core.logClear()
-        log = core.logList()
     }
 
     /// The menu bar icon's state; while busy the core asks to be asked again for the next frame of the dots.
@@ -180,7 +191,8 @@ final class AppModel {
         recheck = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(delay))
             guard !Task.isCancelled, let self else { return }
-            frame += 1
+            // With Verminder beweging on the dots stand still.
+            if !Motion.reduced { frame += 1 }
             refreshLook()
         }
     }

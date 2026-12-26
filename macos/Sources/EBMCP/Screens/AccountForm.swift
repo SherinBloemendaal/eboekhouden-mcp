@@ -64,23 +64,23 @@ struct AccountForm: View {
             Form {
                 signInSection
                 rightsSection
-                if let error {
-                    Section { Note(text: error) }
-                        .transition(.opacity)
-                }
             }
             .formStyle(.grouped)
             .animation(.easeOut(duration: 0.2), value: store)
             .animation(.easeOut(duration: 0.2), value: opMode)
-            .animation(.easeOut(duration: 0.2), value: error)
+            // Above the buttons and not in the form: that scrolls, and at its end the reason stood out of sight.
+            if let error {
+                Note(text: error).padding(.horizontal, 20).padding(.top, 8).transition(.opacity)
+            }
             footer
         }
+        .animation(.easeOut(duration: 0.2), value: error)
         .frame(width: 620, height: 680)
     }
 
     private var header: some View {
         HStack(spacing: 12) {
-            Avatar(label: label.isEmpty ? "Nieuw account" : label, size: 40, muted: label.trimmingCharacters(in: .whitespaces).isEmpty)
+            Avatar(label: label.isEmpty ? "Nieuw account" : label, size: 40, muted: !signedIn)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
                     Text(title).font(.title3.weight(.semibold)).lineLimit(1)
@@ -251,10 +251,16 @@ struct AccountForm: View {
                 }
             }
             ForEach(AccountTexts.kinds) { kind in
-                Picker(selection: level(kind)) {
-                    ForEach(kind.levels, id: \.self) { level in
-                        Text(AccountTexts.label(level)).tag(level)
+                // The choice in a row of its own content: a Picker that keeps its size drops below its own label.
+                LabeledContent {
+                    Picker(kind.label, selection: level(kind)) {
+                        ForEach(kind.levels, id: \.self) { level in
+                            Text(AccountTexts.label(level)).tag(level)
+                        }
                     }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
                 } label: {
                     HStack(spacing: 4) {
                         Text(kind.label)
@@ -262,8 +268,6 @@ struct AccountForm: View {
                         HelpTip(text: kind.explanation)
                     }
                 }
-                .pickerStyle(.segmented)
-                .fixedSize()
             }
             if rights.delete == .auto {
                 Note(text: "Verwijderen zonder akkoord: een AI-client kan iets weghalen zonder dat jij het eerst ziet, en dat komt niet terug.", tone: .bad)
@@ -293,7 +297,7 @@ struct AccountForm: View {
             if let remove {
                 Button("Account verwijderen…", role: .destructive, action: remove)
                     .buttonStyle(.link)
-                    .foregroundStyle(.red)
+                    .statusText(.bad)
             }
             if let note = footNote {
                 Text(note).font(.caption).foregroundStyle(.secondary).lineLimit(2).help(note)

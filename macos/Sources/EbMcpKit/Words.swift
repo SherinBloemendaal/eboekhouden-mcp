@@ -17,6 +17,14 @@ public enum Words {
         now < startedAt + 60_000 ? "Zojuist ingelogd" : "\(since(startedAt, now: now)) ingelogd"
     }
 
+    /// A sentence that ends in a name: "B.V." brings its own full stop, so it never becomes "B.V..".
+    public static func stop(_ sentence: String) -> String { sentence.hasSuffix(".") ? sentence : sentence + "." }
+
+    /// "1.234.567", as Dutch writes it.
+    public static func number(_ value: UInt32) -> String {
+        value.formatted(.number.locale(Locale(identifier: "nl_NL")))
+    }
+
     /// "1 wijziging wacht op je akkoord" (`waitingText` in approvals.ts).
     public static func waiting(_ count: Int) -> String {
         count == 1 ? "1 wijziging wacht op je akkoord" : "\(count) wijzigingen wachten op je akkoord"

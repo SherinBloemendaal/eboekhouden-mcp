@@ -11,7 +11,8 @@ struct ContentView: View {
     var body: some View {
         NavigationSplitView {
             Sidebar(app: app)
-                .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: 300)
+                // No wider: in the smallest window the answers of Akkoord keep 200 points beside the queue.
+                .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: 240)
         } detail: {
             ZStack {
                 ScreenView(app: app, screen: app.screen ?? .dashboard)
@@ -103,7 +104,7 @@ private struct ServerLine: View {
             Text(server.running ? "MCP actief" : "MCP staat uit")
             Text(server.error ?? hostPort(server.url))
                 .font(.caption.monospaced())
-                .foregroundStyle(server.error == nil ? .secondary : Color.red)
+                .foregroundStyle(server.error == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(StatusColor.bad.color))
                 .lineLimit(1)
                 .truncationMode(.tail)
         }

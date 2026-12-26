@@ -126,6 +126,10 @@ import Testing
         #expect(Words.initials("De Korenbloem") == "DK")
         #expect(Words.initials("Groenrijk") == "GR")
         #expect(Words.initials("") == "")
+        #expect(Words.number(1_234_567) == "1.234.567")
+        #expect(ApprovalTexts.size(3_221_225_472) == "3,0 GB")
+        #expect(Words.stop("Voor De Korenbloem") == "Voor De Korenbloem.")
+        #expect(Words.stop("Voor Groenrijk B.V.") == "Voor Groenrijk B.V.")
     }
 
     @Test func theDemoAccountsReadAsInThePanel() {
@@ -166,6 +170,16 @@ import Testing
         progress.update(.submit)
         progress.update(.failed)
         #expect(progress.rows(onePassword: true).map(\.state) == [.done, .failed, .waiting])
+    }
+
+    @Test func aFailureNobodySawBlamesNoStep() {
+        #expect(SigninProgress().at(.failed).rows(onePassword: false).allSatisfy { $0.state == .waiting })
+        // Seen up to e-Boekhouden, and opened after the end.
+        var progress = SigninProgress()
+        progress.update(.credentials)
+        progress.update(.submit)
+        #expect(progress.at(.unknown).rows(onePassword: false).map(\.state) == [.done, .failed, .waiting])
+        #expect(progress.at(.submit).rows(onePassword: false) == progress.rows(onePassword: false))
     }
 
     @Test func theFilterNeedsEveryWord() {

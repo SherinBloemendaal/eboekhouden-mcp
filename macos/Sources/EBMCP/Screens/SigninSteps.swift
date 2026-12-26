@@ -9,7 +9,6 @@ struct SigninSteps: View {
     let accountID: String
     var compact = false
 
-    @State private var progress = SigninProgress()
     @State private var code = ""
     @State private var codeError: String?
     @State private var sending = false
@@ -19,12 +18,13 @@ struct SigninSteps: View {
     private var view: AccountView? { app.account(accountID) }
     private var event: SigninEvent? { view?.signin }
     private var step: SigninStep? { event?.step }
+    private var progress: SigninProgress { (app.signinProgress[accountID] ?? .init()).at(step) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: compact ? 8 : 16) {
             if let view {
                 steps(onePassword: view.account.store == .onePassword)
-                if step == .code { codeForm.transition(.opacity.combined(with: .move(edge: .top))) }
+                if step == .code { codeForm.transition(Motion.slide(.top)) }
                 if let message = event?.message, step == .failed || step == .unknown {
                     VStack(alignment: .leading, spacing: 8) {
                         Note(text: message)
@@ -40,16 +40,14 @@ struct SigninSteps: View {
                 // Toon details while it runs or once it ended; a cancelled sign-in has nothing to diagnose.
                 if AccountTexts.isRunning(step) || AccountTexts.hasEnded(step) { details }
                 if step == .done {
-                    Note(text: "Ingelogd\(event?.message.map { " bij \($0)" } ?? ""). De sessie staat alleen in het geheugen van EB MCP.", tone: .ok)
+                    Note(text: "\(Words.stop("Ingelogd\(event?.message.map { " bij \($0)" } ?? "")")) De sessie staat alleen in het geheugen van EB MCP.", tone: .ok)
                         .transition(.opacity)
                 }
             }
         }
         .animation(.easeOut(duration: 0.2), value: step)
         .animation(.easeOut(duration: 0.2), value: showsDetails)
-        .onAppear { progress.update(step) }
         .onChange(of: step) { _, step in
-            progress.update(step)
             if step == .code {
                 code = ""
                 codeError = nil
@@ -75,7 +73,7 @@ struct SigninSteps: View {
                     Text(row.label).foregroundStyle(row.state == .waiting ? .secondary : .primary)
                 }
                 .font(compact ? .system(size: 12) : .body)
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .transition(Motion.slide(.top))
             }
         }
         .animation(.easeOut(duration: 0.2), value: progress.rows(onePassword: onePassword))
@@ -117,7 +115,7 @@ struct SigninSteps: View {
             }
             .controlSize(compact ? .small : .regular)
             if let message = codeError ?? event?.message {
-                Text(message).font(.caption).foregroundStyle(.red).transition(.opacity)
+                Text(message).font(.caption).statusText(.bad).transition(.opacity)
             }
         }
     }

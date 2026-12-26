@@ -115,7 +115,7 @@ struct StatementSheet: View {
                 ReturnBox(client: client, busy: busy == .giveBack, statement: true, send: giveBack) {
                     withAnimation(.easeOut(duration: 0.2)) { returning = false }
                 }
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(Motion.slide(.bottom))
             }
             HStack(spacing: 8) {
                 if let totals = view?.totals {
@@ -172,7 +172,11 @@ struct StatementSheet: View {
                         columnRow("Omschrijving", view: view, value: view.mapping.description) { mapping, column in mapping.description = column }
                         columnRow("Bedrag", view: view, value: view.mapping.amount) { mapping, column in mapping.amount = column }
                         GridRow {
+                            // On two lines, as wide as "Omschrijving": the names of the columns above it need the room, and which
+                            // column is read is what is checked here.
                             Text("Starten vanaf regel").foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(width: 84, alignment: .leading)
                             TextField("Starten vanaf regel", value: $start, format: .number)
                                 .labelsHidden()
                                 .textFieldStyle(.roundedBorder)
@@ -206,7 +210,7 @@ struct StatementSheet: View {
                         } remove: {
                             edit(.removeRule(index: UInt64(index)))
                         }
-                        .transition(.opacity.combined(with: .move(edge: .top)))
+                        .transition(Motion.slide(.top))
                     }
                     Button {
                         draft = StatementTexts.Draft()
@@ -298,7 +302,7 @@ struct StatementSheet: View {
             if let shown = error ?? failure {
                 Note(text: shown, tone: .bad)
                     .padding([.horizontal, .bottom], 12)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .transition(Motion.slide(.top))
             }
             if rows.isEmpty {
                 ContentUnavailableView("Geen regels voor deze keuze", systemImage: "line.3.horizontal.decrease")

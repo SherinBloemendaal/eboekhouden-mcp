@@ -16,7 +16,8 @@ struct DashboardView: View {
     @State private var loadedAt = nowMilliseconds()
 
     private var total: UInt32 { stats.map { $0.mcp + $0.eb } ?? 0 }
-    private var isEmpty: Bool { stats != nil && period == .all && total == 0 }
+    /// Nothing was ever counted: a fresh EB MCP says so on its first screen, whatever the period.
+    @State private var isEmpty = false
 
     var body: some View {
         ZStack {
@@ -63,7 +64,9 @@ struct DashboardView: View {
 
     private func load() {
         loadedAt = nowMilliseconds()
-        stats = app.core.stats(since: StatsTexts.since(period, now: loadedAt))
+        let read = app.core.stats(since: StatsTexts.since(period, now: loadedAt))
+        stats = read
+        isEmpty = StatsTexts.isEmpty(read) && (period == .all || StatsTexts.isEmpty(app.core.stats(since: nil)))
     }
 
     private func page(_ stats: Stats) -> some View {
@@ -82,7 +85,7 @@ struct DashboardView: View {
                 HStack(alignment: .top, spacing: 16) {
                     chartCard(stats)
                     VStack(spacing: 16) {
-                        BarList(title: "MCP per client", items: stats.clients.map { ($0.name, "\($0.eb) naar e-Boekhouden", $0.count) }, style: .purple)
+                        BarList(title: "MCP per client", items: stats.clients.map { ($0.name, "\(Words.number($0.eb)) naar e-Boekhouden", $0.count) }, style: .purple)
                         BarList(title: "Naar e-Boekhouden per account", items: stats.accounts.map { ($0.name, nil, $0.count) }, style: .tint)
                     }
                     .frame(width: 300)
@@ -109,17 +112,17 @@ struct DashboardView: View {
         let recentErrors = minutes.suffix(10).reduce(0) { $0 + $1.errors }
         let rate = total > 0 ? Double(stats.errors) / Double(total) * 100 : 0
         return LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 12)], spacing: 12) {
-            Tile(label: "Nu", sub: "e-Boekhouden \(current?.eb ?? 0) · MCP \(current?.mcp ?? 0)") {
+            Tile(label: "Nu", sub: "e-Boekhouden \(Words.number(current?.eb ?? 0)) · MCP \(Words.number(current?.mcp ?? 0))") {
                 HStack(alignment: .lastTextBaseline, spacing: 8) {
                     Text("\((current?.eb ?? 0) + (current?.mcp ?? 0))\(Text("/min").font(.callout).foregroundStyle(.secondary))")
                     Spark(values: minutes.suffix(30).map { Double($0.eb + $0.mcp) })
                         .frame(width: 80, height: 24)
                 }
             }
-            Tile(label: "Aanroepen", sub: "\(period.words) · MCP \(stats.mcp) · e-Boekhouden \(stats.eb)") {
-                Text(total.formatted(.number.locale(Locale(identifier: "nl_NL"))))
+            Tile(label: "Aanroepen", sub: "\(period.words) · MCP \(Words.number(stats.mcp)) · e-Boekhouden \(Words.number(stats.eb))") {
+                Text(Words.number(total))
             }
-            Tile(label: "Foutpercentage", sub: "\(stats.errors) van \(total)\(recentErrors > 0 ? " · \(recentErrors) in de laatste 10 min" : "")", bad: recentErrors >= 3) {
+            Tile(label: "Foutpercentage", sub: "\(Words.number(stats.errors)) van \(Words.number(total))\(recentErrors > 0 ? " · \(recentErrors) in de laatste 10 min" : "")", bad: recentErrors >= 3) {
                 Text(StatsTexts.percent(rate))
             }
             Tile(label: "Duur e-Boekhouden", sub: "gemiddeld · p95 \(LogTexts.duration(stats.p95Ms))") {
@@ -276,7 +279,7 @@ private struct Tile<Value: View>: View {
                 Text(label).font(.caption).foregroundStyle(.secondary)
                 value
                     .font(.system(size: 24, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(bad ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
+                    .statusText(bad ? .bad : nil)
                     .contentTransition(.numericText())
                 // A non-breaking hyphen, so "e-Boekhouden" never wraps after its "e-".
                 Text(sub.replacingOccurrences(of: "e-Boekhouden", with: "e\u{2011}Boekhouden"))
@@ -320,6 +323,13 @@ private struct Swatch: View {
     }
 }
 
+/// In a card without anything to list. There were calls before this period, or the whole screen would say so.
+private struct NoCalls: View {
+    var body: some View {
+        Text("Geen aanroepen in deze periode.").font(.callout).foregroundStyle(.secondary)
+    }
+}
+
 /// Names with a bar each, the largest filling the track.
 private struct BarList: View {
     enum Style { case tint, purple }
@@ -333,10 +343,12 @@ private struct BarList: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(title).font(.headline)
                 if items.isEmpty {
-                    Text("Verschijnt na de eerste aanroep.").font(.callout).foregroundStyle(.secondary)
+                    NoCalls()
                 }
                 let most = max(1, items.map(\.count).max() ?? 1)
-                // One grid, so every bar starts at the same x: the name column is as wide as the longest name, up to 200.
+                // One grid, so every bar starts at the same x: the name column is as wide as the longest name, up to 200,
+                // and gives way to a number of more than three signs. That number never runs over its bar.
+                let widest = max(120, 200 - 8 * CGFloat(max(0, Words.number(most).count - 3)))
                 Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 8) {
                     ForEach(items, id: \.name) { item in
                         GridRow {
@@ -344,8 +356,8 @@ private struct BarList: View {
                                 Text(item.name).font(mono ? .callout.monospaced() : .callout).lineLimit(1).truncationMode(.tail)
                                 if let sub = item.sub { Text(sub).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
                             }
-                            // Its natural width between 120 and 200: the column is as wide as the longest name.
-                            .frame(minWidth: 120, maxWidth: 200, alignment: .leading)
+                            // Its natural width from 120: the column is as wide as the longest name.
+                            .frame(minWidth: 120, maxWidth: widest, alignment: .leading)
                             .fixedSize(horizontal: true, vertical: true)
                             .help(item.name)
                             GeometryReader { geometry in
@@ -357,7 +369,8 @@ private struct BarList: View {
                             }
                             .frame(height: 6)
                             .frame(minWidth: 40, maxWidth: .infinity)
-                            Text("\(item.count)").font(.callout.monospacedDigit()).frame(minWidth: 28, alignment: .trailing)
+                            Text(Words.number(item.count)).font(.callout.monospacedDigit())
+                                .lineLimit(1).fixedSize().frame(minWidth: 28, alignment: .trailing)
                                 .gridColumnAlignment(.trailing)
                         }
                     }
@@ -394,11 +407,12 @@ private struct EndpointsCard: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     Divider().gridCellUnsizedAxes(.horizontal)
+                    if stats.endpoints.isEmpty { NoCalls() }
                     ForEach(stats.endpoints, id: \.path) { endpoint in
                         GridRow {
                             Text(endpoint.path).font(.callout.monospaced()).lineLimit(1).truncationMode(.tail).help(endpoint.path)
-                                .foregroundStyle(failing == endpoint.path ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
-                            Text("\(endpoint.count)").monospacedDigit()
+                                .statusText(failing == endpoint.path ? .bad : nil)
+                            Text(Words.number(endpoint.count)).monospacedDigit()
                             Text(LogTexts.duration(endpoint.avgMs)).monospacedDigit()
                             HStack(spacing: 6) {
                                 GeometryReader { geometry in
@@ -415,8 +429,8 @@ private struct EndpointsCard: View {
                                 .frame(width: 70, height: 6)
                                 Text(LogTexts.duration(endpoint.p95Ms)).monospacedDigit().fixedSize()
                             }
-                            Text("\(endpoint.errors)").monospacedDigit()
-                                .foregroundStyle(endpoint.errors > 0 ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
+                            Text(Words.number(endpoint.errors)).monospacedDigit()
+                                .statusText(endpoint.errors > 0 ? .bad : nil)
                             Text(ApprovalTexts.size(endpoint.bytes)).monospacedDigit().foregroundStyle(.secondary)
                         }
                         .font(.callout)
@@ -437,6 +451,7 @@ private struct StatusesCard: View {
         GroupBox {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Statuscodes").font(.headline)
+                if statuses.isEmpty { NoCalls() }
                 GeometryReader { geometry in
                     HStack(spacing: 2) {
                         ForEach(statuses, id: \.name) { status in
@@ -446,7 +461,7 @@ private struct StatusesCard: View {
                     }
                     .clipShape(.capsule)
                 }
-                .frame(height: 8)
+                .frame(height: statuses.isEmpty ? 0 : 8)
                 .accessibilityHidden(true)
                 Flow(spacing: 10) {
                     ForEach(statuses, id: \.name) { status in

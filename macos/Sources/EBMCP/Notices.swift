@@ -51,19 +51,19 @@ struct Banners: View {
                 Note(text: "Bezig met afsluiten: EB MCP logt alle sessies uit.", tone: .info) {
                     ProgressView().controlSize(.small)
                 }
-                .transition(.move(edge: .top).combined(with: .opacity))
+                .transition(Motion.slide(.top))
             }
             if let notice = app.notice {
                 Note(text: notice, tone: .warn) {
                     Button("Sluiten") { app.notice = nil }
                 }
-                .transition(.move(edge: .top).combined(with: .opacity))
+                .transition(Motion.slide(.top))
             }
             if waiting {
                 Note(text: Words.waiting(app.approvals.count), tone: .info) {
                     Button("Bekijken") { app.screen = .approvals }
                 }
-                .transition(.move(edge: .top).combined(with: .opacity))
+                .transition(Motion.slide(.top))
             }
         }
         .padding(.horizontal, 16)
@@ -104,7 +104,7 @@ private struct ToastStack: View {
                 } close: {
                     app.toasts.close(proposal.id)
                 }
-                .transition(.move(edge: .trailing).combined(with: .opacity))
+                .transition(Motion.slide(.trailing))
             }
             if toasts.count > Self.max {
                 Text("en \(toasts.count - Self.max) meer")
@@ -170,7 +170,7 @@ private struct ToastView: View {
                 .padding(.top, 1)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(proposal.title).fontWeight(.semibold).lineLimit(2)
+                TitleText(title: proposal.title, lines: 2).fontWeight(.semibold)
                 Text("Voorstel \(proposal.id) · \(proposal.account) · \(proposal.client)")
                     .font(.callout).foregroundStyle(.secondary).lineLimit(1)
                 Button("Bekijken", action: open)
