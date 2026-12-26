@@ -101,7 +101,7 @@ private struct ServerLine: View {
     var body: some View {
         HStack(spacing: 6) {
             StatusDot(tone: server.running ? .on : .bad)
-            Text(server.running ? "MCP actief" : "MCP staat uit")
+            Text(server.running ? "MCP actief" : "MCP staat uit").fixedSize()
             Text(server.error ?? hostPort(server.url))
                 .font(.caption.monospaced())
                 .foregroundStyle(server.error == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(StatusColor.bad.color))

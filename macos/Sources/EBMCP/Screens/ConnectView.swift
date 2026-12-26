@@ -88,14 +88,16 @@ struct ConnectView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 serverCard
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 16)], spacing: 16) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 284), spacing: 16)], spacing: 16) {
                     ForEach(clients, id: \.client) { status in
                         ClientCard(status: status, link: { openConfirm(status.client) }, unlink: { unlinking = status.client })
                     }
                     otherCard
                 }
             }
-            .padding(20)
+            // 16 at the sides, as the banners above it.
+            .padding(.horizontal, 16)
+            .padding(.vertical, 20)
             .frame(maxWidth: 980, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
@@ -158,22 +160,17 @@ struct ConnectView: View {
                 if let error = server.error {
                     Note(text: error, tone: .bad)
                 }
-                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 14, verticalSpacing: 10) {
-                    GridRow {
-                        Text("Adres").foregroundStyle(.secondary)
-                        Text(server.url).font(.body.monospaced()).textSelection(.enabled)
-                        HStack {
-                            Spacer()
-                            CopyButton(title: "Kopiëren", copied: copied == "url") { copy(server.url, "url") }
-                        }
+                // The buttons are always whole and the address and the token give way: showing the token must not move the button
+                // that copies it.
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        serverLine("Adres", server.url)
+                        CopyButton(title: "Kopiëren", copied: copied == "url") { copy(server.url, "url") }
+                            .fixedSize()
                     }
-                    GridRow {
-                        Text("Token").foregroundStyle(.secondary)
-                        Text(shownToken ?? Clients.masked(server.tokenTail))
-                            .font(.body.monospaced()).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
-                            .contentTransition(.opacity)
-                        HStack(spacing: 6) {
-                            Spacer()
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        serverLine("Token", shownToken ?? Clients.masked(server.tokenTail))
+                        Group {
                             Button(shownToken == nil ? "Tonen" : "Verbergen", action: toggleToken)
                             CopyButton(title: "Kopiëren", copied: copied == "token") {
                                 do {
@@ -184,6 +181,7 @@ struct ConnectView: View {
                             }
                             Button { renewing = true } label: { Label("Vernieuwen", systemImage: "arrow.clockwise") }
                         }
+                        .fixedSize()
                     }
                 }
                 .controlSize(.small)
@@ -195,6 +193,16 @@ struct ConnectView: View {
                 }
             }
             .padding(6)
+        }
+    }
+
+    private func serverLine(_ name: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 14) {
+            Text(name).foregroundStyle(.secondary).fixedSize().frame(minWidth: 36, alignment: .leading)
+            Text(value)
+                .font(.body.monospaced()).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
+                .contentTransition(.opacity)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -373,7 +381,7 @@ private struct ClientCard: View {
                             Text(Clients.state(status.state))
                         }
                         .font(.callout)
-                        .foregroundStyle(status.state == .linked ? AnyShapeStyle(.primary) : status.state == .notLinked ? AnyShapeStyle(.secondary) : AnyShapeStyle(StatusColor.warn.color))
+                        .foregroundStyle(status.state == .linked ? AnyShapeStyle(.primary) : status.state == .notLinked ? AnyShapeStyle(.secondary) : AnyShapeStyle((status.state == .stale ? StatusColor.warn : .bad).color))
                     }
                 }
                 Text(status.path)
@@ -410,7 +418,8 @@ private struct ClientCard: View {
         switch status.state {
         case .linked: .on
         case .notLinked: .off
-        case .stale, .broken: .bad
+        case .stale: .warn
+        case .broken: .bad
         }
     }
 }

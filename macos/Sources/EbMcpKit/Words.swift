@@ -25,6 +25,9 @@ public enum Words {
         value.formatted(.number.locale(Locale(identifier: "nl_NL")))
     }
 
+    /// A text in which "e-Boekhouden" never breaks after its "e-": with a hyphen that does not break.
+    public static func whole(_ text: String) -> String { text.replacingOccurrences(of: "e-Boekhouden", with: "e\u{2011}Boekhouden") }
+
     /// "1 wijziging wacht op je akkoord" (`waitingText` in approvals.ts).
     public static func waiting(_ count: Int) -> String {
         count == 1 ? "1 wijziging wacht op je akkoord" : "\(count) wijzigingen wachten op je akkoord"

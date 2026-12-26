@@ -23,6 +23,7 @@ struct AccountsView: View {
                     Button("Account toevoegen") { adding = true }
                         .buttonStyle(.borderedProminent)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .transition(.opacity)
             } else {
                 table
@@ -38,7 +39,7 @@ struct AccountsView: View {
                 Button {
                     startAll()
                 } label: {
-                    BusyLabel(title: "Alles inloggen", busy: startingAll || allSigningIn)
+                    BusyLabel(title: "Alles inloggen", busy: startingAll || allSigningIn, inToolbar: true)
                 }
                 .disabled(signedOut.isEmpty || allSigningIn || startingAll)
                 .help(signedOut.isEmpty ? "Alle accounts zijn ingelogd" : "Logt alle accounts in die niet ingelogd zijn, een paar tegelijk")
@@ -174,7 +175,7 @@ struct AccountsView: View {
             GroupBox {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Sessies").font(.headline)
-                    Text(sessionsText)
+                    Text(Words.whole(sessionsText))
                         .foregroundStyle(.secondary)
                         .contentTransition(.opacity)
                     SettingsLink { Text("Wijzigen in Instellingen") }
@@ -397,7 +398,7 @@ private struct RemoveDialog: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 6) {
                     Text("\(view.account.label) verwijderen?").font(.headline)
-                    Text(AccountTexts.removeText(store: view.account.store))
+                    Text(Words.whole(AccountTexts.removeText(store: view.account.store)))
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }

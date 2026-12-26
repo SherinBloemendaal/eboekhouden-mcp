@@ -42,7 +42,7 @@ struct ApprovalsView: View {
                 Button {
                     exporter.run { try await app.core.approvalsExport() }
                 } label: {
-                    BusyLabel(title: "Exporteer", busy: exporter.exporting)
+                    BusyLabel(title: "Exporteer", busy: exporter.exporting, inToolbar: true)
                 }
                 .disabled(exporter.exporting)
                 .help("Bewaar de geschiedenis van alle voorstellen als bestand")
@@ -103,6 +103,7 @@ struct QueuePane: View {
                 } description: {
                     Text("Vraagt een AI-client een wijziging in een account met akkoord, dan staat die hier. De client wacht er niet op: zodra je hem goedkeurt, voert EB MCP de wijziging uit.")
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .transition(.opacity)
             } else {
                 HStack(spacing: 0) {
@@ -123,6 +124,8 @@ struct QueuePane: View {
                     // Without a least size of its own: SwiftUI measures its height at no width at all, which is higher than the
                     // smallest window, and the whole screen then slides up under the title bar and the answers out of sight.
                     .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .bottom)
+                    // Never over the notes above it, however low the window is.
+                    .clipped()
                     .animation(.easeOut(duration: 0.15), value: current)
                 }
                 .transition(.opacity)
@@ -134,9 +137,9 @@ struct QueuePane: View {
         .toolbar {
             if !queue.isEmpty {
                 ToolbarItemGroup {
-                    Button(role: .destructive) { refuseAll() } label: { BusyLabel(title: "Alles weigeren", busy: bulk == .refuse) }
+                    Button(role: .destructive) { refuseAll() } label: { BusyLabel(title: "Alles weigeren", busy: bulk == .refuse, inToolbar: true) }
                         .disabled(bulk != nil)
-                    Button { askApproveAll() } label: { BusyLabel(title: "Alles goedkeuren (\(queue.count))", busy: bulk == .approve) }
+                    Button { askApproveAll() } label: { BusyLabel(title: "Alles goedkeuren (\(queue.count))", busy: bulk == .approve, inToolbar: true) }
                         .disabled(bulk != nil)
                 }
             }
@@ -328,6 +331,7 @@ private struct ProposalDetail: View {
     let decide: (Bool) -> Void
     let giveBack: (String) -> Void
     let checkLines: () -> Void
+    @State private var boxHeight: CGFloat = 180
 
     /// Until when it waits for an answer.
     private var until: String {
@@ -366,8 +370,10 @@ private struct ProposalDetail: View {
                 .padding(20)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            // What it is about stays in sight while the box below it is open.
+            .frame(minHeight: 88)
             Divider()
-            footer
+            footer.layoutPriority(1)
         }
     }
 
@@ -388,10 +394,17 @@ private struct ProposalDetail: View {
     }
 
     private var footer: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 0) {
             if returning == proposal.id {
-                ReturnBox(client: proposal.client, busy: busy == .giveBack, send: giveBack) { returning = nil }
-                    .transition(Motion.slide(.bottom))
+                // As tall as it is, and in a low window it scrolls in what is left between the proposal and its answers.
+                ScrollView {
+                    ReturnBox(client: proposal.client, busy: busy == .giveBack, send: giveBack) { returning = nil }
+                        .onGeometryChange(for: CGFloat.self, of: \.size.height) { boxHeight = $0 }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(minHeight: 48, maxHeight: max(48, boxHeight))
+                .padding([.horizontal, .top], 16)
+                .transition(Motion.slide(.bottom))
             }
             // Every answer has a line of its own rather than being cut: beside where it stands, below it, or below each other.
             // Only the buttons decide which, and they stay where they are when the count beside them changes: it takes all the
@@ -412,11 +425,11 @@ private struct ProposalDetail: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .controlSize(.large)
+            .padding([.horizontal, .bottom], 16)
+            .padding(.top, returning == proposal.id ? 12 : 16)
+            // Always whole, and at the bottom: they stay where they are when the box opens.
+            .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(16)
-        // As tall as it needs, and the lines above it scroll in what is left: in a low window half of it would else be too little,
-        // and the answers would slide down past the edge when the box opens.
-        .fixedSize(horizontal: false, vertical: true)
         .animation(.easeOut(duration: 0.2), value: returning)
     }
 
@@ -524,25 +537,32 @@ struct ReturnBox: View {
                 .disabled(busy)
                 .onChange(of: remark) { _, text in if text.count > 2000 { remark = String(text.prefix(2000)) } }
                 .onKeyPress(.escape) { cancel(); return .handled }
-            HStack {
-                Spacer()
-                Button("Annuleren", action: cancel).disabled(busy)
-                Button { send(remark.trimmingCharacters(in: .whitespacesAndNewlines)) } label: {
-                    BusyLabel(title: "Stuur naar \(client)", busy: busy)
-                }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.return, modifiers: .command)
-                .disabled(busy || remark.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            ViewThatFits(in: .horizontal) {
+                HStack { buttons }
+                VStack(alignment: .trailing, spacing: 8) { buttons }
             }
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(12)
         .background(.fill.quinary, in: .rect(cornerRadius: 10))
-        .onAppear { focused = true }
+        // After the box stands there: in the statement sheet the search field would else keep the cursor, and the remark would
+        // filter the lines.
+        .task { focused = true }
     }
 
     @ViewBuilder private var question: some View {
         Text("Wat moet \(client) anders doen?").fontWeight(.medium)
         HelpTip(text: "\(client) krijgt je tekst als antwoord op zijn aanroep\(statement ? ", samen met wat je in dit scherm hebt aangepast: de regels, de vinkjes en de kolommen" : ""). Dit voorstel gaat uit de wachtrij en staat in Geschiedenis als Teruggestuurd; \(client) kan een nieuw voorstel doen.")
+    }
+
+    @ViewBuilder private var buttons: some View {
+        Button("Annuleren", action: cancel).disabled(busy)
+        Button { send(remark.trimmingCharacters(in: .whitespacesAndNewlines)) } label: {
+            BusyLabel(title: "Stuur naar \(client)", busy: busy)
+        }
+        .buttonStyle(.borderedProminent)
+        .keyboardShortcut(.return, modifiers: .command)
+        .disabled(busy || remark.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     private var promise: some View {
@@ -567,17 +587,20 @@ private struct HistoryPane: View {
     private var over: Int { app.history.filter { ApprovalTexts.isOver($0.status) }.count }
 
     var body: some View {
-        VStack(spacing: 0) {
-            Banners(app: app)
-            ExportNote(core: app.core, exporter: exporter, warning: ApprovalsView.exportWarning)
+        VStack(alignment: .leading, spacing: 0) {
+            Banners(app: app, narrow: true)
+            ExportNote(core: app.core, exporter: exporter, warning: ApprovalsView.exportWarning, narrow: true)
             if let clearError {
-                Note(text: clearError, tone: .bad) {
+                Note(text: clearError, tone: .bad, narrow: true) {
                     Button("Sluiten") { self.clearError = nil }
                 }
                 .padding(12)
             }
             list
         }
+        // Without a least size of its own, as Verzoeken: a note beside an open change would push the sidebar and the details past
+        // the edges of a narrow window.
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
         .animation(.easeOut(duration: 0.2), value: Banners.key(app))
         .searchable(text: $search, placement: .toolbar, prompt: "Zoek op titel, account of nummer")
         .toolbar {
@@ -645,6 +668,7 @@ private struct HistoryPane: View {
                 } description: {
                     Text("Elke wijziging die een AI-client vraagt, met of zonder akkoord, komt hier te staan met wat ervan kwam.")
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if records.isEmpty {
                 ContentUnavailableView {
                     Label("Geen wijzigingen voor deze filters", systemImage: "magnifyingglass")
@@ -653,6 +677,7 @@ private struct HistoryPane: View {
                 } actions: {
                     Button("Filters wissen") { status = nil; search = "" }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 table
             }

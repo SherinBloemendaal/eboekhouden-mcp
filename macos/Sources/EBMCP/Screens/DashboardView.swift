@@ -16,6 +16,8 @@ struct DashboardView: View {
     @State private var loadedAt = nowMilliseconds()
 
     private var total: UInt32 { stats.map { $0.mcp + $0.eb } ?? 0 }
+    /// The room for the cards, which stand below each other in a narrow window.
+    @State private var width: CGFloat = 0
     /// Nothing was ever counted: a fresh EB MCP says so on its first screen, whatever the period.
     @State private var isEmpty = false
 
@@ -28,6 +30,7 @@ struct DashboardView: View {
                     } description: {
                         Text("Zodra een AI-client EB MCP gebruikt, zie je hier het verkeer: aanroepen per minuut, duur per endpoint, fouten en data. EB MCP bewaart het, ook na een herstart of update. Geteld vanaf \(StatsTexts.since(ms: stats.startedAt)).")
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     page(stats)
                 }
@@ -82,25 +85,26 @@ struct DashboardView: View {
                     .transition(.opacity)
                 }
                 tiles(stats)
-                HStack(alignment: .top, spacing: 16) {
+                Columns(beside: width >= 700) {
                     chartCard(stats)
-                    VStack(spacing: 16) {
-                        BarList(title: "MCP per client", items: stats.clients.map { ($0.name, "\(Words.number($0.eb)) naar e-Boekhouden", $0.count) }, style: .purple)
-                        BarList(title: "Naar e-Boekhouden per account", items: stats.accounts.map { ($0.name, nil, $0.count) }, style: .tint)
-                    }
-                    .frame(width: 300)
+                } side: {
+                    BarList(title: "MCP per client", items: stats.clients.map { ($0.name, "\(Words.number($0.eb)) naar e-Boekhouden", $0.count) }, style: .purple)
+                    BarList(title: "Naar e-Boekhouden per account", items: stats.accounts.map { ($0.name, nil, $0.count) }, style: .tint)
                 }
-                HStack(alignment: .top, spacing: 16) {
+                // The table needs more than the chart: below this its first column, the name, would have no room left.
+                Columns(beside: width >= 780) {
                     EndpointsCard(stats: stats)
-                    VStack(spacing: 16) {
-                        BarList(title: "Top tools", items: stats.tools.prefix(10).map { ($0.name, nil, $0.count) }, style: .purple, mono: true)
-                        StatusesCard(statuses: stats.statuses)
-                    }
-                    .frame(width: 300)
+                } side: {
+                    BarList(title: "Top tools", items: stats.tools.prefix(10).map { ($0.name, nil, $0.count) }, style: .purple, mono: true)
+                    StatusesCard(statuses: stats.statuses)
                 }
             }
-            .padding(20)
+            // 16 at the sides, as the banners above it.
+            .padding(.horizontal, 16)
+            .padding(.vertical, 20)
         }
+        // Of the view it scrolls in: the cards themselves can be wider than that for a moment while the window shrinks.
+        .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 - 32 }
         .animation(.easeOut(duration: 0.2), value: StatsTexts.failing(stats)?.path)
     }
 
@@ -111,7 +115,9 @@ struct DashboardView: View {
         let current = minutes.last
         let recentErrors = minutes.suffix(10).reduce(0) { $0 + $1.errors }
         let rate = total > 0 ? Double(stats.errors) / Double(total) * 100 : 0
-        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 12)], spacing: 12) {
+        // As many beside each other as fit at 170, and never more than there are: a wide window has no empty place behind them.
+        let across = width > 0 ? min(5, max(1, Int((width + 12) / 182))) : 5
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: across), spacing: 12) {
             Tile(label: "Nu", sub: "e-Boekhouden \(Words.number(current?.eb ?? 0)) · MCP \(Words.number(current?.mcp ?? 0))") {
                 HStack(alignment: .lastTextBaseline, spacing: 8) {
                     Text("\((current?.eb ?? 0) + (current?.mcp ?? 0))\(Text("/min").font(.callout).foregroundStyle(.secondary))")
@@ -223,7 +229,7 @@ struct DashboardView: View {
                 .animation(.easeOut(duration: 0.15), value: hover)
                 .accessibilityLabel("\(title), \(live ? "het laatste uur" : period.words)")
             }
-            .padding(6)
+            .padding(4)
         }
     }
 
@@ -263,6 +269,22 @@ struct DashboardView: View {
             case .mcp: Int(bar.mcp)
             case .errors: Int(bar.errors)
             }
+        }
+    }
+}
+
+/// A large card with smaller ones beside it, or below it in a narrow window.
+private struct Columns<Main: View, Side: View>: View {
+    let beside: Bool
+    @ViewBuilder let main: Main
+    @ViewBuilder let side: Side
+
+    var body: some View {
+        // One layout in two directions and not two trees, so the chart keeps its place while the window is resized.
+        let layout = beside ? AnyLayout(HStackLayout(alignment: .top, spacing: 16)) : AnyLayout(VStackLayout(spacing: 16))
+        layout {
+            main
+            VStack(spacing: 16) { side }.frame(width: beside ? 300 : nil)
         }
     }
 }
@@ -397,7 +419,8 @@ private struct EndpointsCard: View {
                 }
                 Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
                     GridRow {
-                        Text("Endpoint")
+                        // The name takes the room left, so the table is as wide as its card.
+                        Text("Endpoint").frame(maxWidth: .infinity, alignment: .leading)
                         Text("Aantal").gridColumnAlignment(.trailing)
                         Text("Gem.").gridColumnAlignment(.trailing)
                         Text("p95")
