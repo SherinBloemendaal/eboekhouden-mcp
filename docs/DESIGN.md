@@ -74,8 +74,9 @@ The Windows app has each main screen once, drawn from its own demo. Its states a
 - Small coloured text uses the colours of `StatusColors.swift`, at least 4.5 to 1 on what it stands on. The colours of the system are for dots, bars and
   signs. On a chosen row text and sign take the colour of the row.
 - With Verminder beweging on, what would slide only fades.
-- The smallest window is 860 by 560 points without its title bar: room for the sidebar, the list and an open change or call beside it, with a note above
-  them. In it the cards of the Dashboard and the answers on Akkoord stand below each other. A button never moves because a box opens, a number changes or a
-  token is shown.
+- The smallest window is 860 by 560 points without its title bar. It was 760 by 500 up to 0.14.2, and that had no room for the sidebar, the list and an open
+  change or call beside it with a note above them: the sidebar and the buttons slid out of sight. No higher than 560, so it fits on a small MacBook that is set
+  to larger text. In it the cards of the Dashboard and the answers on Akkoord stand below each other. A button never moves because a box opens, a number changes
+  or a token is shown.
 - The quiet grey of small text is the secondary colour of macOS, about 4 to 1 in the light look and 6 to 1 in the dark one. It is lighter than 4.5 to 1
   on purpose, as in every app of the system, and gets darker with Verhoog contrast.
