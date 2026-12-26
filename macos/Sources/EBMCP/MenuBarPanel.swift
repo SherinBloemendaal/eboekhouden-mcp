@@ -51,7 +51,7 @@ struct MenuBarPanel: View {
                 PanelItem(title: Words.waiting(app.approvals.count), symbol: "exclamationmark.triangle", emphasised: true) {
                     open(.approvals)
                 }
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .transition(Motion.slide(.top))
             }
             Divider().padding(.vertical, 6)
             ForEach(PanelLink.all) { link in
@@ -163,11 +163,11 @@ private struct AccountRow: View {
             if let error = app.accountErrors[account.id] {
                 Text(error)
                     .font(.system(size: 11))
-                    .foregroundStyle(.red)
+                    .statusText(.bad)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 16)
                     .padding(.bottom, 6)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(Motion.slide(.top))
             }
             if showsSteps {
                 VStack(alignment: .leading, spacing: 8) {
@@ -181,7 +181,7 @@ private struct AccountRow: View {
                 .padding(.horizontal, 16)
                 .padding(.leading, 40)
                 .padding(.bottom, 10)
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .transition(Motion.slide(.top))
             }
         }
         .animation(.easeOut(duration: 0.2), value: showsSteps)
@@ -197,7 +197,7 @@ private struct AccountRow: View {
                     Text(Words.accountLine(view))
                         .lineLimit(1)
                         .truncationMode(.tail)
-                        .foregroundStyle(expired ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(expired ? AnyShapeStyle(StatusColor.bad.color) : AnyShapeStyle(.secondary))
                     if signedIn, let session = view.session {
                         Text("· \(Words.sessionAge(startedAt: session.startedAt, now: app.now))")
                             .lineLimit(1)

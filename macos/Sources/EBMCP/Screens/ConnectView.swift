@@ -55,6 +55,14 @@ enum Clients {
         }
     }
 
+    static func others(_ count: Int) -> String {
+        switch count {
+        case 0: "geen andere servers"
+        case 1: "1 andere server"
+        default: "\(count) andere servers"
+        }
+    }
+
     static func masked(_ tail: String) -> String {
         tail.isEmpty ? "••••••••••••" : "••••••••••••\(tail)"
     }
@@ -95,7 +103,7 @@ struct ConnectView: View {
             if let done {
                 Banner(client: done)
                     .padding(20)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .transition(Motion.slide(.bottom))
             }
         }
         .animation(.spring(duration: 0.35), value: done)
@@ -145,7 +153,7 @@ struct ConnectView: View {
                         Text(server.running ? "Actief" : "Uit")
                     }
                     .font(.callout)
-                    .foregroundStyle(server.running ? AnyShapeStyle(.green) : AnyShapeStyle(.red))
+                    .statusText(server.running ? .ok : .bad)
                 }
                 if let error = server.error {
                     Note(text: error, tone: .bad)
@@ -168,7 +176,11 @@ struct ConnectView: View {
                             Spacer()
                             Button(shownToken == nil ? "Tonen" : "Verbergen", action: toggleToken)
                             CopyButton(title: "Kopiëren", copied: copied == "token") {
-                                if let token = try? app.core.tokenReveal() { copy(token, "token") }
+                                do {
+                                    copy(try app.core.tokenReveal(), "token")
+                                } catch {
+                                    failure = message(of: error)
+                                }
                             }
                             Button { renewing = true } label: { Label("Vernieuwen", systemImage: "arrow.clockwise") }
                         }
@@ -361,14 +373,14 @@ private struct ClientCard: View {
                             Text(Clients.state(status.state))
                         }
                         .font(.callout)
-                        .foregroundStyle(status.state == .linked ? AnyShapeStyle(.primary) : status.state == .notLinked ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
+                        .foregroundStyle(status.state == .linked ? AnyShapeStyle(.primary) : status.state == .notLinked ? AnyShapeStyle(.secondary) : AnyShapeStyle(StatusColor.warn.color))
                     }
                 }
                 Text(status.path)
                     .font(.caption.monospaced()).foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.middle).help(status.path)
                 if let error = status.error {
-                    Text(error).font(.callout).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                    Text(error).font(.callout).statusText(.bad).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
                 HStack(spacing: 8) {
@@ -430,6 +442,7 @@ private struct LinkSheet: View {
     @State private var busy = false
     @State private var reveal = false
     @State private var token: String?
+    @State private var tokenError: String?
 
     private var name: String { Clients.name(preview.client) }
 
@@ -449,7 +462,7 @@ private struct LinkSheet: View {
                     HStack(spacing: 8) {
                         Text(preview.path).font(.callout.monospaced()).lineLimit(1).truncationMode(.middle).help(preview.path)
                         Spacer()
-                        Chip(text: preview.exists ? "\(preview.otherServers.count) andere servers" : "nieuw bestand")
+                        Chip(text: preview.exists ? Clients.others(preview.otherServers.count) : "nieuw bestand")
                     }
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(preview.otherServers, id: \.self) { server in
@@ -457,7 +470,7 @@ private struct LinkSheet: View {
                                 .foregroundStyle(.secondary)
                         }
                         if preview.toml == nil {
-                            Text("+ \"\(Clients.server(preview.client))\":").foregroundStyle(.green)
+                            Text("+ \"\(Clients.server(preview.client))\":").statusText(.ok)
                         }
                     }
                     .font(.system(size: 11, design: .monospaced))
@@ -472,6 +485,7 @@ private struct LinkSheet: View {
                             Button(reveal ? "Token verbergen" : "Token tonen", action: toggleToken).controlSize(.small)
                             HelpTip(text: "Het token staat straks leesbaar in dit bestand, net als bij elke andere server.")
                         }
+                        if let tokenError { Note(text: tokenError, tone: .bad) }
                     }
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(bullets, id: \.self) { line in
@@ -511,7 +525,16 @@ private struct LinkSheet: View {
     }
 
     private func toggleToken() {
-        if !reveal, token == nil { token = try? app.core.tokenReveal() }
+        tokenError = nil
+        if !reveal, token == nil {
+            do {
+                token = try app.core.tokenReveal()
+            } catch {
+                // Without the token nothing is shown, and the button keeps saying Token tonen.
+                tokenError = message(of: error)
+                return
+            }
+        }
         withAnimation { reveal.toggle() }
     }
 

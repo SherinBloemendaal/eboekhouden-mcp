@@ -14,6 +14,7 @@ struct RequestsView: View {
     @State private var selected: UInt64?
     @State private var frozen: [LogEntry]?
     @State private var clearing = false
+    @State private var clearError: String?
     @State private var exporter = Exporter()
     /// The clock of the waits that still count; moves every second while a listed call waits or runs after one.
     @State private var now = nowMilliseconds()
@@ -54,6 +55,13 @@ struct RequestsView: View {
         VStack(spacing: 0) {
             Banners(app: app)
             ExportNote(core: app.core, exporter: exporter, warning: "Het bestand bevat je verzoeken met de antwoorden van e-Boekhouden, dus ook boekhoudgegevens: deel het alleen met wie dat mag zien.")
+            if let clearError {
+                Note(text: clearError, tone: .bad) {
+                    Button("Sluiten") { self.clearError = nil }
+                }
+                .padding([.horizontal, .top], 16)
+                .transition(Motion.slide(.top))
+            }
             filters
             if hasWait {
                 legend.transition(.opacity)
@@ -81,6 +89,7 @@ struct RequestsView: View {
             .animation(.easeOut(duration: 0.18), value: rows.isEmpty)
         }
         .animation(.easeOut(duration: 0.2), value: hasWait)
+        .animation(.easeOut(duration: 0.2), value: clearError)
         .animation(.easeOut(duration: 0.2), value: Banners.key(app))
         .navigationTitle("Verzoeken")
         .searchable(text: $search, placement: .toolbar, prompt: "Zoek op tool of pad")
@@ -118,13 +127,18 @@ struct RequestsView: View {
             .animation(.easeOut(duration: 0.15), value: selected)
             .inspectorColumnWidth(min: 320, ideal: 340, max: 560)
         }
-        .alert("\(app.log.count) verzoeken leegmaken?", isPresented: $clearing) {
+        .alert(app.log.count == 1 ? "1 verzoek leegmaken?" : "\(app.log.count) verzoeken leegmaken?", isPresented: $clearing) {
             Button("Annuleren", role: .cancel) {}
             Button("Leegmaken", role: .destructive) {
                 Task {
-                    try? await app.clearLog()
-                    selected = nil
-                    frozen = nil
+                    do {
+                        try await app.clearLog()
+                        clearError = nil
+                        selected = nil
+                        frozen = nil
+                    } catch {
+                        clearError = message(of: error)
+                    }
                 }
             }
         } message: {
@@ -273,15 +287,15 @@ private struct SourceBadge: View {
         case .mcp:
             Text("MCP")
                 .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.purple)
+                .statusText(.mcp)
                 .padding(.horizontal, 6).padding(.vertical, 2)
                 .background(.purple.opacity(0.13), in: .rect(cornerRadius: 4))
         case .eb(let call):
             Text(call.method)
                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                .foregroundStyle(.tint)
+                .statusText(.info)
                 .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(.tint.opacity(0.12), in: .rect(cornerRadius: 4))
+                .background(.blue.opacity(0.12), in: .rect(cornerRadius: 4))
         }
     }
 }
@@ -327,10 +341,12 @@ private struct StatusCell: View {
     var body: some View {
         let bad = LogTexts.isError(entry)
         let refused = entry.mcp?.outcome == .refused
+        let pending = entry.mcp?.outcome == .waiting || entry.mcp?.outcome == .running
         HStack(spacing: 5) {
-            Circle().fill(bad ? Color.red : Color.green).frame(width: 6, height: 6)
+            // Orange while it waits for a yes, as its part of the bar; green only once it went well.
+            Circle().fill(bad ? Color.red : pending ? Color.orange : Color.green).frame(width: 6, height: 6)
             Text(LogTexts.status(entry)).lineLimit(1)
-                .foregroundStyle(refused ? AnyShapeStyle(.orange) : bad ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
+                .statusText(refused ? .warn : bad ? .bad : nil)
         }
         .font(.callout)
         .help(LogTexts.status(entry))
@@ -399,8 +415,8 @@ private struct WhoCell: View {
             Text(text)
                 .font(.system(size: 9, weight: .semibold))
                 .frame(width: 20, height: 16)
-                .foregroundStyle(accent ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                .background(accent ? AnyShapeStyle(.tint.opacity(0.12)) : AnyShapeStyle(.fill.tertiary), in: .rect(cornerRadius: 4))
+                .statusText(accent ? .info : .plain)
+                .background(accent ? AnyShapeStyle(.blue.opacity(0.12)) : AnyShapeStyle(.fill.tertiary), in: .rect(cornerRadius: 4))
         }
     }
 }
@@ -518,7 +534,7 @@ private struct EntryDetail: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
                     SectionLabel("Antwoord")
-                    if let rows = answered.rows { Chip(text: "\(rows) rijen") }
+                    if let rows = answered.rows { Chip(text: rows == 1 ? "1 rij" : "\(rows) rijen") }
                     if answered.truncated { Chip(text: "ingekort") }
                 }
                 JsonBlock(title: "", json: response)
@@ -545,8 +561,9 @@ private struct FlowChips: View {
 
     var body: some View {
         let bad = LogTexts.isError(entry)
+        let pending = entry.mcp?.outcome == .waiting || entry.mcp?.outcome == .running
         Flow(spacing: 4) {
-            Chip(text: LogTexts.status(entry), tone: bad ? .bad : .ok)
+            Chip(text: LogTexts.status(entry), tone: bad ? .bad : pending ? .warn : .ok)
             Chip(text: LogTexts.duration(LogTexts.work(entry, now: now)))
                 .help(phases != nil ? "Aan het werk, zonder het wachten op akkoord" : "")
             Chip(text: ApprovalTexts.size(entry.bytes))
@@ -587,7 +604,7 @@ private struct WaitView: View {
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(steps) { step in
                     StepRow(step: step, select: select)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
+                        .transition(Motion.slide(.top))
                 }
             }
             .animation(.easeOut(duration: 0.2), value: steps.map(\.key))
@@ -627,7 +644,7 @@ private struct StepRow: View {
                             Text(call.path).font(.caption.monospaced()).lineLimit(1).truncationMode(.middle)
                             Spacer()
                             Text(LogTexts.status(.eb(call: call))).font(.caption)
-                                .foregroundStyle(LogTexts.isError(.eb(call: call)) ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                                .foregroundStyle(LogTexts.isError(.eb(call: call)) ? AnyShapeStyle(StatusColor.bad.color) : AnyShapeStyle(.secondary))
                             Text(LogTexts.duration(call.durationMs)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                         }
                         .padding(.horizontal, 8).padding(.vertical, 4)

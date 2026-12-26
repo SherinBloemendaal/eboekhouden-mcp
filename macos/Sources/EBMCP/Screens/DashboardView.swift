@@ -16,7 +16,8 @@ struct DashboardView: View {
     @State private var loadedAt = nowMilliseconds()
 
     private var total: UInt32 { stats.map { $0.mcp + $0.eb } ?? 0 }
-    private var isEmpty: Bool { stats != nil && period == .all && total == 0 }
+    /// Nothing was ever counted: a fresh EB MCP says so on its first screen, whatever the period.
+    @State private var isEmpty = false
 
     var body: some View {
         ZStack {
@@ -63,7 +64,9 @@ struct DashboardView: View {
 
     private func load() {
         loadedAt = nowMilliseconds()
-        stats = app.core.stats(since: StatsTexts.since(period, now: loadedAt))
+        let read = app.core.stats(since: StatsTexts.since(period, now: loadedAt))
+        stats = read
+        isEmpty = StatsTexts.isEmpty(read) && (period == .all || StatsTexts.isEmpty(app.core.stats(since: nil)))
     }
 
     private func page(_ stats: Stats) -> some View {
@@ -276,7 +279,7 @@ private struct Tile<Value: View>: View {
                 Text(label).font(.caption).foregroundStyle(.secondary)
                 value
                     .font(.system(size: 24, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(bad ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
+                    .statusText(bad ? .bad : nil)
                     .contentTransition(.numericText())
                 // A non-breaking hyphen, so "e-Boekhouden" never wraps after its "e-".
                 Text(sub.replacingOccurrences(of: "e-Boekhouden", with: "e\u{2011}Boekhouden"))
@@ -320,6 +323,13 @@ private struct Swatch: View {
     }
 }
 
+/// In a card without anything to list. There were calls before this period, or the whole screen would say so.
+private struct NoCalls: View {
+    var body: some View {
+        Text("Geen aanroepen in deze periode.").font(.callout).foregroundStyle(.secondary)
+    }
+}
+
 /// Names with a bar each, the largest filling the track.
 private struct BarList: View {
     enum Style { case tint, purple }
@@ -333,7 +343,7 @@ private struct BarList: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(title).font(.headline)
                 if items.isEmpty {
-                    Text("Verschijnt na de eerste aanroep.").font(.callout).foregroundStyle(.secondary)
+                    NoCalls()
                 }
                 let most = max(1, items.map(\.count).max() ?? 1)
                 // One grid, so every bar starts at the same x: the name column is as wide as the longest name, up to 200.
@@ -394,10 +404,11 @@ private struct EndpointsCard: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     Divider().gridCellUnsizedAxes(.horizontal)
+                    if stats.endpoints.isEmpty { NoCalls() }
                     ForEach(stats.endpoints, id: \.path) { endpoint in
                         GridRow {
                             Text(endpoint.path).font(.callout.monospaced()).lineLimit(1).truncationMode(.tail).help(endpoint.path)
-                                .foregroundStyle(failing == endpoint.path ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
+                                .statusText(failing == endpoint.path ? .bad : nil)
                             Text("\(endpoint.count)").monospacedDigit()
                             Text(LogTexts.duration(endpoint.avgMs)).monospacedDigit()
                             HStack(spacing: 6) {
@@ -416,7 +427,7 @@ private struct EndpointsCard: View {
                                 Text(LogTexts.duration(endpoint.p95Ms)).monospacedDigit().fixedSize()
                             }
                             Text("\(endpoint.errors)").monospacedDigit()
-                                .foregroundStyle(endpoint.errors > 0 ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
+                                .statusText(endpoint.errors > 0 ? .bad : nil)
                             Text(ApprovalTexts.size(endpoint.bytes)).monospacedDigit().foregroundStyle(.secondary)
                         }
                         .font(.callout)
@@ -437,6 +448,7 @@ private struct StatusesCard: View {
         GroupBox {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Statuscodes").font(.headline)
+                if statuses.isEmpty { NoCalls() }
                 GeometryReader { geometry in
                     HStack(spacing: 2) {
                         ForEach(statuses, id: \.name) { status in
@@ -446,7 +458,7 @@ private struct StatusesCard: View {
                     }
                     .clipShape(.capsule)
                 }
-                .frame(height: 8)
+                .frame(height: statuses.isEmpty ? 0 : 8)
                 .accessibilityHidden(true)
                 Flow(spacing: 10) {
                     ForEach(statuses, id: \.name) { status in

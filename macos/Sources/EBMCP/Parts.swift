@@ -118,6 +118,31 @@ extension StatusColor {
     }
 }
 
+/// The colour of a status for small text that stands by itself: the system's red, orange and green are made for a surface
+/// and hardly show as text. On a chosen row the text takes the row's own colour.
+private struct StatusText: ViewModifier {
+    let color: StatusColor?
+    @Environment(\.backgroundProminence) private var prominence
+
+    func body(content: Content) -> some View {
+        content.foregroundStyle(color.map { prominence == .increased ? AnyShapeStyle(.primary) : AnyShapeStyle($0.color) } ?? AnyShapeStyle(.primary))
+    }
+}
+
+extension View {
+    /// Small text in the colour of a status; nil for ordinary text.
+    func statusText(_ color: StatusColor?) -> some View { modifier(StatusText(color: color)) }
+}
+
+/// Movement for who wants it: with Verminder beweging on, what would slide in only fades in.
+enum Motion {
+    static var reduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
+    static func slide(_ edge: Edge) -> AnyTransition {
+        reduced ? .opacity : .move(edge: edge).combined(with: .opacity)
+    }
+}
+
 /// A small coloured word beside a name: grey, blue, or orange when it warns.
 struct Chip: View {
     enum Tone { case plain, info, warn, ok, bad }

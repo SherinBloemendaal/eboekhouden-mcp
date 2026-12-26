@@ -24,7 +24,7 @@ struct SigninSteps: View {
         VStack(alignment: .leading, spacing: compact ? 8 : 16) {
             if let view {
                 steps(onePassword: view.account.store == .onePassword)
-                if step == .code { codeForm.transition(.opacity.combined(with: .move(edge: .top))) }
+                if step == .code { codeForm.transition(Motion.slide(.top)) }
                 if let message = event?.message, step == .failed || step == .unknown {
                     VStack(alignment: .leading, spacing: 8) {
                         Note(text: message)
@@ -75,7 +75,7 @@ struct SigninSteps: View {
                     Text(row.label).foregroundStyle(row.state == .waiting ? .secondary : .primary)
                 }
                 .font(compact ? .system(size: 12) : .body)
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .transition(Motion.slide(.top))
             }
         }
         .animation(.easeOut(duration: 0.2), value: progress.rows(onePassword: onePassword))
@@ -117,7 +117,7 @@ struct SigninSteps: View {
             }
             .controlSize(compact ? .small : .regular)
             if let message = codeError ?? event?.message {
-                Text(message).font(.caption).foregroundStyle(.red).transition(.opacity)
+                Text(message).font(.caption).statusText(.bad).transition(.opacity)
             }
         }
     }

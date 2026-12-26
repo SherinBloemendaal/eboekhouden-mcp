@@ -95,7 +95,7 @@ struct QueuePane: View {
                     Button("Sluiten") { withAnimation { self.feedback = nil } }
                 }
                 .padding([.horizontal, .top], 16)
-                .transition(.move(edge: .top).combined(with: .opacity))
+                .transition(Motion.slide(.top))
             }
             if queue.isEmpty {
                 ContentUnavailableView {
@@ -187,7 +187,7 @@ struct QueuePane: View {
             ForEach(queue) { proposal in
                 QueueRow(proposal: proposal, signedOut: app.signedOut.contains(proposal.accountId), now: app.now)
                     .tag(proposal.id)
-                    .transition(.opacity.combined(with: .move(edge: .leading)))
+                    .transition(Motion.slide(.leading))
             }
         }
         .animation(.easeOut(duration: 0.2), value: queue.map(\.id))
@@ -267,9 +267,10 @@ private struct QueueRow: View {
         HStack(alignment: .top, spacing: 10) {
             KindMark(tool: proposal.tool, danger: proposal.danger)
             VStack(alignment: .leading, spacing: 2) {
-                Text(parts.what).fontWeight(.medium).lineLimit(2)
+                // Cut in the middle: a name of somebody else keeps its closing » (docs/APPROVAL.md).
+                Text(parts.what).fontWeight(.medium).lineLimit(2).truncationMode(.middle)
                 if let subject = parts.subject {
-                    Text(subject).lineLimit(1)
+                    Text(subject).lineLimit(1).truncationMode(.middle)
                 }
                 Text("\(proposal.account) · \(ApprovalTexts.ago(proposal.askedAt, now: now))")
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -381,7 +382,7 @@ private struct ProposalDetail: View {
         VStack(alignment: .leading, spacing: 12) {
             if returning == proposal.id {
                 ReturnBox(client: proposal.client, busy: busy == .giveBack, send: giveBack) { returning = nil }
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .transition(Motion.slide(.bottom))
             }
             HStack(spacing: 8) {
                 Text("Voorstel #\(proposal.id), \(position) van \(app.approvals.count) in de wachtrij")
@@ -616,7 +617,7 @@ private struct HistoryPane: View {
             .width(min: 90, ideal: 110, max: 130)
             TableColumn("Wijziging") { record in
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(record.proposal.title).lineLimit(1)
+                    Text(record.proposal.title).lineLimit(1).truncationMode(.middle).help(record.proposal.title)
                     Text("Voorstel \(record.proposal.id) · \(record.proposal.account)\(record.proposal.client.isEmpty ? "" : " · \(record.proposal.client)")")
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -869,7 +870,7 @@ private struct ApproveAllSheet: View {
                 rows
                 ForEach(notes, id: \.text) { note in
                     Text(note.text)
-                        .foregroundStyle(note.danger ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
+                        .statusText(note.danger ? .bad : nil)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -949,7 +950,7 @@ private struct ApproveAllSheet: View {
                     .frame(minWidth: 28, alignment: .trailing)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(proposal.title)
-                        .foregroundStyle(proposal.danger ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
+                        .statusText(proposal.danger ? .bad : nil)
                         .fixedSize(horizontal: false, vertical: true)
                     Text(proposal.account).font(.callout).foregroundStyle(.secondary)
                 }
@@ -957,7 +958,7 @@ private struct ApproveAllSheet: View {
                 if proposal.danger {
                     Label("Niet terug te draaien", systemImage: "exclamationmark.triangle.fill")
                         .font(.caption)
-                        .foregroundStyle(.red)
+                        .statusText(.bad)
                         .fixedSize()
                 }
             }

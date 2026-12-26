@@ -180,7 +180,8 @@ final class AppModel {
         recheck = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(delay))
             guard !Task.isCancelled, let self else { return }
-            frame += 1
+            // With Verminder beweging on the dots stand still.
+            if !Motion.reduced { frame += 1 }
             refreshLook()
         }
     }

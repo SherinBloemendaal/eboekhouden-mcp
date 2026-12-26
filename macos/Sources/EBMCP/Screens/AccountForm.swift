@@ -293,7 +293,7 @@ struct AccountForm: View {
             if let remove {
                 Button("Account verwijderen…", role: .destructive, action: remove)
                     .buttonStyle(.link)
-                    .foregroundStyle(.red)
+                    .statusText(.bad)
             }
             if let note = footNote {
                 Text(note).font(.caption).foregroundStyle(.secondary).lineLimit(2).help(note)

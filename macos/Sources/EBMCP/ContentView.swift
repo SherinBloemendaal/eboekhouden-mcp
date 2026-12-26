@@ -103,7 +103,7 @@ private struct ServerLine: View {
             Text(server.running ? "MCP actief" : "MCP staat uit")
             Text(server.error ?? hostPort(server.url))
                 .font(.caption.monospaced())
-                .foregroundStyle(server.error == nil ? .secondary : Color.red)
+                .foregroundStyle(server.error == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(StatusColor.bad.color))
                 .lineLimit(1)
                 .truncationMode(.tail)
         }

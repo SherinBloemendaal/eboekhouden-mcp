@@ -98,7 +98,7 @@ struct AccountsView: View {
         Table(app.accounts, selection: $selection) {
             TableColumn("Account") { view in
                 HStack(spacing: 10) {
-                    Avatar(label: view.account.label, muted: view.session == nil)
+                    Avatar(label: view.account.label, muted: view.session?.expired ?? true)
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: 6) {
                             Text(view.account.label).fontWeight(.medium).lineLimit(1)
@@ -214,7 +214,7 @@ struct AccountsView: View {
         VStack(spacing: 8) {
             ForEach(app.accounts.filter { app.accountErrors[$0.account.id] != nil }, id: \.account.id) { view in
                 Note(text: "\(view.account.label): \(app.accountErrors[view.account.id] ?? "")", tone: .bad)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .transition(Motion.slide(.top))
             }
         }
         .padding(.horizontal, 16)

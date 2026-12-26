@@ -129,6 +129,9 @@ public enum StatsTexts {
         return "Per periode geteld vanaf \(self.since(ms: from * hour)); wat eerder was staat alleen onder Alles."
     }
 
+    /// Nothing was counted.
+    public static func isEmpty(_ stats: Stats) -> Bool { stats.mcp == 0 && stats.eb == 0 }
+
     /// An endpoint that fails at least three times and in half its calls.
     public static func failing(_ stats: Stats) -> EndpointStats? {
         stats.endpoints.first { $0.errors >= 3 && Double($0.errors) / Double(max(1, $0.count)) >= 0.5 }

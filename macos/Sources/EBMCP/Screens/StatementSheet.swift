@@ -115,7 +115,7 @@ struct StatementSheet: View {
                 ReturnBox(client: client, busy: busy == .giveBack, statement: true, send: giveBack) {
                     withAnimation(.easeOut(duration: 0.2)) { returning = false }
                 }
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(Motion.slide(.bottom))
             }
             HStack(spacing: 8) {
                 if let totals = view?.totals {
@@ -206,7 +206,7 @@ struct StatementSheet: View {
                         } remove: {
                             edit(.removeRule(index: UInt64(index)))
                         }
-                        .transition(.opacity.combined(with: .move(edge: .top)))
+                        .transition(Motion.slide(.top))
                     }
                     Button {
                         draft = StatementTexts.Draft()
@@ -298,7 +298,7 @@ struct StatementSheet: View {
             if let shown = error ?? failure {
                 Note(text: shown, tone: .bad)
                     .padding([.horizontal, .bottom], 12)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .transition(Motion.slide(.top))
             }
             if rows.isEmpty {
                 ContentUnavailableView("Geen regels voor deze keuze", systemImage: "line.3.horizontal.decrease")
