@@ -33,7 +33,8 @@ Only invented data stands on the canvas, the same as in the demo: De Korenbloem,
 | `--scene files` | Changes with a file: a PDF, an image, one without a preview, one that changed since, one that is gone |
 
 `macos/scripts/pictures.sh <folder>` pictures all of these in light and dark. The check "Mac app" does so too for every pull request that changes the Mac
-app, and keeps the pictures for 14 days as `pictures-of-the-mac-app`: lay them beside the frames.
+app, and keeps the pictures for 14 days as `pictures-of-the-mac-app`: lay them beside the frames. In those of the check the window looks as if
+it is not in use, with grey buttons and its scroll bars in sight.
 
 Only an app that is a debug build shows the scenes. All of it is made up: a demo starts no server, signs in nowhere and keeps nothing.
 
