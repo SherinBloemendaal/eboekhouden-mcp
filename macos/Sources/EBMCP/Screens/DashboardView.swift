@@ -216,9 +216,10 @@ struct DashboardView: View {
                     let values = axisValues(bars)
                     AxisMarks(values: values) { value in
                         let at = value.as(Double.self) ?? 0
-                        // The labels on the chart's edges lean inward, so 24:00 is not dropped at the right edge.
-                        let anchor: UnitPoint = at == values.first && period == .today && !live ? .topLeading
-                            : at == values.last && period == .today && !live ? .topTrailing : .top
+                        // The labels on the chart's edges lean inward, so 24:00 is not dropped at the right edge, and the last hour
+                        // does not say "…" at both ends.
+                        let edges = live || period == .today
+                        let anchor: UnitPoint = edges && at == values.first ? .topLeading : edges && at == values.last ? .topTrailing : .top
                         AxisValueLabel(anchor: anchor) { Text(axisLabel(at, bars: bars)) }
                     }
                 }
