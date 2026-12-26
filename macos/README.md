@@ -21,6 +21,9 @@ macos/scripts/build-rust.sh
 cd macos && swift test
 ```
 
+The check "Mac app" (`.github/workflows/mac.yml`) does the same for every pull request that changes something the Mac app is made of, and makes pictures
+of the screens (`macos/scripts/pictures.sh`).
+
 ## Run the app
 
 ```bash
