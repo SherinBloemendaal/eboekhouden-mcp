@@ -148,6 +148,8 @@ struct Chip: View {
     enum Tone { case plain, info, warn, ok, bad }
     let text: String
     var tone: Tone = .plain
+    /// More lines where there is no room for one, for words that are never cut.
+    var wraps = false
     @Environment(\.backgroundProminence) private var prominence
 
     /// The chip of a status: running and sent back in blue, set aside plain.
@@ -162,19 +164,21 @@ struct Chip: View {
         }
     }
 
-    init(text: String, tone: Tone = .plain) {
+    init(text: String, tone: Tone = .plain, wraps: Bool = false) {
         self.text = text
         self.tone = tone
+        self.wraps = wraps
     }
 
     var body: some View {
         Text(text)
             .font(.system(size: 11, weight: .medium))
-            .lineLimit(1)
+            .lineLimit(wraps ? nil : 1)
+            .fixedSize(horizontal: false, vertical: wraps)
             .foregroundStyle(foreground)
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
-            .background(background, in: .capsule)
+            .background(background, in: .rect(cornerRadius: 9))
     }
 
     private var foreground: AnyShapeStyle {
@@ -231,23 +235,44 @@ struct Note<Actions: View>: View {
     typealias Tone = NoteTone
     let text: String
     var tone: Tone = .bad
+    /// In a pane that can be narrower than a note with its button beside it: the button then stands below the text.
+    var narrow = false
     @ViewBuilder var actions: Actions
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Label {
-                Text(text).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-            } icon: {
-                Image(systemName: symbol).foregroundStyle(color)
+        Group {
+            if narrow {
+                ViewThatFits(in: .horizontal) {
+                    row
+                    VStack(alignment: .leading, spacing: 8) {
+                        words.frame(maxWidth: .infinity, alignment: .leading)
+                        actions.controlSize(.small)
+                    }
+                }
+            } else {
+                row
             }
-            // A floor under the width: the window's minimum size is measured with no width at all, and a text that
-            // wraps word by word there grows tall enough to push the whole window out of place.
-            .frame(minWidth: 240, maxWidth: .infinity, alignment: .leading)
-            actions.controlSize(.small)
         }
         .font(.callout)
         .padding(10)
         .background(color.opacity(0.1), in: .rect(cornerRadius: 8))
+    }
+
+    private var row: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            // A floor under the width: the window's minimum size is measured with no width at all, and a text that
+            // wraps word by word there grows tall enough to push the whole window out of place.
+            words.frame(minWidth: 240, idealWidth: 240, maxWidth: .infinity, alignment: .leading)
+            actions.controlSize(.small)
+        }
+    }
+
+    private var words: some View {
+        Label {
+            Text(text).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+        } icon: {
+            Image(systemName: symbol).foregroundStyle(color)
+        }
     }
 
     private var symbol: String {
@@ -271,8 +296,8 @@ struct Note<Actions: View>: View {
 }
 
 extension Note where Actions == EmptyView {
-    init(text: String, tone: Tone = .bad) {
-        self.init(text: text, tone: tone) { EmptyView() }
+    init(text: String, tone: Tone = .bad, narrow: Bool = false) {
+        self.init(text: text, tone: tone, narrow: narrow) { EmptyView() }
     }
 }
 

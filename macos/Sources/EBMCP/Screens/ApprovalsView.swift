@@ -120,7 +120,9 @@ struct QueuePane: View {
                             .transition(.opacity)
                         }
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    // Without a least size of its own: SwiftUI measures its height at no width at all, which is higher than the
+                    // smallest window, and the whole screen then slides up under the title bar and the answers out of sight.
+                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .bottom)
                     .animation(.easeOut(duration: 0.15), value: current)
                 }
                 .transition(.opacity)
@@ -338,17 +340,17 @@ private struct ProposalDetail: View {
                 VStack(alignment: .leading, spacing: 16) {
                     header
                     if proposal.danger {
-                        Note(text: "Dit is niet terug te draaien vanuit EB MCP.", tone: .bad)
+                        Note(text: "Dit is niet terug te draaien vanuit EB MCP.", tone: .bad, narrow: true)
                     }
                     if app.signedOut.contains(proposal.accountId) {
-                        Note(text: "\(proposal.account) is niet ingelogd in EB MCP. Log eerst in bij Accounts: EB MCP kijkt een wijziging eerst na in e-Boekhouden en verstuurt haar anders niet.", tone: .warn)
+                        Note(text: "\(proposal.account) is niet ingelogd in EB MCP. Log eerst in bij Accounts: EB MCP kijkt een wijziging eerst na in e-Boekhouden en verstuurt haar anders niet.", tone: .warn, narrow: true)
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         SectionLabel("Wat er verandert")
                         ProposalLines(lines: proposal.lines)
                     }
                     if proposal.statement != nil {
-                        Note(text: "Er is nog niets ingelezen. Wat meegaat kies jij hier, niet de AI-client: \(proposal.client) deed alleen een voorstel voor wat eruit kan.", tone: .info) {
+                        Note(text: "Er is nog niets ingelezen. Wat meegaat kies jij hier, niet de AI-client: \(proposal.client) deed alleen een voorstel voor wat eruit kan.", tone: .info, narrow: true) {
                             Button("Regels controleren", action: checkLines)
                                 .buttonStyle(.borderedProminent)
                                 .controlSize(.small)
@@ -412,6 +414,9 @@ private struct ProposalDetail: View {
             .controlSize(.large)
         }
         .padding(16)
+        // As tall as it needs, and the lines above it scroll in what is left: in a low window half of it would else be too little,
+        // and the answers would slide down past the edge when the box opens.
+        .fixedSize(horizontal: false, vertical: true)
         .animation(.easeOut(duration: 0.2), value: returning)
     }
 
@@ -541,7 +546,7 @@ struct ReturnBox: View {
     }
 
     private var promise: some View {
-        Chip(text: "Er wordt niets gewijzigd").fixedSize()
+        Chip(text: "Er wordt niets gewijzigd", wraps: true)
     }
 }
 
