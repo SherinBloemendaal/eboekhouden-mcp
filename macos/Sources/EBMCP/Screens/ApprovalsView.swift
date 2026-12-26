@@ -524,16 +524,11 @@ struct ReturnBox: View {
                 .disabled(busy)
                 .onChange(of: remark) { _, text in if text.count > 2000 { remark = String(text.prefix(2000)) } }
                 .onKeyPress(.escape) { cancel(); return .handled }
-            HStack {
-                Spacer()
-                Button("Annuleren", action: cancel).disabled(busy)
-                Button { send(remark.trimmingCharacters(in: .whitespacesAndNewlines)) } label: {
-                    BusyLabel(title: "Stuur naar \(client)", busy: busy)
-                }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.return, modifiers: .command)
-                .disabled(busy || remark.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            ViewThatFits(in: .horizontal) {
+                HStack { buttons }
+                VStack(alignment: .trailing, spacing: 8) { buttons }
             }
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(12)
         .background(.fill.quinary, in: .rect(cornerRadius: 10))
@@ -543,6 +538,16 @@ struct ReturnBox: View {
     @ViewBuilder private var question: some View {
         Text("Wat moet \(client) anders doen?").fontWeight(.medium)
         HelpTip(text: "\(client) krijgt je tekst als antwoord op zijn aanroep\(statement ? ", samen met wat je in dit scherm hebt aangepast: de regels, de vinkjes en de kolommen" : ""). Dit voorstel gaat uit de wachtrij en staat in Geschiedenis als Teruggestuurd; \(client) kan een nieuw voorstel doen.")
+    }
+
+    @ViewBuilder private var buttons: some View {
+        Button("Annuleren", action: cancel).disabled(busy)
+        Button { send(remark.trimmingCharacters(in: .whitespacesAndNewlines)) } label: {
+            BusyLabel(title: "Stuur naar \(client)", busy: busy)
+        }
+        .buttonStyle(.borderedProminent)
+        .keyboardShortcut(.return, modifiers: .command)
+        .disabled(busy || remark.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     private var promise: some View {
