@@ -544,7 +544,9 @@ struct ReturnBox: View {
         }
         .padding(12)
         .background(.fill.quinary, in: .rect(cornerRadius: 10))
-        .onAppear { focused = true }
+        // After the box stands there: in the statement sheet the search field would else keep the cursor, and the remark would
+        // filter the lines.
+        .task { focused = true }
     }
 
     @ViewBuilder private var question: some View {

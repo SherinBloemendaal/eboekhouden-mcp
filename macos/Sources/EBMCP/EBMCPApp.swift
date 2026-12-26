@@ -9,8 +9,9 @@ struct EBMCPApp: App {
     var body: some Scene {
         Window("EB MCP", id: MainWindow.id) {
             ContentView(app: delegate.app)
-                // Room for the sidebar, the list and an open change or call beside it, with a note above them.
-                .frame(minWidth: 860, minHeight: 600)
+                // Room for the sidebar, the list and an open change or call beside it, with a note above them. No
+                // higher: it has to fit on a small MacBook that is set to larger text.
+                .frame(minWidth: 860, minHeight: 560)
         }
         .defaultSize(width: 1200, height: 760)
         // Started at login: only the menu bar item, no window.

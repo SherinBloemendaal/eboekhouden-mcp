@@ -160,21 +160,17 @@ struct ConnectView: View {
                 if let error = server.error {
                     Note(text: error, tone: .bad)
                 }
-                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 14, verticalSpacing: 10) {
-                    GridRow {
-                        Text("Adres").foregroundStyle(.secondary)
-                        Text(server.url).font(.body.monospaced()).textSelection(.enabled).lineLimit(1)
+                // The buttons are always whole and the address and the token give way: showing the token must not move the button
+                // that copies it.
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        serverLine("Adres", server.url)
                         CopyButton(title: "Kopiëren", copied: copied == "url") { copy(server.url, "url") }
                             .fixedSize()
-                            .frame(maxWidth: .infinity, alignment: .trailing)
                     }
-                    GridRow {
-                        Text("Token").foregroundStyle(.secondary)
-                        Text(shownToken ?? Clients.masked(server.tokenTail))
-                            .font(.body.monospaced()).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
-                            .contentTransition(.opacity)
-                        // Whole, and the token gives way: showing it must not move the button that copies it.
-                        HStack(spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        serverLine("Token", shownToken ?? Clients.masked(server.tokenTail))
+                        Group {
                             Button(shownToken == nil ? "Tonen" : "Verbergen", action: toggleToken)
                             CopyButton(title: "Kopiëren", copied: copied == "token") {
                                 do {
@@ -186,7 +182,6 @@ struct ConnectView: View {
                             Button { renewing = true } label: { Label("Vernieuwen", systemImage: "arrow.clockwise") }
                         }
                         .fixedSize()
-                        .frame(maxWidth: .infinity, alignment: .trailing)
                     }
                 }
                 .controlSize(.small)
@@ -198,6 +193,16 @@ struct ConnectView: View {
                 }
             }
             .padding(6)
+        }
+    }
+
+    private func serverLine(_ name: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 14) {
+            Text(name).foregroundStyle(.secondary).fixedSize().frame(minWidth: 36, alignment: .leading)
+            Text(value)
+                .font(.body.monospaced()).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
+                .contentTransition(.opacity)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         }
     }
 
