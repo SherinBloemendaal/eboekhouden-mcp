@@ -82,6 +82,8 @@ The Windows app has each main screen once, drawn from its own demo. Its states a
   line of its own, and the reason a line is left out below the description. All rows are of one height there, and in a wide sheet as well: a tick, or a rule that is being made,
   never brings another line under the next click.
 - The list of Alles goedkeuren shows a sign at its lower edge as long as there is more below.
+- Under about 1,150 points wide the table of Accounts has the password below the administration and the rights below the name, so the session and the buttons
+  never have to be scrolled to.
 - The buttons of "Terug naar" are always in sight. In a low window the box stands closer together, and its field has the lines that fit.
 - "e-Boekhouden" is written with a hyphen that does not break wherever a text of ours can wrap (`Words.whole`).
 - The quiet grey of small text is the secondary colour of macOS, about 4 to 1 in the light look and 6 to 1 in the dark one. It is lighter than 4.5 to 1
