@@ -99,7 +99,9 @@ struct DashboardView: View {
                     .frame(width: 300)
                 }
             }
-            .padding(20)
+            // 16 at the sides, as the banners above it.
+            .padding(.horizontal, 16)
+            .padding(.vertical, 20)
         }
         .animation(.easeOut(duration: 0.2), value: StatsTexts.failing(stats)?.path)
     }
@@ -223,7 +225,7 @@ struct DashboardView: View {
                 .animation(.easeOut(duration: 0.15), value: hover)
                 .accessibilityLabel("\(title), \(live ? "het laatste uur" : period.words)")
             }
-            .padding(6)
+            .padding(4)
         }
     }
 
@@ -397,7 +399,8 @@ private struct EndpointsCard: View {
                 }
                 Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
                     GridRow {
-                        Text("Endpoint")
+                        // The name takes the room left, so the table is as wide as its card.
+                        Text("Endpoint").frame(maxWidth: .infinity, alignment: .leading)
                         Text("Aantal").gridColumnAlignment(.trailing)
                         Text("Gem.").gridColumnAlignment(.trailing)
                         Text("p95")

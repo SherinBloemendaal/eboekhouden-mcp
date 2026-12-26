@@ -95,7 +95,9 @@ struct ConnectView: View {
                     otherCard
                 }
             }
-            .padding(20)
+            // 16 at the sides, as the banners above it.
+            .padding(.horizontal, 16)
+            .padding(.vertical, 20)
             .frame(maxWidth: 980, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
@@ -373,7 +375,7 @@ private struct ClientCard: View {
                             Text(Clients.state(status.state))
                         }
                         .font(.callout)
-                        .foregroundStyle(status.state == .linked ? AnyShapeStyle(.primary) : status.state == .notLinked ? AnyShapeStyle(.secondary) : AnyShapeStyle(StatusColor.warn.color))
+                        .foregroundStyle(status.state == .linked ? AnyShapeStyle(.primary) : status.state == .notLinked ? AnyShapeStyle(.secondary) : AnyShapeStyle((status.state == .stale ? StatusColor.warn : .bad).color))
                     }
                 }
                 Text(status.path)
@@ -410,7 +412,8 @@ private struct ClientCard: View {
         switch status.state {
         case .linked: .on
         case .notLinked: .off
-        case .stale, .broken: .bad
+        case .stale: .warn
+        case .broken: .bad
         }
     }
 }

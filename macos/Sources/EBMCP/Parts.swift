@@ -36,12 +36,15 @@ struct Avatar: View {
 struct BusyLabel: View {
     let title: String
     let busy: Bool
+    /// In the toolbar the glass closes tightly around a label of its own: it asks for the room a plain title gets.
+    var inToolbar = false
 
     var body: some View {
         ZStack {
             Text(title).opacity(busy ? 0 : 1)
             ProgressView().controlSize(.mini).opacity(busy ? 1 : 0)
         }
+        .padding(.horizontal, inToolbar ? 5 : 0)
         .animation(.easeOut(duration: 0.15), value: busy)
     }
 }
@@ -207,7 +210,7 @@ struct Chip: View {
 
 /// A status dot: green when on, red when wrong, grey when off, a spinner while something runs.
 struct StatusDot: View {
-    enum Tone { case on, off, bad, running }
+    enum Tone { case on, off, warn, bad, running }
     let tone: Tone
 
     var body: some View {
@@ -222,6 +225,7 @@ struct StatusDot: View {
     private var color: Color {
         switch tone {
         case .on: .green
+        case .warn: .orange
         case .bad: .red
         case .off, .running: .secondary.opacity(0.5)
         }
@@ -269,7 +273,7 @@ struct Note<Actions: View>: View {
 
     private var words: some View {
         Label {
-            Text(text).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            Text(Words.whole(text)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
         } icon: {
             Image(systemName: symbol).foregroundStyle(color)
         }

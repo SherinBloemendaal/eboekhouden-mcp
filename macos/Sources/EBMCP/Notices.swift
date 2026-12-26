@@ -42,7 +42,12 @@ struct Banners: View {
 
     /// What decides whether a banner shows: the stack that holds the banners animates on it, so the screen below
     /// moves with the banner instead of jumping.
-    static func key(_ app: AppModel) -> String { "\(app.notice ?? "") \(waiting(app)) \(app.isQuitting)" }
+    static func key(_ app: AppModel) -> String { "\(app.notice ?? "") \(waiting(app)) \(app.isQuitting) \(serverDown(app) ?? "")" }
+
+    /// Why no AI client can reach EB MCP now. Koppelen has the same in its own card.
+    private static func serverDown(_ app: AppModel) -> String? {
+        app.server.running || app.isQuitting || app.screen == .connect ? nil : app.server.error ?? "EB MCP gaf geen reden."
+    }
 
     var body: some View {
         VStack(spacing: 8) {
@@ -50,6 +55,12 @@ struct Banners: View {
             if app.isQuitting {
                 Note(text: "Bezig met afsluiten: EB MCP logt alle sessies uit.", tone: .info) {
                     ProgressView().controlSize(.small)
+                }
+                .transition(Motion.slide(.top))
+            }
+            if let reason = Self.serverDown(app) {
+                Note(text: "De MCP-server draait niet, dus geen AI-client kan EB MCP nu bereiken. \(Words.stop(reason))", tone: .bad) {
+                    Button("Naar Koppelen") { app.screen = .connect }
                 }
                 .transition(Motion.slide(.top))
             }
@@ -67,10 +78,11 @@ struct Banners: View {
             }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, app.notice != nil || waiting || app.isQuitting ? 8 : 0)
+        .padding(.vertical, app.notice != nil || waiting || app.isQuitting || Self.serverDown(app) != nil ? 8 : 0)
         .animation(.easeOut(duration: 0.2), value: app.notice)
         .animation(.easeOut(duration: 0.2), value: waiting)
         .animation(.easeOut(duration: 0.2), value: app.isQuitting)
+        .animation(.easeOut(duration: 0.2), value: Self.serverDown(app))
     }
 }
 

@@ -130,6 +130,7 @@ import Testing
         #expect(ApprovalTexts.size(3_221_225_472) == "3,0 GB")
         #expect(Words.stop("Voor De Korenbloem") == "Voor De Korenbloem.")
         #expect(Words.stop("Voor Groenrijk B.V.") == "Voor Groenrijk B.V.")
+        #expect(Words.whole("naar e-Boekhouden") == "naar e\u{2011}Boekhouden")
     }
 
     @Test func theDemoAccountsReadAsInThePanel() {

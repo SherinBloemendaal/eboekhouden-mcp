@@ -42,7 +42,7 @@ struct ApprovalsView: View {
                 Button {
                     exporter.run { try await app.core.approvalsExport() }
                 } label: {
-                    BusyLabel(title: "Exporteer", busy: exporter.exporting)
+                    BusyLabel(title: "Exporteer", busy: exporter.exporting, inToolbar: true)
                 }
                 .disabled(exporter.exporting)
                 .help("Bewaar de geschiedenis van alle voorstellen als bestand")
@@ -134,9 +134,9 @@ struct QueuePane: View {
         .toolbar {
             if !queue.isEmpty {
                 ToolbarItemGroup {
-                    Button(role: .destructive) { refuseAll() } label: { BusyLabel(title: "Alles weigeren", busy: bulk == .refuse) }
+                    Button(role: .destructive) { refuseAll() } label: { BusyLabel(title: "Alles weigeren", busy: bulk == .refuse, inToolbar: true) }
                         .disabled(bulk != nil)
-                    Button { askApproveAll() } label: { BusyLabel(title: "Alles goedkeuren (\(queue.count))", busy: bulk == .approve) }
+                    Button { askApproveAll() } label: { BusyLabel(title: "Alles goedkeuren (\(queue.count))", busy: bulk == .approve, inToolbar: true) }
                         .disabled(bulk != nil)
                 }
             }

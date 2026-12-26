@@ -107,7 +107,7 @@ struct RequestsView: View {
                 Button {
                     exporter.run { try await app.core.logExport() }
                 } label: {
-                    BusyLabel(title: "Exporteer", busy: exporter.exporting)
+                    BusyLabel(title: "Exporteer", busy: exporter.exporting, inToolbar: true)
                 }
                 .disabled(exporter.exporting)
                 .help("Bewaar de log als bestand")
