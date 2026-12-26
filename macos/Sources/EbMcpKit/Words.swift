@@ -43,6 +43,15 @@ public enum Words {
         return fitted
     }
 
+    /// What is left where even the shortest names do not fit: the title up to a name, the longest first. It stops before the «,
+    /// never inside a name: "Factuur «2026-0141» mailen naar …", "Factuur …".
+    public static func heads(_ title: String) -> [String] {
+        title.indices.filter { title[$0] == "«" }.reversed()
+            .map { title[..<$0].trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .map { $0 + " …" }
+    }
+
     /// Of a name at least this much stays: "admi…e.nl".
     static let leastName = 9
 

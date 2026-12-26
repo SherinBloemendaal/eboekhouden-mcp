@@ -147,7 +147,11 @@ struct TitleText: View {
                     ForEach([Int.max, 120, 100, 85, 72, 60, 52, 46, 40, 35, 30, 26, 22], id: \.self) { most in
                         Text(Words.fit(title, most)).lineLimit(1).fixedSize()
                     }
-                    Text(Words.fit(title, 0)).lineLimit(1)
+                    ForEach([Words.fit(title, 0)] + Words.heads(title), id: \.self) { shortest in
+                        Text(shortest).lineLimit(1).fixedSize()
+                    }
+                    // Only our own words are left to cut.
+                    Text(Words.heads(title).last ?? title).lineLimit(1)
                 }
             } else {
                 Text(Words.fit(title, 28 * lines)).lineLimit(lines)

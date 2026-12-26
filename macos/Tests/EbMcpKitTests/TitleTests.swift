@@ -18,6 +18,12 @@ import Testing
         #expect(Words.fit("Relatie wijzigen: «Zorgcentrum De Linde»", 30) == "Relatie wijzigen: «Zorgc…inde»")
     }
 
+    @Test func whereNoNameFitsTheTitleStopsBeforeIt() {
+        #expect(Words.heads(Self.mail) == ["Factuur «2026-0141» mailen naar …", "Factuur …"])
+        #expect(Words.heads("Mutatie toevoegen: Factuur ontvangen").isEmpty)
+        #expect(Words.heads("«Café» verwijderen").isEmpty)
+    }
+
     @Test func ourOwnWordsAreNotTouched() {
         #expect(Words.fit("Mutatie toevoegen: Factuur ontvangen", 10) == "Mutatie toevoegen: Factuur ontvangen")
         #expect(Words.fit("Mutatie «861» verwijderen", 10) == "Mutatie «861» verwijderen")
