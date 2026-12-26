@@ -464,7 +464,8 @@ fn trouble(demo: &mut Demo, now: u64) {
             at: minute - 9 + n,
             eb: 2,
             mcp: 1,
-            errors: 1,
+            // The five errors of the day, one a minute.
+            errors: u32::from(n >= 5),
         })
         .collect();
     stats.started_at = now - 9 * 24 * 60 * MINUTE;
