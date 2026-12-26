@@ -53,7 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let relay = Relay()
         let core: EbMcp
         if Launch.isDemo {
-            core = EbMcp.demo()
+            core = Launch.demoScene.map { EbMcp.demoScene(scene: $0) } ?? EbMcp.demo()
         } else {
             Launch.writeLogToFile()
             do {

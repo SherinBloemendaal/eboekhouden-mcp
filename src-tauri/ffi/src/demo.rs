@@ -12,6 +12,7 @@ use eb_mcp_core::menubar;
 use eb_mcp_core::statement::{self, By, SkipArg};
 use serde_json::{Value, json};
 
+use crate::scenes::DemoScene;
 use crate::types::*;
 
 pub const NOT_IN_DEMO: &str = "Dit werkt niet in de demo.";
@@ -572,6 +573,8 @@ fn demo_statement() -> statement::Statement {
 pub const RUNNING_CALLS: u64 = 1;
 
 pub struct Demo {
+    /// Another state of the same data (`scenes.rs`); none for the demo as it always was.
+    pub scene: Option<DemoScene>,
     /// The statement of proposal 45, changed by the sheet as the live one is.
     statement: Mutex<statement::Statement>,
     /// The accounts, changed by the demo's sign-in.
@@ -582,9 +585,9 @@ pub struct Demo {
     pub server_info: ServerInfo,
     pub clients: Vec<ClientStatus>,
     /// Newest first, with their bodies.
-    log: Vec<LogEntry>,
+    pub log: Vec<LogEntry>,
     /// Every proposal, oldest first.
-    records: Vec<ApprovalDetail>,
+    pub records: Vec<ApprovalDetail>,
     /// The waiting ones, oldest first.
     pub queue: Vec<Proposal>,
     pub stats: Stats,
@@ -592,10 +595,31 @@ pub struct Demo {
 
 impl Demo {
     pub fn new() -> Self {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as u64);
-        Self::at(now)
+        Self::at(now_ms())
+    }
+
+    /// The demo in one of its scenes.
+    pub fn scene(scene: DemoScene) -> Self {
+        Self::scene_at(scene, now_ms())
+    }
+
+    pub fn scene_at(scene: DemoScene, now: u64) -> Self {
+        let mut demo = Self::at(now);
+        scene.set(&mut demo, now);
+        demo.scene = Some(scene);
+        demo
+    }
+
+    pub fn accounts_mut(&mut self) -> &mut Vec<AccountView> {
+        self.accounts
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub fn traces_mut(&mut self) -> &mut Vec<SigninTrace> {
+        self.traces
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// The demo as it stands at `now`, milliseconds since the epoch.
@@ -612,6 +636,7 @@ impl Demo {
             .collect();
         let stats = stats(&clock, &log);
         Self {
+            scene: None,
             statement: Mutex::new(sheet),
             accounts: Mutex::new(accounts),
             traces: Mutex::new(Vec::new()),
@@ -838,16 +863,17 @@ impl Demo {
     }
 
     pub fn menubar_facts(&self, update_waiting: bool) -> menubar::Facts {
+        let accounts = lock(&self.accounts);
+        let stands = |a: &&AccountView| a.session.as_ref().is_some_and(|s| !s.expired);
         menubar::Facts {
-            server_stopped: false,
-            session_expired: false,
-            signing_in: false,
+            server_stopped: !self.server_info.running,
+            session_expired: accounts
+                .iter()
+                .any(|a| a.session.as_ref().is_some_and(|s| s.expired)),
+            signing_in: accounts.iter().any(|a| a.signing_in),
             running_calls: 0,
             update_waiting,
-            signed_in: lock(&self.accounts)
-                .iter()
-                .filter(|a| a.session.is_some())
-                .count(),
+            signed_in: accounts.iter().filter(stands).count(),
         }
     }
 
@@ -1291,11 +1317,11 @@ fn log_and_records(clock: &Clock) -> (Vec<LogEntry>, Vec<ApprovalDetail>) {
                 32,
                 NOORDLICHT,
                 "factuur_mailen",
-                "Factuur 2026-0139 mailen naar inkoop@example.nl",
+                "Factuur «2026-0139» mailen naar «inkoop@example.nl»",
                 lines(&[
-                    ("Aan", "inkoop@example.nl"),
-                    ("Onderwerp", "Factuur 2026-0139 van Studio Noordlicht"),
-                    ("Bijlage", "factuur 2026-0139 als pdf"),
+                    ("Aan", "«inkoop@example.nl»"),
+                    ("Onderwerp", "«Factuur 2026-0139 van Studio Noordlicht»"),
+                    ("Bijlage", "factuur «2026-0139» als pdf"),
                 ]),
                 Some(Decision::Approved),
                 ApprovalStatus::Unknown,
@@ -1309,11 +1335,11 @@ fn log_and_records(clock: &Clock) -> (Vec<LogEntry>, Vec<ApprovalDetail>) {
                 33,
                 KORENBLOEM,
                 "relatie_wijzigen",
-                "Relatie wijzigen: Zorgcentrum De Linde",
+                "Relatie wijzigen: «Zorgcentrum De Linde»",
                 lines(&[
-                    ("Relatie", "Zorgcentrum De Linde"),
+                    ("Relatie", "«Zorgcentrum De Linde»"),
                     ("Betalingstermijn", "14 dagen wordt 30 dagen"),
-                    ("E-mail", "crediteuren@example.nl"),
+                    ("E-mail", "«crediteuren@example.nl»"),
                 ]),
                 Some(Decision::Approved),
                 ApprovalStatus::Done,
@@ -1329,8 +1355,9 @@ fn log_and_records(clock: &Clock) -> (Vec<LogEntry>, Vec<ApprovalDetail>) {
                 vec![
                     ("Soort", "Memoriaal".into()),
                     ("Datum", d(1)),
-                    ("Omschrijving", "Afschrijving camera-uitrusting, december".into()),
-                    ("Regel 1", "4300 Afschrijvingen: 185,00 (Geen btw)".into()),
+                    ("Omschrijving", "«Afschrijving camera-uitrusting, december»".into()),
+                    ("Regel 1", "185,00 op «4300 Afschrijvingen», btw «Geen btw»".into()),
+                    ("Totaal", "185,00".into()),
                 ],
                 Some(Decision::Auto),
                 ApprovalStatus::Done,
@@ -1339,15 +1366,15 @@ fn log_and_records(clock: &Clock) -> (Vec<LogEntry>, Vec<ApprovalDetail>) {
         RecordSpec {
             asked_at: ago(25),
             decided_after_ms: Some(38_000),
-            error: Some("e-Boekhouden weigerde de factuur: factuurnummer 2026-0316 bestaat al."),
+            error: Some("e-Boekhouden weigerde de factuur: «factuurnummer 2026-0316 bestaat al.»"),
             ..spec(
                 35,
                 KORENBLOEM,
                 "factuur_toevoegen",
-                "Factuur 2026-0316 toevoegen",
+                "Factuur «2026-0316» toevoegen",
                 vec![
-                    ("Relatie", "id 198".into()),
-                    ("Factuurnummer", "2026-0316".into()),
+                    ("Relatie", "198 «Hotel De Eik»".into()),
+                    ("Factuurnummer", "«2026-0316»".into()),
                     ("Datum", d(1)),
                     ("Betalingstermijn", "14 dagen".into()),
                     ("Boeken", "meteen als mutatie Factuur verstuurd".into()),
@@ -1368,10 +1395,11 @@ fn log_and_records(clock: &Clock) -> (Vec<LogEntry>, Vec<ApprovalDetail>) {
                 vec![
                     ("Soort", "Factuur ontvangen".into()),
                     ("Datum", d(1)),
-                    ("Rekening", "1600 Crediteuren".into()),
-                    ("Factuur", "KV-88214".into()),
+                    ("Rekening", "«1600 Crediteuren»".into()),
+                    ("Factuur", "«KV-88214»".into()),
                     ("Bedragen", "excl. btw".into()),
-                    ("Regel 1", "4610 Vrachtkosten: 412,00 (BTW hoog 21% inkopen)".into()),
+                    ("Regel 1", "412,00 op «4610 Vrachtkosten», btw «BTW hoog 21% inkopen»".into()),
+                    ("Totaal", "498,52".into()),
                 ],
                 Some(Decision::Returned),
                 ApprovalStatus::Returned,
@@ -1391,8 +1419,8 @@ fn log_and_records(clock: &Clock) -> (Vec<LogEntry>, Vec<ApprovalDetail>) {
                     ("Soort", "Geld uitgegeven".into()),
                     ("Datum", d(6)),
                     ("Bedrag", "49,00".into()),
-                    ("Rekening", "1010 Bank tegen 4810 Software en licenties".into()),
-                    ("Omschrijving", "Stockfoto-abonnement".into()),
+                    ("Rekening", "«1010 Bank» tegen «4810 Software en licenties»".into()),
+                    ("Omschrijving", "«Stockfoto-abonnement»".into()),
                 ],
                 Some(Decision::Refused),
                 ApprovalStatus::Refused,
@@ -1409,11 +1437,12 @@ fn log_and_records(clock: &Clock) -> (Vec<LogEntry>, Vec<ApprovalDetail>) {
                 vec![
                     ("Soort", "Factuurbetaling ontvangen".into()),
                     ("Datum", d(1)),
-                    ("Rekening", "1010 Bank".into()),
-                    ("Betaling 1", "factuur 2026-0311 van relatie 204: 367,50".into()),
+                    ("Rekening", "«1010 Bank»".into()),
+                    ("Betaling 1", "367,50 van relatie 204 «Zorgcentrum De Linde», factuur «2026-0311»".into()),
+                    ("Totaal", "367,50".into()),
                     (
                         "Bankregel",
-                        format!("{} · 367,50 bij · Zorgcentrum De Linde, factuur 2026-0311", d(1)),
+                        format!("deze boeking verwerkt hem: 367,50 van {} (id 90412): «Zorgcentrum De Linde, factuur 2026-0311»", d(1)),
                     ),
                 ],
                 Some(Decision::Approved),
@@ -1426,12 +1455,12 @@ fn log_and_records(clock: &Clock) -> (Vec<LogEntry>, Vec<ApprovalDetail>) {
                 39,
                 KORENBLOEM,
                 "relatie_toevoegen",
-                "Relatie toevoegen: Café Het Stadsplein",
+                "Relatie toevoegen: «Café Het Stadsplein»",
                 lines(&[
-                    ("Naam", "Café Het Stadsplein"),
-                    ("Code", "STAD01"),
-                    ("Plaats", "Amersfoort"),
-                    ("E-mail", "inkoop@example.nl"),
+                    ("Naam", "«Café Het Stadsplein»"),
+                    ("Code", "«STAD01»"),
+                    ("Plaats", "«Amersfoort»"),
+                    ("E-mail", "«inkoop@example.nl»"),
                 ]),
                 Some(Decision::Approved),
                 ApprovalStatus::Done,
@@ -1447,10 +1476,11 @@ fn log_and_records(clock: &Clock) -> (Vec<LogEntry>, Vec<ApprovalDetail>) {
                 vec![
                     ("Soort", "Geld uitgegeven".into()),
                     ("Datum", d(0)),
-                    ("Rekening", "1010 Bank".into()),
-                    ("Omschrijving", "Lettertypelicentie, jaarabonnement".into()),
+                    ("Rekening", "«1010 Bank»".into()),
+                    ("Omschrijving", "«Lettertypelicentie, jaarabonnement»".into()),
                     ("Bedragen", "incl. btw".into()),
-                    ("Regel 1", "4810 Software en licenties: 228,00 (BTW hoog 21% inkopen)".into()),
+                    ("Regel 1", "228,00 op «4810 Software en licenties», btw «BTW hoog 21% inkopen»".into()),
+                    ("Totaal", "228,00".into()),
                 ],
                 Some(Decision::Auto),
                 ApprovalStatus::Done,
@@ -1466,14 +1496,15 @@ fn log_and_records(clock: &Clock) -> (Vec<LogEntry>, Vec<ApprovalDetail>) {
                 vec![
                     ("Soort", "Factuur ontvangen".into()),
                     ("Datum", d(3)),
-                    ("Rekening", "1600 Crediteuren".into()),
-                    ("Relatie", "id 187".into()),
-                    ("Factuur", "ZH-2026-1187".into()),
+                    ("Rekening", "«1600 Crediteuren»".into()),
+                    ("Relatie", "187 «Molen De Hoop»".into()),
+                    ("Factuur", "«ZH-2026-1187»".into()),
                     ("Betalingstermijn", "30 dagen".into()),
-                    ("Omschrijving", "Meel en gist, levering week 50".into()),
+                    ("Omschrijving", "«Meel en gist, levering week 50»".into()),
                     ("Bedragen", "excl. btw".into()),
-                    ("Regel 1", "7000 Inkopen grondstoffen: 1840,00 (BTW laag 9% inkopen)".into()),
-                    ("Regel 2", "4610 Vrachtkosten: 65,00 (BTW hoog 21% inkopen)".into()),
+                    ("Regel 1", "1.840,00 op «7000 Inkopen grondstoffen», btw «BTW laag 9% inkopen»".into()),
+                    ("Regel 2", "65,00 op «4610 Vrachtkosten», btw «BTW hoog 21% inkopen»".into()),
+                    ("Totaal", "2.084,25".into()),
                 ],
                 None,
                 ApprovalStatus::Waiting,
@@ -1485,16 +1516,18 @@ fn log_and_records(clock: &Clock) -> (Vec<LogEntry>, Vec<ApprovalDetail>) {
                 42,
                 KORENBLOEM,
                 "factuur_toevoegen",
-                "Factuur 2026-0318 toevoegen",
+                "Factuur «2026-0318» toevoegen",
                 vec![
-                    ("Relatie", "id 211".into()),
-                    ("Factuurnummer", "2026-0318".into()),
+                    ("Relatie", "211 «Café Het Stadsplein»".into()),
+                    ("Factuurnummer", "«2026-0318»".into()),
                     ("Datum", d(0)),
                     ("Betalingstermijn", "14 dagen".into()),
-                    ("Factuursjabloon", "Standaard".into()),
-                    ("Regel 1", "120 x Desembrood wit à 2,35: 282,00 (BTW laag 9% verkopen)".into()),
-                    ("Regel 2", "80 x Krentenbol à 0,85: 68,00 (BTW laag 9% verkopen)".into()),
-                    ("Regel 3", "1 x Bezorging week 50 à 17,50: 17,50 (BTW hoog 21% verkopen)".into()),
+                    ("Factuursjabloon", "«Standaard»".into()),
+                    ("Regel 1", "120 x voor 2,35 per stuk excl. btw (btw «BTW laag 9% verkopen»), op «8000 Omzet»: «Desembrood wit»".into()),
+                    ("Regel 2", "80 x voor 0,85 per stuk excl. btw (btw «BTW laag 9% verkopen»), op «8000 Omzet»: «Krentenbol»".into()),
+                    ("Regel 3", "1 x voor 17,50 per stuk excl. btw (btw «BTW hoog 21% verkopen»), op «8000 Omzet»: «Bezorging week 50»".into()),
+                    ("Totaal incl. btw", "402,68".into()),
+                    ("Totaal excl. btw", "367,50".into()),
                     ("Boeken", "meteen als mutatie Factuur verstuurd".into()),
                 ],
                 None,
@@ -1509,22 +1542,22 @@ fn log_and_records(clock: &Clock) -> (Vec<LogEntry>, Vec<ApprovalDetail>) {
                 43,
                 NOORDLICHT,
                 "factuur_mailen",
-                "Factuur 2026-0141 mailen naar administratie@example.nl",
+                "Factuur «2026-0141» mailen naar «administratie@example.nl»",
                 lines(&[
                     // A look after the first yes found something else: it waits again, as another version.
                     (
                         "Let op, veranderd",
                         "in e-Boekhouden is dit nu anders dan wat je eerder zag. Er is niets verstuurd.\ntotaal van de factuur: was 1.210,00, is nu 1.089,00",
                     ),
-                    ("Aan", "administratie@example.nl"),
-                    ("Van", "Studio Noordlicht <facturen@example.nl>"),
-                    ("Onderwerp", "Factuur 2026-0141 van Studio Noordlicht"),
+                    ("Aan", "«administratie@example.nl»"),
+                    ("Van", "«Studio Noordlicht» <«facturen@example.nl»>"),
+                    ("Onderwerp", "«Factuur 2026-0141 van Studio Noordlicht»"),
                     (
                         "Bericht",
-                        "Beste administratie, in de bijlage vind je factuur 2026-0141 voor het ontwerp van de jaarkalender. Met vriendelijke groet, Studio Noordlicht",
+                        "«Beste administratie, in de bijlage vind je factuur 2026-0141 voor het ontwerp van de jaarkalender. Met vriendelijke groet, Studio Noordlicht»",
                     ),
-                    ("Bijlage", "factuur 2026-0141 als pdf"),
-                    ("Let op", "dit verstuurt echte e-mail en is niet terug te draaien"),
+                    ("Bijlage", "factuur «2026-0141» als pdf"),
+                    ("Gevolg", "dit verstuurt echte e-mail en is niet terug te draaien"),
                 ]),
                 None,
                 ApprovalStatus::Waiting,
@@ -1537,11 +1570,11 @@ fn log_and_records(clock: &Clock) -> (Vec<LogEntry>, Vec<ApprovalDetail>) {
                 44,
                 NOORDLICHT,
                 "relatie_verwijderen",
-                "Relatie verwijderen: Drukkerij Papierwerk (dubbel)",
+                "Relatie verwijderen: «Drukkerij Papierwerk (dubbel)»",
                 lines(&[
-                    ("Relatie", "Drukkerij Papierwerk (dubbel)"),
-                    ("Code", "DRUK02"),
-                    ("Plaats", "Zwolle"),
+                    ("Relatie", "«Drukkerij Papierwerk (dubbel)»"),
+                    ("Code", "«DRUK02»"),
+                    ("Plaats", "«Zwolle»"),
                     (
                         "Gevolg",
                         "de relatie verdwijnt uit de administratie; dit is niet terug te draaien. e-Boekhouden kan weigeren als er nog boekingen aan hangen.",

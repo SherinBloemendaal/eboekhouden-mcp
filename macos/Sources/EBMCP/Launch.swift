@@ -25,6 +25,21 @@ enum Launch {
         return arguments[index + 1]
     }
 
+    /// Demo only: `--scene trouble` shows the same invented data in another state (`DemoScene`: empty, quiet, trouble, long,
+    /// files), to look at the screens as they are then. docs/DESIGN.md says which scene shows what. Only a debug build
+    /// knows the scenes: the released app has another bundle identifier, and there this is always nil.
+    static var demoScene: DemoScene? {
+        guard isDemo, isDebugBuild, let index = arguments.firstIndex(of: "--scene"), arguments.indices.contains(index + 1) else { return nil }
+        return switch arguments[index + 1] {
+        case "empty": .empty
+        case "quiet": .quiet
+        case "trouble": .trouble
+        case "long": .long
+        case "files": .files
+        default: nil
+        }
+    }
+
     /// Demo only: `--first-week` starts with the banner of the first week, before old contents go for the first time.
     static var showsFirstWeek: Bool { isDemo && arguments.contains("--first-week") }
 
