@@ -80,7 +80,7 @@ struct AccountForm: View {
 
     private var header: some View {
         HStack(spacing: 12) {
-            Avatar(label: label.isEmpty ? "Nieuw account" : label, size: 40, muted: label.trimmingCharacters(in: .whitespaces).isEmpty)
+            Avatar(label: label.isEmpty ? "Nieuw account" : label, size: 40, muted: !signedIn)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
                     Text(title).font(.title3.weight(.semibold)).lineLimit(1)
@@ -251,10 +251,16 @@ struct AccountForm: View {
                 }
             }
             ForEach(AccountTexts.kinds) { kind in
-                Picker(selection: level(kind)) {
-                    ForEach(kind.levels, id: \.self) { level in
-                        Text(AccountTexts.label(level)).tag(level)
+                // The choice in a row of its own content: a Picker that keeps its size drops below its own label.
+                LabeledContent {
+                    Picker(kind.label, selection: level(kind)) {
+                        ForEach(kind.levels, id: \.self) { level in
+                            Text(AccountTexts.label(level)).tag(level)
+                        }
                     }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
                 } label: {
                     HStack(spacing: 4) {
                         Text(kind.label)
@@ -262,8 +268,6 @@ struct AccountForm: View {
                         HelpTip(text: kind.explanation)
                     }
                 }
-                .pickerStyle(.segmented)
-                .fixedSize()
             }
             if rights.delete == .auto {
                 Note(text: "Verwijderen zonder akkoord: een AI-client kan iets weghalen zonder dat jij het eerst ziet, en dat komt niet terug.", tone: .bad)

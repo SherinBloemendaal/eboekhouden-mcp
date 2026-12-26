@@ -246,7 +246,8 @@ struct RequestsView: View {
             TableColumn("Duur") { row in
                 DurationCell(entry: row.entry, scale: scale, now: now)
             }
-            .width(min: 100, ideal: 110, max: 240)
+            // The work time with "wacht al 26 min" or "+ 47,3 s gewacht" whole, and the bar.
+            .width(min: 176, ideal: 184, max: 240)
             TableColumn("Grootte") { row in
                 Text(ApprovalTexts.size(row.entry.bytes)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .trailing)

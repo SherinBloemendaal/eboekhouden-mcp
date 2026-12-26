@@ -275,7 +275,8 @@ private struct QueueRow: View {
                 Text("\(proposal.account) · \(ApprovalTexts.ago(proposal.askedAt, now: now))")
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 if proposal.danger || signedOut {
-                    HStack(spacing: 4) {
+                    // In rows: what cannot be undone is never cut short to make room for the other.
+                    Flow(spacing: 4) {
                         if proposal.danger { Chip(text: "Niet terug te draaien", tone: .bad) }
                         if signedOut { Chip(text: "Niet ingelogd", tone: .warn) }
                     }
@@ -422,7 +423,9 @@ struct ProposalLines: View {
                         .fontWeight(warns ? .semibold : nil)
                         .foregroundStyle(warns ? AnyShapeStyle(StatusColor.warn.color) : AnyShapeStyle(.secondary))
                         .gridColumnAlignment(.trailing)
+                    // All the room there is: a grid gives a column no more than it asks for, and a date then wraps halfway.
                     Text(line.value).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
@@ -614,7 +617,7 @@ private struct HistoryPane: View {
             TableColumn("Gevraagd") { record in
                 Text(ApprovalTexts.stamp(record.proposal.askedAt)).monospacedDigit().foregroundStyle(.secondary)
             }
-            .width(min: 90, ideal: 110, max: 130)
+            .width(104)
             TableColumn("Wijziging") { record in
                 VStack(alignment: .leading, spacing: 2) {
                     Text(record.proposal.title).lineLimit(1).truncationMode(.middle).help(record.proposal.title)
@@ -630,7 +633,8 @@ private struct HistoryPane: View {
                     Chip(state.label, status: state.tone)
                 }
             }
-            .width(min: 120, ideal: 190, max: 220)
+            // "Zonder akkoord" beside "Uitgevoerd"; what the change was gets the rest.
+            .width(min: 120, ideal: 180, max: 184)
         }
     }
 }

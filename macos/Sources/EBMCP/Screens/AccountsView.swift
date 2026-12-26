@@ -107,7 +107,7 @@ struct AccountsView: View {
                                     .help(AccountTexts.summary(view.account.rights))
                             }
                         }
-                        Text(userLine(view.account)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text(userLine(view.account)).font(.caption).foregroundStyle(.secondary).lineLimit(1).help(userLine(view.account))
                     }
                 }
                 .padding(.vertical, 4)
@@ -129,13 +129,15 @@ struct AccountsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                        .help(view.account.store == .onePassword ? AccountTexts.opLabel(view.account) : "")
                 }
             }
             .width(min: 150, ideal: 160)
             TableColumn("Sessie") { view in
                 SessionCell(app: app, view: view) { watching = view.account.id }
             }
-            .width(min: 140, ideal: 150)
+            // "Bezig met inloggen…" and "Wacht op zijn beurt…" whole.
+            .width(min: 168, ideal: 172)
             TableColumn("") { view in
                 RowActions(app: app, view: view) {
                     editing = view
@@ -343,9 +345,11 @@ private struct RowActions: View {
                         .buttonStyle(.bordered)
                         .transition(.opacity)
                 } else if view.session?.expired == true {
-                    Button { app.signIn(view.account.id) } label: { BusyLabel(title: "Opnieuw inloggen", busy: view.signingIn) }
+                    // "Sessie verlopen" stands beside it; the longer words were cut to "Opnieuw in…" here.
+                    Button { app.signIn(view.account.id) } label: { BusyLabel(title: "Inloggen", busy: view.signingIn) }
                         .buttonStyle(.borderedProminent)
                         .disabled(view.signingIn)
+                        .accessibilityLabel("Opnieuw inloggen bij \(view.account.label)")
                         .transition(.opacity)
                 } else {
                     Button { app.signIn(view.account.id) } label: { BusyLabel(title: "Inloggen", busy: view.signingIn) }
