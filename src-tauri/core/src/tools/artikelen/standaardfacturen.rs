@@ -351,7 +351,11 @@ impl EbMcp {
 impl EbMcp {
     #[tool(
         description = "De standaard facturen (Factureren > Standaard facturen): vaste facturen met regels waar een nieuwe factuur of een abonnement mee kan beginnen. Per standaard factuur het id en de naam.",
-        annotations(title = "Standaard facturen", read_only_hint = true)
+        annotations(
+            title = "Standaard facturen",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn standaardfacturen(
         &self,
@@ -378,7 +382,11 @@ impl EbMcp {
 
     #[tool(
         description = "Eén standaard factuur met zijn sjabloon, e-mailsjabloon, incl of excl btw en zijn regels, op id (uit standaardfacturen).",
-        annotations(title = "Standaard factuur", read_only_hint = true)
+        annotations(
+            title = "Standaard factuur",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn standaardfactuur(
         &self,
@@ -404,7 +412,8 @@ impl EbMcp {
             title = "Standaard factuur toevoegen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn standaardfactuur_toevoegen(
@@ -437,7 +446,8 @@ impl EbMcp {
             title = "Standaard factuur wijzigen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn standaardfactuur_wijzigen(
@@ -471,7 +481,8 @@ impl EbMcp {
             title = "Standaard factuur verwijderen",
             read_only_hint = false,
             destructive_hint = true,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn standaardfactuur_verwijderen(

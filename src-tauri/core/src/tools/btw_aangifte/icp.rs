@@ -577,7 +577,7 @@ mod totaal_tests {
 impl EbMcp {
     #[tool(
         description = "De verstuurde ICP-opgaven (uit de verstuurde aangiftes), met datum, periode en status. Open er een met icp_opgave.",
-        annotations(title = "ICP-opgaven", read_only_hint = true)
+        annotations(title = "ICP-opgaven", read_only_hint = true, open_world_hint = false)
     )]
     async fn icp_opgaven(
         &self,
@@ -600,7 +600,7 @@ impl EbMcp {
 
     #[tool(
         description = "Eén verstuurde ICP-opgave, op id (uit icp_opgaven), met al zijn regels per rubriek en het totaal per rubriek. De opgave van een tijdvak dat nog niet verstuurd is opent icp_opgave_openen.",
-        annotations(title = "ICP-opgave", read_only_hint = true)
+        annotations(title = "ICP-opgave", read_only_hint = true, open_world_hint = false)
     )]
     async fn icp_opgave(
         &self,
@@ -644,7 +644,8 @@ impl EbMcp {
             title = "ICP-opgave openen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = true
+            idempotent_hint = true,
+            open_world_hint = false
         )
     )]
     async fn icp_opgave_openen(
@@ -688,7 +689,8 @@ impl EbMcp {
             title = "ICP-opgave wijzigen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn icp_opgave_wijzigen(
@@ -727,7 +729,8 @@ impl EbMcp {
             title = "ICP-regel toevoegen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn icp_regel_toevoegen(
@@ -789,7 +792,8 @@ impl EbMcp {
             title = "ICP-regel wijzigen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn icp_regel_wijzigen(
@@ -876,7 +880,8 @@ impl EbMcp {
             title = "ICP-regel verwijderen",
             read_only_hint = false,
             destructive_hint = true,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn icp_regel_verwijderen(

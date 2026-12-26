@@ -334,7 +334,7 @@ impl EbMcp {
 impl EbMcp {
     #[tool(
         description = "De beginbalans: de datum, per grootboekrekening (gbId, code, omschrijving, soort) het bedrag in de kolom activa (debet) en passiva (credit), de totalen van beide kolommen en of ze gelijk zijn, en het saldo van de debiteuren- en crediteurenrekeningen naast wat de open posten op de beginbalans optellen.",
-        annotations(title = "Beginbalans", read_only_hint = true)
+        annotations(title = "Beginbalans", read_only_hint = true, open_world_hint = false)
     )]
     async fn beginbalans(
         &self,
@@ -376,7 +376,8 @@ impl EbMcp {
             title = "Beginbalans wijzigen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn beginbalans_wijzigen(

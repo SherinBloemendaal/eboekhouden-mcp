@@ -468,7 +468,11 @@ impl EbMcp {
 
     #[tool(
         description = "De historie van herinneringen en aanmaningen van één open post: per keer de datum, de omschrijving en of het per post of per e-mail ging. Geef het factuurnummer en de relatie_id uit open_posten.",
-        annotations(title = "Historie aanmaningen", read_only_hint = true)
+        annotations(
+            title = "Historie aanmaningen",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn aanmaning_historie(
         &self,
@@ -507,7 +511,8 @@ impl EbMcp {
             title = "Open post afboeken",
             read_only_hint = false,
             destructive_hint = true,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn openpost_afboeken(
@@ -550,7 +555,8 @@ impl EbMcp {
             title = "Open posten verrekenen",
             read_only_hint = false,
             destructive_hint = true,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn openposten_verrekenen(
@@ -845,7 +851,7 @@ impl EbMcp {
 
     #[tool(
         description = "De berichten in e-Boekhouden (Overig > Berichten): van en aan de accountant en van e-Boekhouden zelf. Kies de map postvak (standaard), verzonden of archief. Per bericht onder meer id, datum en onderwerp; lees een bericht met bericht.",
-        annotations(title = "Berichten", read_only_hint = true)
+        annotations(title = "Berichten", read_only_hint = true, open_world_hint = false)
     )]
     async fn berichten(
         &self,
@@ -871,7 +877,7 @@ impl EbMcp {
 
     #[tool(
         description = "Eén bericht lezen, op id (uit berichten): van, aan, datum, onderwerp en de tekst (body, platte tekst). Dit is dezelfde vraag die e-Boekhouden stelt als de gebruiker het bericht opent; of e-Boekhouden het bericht daarbij als gelezen markeert, is niet bekend. Verder verandert er niets.",
-        annotations(title = "Bericht", read_only_hint = true)
+        annotations(title = "Bericht", read_only_hint = true, open_world_hint = true)
     )]
     // Kept read-only: it asks exactly what e-Boekhouden's own page asks when the user opens a message, and it
     // changes nothing in the books. The most it can change is the message's read mark, which the description
@@ -897,7 +903,8 @@ impl EbMcp {
             title = "Bericht gelezen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = true
+            idempotent_hint = true,
+            open_world_hint = true
         )
     )]
     async fn bericht_gelezen(
@@ -921,7 +928,8 @@ impl EbMcp {
             title = "Bericht archiveren",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = true
+            idempotent_hint = true,
+            open_world_hint = true
         )
     )]
     async fn bericht_archiveren(
@@ -1020,7 +1028,11 @@ impl EbMcp {
 
     #[tool(
         description = "De controle-opdrachten: verzoeken aan de accountant om een maand of kwartaal te controleren, met datum, periode, gecontroleerd op en resultaat. Met als_accountant de opdrachten die klanten aan deze accountant stuurden.",
-        annotations(title = "Controle-opdrachten", read_only_hint = true)
+        annotations(
+            title = "Controle-opdrachten",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn controleopdrachten(
         &self,
@@ -1051,7 +1063,11 @@ impl EbMcp {
 
     #[tool(
         description = "Eén controle-opdracht lezen, op id (uit controleopdrachten): datum, periode, de opmerkingen bij de aanvraag en de opmerkingen van de accountant.",
-        annotations(title = "Controle-opdracht", read_only_hint = true)
+        annotations(
+            title = "Controle-opdracht",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn controleopdracht(
         &self,

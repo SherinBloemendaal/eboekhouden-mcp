@@ -850,7 +850,11 @@ impl EbMcp {
 impl EbMcp {
     #[tool(
         description = "De producten en diensten uit e-Boekhouden (Factureren > Producten en diensten): id, groep, code, omschrijving, tegenrekening en btw-code. Met zoek filter je zoals het zoekveld van die lijst.",
-        annotations(title = "Producten en diensten", read_only_hint = true)
+        annotations(
+            title = "Producten en diensten",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn artikelen(
         &self,
@@ -873,7 +877,11 @@ impl EbMcp {
 
     #[tool(
         description = "Eén product of dienst met al zijn gegevens (prijzen, btw-code, tegenrekening, groep, eenheid), op id (uit artikelen).",
-        annotations(title = "Product of dienst", read_only_hint = true)
+        annotations(
+            title = "Product of dienst",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn artikel(
         &self,
@@ -894,7 +902,7 @@ impl EbMcp {
 
     #[tool(
         description = "De eenheden van producten en diensten (zoals uur/uren of stuk/stuks): id, enkelvoud en meervoud.",
-        annotations(title = "Eenheden", read_only_hint = true)
+        annotations(title = "Eenheden", read_only_hint = true, open_world_hint = false)
     )]
     async fn eenheden(
         &self,
@@ -916,7 +924,11 @@ impl EbMcp {
 
     #[tool(
         description = "De groepen van producten en diensten: id, code en omschrijving.",
-        annotations(title = "Productgroepen", read_only_hint = true)
+        annotations(
+            title = "Productgroepen",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn artikelgroepen(
         &self,
@@ -942,7 +954,8 @@ impl EbMcp {
             title = "Product toevoegen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn artikel_toevoegen(
@@ -975,7 +988,8 @@ impl EbMcp {
             title = "Product wijzigen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = true
         )
     )]
     async fn artikel_wijzigen(
@@ -1020,7 +1034,8 @@ impl EbMcp {
             title = "Product verwijderen",
             read_only_hint = false,
             destructive_hint = true,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = true
         )
     )]
     async fn artikel_verwijderen(
@@ -1072,7 +1087,8 @@ impl EbMcp {
             title = "Eenheid toevoegen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn eenheid_toevoegen(
@@ -1104,7 +1120,8 @@ impl EbMcp {
             title = "Eenheid wijzigen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = true
         )
     )]
     async fn eenheid_wijzigen(
@@ -1139,7 +1156,8 @@ impl EbMcp {
             title = "Eenheid verwijderen",
             read_only_hint = false,
             destructive_hint = true,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = true
         )
     )]
     async fn eenheid_verwijderen(
@@ -1193,7 +1211,8 @@ impl EbMcp {
             title = "Productgroep toevoegen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn artikelgroep_toevoegen(
@@ -1225,7 +1244,8 @@ impl EbMcp {
             title = "Productgroep wijzigen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn artikelgroep_wijzigen(
@@ -1260,7 +1280,8 @@ impl EbMcp {
             title = "Productgroep verwijderen",
             read_only_hint = false,
             destructive_hint = true,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn artikelgroep_verwijderen(

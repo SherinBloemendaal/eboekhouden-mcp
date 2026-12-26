@@ -155,7 +155,8 @@ impl EbMcp {
             title = "Offerte factureren",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn offerte_factureren(
@@ -237,7 +238,11 @@ impl EbMcp {
 
     #[tool(
         description = "De voortgang van een offerte, op offerte_id: de status (met alle statussen om uit te kiezen; een andere status zet je met offerte_wijzigen en status_id), de voortgangsregels (datum, medewerker, soort, onderwerp) en de soorten voortgang die de administratie kent, voor offerte_voortgang_toevoegen.",
-        annotations(title = "Offerte voortgang", read_only_hint = true)
+        annotations(
+            title = "Offerte voortgang",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn offerte_voortgang(
         &self,
@@ -281,7 +286,8 @@ impl EbMcp {
             title = "Offerte voortgang toevoegen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn offerte_voortgang_toevoegen(
@@ -317,7 +323,8 @@ impl EbMcp {
             title = "Offerte voortgang wijzigen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn offerte_voortgang_wijzigen(
@@ -362,7 +369,8 @@ impl EbMcp {
             title = "Offerte voortgang verwijderen",
             read_only_hint = false,
             destructive_hint = true,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn offerte_voortgang_verwijderen(
@@ -394,7 +402,11 @@ impl EbMcp {
 
     #[tool(
         description = "De agenda van een offerte, op offerte_id: de afspraken en vervolgacties (datum, onderwerp, medewerker, afgehandeld op), de eerstvolgende actie, en de medewerkers om uit te kiezen voor offerte_agenda_toevoegen.",
-        annotations(title = "Offerte agenda", read_only_hint = true)
+        annotations(
+            title = "Offerte agenda",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn offerte_agenda(
         &self,
@@ -428,7 +440,8 @@ impl EbMcp {
             title = "Offerte agenda toevoegen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn offerte_agenda_toevoegen(
@@ -467,7 +480,8 @@ impl EbMcp {
             title = "Offerte agenda wijzigen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn offerte_agenda_wijzigen(
@@ -510,7 +524,8 @@ impl EbMcp {
             title = "Offerte agenda verwijderen",
             read_only_hint = false,
             destructive_hint = true,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn offerte_agenda_verwijderen(
@@ -760,7 +775,11 @@ impl EbMcp {
 
     #[tool(
         description = "Meerdere verkoopfacturen als pdf ophalen om af te drukken (hoogstens 50), op id (uit facturen). Elke pdf wordt op deze computer opgeslagen, standaard in de map Downloads; het antwoord geeft per factuur het volledige pad, zodat de gebruiker ze kan openen en afdrukken. Bestaande bestanden worden niet overschreven. Leest alleen: er wordt niets verstuurd of gewijzigd, al houdt e-Boekhouden mogelijk bij hoe vaak een factuur is afgedrukt (net als bij factuur_pdf). Wil je één pdf zelf lezen, gebruik dan factuur_pdf.",
-        annotations(title = "Facturen afdrukken", read_only_hint = true)
+        annotations(
+            title = "Facturen afdrukken",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn facturen_afdrukken(
         &self,
@@ -820,7 +839,8 @@ impl EbMcp {
             title = "Bestand ontkoppelen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = true
+            idempotent_hint = true,
+            open_world_hint = false
         )
     )]
     async fn archief_ontkoppelen(
@@ -856,7 +876,11 @@ impl EbMcp {
 
     #[tool(
         description = "De codes die je in een e-mailsjabloon voor facturen kunt gebruiken (onderwerp en bericht), met hun uitleg, zoals e-Boekhoudens pagina Sjablooncodes factuur mailen ze geeft: [RELBEDRIJF], [FACTNUMMER], [TOTAAL], [ABBEDRIJF] en de rest. e-Boekhouden vult ze in wanneer een factuur met dat sjabloon wordt gemaild (factuur_mailen of facturen_mailen met sjabloon_id); in eigen tekst werken ze niet. De codes van de opmaak van een factuur- of offertesjabloon geeft de tool sjabloon.",
-        annotations(title = "E-mailsjabloon codes", read_only_hint = true)
+        annotations(
+            title = "E-mailsjabloon codes",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn emailsjabloon_codes(
         &self,

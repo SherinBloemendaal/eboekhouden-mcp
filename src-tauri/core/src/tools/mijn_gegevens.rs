@@ -733,7 +733,11 @@ fn saved(answer: &Value) -> bool {
 impl EbMcp {
     #[tool(
         description = "De bedrijfsgegevens van de administratie, zoals ze onder Beheer > Mijn gegevens staan: bedrijfsnaam, contactpersoon, adres, postcode, plaats, telefoon, e-mail, website, KvK-nummer, btw-nummer (OB-nummer), btw-id, IBAN en BIC, en daarnaast wat e-Boekhouden verder van de administratie bijhoudt (soort, diensten, betaalwijze).",
-        annotations(title = "Bedrijfsgegevens", read_only_hint = true)
+        annotations(
+            title = "Bedrijfsgegevens",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn bedrijfsgegevens(
         &self,
@@ -757,7 +761,8 @@ impl EbMcp {
             title = "Bedrijfsgegevens wijzigen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = true
+            idempotent_hint = true,
+            open_world_hint = true
         )
     )]
     async fn bedrijfsgegevens_wijzigen(
@@ -885,7 +890,7 @@ impl EbMcp {
 
     #[tool(
         description = "Het factuuradres: waar e-Boekhouden zijn eigen facturen voor het abonnement heen stuurt (Beheer > Mijn gegevens > Factuuradres), met bedrijfsnaam, contactpersoon, adres, postcode, plaats, land, telefoon, mobiel, fax en het e-mailadres voor facturen.",
-        annotations(title = "Factuuradres", read_only_hint = true)
+        annotations(title = "Factuuradres", read_only_hint = true, open_world_hint = false)
     )]
     async fn factuuradres(
         &self,
@@ -909,7 +914,8 @@ impl EbMcp {
             title = "Factuuradres wijzigen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = true
+            idempotent_hint = true,
+            open_world_hint = true
         )
     )]
     async fn factuuradres_wijzigen(
@@ -979,7 +985,11 @@ impl EbMcp {
 
     #[tool(
         description = "De facturen die e-Boekhouden zelf aan de gebruiker stuurt, voor het abonnement: id, datum, nummer, periode, bedrag (totaal) en wat er voldaan is. Met openstaand alleen de facturen die nog betaald moeten worden; een betaling die net loopt kan daar nog tussen staan. Haal er een op als pdf met eboekhouden_factuur_pdf.",
-        annotations(title = "Facturen van e-Boekhouden", read_only_hint = true)
+        annotations(
+            title = "Facturen van e-Boekhouden",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn eboekhouden_facturen(
         &self,
@@ -1010,7 +1020,11 @@ impl EbMcp {
 
     #[tool(
         description = "Een factuur die e-Boekhouden zelf aan de gebruiker stuurde (voor het abonnement) als pdf ophalen, op id (uit eboekhouden_facturen). De pdf wordt op deze computer opgeslagen, standaard in de map Downloads; het antwoord geeft het volledige pad en de pdf zelf als bijlage, zodat je hem kunt lezen en de gebruiker hem kan openen. Bestaande bestanden worden niet overschreven.",
-        annotations(title = "Factuur van e-Boekhouden als pdf", read_only_hint = true)
+        annotations(
+            title = "Factuur van e-Boekhouden als pdf",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn eboekhouden_factuur_pdf(
         &self,

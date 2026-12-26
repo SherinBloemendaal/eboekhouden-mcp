@@ -239,7 +239,11 @@ impl EbMcp {
 
     #[tool(
         description = "Alle gegevens van één grootboekrekening, op id of code: code, omschrijving, rekeningCategorie (de code van de categorie), rekeningGroepCode, inactief en wat de administratie verder bijhoudt. De lijst van alle rekeningen geeft grootboek.",
-        annotations(title = "Grootboekrekening", read_only_hint = true)
+        annotations(
+            title = "Grootboekrekening",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn grootboekrekening(
         &self,
@@ -280,7 +284,11 @@ impl EbMcp {
 
     #[tool(
         description = "De categorieën die een grootboekrekening kan hebben (code en omschrijving), zoals het formulier van e-Boekhouden ze aanbiedt. Een categorie met restricted true is niet te kiezen.",
-        annotations(title = "Categorieën van grootboekrekeningen", read_only_hint = true)
+        annotations(
+            title = "Categorieën van grootboekrekeningen",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn grootboekrekening_categorieen(
         &self,
@@ -300,7 +308,11 @@ impl EbMcp {
 
     #[tool(
         description = "De rekeninggroepen van het rekeningschema, met id, code en naam. Een grootboekrekening hoort bij een groep via zijn code.",
-        annotations(title = "Rekeninggroepen", read_only_hint = true)
+        annotations(
+            title = "Rekeninggroepen",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn rekeninggroepen(
         &self,
@@ -322,7 +334,11 @@ impl EbMcp {
 
     #[tool(
         description = "De kostenplaatsen van de administratie, een boom: per kostenplaats id, omschrijving, parentKostenplaatsId (0 is bovenaan), actief en volledigPad (zoals \"Projecten>Noord\"). Een mutatieregel kan een actieve kostenplaats krijgen (kostenplaats_id bij mutatie_toevoegen en mutatie_wijzigen).",
-        annotations(title = "Kostenplaatsen", read_only_hint = true)
+        annotations(
+            title = "Kostenplaatsen",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn kostenplaatsen(
         &self,
@@ -361,7 +377,7 @@ impl EbMcp {
 
     #[tool(
         description = "Eén kostenplaats, op id (uit kostenplaatsen).",
-        annotations(title = "Kostenplaats", read_only_hint = true)
+        annotations(title = "Kostenplaats", read_only_hint = true, open_world_hint = false)
     )]
     async fn kostenplaats(
         &self,
@@ -388,7 +404,8 @@ impl EbMcp {
             title = "Grootboekrekening toevoegen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn grootboekrekening_toevoegen(
@@ -424,7 +441,8 @@ impl EbMcp {
             title = "Grootboekrekening wijzigen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn grootboekrekening_wijzigen(
@@ -472,7 +490,8 @@ impl EbMcp {
             title = "Grootboekrekening verwijderen",
             read_only_hint = false,
             destructive_hint = true,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn grootboekrekening_verwijderen(
@@ -513,7 +532,8 @@ impl EbMcp {
             title = "Rekeninggroep toevoegen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn rekeninggroep_toevoegen(
@@ -546,7 +566,8 @@ impl EbMcp {
             title = "Rekeninggroep wijzigen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn rekeninggroep_wijzigen(
@@ -585,7 +606,8 @@ impl EbMcp {
             title = "Rekeninggroep verwijderen",
             read_only_hint = false,
             destructive_hint = true,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn rekeninggroep_verwijderen(
@@ -626,7 +648,8 @@ impl EbMcp {
             title = "Kostenplaats toevoegen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn kostenplaats_toevoegen(
@@ -659,7 +682,8 @@ impl EbMcp {
             title = "Kostenplaats wijzigen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn kostenplaats_wijzigen(
@@ -692,7 +716,8 @@ impl EbMcp {
             title = "Kostenplaats verwijderen",
             read_only_hint = false,
             destructive_hint = true,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn kostenplaats_verwijderen(
