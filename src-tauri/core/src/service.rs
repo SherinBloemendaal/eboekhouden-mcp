@@ -816,7 +816,7 @@ impl Service {
             .map_err(|e| format!("Leegmaken lukte niet: {e}"))?;
         let _ = self.state.events.send(AppEvent::LogChanged);
         cleared.map_err(|e| {
-            format!("De verzoeken zijn hier weg, maar staan nog op deze computer: {e}. Na een herstart zie je ze weer. Maak ze dan opnieuw leeg.")
+            format!("De verzoeken zijn hier weg, maar staan nog op deze computer: {e}. EB MCP probeert het vanzelf opnieuw. Zie je ze na een herstart weer, maak ze dan nog eens leeg.")
         })
     }
 

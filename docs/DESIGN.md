@@ -1,7 +1,7 @@
 # The design of EB MCP
 
 The screens are drawn on the canvas **EB MCP** in Doop (`Vi7D5U8Lt6`), a frame of real HTML for each screen and state, built from the parts on its page
-Components. The drawings and the app say the same thing.
+Components. A frame with "gelijk aan de app" and a date in its name was held beside the app on that day.
 
 ## How to change a screen
 
@@ -38,13 +38,13 @@ Only an app that is a debug build shows the scenes. All of it is made up: a demo
 
 | In the drawing | In the app | Why |
 |---|---|---|
-| The letters are Inter where a browser has no San Francisco | San Francisco | The letters of the system may not be sent along |
+| The letters are Inter where a browser has no San Francisco, so a line can break at another word | San Francisco | The letters of the system may not be sent along |
 | A table has no lines between its column heads and no empty striped rows | macOS draws both | They are of the system's table, and say nothing |
 | The times and ages stand still | They count on | A picture has one moment |
 
 ## Rules the drawings do not show
 
-- Words of somebody else stand between « and ». Where there is no room the name is shortened between them, never past one of them (`docs/APPROVAL.md`).
+- Words of somebody else stand between « and ». Where there is no room the name is shortened between them, or the title stops before it (`docs/APPROVAL.md`).
 - What cannot be undone, what an AI client may do in an account, how long something waits: these are never cut. The name beside them gives way.
 - Small coloured text uses the colours of `StatusColors.swift`, at least 4.5 to 1 on what it stands on. The colours of the system are for dots, bars and
   signs. On a chosen row text and sign take the colour of the row.

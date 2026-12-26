@@ -681,7 +681,9 @@ mod tests {
         // A folder in the place of the file: nothing can be written there.
         let _ = std::fs::remove_file(&file);
         std::fs::create_dir_all(file.join("in de weg")).unwrap();
+        fs::write(aside_of(&file), b"Uw factuur").unwrap();
         assert!(log.clear().is_err());
+        assert!(!aside_of(&file).exists(), "what was set aside goes at once");
         assert!(log.dirty(), "it is tried again with the next save");
     }
 

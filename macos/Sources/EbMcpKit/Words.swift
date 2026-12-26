@@ -17,44 +17,6 @@ public enum Words {
         now < startedAt + 60_000 ? "Zojuist ingelogd" : "\(since(startedAt, now: now)) ingelogd"
     }
 
-    /// A title in at most `most` signs, where that can be done: a name of somebody else, between « and », is shortened in its
-    /// middle. Both its signs always stay, so its words never pass for ours (docs/APPROVAL.md). Our own words stay whole.
-    public static func fit(_ title: String, _ most: Int) -> String {
-        guard title.count > most else { return title }
-        // Ours, theirs, ours, ...: what is odd stands between the signs.
-        var parts: [Substring] = []
-        var rest = title[...]
-        while let open = rest.firstIndex(of: "«"), let close = rest[open...].firstIndex(of: "»") {
-            parts += [rest[...open], rest[rest.index(after: open)..<close]]
-            rest = rest[close...]
-        }
-        parts.append(rest)
-        let names = parts.indices.filter { $0 % 2 == 1 }
-        guard let longest = names.map({ parts[$0].count }).max(), longest > leastName else { return title }
-        func short(_ name: Substring, _ length: Int) -> String {
-            guard name.count > length else { return String(name) }
-            return name.prefix(length / 2) + "…" + name.suffix(length - 1 - length / 2)
-        }
-        var fitted = title
-        for length in stride(from: longest - 1, through: leastName, by: -1) {
-            fitted = parts.indices.map { $0 % 2 == 1 ? short(parts[$0], length) : String(parts[$0]) }.joined()
-            if fitted.count <= most { break }
-        }
-        return fitted
-    }
-
-    /// What is left where even the shortest names do not fit: the title up to a name, the longest first. It stops before the «,
-    /// never inside a name: "Factuur «2026-0141» mailen naar …", "Factuur …".
-    public static func heads(_ title: String) -> [String] {
-        title.indices.filter { title[$0] == "«" }.reversed()
-            .map { title[..<$0].trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-            .map { $0 + " …" }
-    }
-
-    /// Of a name at least this much stays: "admi…e.nl".
-    static let leastName = 9
-
     /// A sentence that ends in a name: "B.V." brings its own full stop, so it never becomes "B.V..".
     public static func stop(_ sentence: String) -> String { sentence.hasSuffix(".") ? sentence : sentence + "." }
 

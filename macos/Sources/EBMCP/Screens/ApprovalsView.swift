@@ -391,28 +391,47 @@ private struct ProposalDetail: View {
                 ReturnBox(client: proposal.client, busy: busy == .giveBack, send: giveBack) { returning = nil }
                     .transition(Motion.slide(.bottom))
             }
-            HStack(spacing: 8) {
-                Text("Voorstel #\(proposal.id), \(position) van \(app.approvals.count) in de wachtrij")
-                    .font(.callout).foregroundStyle(.secondary)
-                Spacer()
-                Button(role: .destructive) { decide(false) } label: { BusyLabel(title: "Weigeren", busy: busy == .refuse) }
-                    .disabled(busy != nil || locked)
-                Button { withAnimation(.easeOut(duration: 0.2)) { returning = proposal.id } } label: {
-                    Label("Terug naar \(proposal.client)", systemImage: "arrowshape.turn.up.left")
+            // Every answer whole, also in the smallest window: beside where it stands, below it, or below each other. Only the
+            // buttons decide which: the count beside them changes while they are used.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    place.frame(minWidth: 110, idealWidth: 110, maxWidth: .infinity, alignment: .leading)
+                    answers.fixedSize()
                 }
-                .disabled(busy != nil || locked || returning == proposal.id)
-                Button { decide(true) } label: {
-                    BusyLabel(title: proposal.statement.map { "Inlezen (\($0.included))" } ?? "Goedkeuren", busy: busy == .approve)
+                VStack(alignment: .trailing, spacing: 8) {
+                    place.frame(idealWidth: 0, maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 8) { answers }.fixedSize()
                 }
-                // No keyboard shortcut: Return must never approve, least of all a change that cannot be undone.
-                .buttonStyle(.borderedProminent)
-                .tint(proposal.danger && proposal.statement == nil ? .red : nil)
-                .disabled(busy != nil || locked || returning == proposal.id)
+                VStack(alignment: .leading, spacing: 8) {
+                    place
+                    answers
+                }
             }
             .controlSize(.large)
         }
         .padding(16)
         .animation(.easeOut(duration: 0.2), value: returning)
+    }
+
+    private var place: some View {
+        Text("Voorstel #\(proposal.id), \(position) van \(app.approvals.count) in de wachtrij")
+            .font(.callout).foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder private var answers: some View {
+        Button(role: .destructive) { decide(false) } label: { BusyLabel(title: "Weigeren", busy: busy == .refuse) }
+            .disabled(busy != nil || locked)
+        Button { withAnimation(.easeOut(duration: 0.2)) { returning = proposal.id } } label: {
+            Label("Terug naar \(proposal.client)", systemImage: "arrowshape.turn.up.left")
+        }
+        .disabled(busy != nil || locked || returning == proposal.id)
+        Button { decide(true) } label: {
+            BusyLabel(title: proposal.statement.map { "Inlezen (\($0.included))" } ?? "Goedkeuren", busy: busy == .approve)
+        }
+        // No keyboard shortcut: Return must never approve, least of all a change that cannot be undone.
+        .buttonStyle(.borderedProminent)
+        .tint(proposal.danger && proposal.statement == nil ? .red : nil)
+        .disabled(busy != nil || locked || returning == proposal.id)
     }
 }
 
@@ -626,6 +645,7 @@ private struct HistoryPane: View {
             .width(104)
             TableColumn("Wijziging") { record in
                 VStack(alignment: .leading, spacing: 2) {
+                    // One line: a row of a table does not grow, and a second line would be cut through a name.
                     TitleText(title: record.proposal.title)
                     Text("Voorstel \(record.proposal.id) · \(record.proposal.account)\(record.proposal.client.isEmpty ? "" : " · \(record.proposal.client)")")
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -634,13 +654,15 @@ private struct HistoryPane: View {
             }
             TableColumn("Status") { record in
                 let state = ApprovalTexts.status(record)
-                HStack(spacing: 4) {
+                // Below each other beside an open change: the title needs the room, to say to whom a mail goes.
+                let place = selected == nil ? AnyLayout(HStackLayout(spacing: 4)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                place {
                     if record.decision == .auto { Chip(text: "Zonder akkoord") }
                     Chip(state.label, status: state.tone)
                 }
             }
             // "Zonder akkoord" beside "Uitgevoerd"; what the change was gets the rest.
-            .width(184)
+            .width(selected == nil ? 184 : 112)
         }
     }
 }

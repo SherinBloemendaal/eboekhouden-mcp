@@ -134,34 +134,6 @@ extension View {
     func statusText(_ color: StatusColor?) -> some View { modifier(StatusText(color: color)) }
 }
 
-/// The title of a change in the room there is, on one line or on two. A name of somebody else in it gives way first, within its
-/// own « » (`Words.fit`); the whole title stands in the tooltip and is what VoiceOver says.
-struct TitleText: View {
-    let title: String
-    var lines = 1
-
-    var body: some View {
-        Group {
-            if lines == 1 {
-                ViewThatFits(in: .horizontal) {
-                    ForEach([Int.max, 120, 100, 85, 72, 60, 52, 46, 40, 35, 30, 26, 22], id: \.self) { most in
-                        Text(Words.fit(title, most)).lineLimit(1).fixedSize()
-                    }
-                    ForEach([Words.fit(title, 0)] + Words.heads(title), id: \.self) { shortest in
-                        Text(shortest).lineLimit(1).fixedSize()
-                    }
-                    // Only our own words are left to cut.
-                    Text(Words.heads(title).last ?? title).lineLimit(1)
-                }
-            } else {
-                Text(Words.fit(title, 28 * lines)).lineLimit(lines)
-            }
-        }
-        .help(title)
-        .accessibilityLabel(title)
-    }
-}
-
 /// Movement for who wants it: with Verminder beweging on, what would slide in only fades in.
 enum Motion {
     static var reduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }

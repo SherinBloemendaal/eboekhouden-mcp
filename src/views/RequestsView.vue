@@ -399,7 +399,7 @@ function initials(text: string | null): string {
     </div>
   </div>
 
-  <Alert v-if="clearing" :title="`${log.entries.length} verzoeken leegmaken?`" tone="danger" @close="clearing = false">
+  <Alert v-if="clearing" :title="log.entries.length === 1 ? '1 verzoek leegmaken?' : `${log.entries.length} verzoeken leegmaken?`" tone="danger" @close="clearing = false">
     <p>Alle verzoeken gaan weg, ook die van eerdere keren. Dit komt niet terug. Het dashboard telt door.</p>
     <template #buttons>
       <button type="button" class="btn" @click="clearing = false">Annuleren</button>

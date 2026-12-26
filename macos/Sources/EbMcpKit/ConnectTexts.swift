@@ -8,7 +8,9 @@ public enum ConnectTexts {
         public let message: String
 
         public init(_ action: Action, _ error: String) {
-            let file = "Er is niets veranderd. Herstel het bestand of zet de reservekopie terug, en probeer het opnieuw."
+            // The core can fail after it wrote ("Het bestand is geschreven, maar ..."): only else nothing changed.
+            let unchanged = error.hasPrefix("Het bestand is geschreven") ? "" : "Er is niets veranderd. "
+            let file = unchanged + "Herstel het bestand of zet de reservekopie terug, en probeer het opnieuw."
             let (title, advice): (String, String?) = switch action {
             case .link: ("Koppelen lukte niet", file)
             case .unlink: ("Ontkoppelen lukte niet", file)

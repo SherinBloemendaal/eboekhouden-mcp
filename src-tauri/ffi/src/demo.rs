@@ -586,6 +586,8 @@ pub struct Demo {
     pub clients: Vec<ClientStatus>,
     /// Newest first, with their bodies.
     pub log: Vec<LogEntry>,
+    /// Emptied in a scene where that goes wrong: gone here, as in the app.
+    pub log_cleared: std::sync::atomic::AtomicBool,
     /// Every proposal, oldest first.
     pub records: Vec<ApprovalDetail>,
     /// The waiting ones, oldest first.
@@ -689,6 +691,7 @@ impl Demo {
                 ),
             ],
             log,
+            log_cleared: false.into(),
             records,
             queue,
             stats,
@@ -915,6 +918,9 @@ impl Demo {
 
     /// Newest first and without bodies, as the live log lists it.
     pub fn log_list(&self) -> Vec<LogEntry> {
+        if self.log_cleared.load(std::sync::atomic::Ordering::Relaxed) {
+            return Vec::new();
+        }
         self.log
             .iter()
             .cloned()

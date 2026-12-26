@@ -683,7 +683,7 @@ impl EbMcp {
                 let service = live.service.clone();
                 Ok(live.run(async move { service.log_clear().await }).await??)
             }
-            Backend::Demo(demo) => demo.scene.map_or(Ok(()), |scene| scene.save("Leegmaken")),
+            Backend::Demo(demo) => demo.scene.map_or(Ok(()), |scene| scene.log_clear(demo)),
         }
     }
 

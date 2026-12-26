@@ -84,6 +84,18 @@ impl DemoScene {
         Ok(())
     }
 
+    /// Emptying Verzoeken where nothing can be saved: gone here and still in the file, in the words of `Service::log_clear`.
+    pub(crate) fn log_clear(self, demo: &Demo) -> Result<(), crate::EbError> {
+        if self == Self::Trouble {
+            demo.log_cleared
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            return failed(
+                "De verzoeken zijn hier weg, maar staan nog op deze computer: er is geen ruimte meer op de schijf. EB MCP probeert het vanzelf opnieuw. Zie je ze na een herstart weer, maak ze dan nog eens leeg.",
+            );
+        }
+        Ok(())
+    }
+
     pub(crate) fn op_items(self) -> Result<Vec<OpItem>, OpListError> {
         if self == Self::Trouble {
             return Err(OpListError::Missing);
@@ -745,6 +757,8 @@ mod tests {
             ]
         );
         assert!(DemoScene::Trouble.change().is_err());
+        assert!(!demo.log_list().is_empty());
+        assert!(DemoScene::Trouble.log_clear(&demo).is_err() && demo.log_list().is_empty());
         assert_eq!(DemoScene::Trouble.op_items(), Err(OpListError::Missing));
         // Every status of a change is in the history.
         let history = demo.history(None);

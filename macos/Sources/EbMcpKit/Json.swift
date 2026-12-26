@@ -1,7 +1,8 @@
 import Foundation
 
-/// JSON as the core gave it, laid out to read. The keys are sorted, and a number stays what was sent: JSONSerialization
-/// writes 2.35 back as 2.3500000000000001, and that is not the amount the AI client gave.
+/// JSON as the core gave it, laid out to read. The keys are sorted, and an amount reads as it was sent: JSONSerialization
+/// writes 2.35 back as 2.3500000000000001. A number can take another form (100.00 is 100.0), and one of more than some 15
+/// digits is rounded, as in every reader of JSON that counts in doubles.
 public enum Json {
     public static func pretty(_ text: String, indent: Int = 0) -> String {
         guard let value = parse(text) else { return text }
