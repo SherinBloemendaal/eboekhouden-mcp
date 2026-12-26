@@ -1,0 +1,85 @@
+name: Mac app
+
+# The Swift tests, the app itself and pictures of its screens, when something changes that the Mac app is made of. The Rust tests
+# run in ci.yml, and release.yml builds the app as it is released.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/mac.yml
+      - macos/**
+      - src-tauri/core/**
+      - src-tauri/ffi/**
+      - src-tauri/bridge/**
+      - src-tauri/Cargo.toml
+      - src-tauri/Cargo.lock
+  pull_request:
+    paths:
+      - .github/workflows/mac.yml
+      - macos/**
+      - src-tauri/core/**
+      - src-tauri/ffi/**
+      - src-tauri/bridge/**
+      - src-tauri/Cargo.toml
+      - src-tauri/Cargo.lock
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-${{ github.ref }}
+  # A commit on main keeps its own answer.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  mac:
+    name: Swift tests and pictures
+    # The toolchain of the release (release.yml, native-macos).
+    runs-on: xcode-27
+    timeout-minutes: 40
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: mac-debug
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build the app
+        run: macos/scripts/build-app.sh
+      - name: Swift tests
+        run: swift test
+        working-directory: macos
+      # The screen of a runner is smaller than the window, and what stands outside it is not in a picture.
+      - name: A screen large enough
+        continue-on-error: true
+        run: |
+          swift - <<'SWIFT'
+          import CoreGraphics
+          let screen = CGMainDisplayID()
+          let modes = CGDisplayCopyAllDisplayModes(screen, nil) as? [CGDisplayMode] ?? []
+          let large = modes.filter { $0.width >= 1280 && $0.height >= 800 && $0.isUsableForDesktopGUI() }
+          guard let mode = large.min(by: { $0.width * $0.height < $1.width * $1.height }) else { fatalError("no larger screen") }
+          var change: CGDisplayConfigRef?
+          CGBeginDisplayConfiguration(&change)
+          CGConfigureDisplayWithDisplayMode(change, screen, mode, nil)
+          CGCompleteDisplayConfiguration(change, .forSession)
+          print("\(CGDisplayPixelsWide(screen)) by \(CGDisplayPixelsHigh(screen))")
+          SWIFT
+      # To lay beside the frames of the design (docs/DESIGN.md). A picture that fails is no reason to stop a change.
+      - name: Pictures of the screens
+        id: pictures
+        continue-on-error: true
+        timeout-minutes: 15
+        run: macos/scripts/pictures.sh "$RUNNER_TEMP/pictures"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.pictures.outcome != 'skipped' }}
+        with:
+          name: pictures-of-the-mac-app
+          path: ${{ runner.temp }}/pictures
+          retention-days: 14
+          if-no-files-found: warn
