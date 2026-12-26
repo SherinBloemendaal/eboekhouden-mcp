@@ -49,3 +49,7 @@ Only an app that is a debug build shows the scenes. All of it is made up: a demo
 - Small coloured text uses the colours of `StatusColors.swift`, at least 4.5 to 1 on what it stands on. The colours of the system are for dots, bars and
   signs. On a chosen row text and sign take the colour of the row.
 - With Verminder beweging on, what would slide only fades.
+- The smallest window is 760 by 500 points without its title bar. In it the cards of the Dashboard stand below each other, the answers on Akkoord too,
+  and a button may show only its sign when its word stands in the tooltip. A button never moves because a box opens or a number changes.
+- The quiet grey of small text is the secondary colour of macOS, about 4 to 1 in the light look and 6 to 1 in the dark one. It is lighter than 4.5 to 1
+  on purpose, as in every app of the system, and gets darker with Verhoog contrast.
