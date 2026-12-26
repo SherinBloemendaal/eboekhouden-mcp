@@ -88,7 +88,7 @@ struct ConnectView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 serverCard
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 16)], spacing: 16) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 284), spacing: 16)], spacing: 16) {
                     ForEach(clients, id: \.client) { status in
                         ClientCard(status: status, link: { openConfirm(status.client) }, unlink: { unlinking = status.client })
                     }
@@ -163,28 +163,30 @@ struct ConnectView: View {
                 Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 14, verticalSpacing: 10) {
                     GridRow {
                         Text("Adres").foregroundStyle(.secondary)
-                        Text(server.url).font(.body.monospaced()).textSelection(.enabled)
-                        HStack {
-                            Spacer()
-                            CopyButton(title: "Kopiëren", copied: copied == "url") { copy(server.url, "url") }
-                        }
+                        Text(server.url).font(.body.monospaced()).textSelection(.enabled).lineLimit(1)
+                        CopyButton(title: "Kopiëren", copied: copied == "url") { copy(server.url, "url") }
+                            .fixedSize()
+                            .frame(maxWidth: .infinity, alignment: .trailing)
                     }
                     GridRow {
                         Text("Token").foregroundStyle(.secondary)
                         Text(shownToken ?? Clients.masked(server.tokenTail))
                             .font(.body.monospaced()).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
                             .contentTransition(.opacity)
-                        // Only their signs where there is no room for their words, which stay in the tooltip and for VoiceOver.
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 6) {
-                                Spacer(minLength: 0)
-                                tokenButtons
+                        // Whole, and the token gives way: showing it must not move the button that copies it.
+                        HStack(spacing: 6) {
+                            Button(shownToken == nil ? "Tonen" : "Verbergen", action: toggleToken)
+                            CopyButton(title: "Kopiëren", copied: copied == "token") {
+                                do {
+                                    copy(try app.core.tokenReveal(), "token")
+                                } catch {
+                                    failure = .init(.token, message(of: error))
+                                }
                             }
-                            HStack(spacing: 6) {
-                                Spacer(minLength: 0)
-                                tokenButtons.labelStyle(.iconOnly)
-                            }
+                            Button { renewing = true } label: { Label("Vernieuwen", systemImage: "arrow.clockwise") }
                         }
+                        .fixedSize()
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                     }
                 }
                 .controlSize(.small)
@@ -197,20 +199,6 @@ struct ConnectView: View {
             }
             .padding(6)
         }
-    }
-
-    @ViewBuilder private var tokenButtons: some View {
-        Button(shownToken == nil ? "Tonen" : "Verbergen", action: toggleToken)
-        CopyButton(title: "Kopiëren", copied: copied == "token") {
-            do {
-                copy(try app.core.tokenReveal(), "token")
-            } catch {
-                failure = .init(.token, message(of: error))
-            }
-        }
-        .help("Kopiëren")
-        Button { renewing = true } label: { Label("Vernieuwen", systemImage: "arrow.clockwise") }
-            .help("Vernieuwen")
     }
 
     private var otherCard: some View {

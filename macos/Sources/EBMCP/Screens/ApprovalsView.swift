@@ -123,6 +123,8 @@ struct QueuePane: View {
                     // Without a least size of its own: SwiftUI measures its height at no width at all, which is higher than the
                     // smallest window, and the whole screen then slides up under the title bar and the answers out of sight.
                     .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .bottom)
+                    // Never over the notes above it, however low the window is.
+                    .clipped()
                     .animation(.easeOut(duration: 0.15), value: current)
                 }
                 .transition(.opacity)
@@ -328,6 +330,7 @@ private struct ProposalDetail: View {
     let decide: (Bool) -> Void
     let giveBack: (String) -> Void
     let checkLines: () -> Void
+    @State private var boxHeight: CGFloat = 180
 
     /// Until when it waits for an answer.
     private var until: String {
@@ -366,8 +369,10 @@ private struct ProposalDetail: View {
                 .padding(20)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            // What it is about stays in sight while the box below it is open.
+            .frame(minHeight: 88)
             Divider()
-            footer
+            footer.layoutPriority(1)
         }
     }
 
@@ -388,10 +393,17 @@ private struct ProposalDetail: View {
     }
 
     private var footer: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 0) {
             if returning == proposal.id {
-                ReturnBox(client: proposal.client, busy: busy == .giveBack, send: giveBack) { returning = nil }
-                    .transition(Motion.slide(.bottom))
+                // As tall as it is, and in a low window it scrolls in what is left between the proposal and its answers.
+                ScrollView {
+                    ReturnBox(client: proposal.client, busy: busy == .giveBack, send: giveBack) { returning = nil }
+                        .onGeometryChange(for: CGFloat.self, of: \.size.height) { boxHeight = $0 }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(minHeight: 48, maxHeight: max(48, boxHeight))
+                .padding([.horizontal, .top], 16)
+                .transition(Motion.slide(.bottom))
             }
             // Every answer has a line of its own rather than being cut: beside where it stands, below it, or below each other.
             // Only the buttons decide which, and they stay where they are when the count beside them changes: it takes all the
@@ -412,11 +424,11 @@ private struct ProposalDetail: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .controlSize(.large)
+            .padding([.horizontal, .bottom], 16)
+            .padding(.top, returning == proposal.id ? 12 : 16)
+            // Always whole, and at the bottom: they stay where they are when the box opens.
+            .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(16)
-        // As tall as it needs, and the lines above it scroll in what is left: in a low window half of it would else be too little,
-        // and the answers would slide down past the edge when the box opens.
-        .fixedSize(horizontal: false, vertical: true)
         .animation(.easeOut(duration: 0.2), value: returning)
     }
 
@@ -572,17 +584,20 @@ private struct HistoryPane: View {
     private var over: Int { app.history.filter { ApprovalTexts.isOver($0.status) }.count }
 
     var body: some View {
-        VStack(spacing: 0) {
-            Banners(app: app)
-            ExportNote(core: app.core, exporter: exporter, warning: ApprovalsView.exportWarning)
+        VStack(alignment: .leading, spacing: 0) {
+            Banners(app: app, narrow: true)
+            ExportNote(core: app.core, exporter: exporter, warning: ApprovalsView.exportWarning, narrow: true)
             if let clearError {
-                Note(text: clearError, tone: .bad) {
+                Note(text: clearError, tone: .bad, narrow: true) {
                     Button("Sluiten") { self.clearError = nil }
                 }
                 .padding(12)
             }
             list
         }
+        // Without a least size of its own, as Verzoeken: a note beside an open change would push the sidebar and the details past
+        // the edges of a narrow window.
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
         .animation(.easeOut(duration: 0.2), value: Banners.key(app))
         .searchable(text: $search, placement: .toolbar, prompt: "Zoek op titel, account of nummer")
         .toolbar {

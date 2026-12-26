@@ -53,10 +53,10 @@ struct RequestsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Banners(app: app)
-            ExportNote(core: app.core, exporter: exporter, warning: "Het bestand bevat je verzoeken met de antwoorden van e-Boekhouden, dus ook boekhoudgegevens: deel het alleen met wie dat mag zien.")
+            Banners(app: app, narrow: true)
+            ExportNote(core: app.core, exporter: exporter, warning: "Het bestand bevat je verzoeken met de antwoorden van e-Boekhouden, dus ook boekhoudgegevens: deel het alleen met wie dat mag zien.", narrow: true)
             if let clearError {
-                Note(text: clearError, tone: .bad) {
+                Note(text: clearError, tone: .bad, narrow: true) {
                     Button("Sluiten") { self.clearError = nil }
                 }
                 .padding([.horizontal, .top], 16)
@@ -88,9 +88,9 @@ struct RequestsView: View {
             }
             .animation(.easeOut(duration: 0.18), value: rows.isEmpty)
         }
-        // Without a least width of its own, as Geschiedenis: beside an open call the filters are wider than a narrow window has, and
-        // the sidebar and the details would slide past its edges. Now the list goes on under the details.
-        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        // Without a least size of its own: beside an open call the filters are wider than a narrow window has, and the sidebar and
+        // the details would slide past its edges. Now the list goes on under the details, and the notes wrap in what is in sight.
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
         .animation(.easeOut(duration: 0.2), value: hasWait)
         .animation(.easeOut(duration: 0.2), value: clearError)
         .animation(.easeOut(duration: 0.2), value: Banners.key(app))
@@ -231,7 +231,7 @@ struct RequestsView: View {
     }
 
     private var legend: some View {
-        HStack(spacing: 14) {
+        Flow(spacing: 14) {
             ForEach(Phase.allCases, id: \.self) { phase in
                 Label {
                     Text(phase.label)

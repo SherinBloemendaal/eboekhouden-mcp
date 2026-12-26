@@ -54,11 +54,13 @@ struct ExportNote: View {
     let core: EbMcp
     let exporter: Exporter
     let warning: String
+    /// As in `Banners`.
+    var narrow = false
 
     var body: some View {
         VStack(spacing: 0) {
             if let path = exporter.path {
-                Note(text: "Export opgeslagen in \(path). \(warning)", tone: .ok) {
+                Note(text: "Export opgeslagen in \(path). \(warning)", tone: .ok, narrow: narrow) {
                     Button { exporter.reveal(core) } label: { BusyLabel(title: "Toon in Finder", busy: exporter.revealing) }
                         .disabled(exporter.revealing)
                     Button("Sluiten") { exporter.close() }
@@ -67,12 +69,12 @@ struct ExportNote: View {
                 .transition(Motion.slide(.top))
             }
             if let error = exporter.revealError {
-                Note(text: error, tone: .bad)
+                Note(text: error, tone: .bad, narrow: narrow)
                     .padding([.horizontal, .top], 16)
                     .transition(Motion.slide(.top))
             }
             if let error = exporter.error {
-                Note(text: error, tone: .bad) {
+                Note(text: error, tone: .bad, narrow: narrow) {
                     Button("Sluiten") { exporter.close() }
                 }
                 .padding([.horizontal, .top], 16)

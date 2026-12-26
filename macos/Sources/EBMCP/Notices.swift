@@ -35,6 +35,8 @@ extension Screen {
 /// The startup notice and the banner while changes wait, stacked at the top of a screen.
 struct Banners: View {
     let app: AppModel
+    /// Beside a panel that opens at the side: in a narrow window a button stands below its text.
+    var narrow = false
 
     private var waiting: Bool { Self.waiting(app) }
 
@@ -53,25 +55,25 @@ struct Banners: View {
         VStack(spacing: 8) {
             // Afsluiten signs every session out first; the alert is gone by then, so the window says it is busy.
             if app.isQuitting {
-                Note(text: "Bezig met afsluiten: EB MCP logt alle sessies uit.", tone: .info) {
+                Note(text: "Bezig met afsluiten: EB MCP logt alle sessies uit.", tone: .info, narrow: narrow) {
                     ProgressView().controlSize(.small)
                 }
                 .transition(Motion.slide(.top))
             }
             if let reason = Self.serverDown(app) {
-                Note(text: "De MCP-server draait niet, dus geen AI-client kan EB MCP nu bereiken. \(Words.stop(reason))", tone: .bad) {
+                Note(text: "De MCP-server draait niet, dus geen AI-client kan EB MCP nu bereiken. \(Words.stop(reason))", tone: .bad, narrow: narrow) {
                     Button("Naar Koppelen") { app.screen = .connect }
                 }
                 .transition(Motion.slide(.top))
             }
             if let notice = app.notice {
-                Note(text: notice, tone: .warn) {
+                Note(text: notice, tone: .warn, narrow: narrow) {
                     Button("Sluiten") { app.notice = nil }
                 }
                 .transition(Motion.slide(.top))
             }
             if waiting {
-                Note(text: Words.waiting(app.approvals.count), tone: .info) {
+                Note(text: Words.waiting(app.approvals.count), tone: .info, narrow: narrow) {
                     Button("Bekijken") { app.screen = .approvals }
                 }
                 .transition(Motion.slide(.top))
