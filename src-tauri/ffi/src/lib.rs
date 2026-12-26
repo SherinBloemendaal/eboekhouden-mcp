@@ -600,11 +600,9 @@ impl EbMcp {
     pub fn approval_file_path(&self, id: u64, reveal: bool) -> Result<String, EbError> {
         match &self.backend {
             Backend::Live(live) => Ok(path_text(live.service.approval_file_path(id, reveal)?)),
-            Backend::Demo(demo) => {
-                demo.scene
-                    .map_or(Err(EbError::NotInDemo), |scene| scene.file(demo, id))?;
-                Err(EbError::NotInDemo)
-            }
+            Backend::Demo(demo) => demo
+                .scene
+                .map_or(Err(EbError::NotInDemo), |scene| scene.file_path(demo, id)),
         }
     }
 

@@ -295,18 +295,21 @@ private struct QueueRow: View {
 }
 
 /// The kind of change as a small symbol: something new on the accent colour, one that cannot be undone in red.
+/// White on a row that is chosen: blue or red on its blue does not show.
 struct KindMark: View {
     let tool: String
     let danger: Bool
+    @Environment(\.backgroundProminence) private var prominence
 
     var body: some View {
         let kind = ApprovalTexts.symbol(tool: tool)
+        let chosen = prominence == .increased
         Image(systemName: kind.name)
             .font(.system(size: 13, weight: .medium))
             .frame(width: 28, height: 28)
-            .foregroundStyle(danger ? AnyShapeStyle(.red) : kind.adds ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+            .foregroundStyle(chosen ? AnyShapeStyle(.white) : danger ? AnyShapeStyle(.red) : kind.adds ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
             .background(
-                danger ? AnyShapeStyle(.red.opacity(0.12)) : kind.adds ? AnyShapeStyle(.tint.opacity(0.12)) : AnyShapeStyle(.fill.tertiary),
+                chosen ? AnyShapeStyle(.white.opacity(0.2)) : danger ? AnyShapeStyle(.red.opacity(0.12)) : kind.adds ? AnyShapeStyle(.tint.opacity(0.12)) : AnyShapeStyle(.fill.tertiary),
                 in: .rect(cornerRadius: 7)
             )
             .accessibilityHidden(true)

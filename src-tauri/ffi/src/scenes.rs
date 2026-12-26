@@ -203,23 +203,37 @@ impl DemoScene {
             .find(|p| p.id == id)
             .and_then(|p| p.file.clone());
         let Some(file) = file else {
-            return failed(&format!("Voorstel {id} stuurt geen bestand mee."));
+            return failed("Dit voorstel wacht niet meer of heeft geen bestand.");
         };
-        if file.name.starts_with("weg") {
-            return failed("Het bestand is niet te lezen: het staat niet meer op deze computer.");
-        }
         let data = match file.kind.as_deref() {
             Some("application/pdf") => PDF.as_bytes().to_vec(),
             Some(_) => RECEIPT.to_vec(),
             None => Vec::new(),
         };
         Ok(FilePreview {
-            changed: file.name.starts_with("gewijzigd"),
+            changed: file.name.starts_with("gewijzigd") || file.name.starts_with("weg"),
             name: file.name,
             kind: file.kind,
             size: file.size,
             data,
         })
+    }
+
+    /// Opening the file, in the words of `Service::approval_file_path`: the one that is gone says so, the others are not
+    /// really there.
+    pub(crate) fn file_path(self, demo: &Demo, id: u64) -> Result<String, crate::EbError> {
+        self.file(demo, id)?;
+        let file = demo
+            .queue
+            .iter()
+            .find(|p| p.id == id)
+            .and_then(|p| p.file.as_ref());
+        match file {
+            Some(file) if file.name.starts_with("weg") => {
+                failed(&format!("{} staat niet meer op {}.", file.name, file.path))
+            }
+            _ => Err(crate::EbError::NotInDemo),
+        }
     }
 }
 
@@ -631,13 +645,18 @@ fn files(demo: &mut Demo) {
         proposal.id = 51 + n as u64;
         proposal.tool = "archief_uploaden".into();
         proposal.title = format!("Bestand uploaden: «{name}»");
-        proposal.lines = [("Bestand", name), ("Map", "Inkoopfacturen 2026")]
-            .into_iter()
-            .map(|(label, value)| ProposalLine {
-                label: label.into(),
-                value: value.into(),
-            })
-            .collect();
+        proposal.lines = [
+            ("Bestand", format!("«~/Documents/Voorbeeld/{name}»")),
+            ("Naam in het archief", format!("«{name}»")),
+            ("Grootte", format!("{} kB", size.div_ceil(1024))),
+            ("Map", "Basismap".into()),
+        ]
+        .into_iter()
+        .map(|(label, value)| ProposalLine {
+            label: label.into(),
+            value,
+        })
+        .collect();
         proposal.file = Some(Attachment {
             path: format!("~/Documents/Voorbeeld/{name}"),
             name: name.into(),
@@ -714,8 +733,16 @@ mod tests {
         let file = |id| DemoScene::Files.file(&demo, id);
         assert!(file(51).unwrap().data.starts_with(b"%PDF"));
         assert!(file(52).unwrap().data.starts_with(b"\x89PNG"));
-        assert!(file(54).unwrap().changed);
-        assert!(file(55).is_err() && file(1).is_err());
+        assert!(!file(51).unwrap().changed);
+        assert!(file(54).unwrap().changed && file(55).unwrap().changed);
+        assert!(file(1).is_err());
+        let open = |id| {
+            DemoScene::Files
+                .file_path(&demo, id)
+                .unwrap_err()
+                .to_string()
+        };
+        assert!(open(55).contains("staat niet meer op"), "{}", open(55));
     }
 
     #[test]
