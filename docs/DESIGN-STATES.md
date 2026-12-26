@@ -11,8 +11,9 @@ Canvas "EB MCP" in Doop. "Held beside the app" and what is not the same on purpo
 |---|---|
 | Every main screen, such as "Akkoord, wachtrij: gewoon voorstel" | The MCP server runs; the count of what waits in the sidebar |
 | "Accounts: verlopen, mislukt, ..." and three others with "server uit" | The MCP server is off, with its reason |
-| "Alle balken boven een scherm en de meldingen van macOS" | Bar: EB MCP is quitting; bar: the server is off; bar: the list of accounts was damaged; bar: the first week of keeping; bar: something waits; bar: export saved; bar: export failed; bar: answers given or skipped; bar: an answer failed; bar: clearing failed; message at the top right, plain and with a warning; "en N meer" under the messages; notification of macOS for one change; notification of macOS for more |
+| "Alle balken boven een scherm en de meldingen van macOS" | Bar: EB MCP is quitting; bar: the server is off; bar: the list of accounts was damaged; bar: the first week of keeping; bar: something waits; bar: export saved; bar: export failed; bar: answers given or skipped; bar: an answer failed; bar: clearing failed; message at the top right; "en N meer" under the messages; notification of macOS for one change; notification of macOS for more |
 | "Alle vragen van de Mac-app" | Quitting while something runs or waits; an update while a call runs; the restart for an update fails; EB MCP cannot start; clearing Geschiedenis; clearing Verzoeken; keeping shorter; a new token; unlinking; linking failed; a new token failed; unlinking failed |
+| "Vragen, meldingen en kleine standen die nergens anders staan" | Reading the token failed; copying the settings failed; an update while nobody is signed in; bar: Toon in Finder failed |
 | "De menu's van de Mac-app die van EB MCP zelf zijn" | The menus of EB MCP itself |
 | "Over EB MCP, het venster van macOS" | Over EB MCP |
 
@@ -26,16 +27,18 @@ Canvas "EB MCP" in Doop. "Held beside the app" and what is not the same on purpo
 | "Dashboard: 7 dagen, tot onderaan, met Statuscodes" | Seven days, by the day; the table of endpoints; Statuscodes |
 | "Dashboard in het kleinste venster" | The cards below each other |
 | "Dashboard, de overige standen" | The last hour, with the brake; a bar that is pointed at; a period without calls; Alles |
+| "Vragen, meldingen en kleine standen die nergens anders staan" | Nothing was counted per period yet |
 
 ## Accounts and signing in
 
 | Frame | States |
 |---|---|
-| "Accounts: lijst" | Signed in; not signed in; each right as a chip; no right to book, without a chip |
+| "Accounts: lijst" | Signed in; not signed in; Boekt met akkoord; Boekt zelf; Beperkt met akkoord; no right to book, without a chip |
 | "Accounts: verlopen, mislukt, bezig, in de rij en onbekend; server uit" | Session ended; sign-in failed; signing in; waiting for its turn; an account without an administration yet; a sign-in that did not start, as a bar |
 | "Accounts: leeg" | No accounts |
+| "Vragen, meldingen en kleine standen die nergens anders staan" | Verwijdert zelf; the diagnosis copied |
 | "Accounts in het kleinste venster" | The password below the administration, the right below the name |
-| "Accounts, de overige standen van de lijst en het formulier" | Never signed in; stays signed in; books and removes by itself; the card Sessies with Blijf ingelogd on; Alles inloggen runs; Alles inloggen off; the menu of a row; the password shown; a reference typed by hand; a reference that was typed by hand before; Vrij boeken chosen; the head with an ended session; the head before the first sign-in, with its explanation; saving; removing |
+| "Accounts, de overige standen van de lijst en het formulier" | Never signed in; stays signed in; Boekt en verwijdert zelf; the card Sessies with Blijf ingelogd on; Alles inloggen runs; Alles inloggen off; the menu of a row; the password shown; a reference typed by hand; a reference that was typed by hand before; Vrij boeken chosen; the head with an ended session; the head before the first sign-in, with its explanation; saving; removing |
 | "Account verwijderen: vraag, en als het niet lukt" | The question; removing failed |
 | "Account bewerken: 1Password, ingelogd" | An item of 1Password chosen; Alles met akkoord chosen; the head while signed in, with what a change means for the session |
 | "Account bewerken: sleutelhanger, eigen instelling, verwijdert zelf" | The keychain with a password that is kept; a setting of one's own; the warning of removing without a yes; the head while signed out |
@@ -74,6 +77,7 @@ Canvas "EB MCP" in Doop. "Held beside the app" and what is not the same on purpo
 | "Afschrift controleren in het kleinste venster" | The narrow sheet; the box Terug naar in it |
 | "voorstel: Afschrift controleren, Inlezen uit ..." (left half) | The box Terug naar in the wide sheet |
 | "Afschrift controleren, Regel toevoegen: ..." | A new rule, empty; with a text; by date; by column; by amount; pairs that cancel out |
+| "Vragen, meldingen en kleine standen die nergens anders staan" | A new rule that finds nothing; Bedrag bij and Bedrag af, with nothing to fill in |
 | "Alle lege schermen en filters zonder resultaat" | No line for this choice |
 | "Afschrift controleren, de overige standen" | Unticked by hand; ticked by hand; a line that cannot be read; lines the new rule would leave out; more lines than are shown; only what is left out, with a search; an edit or an answer failed; nothing goes along; reading in; a rule that is off; a rule of the user; no rules; the explanation with empty lines in the file; loading; loading failed; choosing a date; a date that was chosen |
 
@@ -84,6 +88,7 @@ Canvas "EB MCP" in Doop. "Held beside the app" and what is not the same on purpo
 | "Akkoord, geschiedenis: elke uitkomst, onbekende uitkomst open" | A row of each outcome: waits, runs, done, partly done, failed, not known, refused, lapsed, withdrawn, sent back, without a yes; an unknown outcome with its question |
 | "Akkoord, geschiedenis, details: technisch, inhoud opgeruimd, wacht nog" | Technisch; cleaned up; waits, with the way to the queue |
 | "Akkoord, geschiedenis, details: de kop bij elke andere uitkomst, ..." | Runs; partly done; failed; looked after; reporting that failed; sent back, with the remark; refused; withdrawn; lapsed; lapsed while it ran; without a yes; Technisch loads; Technisch fails |
+| "Vragen, meldingen en kleine standen die nergens anders staan" | The JSON copied |
 | "Alle lege schermen en filters zonder resultaat" | No changes yet; nothing for this search or status |
 
 ## Verzoeken
@@ -117,7 +122,7 @@ Canvas "EB MCP" in Doop. "Held beside the app" and what is not the same on purpo
 | "Menubalkpaneel: ingelogd, er wacht iets" | Signed in; something waits |
 | "Menubalkpaneel: verlopen, inloggen loopt, fout; server uit" | Session ended; signing in, with its steps; an error below an account; nobody signed in; the server is off |
 | "Menubalkpaneel: nog geen accounts" | No accounts |
-| "App-icoon: vijf voorstellen", light and dark | The sign in the menu bar: signed out; signed in; signing in; a call runs; something needs attention; an update waits; stopped |
+| "App-icoon: vijf voorstellen", light and dark | The sign in the menu bar: signed out; signed in; signing in; a call runs; something needs attention; an update waits; stopped; the count of what waits beside it. (The boards also show "Server start nog": that was a proposal, the app has no such sign) |
 
 ## Not drawn, and why
 
