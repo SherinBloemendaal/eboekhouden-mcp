@@ -11,6 +11,15 @@ struct AccountsView: View {
     @State private var removing = RemoveConfirm()
     @State private var watching: String?
     @State private var startingAll = false
+    /// Nothing until it is measured.
+    @State private var width: CGFloat = 0
+    /// How much room the table has. Each has its own column widths, that do not change while a table stands there: it moves its
+    /// heads along then, and leaves the rows where they were.
+    private enum Room { case narrow, normal, wide }
+    private var room: Room { width == 0 ? .normal : width < 940 ? .narrow : width < 1150 ? .normal : .wide }
+    /// Less than all columns need: the password then stands below the administration, and what an AI client may do below the name, so
+    /// the session and the buttons stay in sight.
+    private var narrow: Bool { room == .narrow }
 
     var body: some View {
         Group {
@@ -33,6 +42,7 @@ struct AccountsView: View {
             }
         }
         .animation(.easeOut(duration: 0.2), value: app.accounts.isEmpty)
+        .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
         .navigationTitle("Accounts")
         .toolbar {
             if app.accounts.count > 1 {
@@ -100,9 +110,10 @@ struct AccountsView: View {
             TableColumn("Account") { view in
                 HStack(spacing: 10) {
                     Avatar(label: view.account.label, muted: view.session?.expired ?? true)
-                    VStack(alignment: .leading, spacing: 1) {
-                        HStack(spacing: 6) {
-                            Text(view.account.label).fontWeight(.medium).lineLimit(1)
+                    VStack(alignment: .leading, spacing: narrow ? 2 : 1) {
+                        let layout = narrow ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 6))
+                        layout {
+                            Text(view.account.label).fontWeight(.medium).lineLimit(1).help(view.account.label)
                             if let chip = AccountTexts.chip(view.account.rights) {
                                 // Whole beside a long name: what an AI client may do here counts more than the end of the name.
                                 Chip(text: chip.label, tone: chip.warns ? .warn : .info)
@@ -115,32 +126,30 @@ struct AccountsView: View {
                 }
                 .padding(.vertical, 4)
             }
-            .width(min: 260, ideal: 266)
+            // A new table begins at its ideal widths and does not shrink from there, so together they are never more than there is. In a
+            // normal window the other columns do not grow: the administration name, that tells accounts apart, gets the spare room.
+            .width(min: narrow ? 156 : 260, ideal: narrow ? 156 : room == .wide ? 266 : 260, max: room == .normal ? 260 : .infinity)
             TableColumn("Administratie") { view in
-                Text(view.account.administration ?? "Na eerste keer inloggen")
-                    .foregroundStyle(view.account.administration == nil ? .secondary : .primary)
-                    .lineLimit(1)
-                    .help(view.account.administration ?? "")
-            }
-            // The administration name is what tells accounts apart: it gets the row's spare room.
-            .width(min: 150, ideal: 250)
-            TableColumn("Wachtwoord") { view in
                 VStack(alignment: .leading, spacing: 2) {
-                    Chip(text: view.account.store == .onePassword ? "1Password" : "Sleutelhanger",
-                         tone: view.account.store == .onePassword ? .info : .plain)
-                    Text(view.account.store == .onePassword ? AccountTexts.opLabel(view.account) : "Touch ID bij elk gebruik")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    Text(view.account.administration ?? "Na eerste keer inloggen")
+                        .foregroundStyle(view.account.administration == nil ? .secondary : .primary)
                         .lineLimit(1)
-                        .help(view.account.store == .onePassword ? AccountTexts.opLabel(view.account) : "")
+                        .help(view.account.administration ?? "")
+                    if narrow { PasswordPlace(account: view.account) }
                 }
             }
-            .width(min: 150, ideal: 150)
+            .width(min: narrow ? 92 : 150, ideal: narrow ? 92 : room == .wide ? 250 : 150)
+            if !narrow {
+                TableColumn("Wachtwoord") { view in
+                    PasswordPlace(account: view.account)
+                }
+                .width(min: 150, ideal: 150, max: room == .wide ? .infinity : 150)
+            }
             TableColumn("Sessie") { view in
                 SessionCell(app: app, view: view) { watching = view.account.id }
             }
             // "Bezig met inloggen…" and "Wacht op zijn beurt…" whole.
-            .width(min: 162, ideal: 162)
+            .width(min: 162, ideal: 162, max: room == .wide ? .infinity : 162)
             TableColumn("") { view in
                 RowActions(app: app, view: view) {
                     editing = view
@@ -159,6 +168,8 @@ struct AccountsView: View {
         } primaryAction: { ids in
             if let id = ids.first { editing = app.account(id) }
         }
+        // A new table for each: the one that stood there keeps the widths and the row heights it had.
+        .id(room)
     }
 
     private var cards: some View {
@@ -267,6 +278,22 @@ func idleText(_ minutes: UInt32) -> String {
     case 60: "1 uur"
     case 240: "4 uur"
     default: "\(minutes) minuten"
+    }
+}
+
+/// Where an account's password is: 1Password with its item, or the keychain.
+private struct PasswordPlace: View {
+    let account: Account
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Chip(text: account.store == .onePassword ? "1Password" : "Sleutelhanger", tone: account.store == .onePassword ? .info : .plain)
+            Text(account.store == .onePassword ? AccountTexts.opLabel(account) : "Touch ID bij elk gebruik")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .help(account.store == .onePassword ? AccountTexts.opLabel(account) : "")
+        }
     }
 }
 
