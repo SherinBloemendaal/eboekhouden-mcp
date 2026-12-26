@@ -114,7 +114,9 @@ struct DashboardView: View {
         let current = minutes.last
         let recentErrors = minutes.suffix(10).reduce(0) { $0 + $1.errors }
         let rate = total > 0 ? Double(stats.errors) / Double(total) * 100 : 0
-        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 12)], spacing: 12) {
+        // As many beside each other as fit at 170, and never more than there are: a wide window has no empty place behind them.
+        let across = width > 0 ? min(5, max(1, Int((width + 12) / 182))) : 5
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: across), spacing: 12) {
             Tile(label: "Nu", sub: "e-Boekhouden \(Words.number(current?.eb ?? 0)) · MCP \(Words.number(current?.mcp ?? 0))") {
                 HStack(alignment: .lastTextBaseline, spacing: 8) {
                     Text("\((current?.eb ?? 0) + (current?.mcp ?? 0))\(Text("/min").font(.callout).foregroundStyle(.secondary))")
