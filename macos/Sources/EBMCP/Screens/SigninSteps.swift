@@ -9,7 +9,6 @@ struct SigninSteps: View {
     let accountID: String
     var compact = false
 
-    @State private var progress = SigninProgress()
     @State private var code = ""
     @State private var codeError: String?
     @State private var sending = false
@@ -19,6 +18,7 @@ struct SigninSteps: View {
     private var view: AccountView? { app.account(accountID) }
     private var event: SigninEvent? { view?.signin }
     private var step: SigninStep? { event?.step }
+    private var progress: SigninProgress { (app.signinProgress[accountID] ?? .init()).at(step) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: compact ? 8 : 16) {
@@ -47,9 +47,7 @@ struct SigninSteps: View {
         }
         .animation(.easeOut(duration: 0.2), value: step)
         .animation(.easeOut(duration: 0.2), value: showsDetails)
-        .onAppear { progress.update(step) }
         .onChange(of: step) { _, step in
-            progress.update(step)
             if step == .code {
                 code = ""
                 codeError = nil

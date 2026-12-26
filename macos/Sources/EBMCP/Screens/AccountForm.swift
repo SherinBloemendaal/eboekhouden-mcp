@@ -64,17 +64,17 @@ struct AccountForm: View {
             Form {
                 signInSection
                 rightsSection
-                if let error {
-                    Section { Note(text: error) }
-                        .transition(.opacity)
-                }
             }
             .formStyle(.grouped)
             .animation(.easeOut(duration: 0.2), value: store)
             .animation(.easeOut(duration: 0.2), value: opMode)
-            .animation(.easeOut(duration: 0.2), value: error)
+            // Above the buttons and not in the form: that scrolls, and at its end the reason stood out of sight.
+            if let error {
+                Note(text: error).padding(.horizontal, 20).padding(.top, 8).transition(.opacity)
+            }
             footer
         }
+        .animation(.easeOut(duration: 0.2), value: error)
         .frame(width: 620, height: 680)
     }
 

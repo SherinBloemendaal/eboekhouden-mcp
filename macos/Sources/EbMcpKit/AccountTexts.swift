@@ -168,6 +168,8 @@ public struct SigninProgress: Sendable {
     private static let order: [SigninStep] = [.credentials, .submit, .code, .administration]
     public private(set) var codeSeen = false
     private var lastIndex = 0
+    /// Whether it saw the sign-in run. If not, nobody knows which step a failure belongs to, and none gets the blame.
+    private var seen = false
     public private(set) var step: SigninStep?
 
     public init() {}
@@ -178,12 +180,23 @@ public struct SigninProgress: Sendable {
         if step == .credentials || step == .queued { codeSeen = false }
         if step == .queued { lastIndex = 0 }
         if step == .code { codeSeen = true }
-        if AccountTexts.isRunning(step) { lastIndex = index(step) }
+        if AccountTexts.isRunning(step) {
+            lastIndex = index(step)
+            seen = true
+        }
     }
 
     private func index(_ step: SigninStep) -> Int {
         if step == .submit { return codeSeen ? 2 : 1 }
         return Self.order.firstIndex(of: step) ?? lastIndex
+    }
+
+    /// The same, moved on to `step` when that is where the sign-in stands by now.
+    public func at(_ step: SigninStep?) -> SigninProgress {
+        guard step != self.step else { return self }
+        var next = self
+        next.update(step)
+        return next
     }
 
     public func rows(onePassword: Bool, unlockName: String = "Touch ID") -> [SigninRow] {
@@ -198,7 +211,9 @@ public struct SigninProgress: Sendable {
         return labels.enumerated().map { i, label in
             var state: SigninRow.State = step == nil ? .waiting : i < at ? .done : i == at ? .running : .waiting
             if step == .done { state = .done }
-            if (step == .failed || step == .unknown) && i == at { state = .failed }
+            if step == .failed || step == .unknown {
+                if !seen { state = .waiting } else if i == at { state = .failed }
+            }
             if step == .cancelled && i >= at { state = .waiting }
             return SigninRow(label: label, state: state)
         }

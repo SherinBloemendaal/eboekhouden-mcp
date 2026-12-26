@@ -172,6 +172,16 @@ import Testing
         #expect(progress.rows(onePassword: true).map(\.state) == [.done, .failed, .waiting])
     }
 
+    @Test func aFailureNobodySawBlamesNoStep() {
+        #expect(SigninProgress().at(.failed).rows(onePassword: false).allSatisfy { $0.state == .waiting })
+        // Seen up to e-Boekhouden, and opened after the end.
+        var progress = SigninProgress()
+        progress.update(.credentials)
+        progress.update(.submit)
+        #expect(progress.at(.unknown).rows(onePassword: false).map(\.state) == [.done, .failed, .waiting])
+        #expect(progress.at(.submit).rows(onePassword: false) == progress.rows(onePassword: false))
+    }
+
     @Test func theFilterNeedsEveryWord() {
         let items = [
             OpItem(reference: "op://a", title: "e-Boekhouden Studio", vault: "Werk", username: "anna", suggested: true),
