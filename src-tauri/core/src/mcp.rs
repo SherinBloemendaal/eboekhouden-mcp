@@ -2423,13 +2423,21 @@ mod tests {
             Vec::<(String, serde_json::Value)>::new(),
         ));
         let (uploads, jobs, rules) = (seen.clone(), seen.clone(), seen.clone());
+        // What the job answers instead of what it did.
+        let instead = Arc::new(std::sync::Mutex::new(""));
+        let no = instead.clone();
         async fn hub(
             mut socket: WebSocket,
             jobs: Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>>,
+            instead: &'static str,
         ) {
             let Some(Ok(WsMessage::Text(_))) = socket.recv().await else {
                 return;
             };
+            if instead == "not taken" {
+                let no = WsMessage::Text("{\"error\":\"vol\"}\u{1e}".into());
+                return socket.send(no).await.unwrap();
+            }
             socket
                 .send(WsMessage::Text("{}\u{1e}".into()))
                 .await
@@ -2443,6 +2451,14 @@ mod tests {
             jobs.lock()
                 .unwrap()
                 .push(("hub/ImportFile".into(), call["arguments"][0].clone()));
+            if instead == "refused" {
+                let no = serde_json::json!({"type": 1, "target": "validationError", "arguments": ["Geen rekening"]});
+                let no = WsMessage::Text(format!("{no}\u{1e}").into());
+                return socket.send(no).await.unwrap();
+            }
+            if instead == "gone" {
+                return;
+            }
             let answer = format!(
                 "{}\u{1e}{}\u{1e}{}\u{1e}",
                 serde_json::json!({"type": 1, "target": "startImport", "arguments": [2]}),
@@ -2488,8 +2504,8 @@ mod tests {
             .route(
                 "/v1/api/hub/ImportFile",
                 get(move |upgrade: WebSocketUpgrade| {
-                    let jobs = jobs.clone();
-                    async move { upgrade.on_upgrade(move |socket| hub(socket, jobs)).into_response() }
+                    let (jobs, instead) = (jobs.clone(), *no.lock().unwrap());
+                    async move { upgrade.on_upgrade(move |socket| hub(socket, jobs, instead)).into_response() }
                 }),
             )
             .route(
@@ -2735,6 +2751,25 @@ mod tests {
             Some("terug: Dit hoort op 1820; rekening \"1010\"")
         );
         assert!(paths().is_empty(), "nothing went out");
+
+        // The job is not done. It says that nothing was read in only when that is sure.
+        for (call, (how, sure)) in
+            (5..).zip([("not taken", true), ("refused", true), ("gone", false)])
+        {
+            *instead.lock().unwrap() = how;
+            let (_, text) = read_in(call, "1820").await;
+            let id = waiting_id(&text);
+            assert!(state.approvals.decide(id, true, crate::state::now_ms()));
+            let record = settled(&state, id).await;
+            let unknown = record.status == crate::approvals::Status::Unknown;
+            assert_eq!(unknown, !sure, "{how}: {record:?}");
+            let said = record.error.or(record.note).unwrap();
+            assert_eq!(
+                said.contains("Er is niets ingelezen"),
+                sure,
+                "{how}: {said}"
+            );
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
