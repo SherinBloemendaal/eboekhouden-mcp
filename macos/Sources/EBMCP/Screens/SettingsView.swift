@@ -66,10 +66,10 @@ struct SettingsView: View {
                 } label: {
                     HStack(spacing: 6) {
                         Text("Uitloggen na stilte")
-                        HelpTip(text: (settings.keepSignedIn
+                        HelpTip(text: Words.whole((settings.keepSignedIn
                             ? "Staat uit zolang Blijf ingelogd aan staat."
                             : "Stilte: geen aanroep van een AI-client voor dat account.")
-                            + " Afsluiten vergeet altijd alle sessies; EB MCP bewaart ze nergens. Na een update log je zelf opnieuw in\(settings.keepSignedIn ? ", en ook als e-Boekhouden een sessie toch beëindigt" : "").")
+                            + " Afsluiten vergeet altijd alle sessies; EB MCP bewaart ze nergens. Na een update log je zelf opnieuw in\(settings.keepSignedIn ? ", en ook als e-Boekhouden een sessie toch beëindigt" : "")."))
                     }
                 }
                 .disabled(settings.keepSignedIn)
@@ -134,7 +134,7 @@ struct SettingsView: View {
             } header: {
                 HStack(spacing: 6) {
                     Text("Diagnose")
-                    HelpTip(text: "De laatste aanmeldingen, stap voor stap: wat EB MCP naar e-Boekhouden stuurde en terugkreeg. Zonder wachtwoorden, codes of tokens, dus veilig om te delen.")
+                    HelpTip(text: Words.whole("De laatste aanmeldingen, stap voor stap: wat EB MCP naar e-Boekhouden stuurde en terugkreeg. Zonder wachtwoorden, codes of tokens, dus veilig om te delen."))
                 }
             }
         }

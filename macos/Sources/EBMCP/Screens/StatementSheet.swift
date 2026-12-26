@@ -331,34 +331,27 @@ struct StatementSheet: View {
                     TableColumn("Regel") { row in
                         Text("\(row.line)").monospacedDigit().foregroundStyle(.secondary)
                     }
-                    .width(44)
+                    .width(narrow ? 38 : 44)
                     TableColumn("Datum") { row in
                         Text(StatementTexts.date(row.date)).monospacedDigit()
                             .foregroundStyle(row.included ? .primary : .secondary)
                     }
                     .width(80)
                     TableColumn("Omschrijving") { row in
-                        let below = narrow && StatementTexts.reasonBelow(row, lit: lit.contains(row.line))
-                        let layout = below ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3)) : AnyLayout(HStackLayout(spacing: 6))
+                        let chip = chip(row, lit: lit.contains(row.line), rules: view.rules)
+                        let layout = narrow ? AnyLayout(VStackLayout(alignment: .leading, spacing: 1)) : AnyLayout(HStackLayout(spacing: 6))
                         layout {
                             Text(row.description.isEmpty ? row.cells.joined(separator: " ") : row.description)
-                                .lineLimit(1)
+                                // The second line is there in any case; without a reason a long description has it.
+                                .lineLimit(narrow && chip == nil ? 2 : 1)
                                 .strikethrough(!row.included, color: .secondary)
                                 .foregroundStyle(row.included ? .primary : .secondary)
                                 .help(row.cells.joined(separator: " · "))
-                            if lit.contains(row.line) {
-                                Chip(text: "Valt onder de nieuwe regel", tone: .warn, wraps: below)
-                            } else if let out = row.out {
-                                Chip(text: StatementTexts.reason(out, rules: view.rules), tone: StatementTexts.isUnreadable(row) ? .bad : .plain, wraps: below)
-                            } else if let rule = row.overruled {
-                                ZStack(alignment: .topLeading) {
-                                    // As high as the reason it takes the place of, so the rows under it stay where they are.
-                                    if below { Chip(text: StatementTexts.reason(.rule(rule: rule), rules: view.rules), wraps: true).hidden() }
-                                    Chip(text: "Zelf aangezet", tone: .info)
-                                }
-                            }
+                            if let chip { chip.help(chip.text) }
                         }
-                        .padding(.vertical, below ? 2 : 0)
+                        // One height for every row, whatever a tick or a rule being made changes in it: a row that grew or shrank
+                        // would bring another line of the bank under the next click.
+                        .frame(height: narrow ? 35 : 16, alignment: .leading)
                     }
                     TableColumn("Bedrag €") { row in
                         Text(row.cents.map(StatementTexts.euro) ?? "")
@@ -369,6 +362,8 @@ struct StatementSheet: View {
                     }
                     .width(96)
                 }
+                // A new table when the columns change: the one that stood there keeps the row heights it had.
+                .id(narrow)
                 .opacity(saving ? 0.7 : 1)
                 .animation(.easeOut(duration: 0.15), value: saving)
                 // Under the table, not beside it in a stack: a Table with a sibling in a VStack draws nothing.
@@ -387,6 +382,15 @@ struct StatementSheet: View {
         }
         .animation(.easeOut(duration: 0.2), value: error ?? failure)
         .animation(.easeOut(duration: 0.2), value: rows.isEmpty)
+    }
+
+    /// Why a line does not go along, or why it does although a rule leaves it out.
+    private func chip(_ row: StatementRow, lit: Bool, rules: [StatementRule]) -> Chip? {
+        if lit { return Chip(text: "Valt onder de nieuwe regel", tone: .warn) }
+        if let out = row.out {
+            return Chip(text: StatementTexts.reason(out, rules: rules), tone: StatementTexts.isUnreadable(row) ? .bad : .plain)
+        }
+        return row.overruled == nil ? nil : Chip(text: "Zelf aangezet", tone: .info)
     }
 
     /// The lines the rule being made would leave out: they light up in the list while it is filled in.

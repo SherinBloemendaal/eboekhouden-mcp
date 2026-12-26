@@ -95,14 +95,6 @@ public enum StatementTexts {
         return false
     }
 
-    /// Whether the reason of a line stands below its description where they do not fit beside each other: with a rule that
-    /// catches it, also when the user ticked it all the same, and when it cannot be read. Never by a tick alone: a row that
-    /// grew or shrank under the pointer would bring another line under the next click.
-    public static func reasonBelow(_ row: StatementRow, lit: Bool) -> Bool {
-        if case .rule = row.out { return true }
-        return lit || row.overruled != nil || isUnreadable(row)
-    }
-
     private static func isBeforeStart(_ row: StatementRow) -> Bool {
         if case .beforeStart = row.out { return true }
         return false

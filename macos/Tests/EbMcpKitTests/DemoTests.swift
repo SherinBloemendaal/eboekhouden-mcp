@@ -312,20 +312,6 @@ import Testing
         StatementRow(line: line, cells: [date ?? "", description], date: date, description: description, cents: cents, included: included, out: out, overruled: nil)
     }
 
-    /// In a narrow sheet a tick must not change how high a row is: the next click would land on another bank line.
-    @Test func aTickDoesNotMoveTheReasonOfALine() {
-        func below(_ out: LineOut?, overruled: UInt64? = nil, lit: Bool = false) -> Bool {
-            StatementTexts.reasonBelow(
-                StatementRow(line: 2, cells: [], date: nil, description: "Naar spaarrekening", cents: 1, included: out == nil, out: out, overruled: overruled),
-                lit: lit)
-        }
-        // A line a rule catches, and the same line ticked all the same.
-        #expect(below(.rule(rule: 0)) && below(nil, overruled: 0))
-        // A line no rule catches, and the same line unticked.
-        #expect(!below(nil) && !below(.user))
-        #expect(below(.unreadable(what: "geen datum")) && below(nil, lit: true))
-    }
-
     @Test func amountsAndDatesRead() {
         #expect(StatementTexts.euro(-2_400) == "-24,00")
         #expect(StatementTexts.euro(123_456) == "1.234,56")

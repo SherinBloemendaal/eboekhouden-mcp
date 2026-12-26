@@ -951,6 +951,7 @@ private struct ApproveAllSheet: View {
     @Environment(\.windowSize) private var window
     @State private var sheetHeight: CGFloat = 0
     @State private var rowsHeight: CGFloat = 0
+    @State private var more = false
     private var rowsLimit: CGFloat {
         sheetHeight == 0 ? 300 : min(300, max(96, SheetRoom.height(.infinity, in: window) - (sheetHeight - rowsHeight)))
     }
@@ -1032,8 +1033,24 @@ private struct ApproveAllSheet: View {
                 }
             }
         }
-        // The list can end between two rows: the bar shows for a moment that there is more.
-        .scrollIndicatorsFlash(onAppear: true)
+        // The list can end just between two rows. As long as there is more below, it says so.
+        .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height - $0.visibleRect.maxY > 8 } action: { _, next in more = next }
+        .overlay(alignment: .bottom) {
+            if more {
+                Image(systemName: "chevron.compact.down")
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 34, alignment: .bottom)
+                    .padding(.bottom, 3)
+                    .background(LinearGradient(colors: [.clear, Color(nsColor: .windowBackgroundColor)], startPoint: .top, endPoint: .bottom))
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: more)
+        .clipShape(.rect(cornerRadius: 8))
         .frame(maxHeight: rowsLimit)
         .fixedSize(horizontal: false, vertical: true)
         .onGeometryChange(for: CGFloat.self, of: \.size.height) { rowsHeight = $0 }
