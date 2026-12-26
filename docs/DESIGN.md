@@ -45,7 +45,7 @@ purpose":
 
 | Page in Doop | Frames |
 |---|---|
-| Accounts en inloggen | The list, its troubles and empty; adding and changing an account; choosing from 1Password; removing; six states of a sign-in |
+| Accounts en inloggen | The list, its troubles and empty, and in the smallest window; adding and changing an account; choosing from 1Password; removing; six states of a sign-in |
 | Akkoord | The queue with a plain change, one that cannot be undone, a statement, a changed file and none; Terug naar; Alles goedkeuren; the statement sheet; the files; Geschiedenis and its details; the smallest window, also with three notes and with the statement sheet |
 | Dashboard | Today, trouble, seven days, the smallest window |
 | Verzoeken | The list, an open call, the details, the smallest window |
@@ -54,8 +54,11 @@ purpose":
 | Vragen, meldingen en menu's | The empty screens, the bars on every screen and after an export or an answer that fails, the questions of Leegmaken, Vernieuwen and Ontkoppelen |
 
 Held beside the text in the code only: the questions at quitting, an update, a start that fails and a shorter time to keep; the bars after Alles goedkeuren, Terug
-naar and Leegmaken; the messages of macOS; the menus; Over EB MCP; and a few states in a frame that shows more than one, such as a preview that loads. Such a frame has
-"deels gelijk aan de app" in its name.
+naar and Leegmaken; the messages of macOS; the menus; Over EB MCP; and states in a frame that shows more than one, such as a preview that loads. Such a frame has
+"deels gelijk aan de app" in its name. The boards "de overige standen" on each page are such frames: they also show what the demo does not come to, such as a change that
+lapsed. Two of them were held beside the text in the code only: those of signing in and 1Password, and of Instellingen with the panel.
+
+Every state by name, with the frame it is in, and what is not drawn and why: `docs/DESIGN-STATES.md`.
 
 The Windows app has each main screen once, drawn from its own demo. Its states are not drawn.
 
