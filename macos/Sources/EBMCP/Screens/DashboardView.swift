@@ -30,6 +30,7 @@ struct DashboardView: View {
                     } description: {
                         Text("Zodra een AI-client EB MCP gebruikt, zie je hier het verkeer: aanroepen per minuut, duur per endpoint, fouten en data. EB MCP bewaart het, ook na een herstart of update. Geteld vanaf \(StatsTexts.since(ms: stats.startedAt)).")
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     page(stats)
                 }

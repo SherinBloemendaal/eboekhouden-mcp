@@ -103,6 +103,7 @@ struct QueuePane: View {
                 } description: {
                     Text("Vraagt een AI-client een wijziging in een account met akkoord, dan staat die hier. De client wacht er niet op: zodra je hem goedkeurt, voert EB MCP de wijziging uit.")
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .transition(.opacity)
             } else {
                 HStack(spacing: 0) {
@@ -667,6 +668,7 @@ private struct HistoryPane: View {
                 } description: {
                     Text("Elke wijziging die een AI-client vraagt, met of zonder akkoord, komt hier te staan met wat ervan kwam.")
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if records.isEmpty {
                 ContentUnavailableView {
                     Label("Geen wijzigingen voor deze filters", systemImage: "magnifyingglass")
@@ -675,6 +677,7 @@ private struct HistoryPane: View {
                 } actions: {
                     Button("Filters wissen") { status = nil; search = "" }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 table
             }

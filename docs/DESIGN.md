@@ -38,6 +38,25 @@ it is not in use, with grey buttons and its scroll bars in sight.
 
 Only an app that is a debug build shows the scenes. All of it is made up: a demo starts no server, signs in nowhere and keeps nothing.
 
+## What was held beside the app
+
+On 26 December 2026 the frames of the Mac app were held beside pictures of the demo, by eye. These are the same, but for what stands under "Not the same on
+purpose":
+
+| Page in Doop | Frames |
+|---|---|
+| Accounts en inloggen | The list, its troubles and empty; adding and changing an account; choosing from 1Password; removing; six states of a sign-in |
+| Akkoord | The queue with a plain change, one that cannot be undone, a statement, a changed file and none; Terug naar; Alles goedkeuren; the statement sheet; the files; Geschiedenis and its details; the smallest window |
+| Dashboard | Today, trouble, seven days, the smallest window |
+| Verzoeken | The list, an open call, the details, the smallest window |
+| Koppelen | Trouble, a token that is shown, what is written, the smallest window |
+| Instellingen, Menubalk | All of them |
+| Vragen, meldingen en menu's | The empty screens, the bars on every screen, the questions of Leegmaken, Vernieuwen and Ontkoppelen |
+
+Held beside the text in the code only, because the demo does not show them: the questions at quitting, an update, a start that fails and a shorter time to keep; the
+bars after an export or an answer; the messages of macOS; the menus; Over EB MCP; and a few states in a frame that shows more than one, such as a preview that loads.
+The Windows app has each main screen once, drawn from its own demo. Its states are not drawn.
+
 ## Not the same on purpose
 
 | In the drawing | In the app | Why |

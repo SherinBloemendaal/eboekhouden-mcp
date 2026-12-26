@@ -23,6 +23,7 @@ struct AccountsView: View {
                     Button("Account toevoegen") { adding = true }
                         .buttonStyle(.borderedProminent)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .transition(.opacity)
             } else {
                 table

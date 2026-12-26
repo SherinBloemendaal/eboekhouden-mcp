@@ -306,6 +306,7 @@ struct StatementSheet: View {
             }
             if rows.isEmpty {
                 ContentUnavailableView("Geen regels voor deze keuze", systemImage: "line.3.horizontal.decrease")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .transition(.opacity)
             } else {
                 Table(visible) {

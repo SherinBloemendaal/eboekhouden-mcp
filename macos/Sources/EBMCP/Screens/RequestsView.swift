@@ -74,6 +74,7 @@ struct RequestsView: View {
                     } description: {
                         Text("Elke MCP-aanroep en de aanroepen naar e-Boekhouden die hij veroorzaakt, verschijnen hier. EB MCP bewaart de laatste 1000, ook na een herstart of update, tot je ze leegmaakt.")
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if rows.isEmpty {
                     ContentUnavailableView {
                         Label("Geen verzoeken voor deze filters", systemImage: "line.3.horizontal.decrease")
@@ -82,6 +83,7 @@ struct RequestsView: View {
                     } actions: {
                         Button("Filters wissen", action: clearFilters)
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     table
                 }
