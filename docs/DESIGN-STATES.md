@@ -13,7 +13,7 @@ Canvas "EB MCP" in Doop. "Held beside the app" and what is not the same on purpo
 | "Accounts: verlopen, mislukt, ..." and three others with "server uit" | The MCP server is off, with its reason |
 | "Alle balken boven een scherm en de meldingen van macOS" | Bar: EB MCP is quitting; bar: the server is off; bar: the list of accounts was damaged; bar: the first week of keeping; bar: something waits; bar: export saved; bar: export failed; bar: answers given or skipped; bar: an answer failed; bar: clearing failed; message at the top right; "en N meer" under the messages; notification of macOS for one change; notification of macOS for more |
 | "Alle vragen van de Mac-app" | Quitting while something runs or waits; an update while a call runs; the restart for an update fails; EB MCP cannot start; clearing Geschiedenis; clearing Verzoeken; keeping shorter; a new token; unlinking; linking failed; a new token failed; unlinking failed |
-| "Vragen, meldingen en kleine standen die nergens anders staan" | Reading the token failed; copying the settings failed; an update while nobody is signed in; bar: Toon in Finder failed |
+| "Vragen, meldingen en kleine standen die nergens anders staan" | Reading the token failed; copying the settings failed (both only in the demo now: the core always has the token); an update while nobody is signed in; bar: Toon in Finder failed; keeping Verzoeken shorter; linking failed after the file was written |
 | "De menu's van de Mac-app die van EB MCP zelf zijn" | The menus of EB MCP itself |
 | "Over EB MCP, het venster van macOS" | Over EB MCP |
 
@@ -128,6 +128,8 @@ Canvas "EB MCP" in Doop. "Held beside the app" and what is not the same on purpo
 
 | States | Why |
 |---|---|
+| Accounts with one account, without Alles inloggen; Verzoeken without the three phases, when no call waited | A screen that is drawn, with one part less |
+| The lines of the statement sheet, dimmed while a change is saved | It lasts a moment |
 | The three windows of Sparkle: an update is there, it loads, it is ready | They are of Sparkle. EB MCP only gives them the text of the release |
 | The choosing window of macOS for a file, and its question for permission for notifications | They are of macOS |
 | An open list of choices, a menu for copying text, the grey text that shows when the pointer rests somewhere | macOS draws them, with words that stand in a drawing already |
