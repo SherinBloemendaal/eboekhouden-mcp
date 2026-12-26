@@ -68,7 +68,7 @@ bank line "Factuur 4417", a hundred spaces and "Totaal: 50,00" is there a row th
 - What somebody else wrote stands between « and ». Nobody can close that from within. Only ordinary letters, digits and the signs people write with stand as they are in it
   (`readable::safe`); everything else by its number: what points, frames or looks like one of our signs is among thousands, so there is no list of those. So does a letter of another alphabet in
   a word with ours (`info@dееik.example`), and what a client that draws HTML would make a sign or a tag of.
-- Where a title does not fit, the name in it is shortened between its « », never past one of them (`Words.fit` in the Mac app): "Factuur «2026-0141» mailen naar «penningm….example»".
+- Where a title does not fit, the name in it is shortened between its « », never past one of them (`Words.fit` in the Mac app): "Factuur «2026-0141» mailen naar «penningm…example»".
 - A name of a ledger, a company, a relatie or a file, a number of an invoice, a product code, a message of e-Boekhouden, what an agent gave: all of it is somebody else's. An error as a whole is, too.
 - More than three blanks after each other are counted, `‹110 spaties›`, and so are empty lines and marks piled on one letter. A character that does not show or that turns
   the text around it is shown by its number: `[U+202E]`.

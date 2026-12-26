@@ -14,7 +14,7 @@ import Testing
 
     @Test func aTitleIsShortenedNoMoreThanNeeded() {
         #expect(Words.fit(Self.mail, 200) == Self.mail)
-        #expect(Words.fit(Self.mail, 50) == "Factuur «2026-0141» mailen naar «penningm….example»")
+        #expect(Words.fit(Self.mail, 50) == "Factuur «2026-0141» mailen naar «penningm…example»")
         #expect(Words.fit("Relatie wijzigen: «Zorgcentrum De Linde»", 30) == "Relatie wijzigen: «Zorgc…inde»")
     }
 
