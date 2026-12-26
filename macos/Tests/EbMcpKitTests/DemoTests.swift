@@ -126,6 +126,8 @@ import Testing
         #expect(Words.initials("De Korenbloem") == "DK")
         #expect(Words.initials("Groenrijk") == "GR")
         #expect(Words.initials("") == "")
+        #expect(Words.stop("Voor De Korenbloem") == "Voor De Korenbloem.")
+        #expect(Words.stop("Voor Groenrijk B.V.") == "Voor Groenrijk B.V.")
     }
 
     @Test func theDemoAccountsReadAsInThePanel() {

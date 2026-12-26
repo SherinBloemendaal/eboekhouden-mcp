@@ -40,7 +40,7 @@ struct SigninSteps: View {
                 // Toon details while it runs or once it ended; a cancelled sign-in has nothing to diagnose.
                 if AccountTexts.isRunning(step) || AccountTexts.hasEnded(step) { details }
                 if step == .done {
-                    Note(text: "Ingelogd\(event?.message.map { " bij \($0)" } ?? ""). De sessie staat alleen in het geheugen van EB MCP.", tone: .ok)
+                    Note(text: "\(Words.stop("Ingelogd\(event?.message.map { " bij \($0)" } ?? "")")) De sessie staat alleen in het geheugen van EB MCP.", tone: .ok)
                         .transition(.opacity)
                 }
             }

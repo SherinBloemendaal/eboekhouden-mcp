@@ -865,7 +865,7 @@ private struct ApproveAllSheet: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text("\(ApprovalTexts.changes(pending.proposals.count)) goedkeuren?")
                     .font(.title3.weight(.semibold))
-                Text("Voor \(ApprovalTexts.names(pending.proposals.map(\.account))). EB MCP voert ze daarna een voor een uit in e-Boekhouden.")
+                Text("\(Words.stop("Voor \(ApprovalTexts.names(pending.proposals.map(\.account)))")) EB MCP voert ze daarna een voor een uit in e-Boekhouden.")
                     .fixedSize(horizontal: false, vertical: true)
                 rows
                 ForEach(notes, id: \.text) { note in
