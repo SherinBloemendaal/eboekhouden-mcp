@@ -52,7 +52,7 @@ struct RequestsView: View {
     private var chosen: LogEntry? { entries.first { $0.id == selected } }
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
             Banners(app: app)
             ExportNote(core: app.core, exporter: exporter, warning: "Het bestand bevat je verzoeken met de antwoorden van e-Boekhouden, dus ook boekhoudgegevens: deel het alleen met wie dat mag zien.")
             if let clearError {
@@ -88,6 +88,9 @@ struct RequestsView: View {
             }
             .animation(.easeOut(duration: 0.18), value: rows.isEmpty)
         }
+        // Without a least width of its own, as Geschiedenis: beside an open call the filters are wider than a narrow window has, and
+        // the sidebar and the details would slide past its edges. Now the list goes on under the details.
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .animation(.easeOut(duration: 0.2), value: hasWait)
         .animation(.easeOut(duration: 0.2), value: clearError)
         .animation(.easeOut(duration: 0.2), value: Banners.key(app))
@@ -164,45 +167,67 @@ struct RequestsView: View {
     }
 
     private var filters: some View {
-        HStack(spacing: 10) {
-            Picker("Client", selection: $client) {
-                Text("Alle clients").tag(String?.none)
-                Divider()
-                ForEach(Array(Set(entries.map(\.client))).sorted(), id: \.self) { Text($0).tag(Optional($0)) }
+        // On two lines beside an open call in a narrow window. The last button has room for its longest words from the start, so the
+        // lines do not change while it counts.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                pickers
+                errorsToggle
+                liveButton.frame(minWidth: 170, maxWidth: .infinity, alignment: .trailing)
             }
-            .labelsHidden()
-            .fixedSize()
-            Picker("Account", selection: $account) {
-                Text("Alle accounts").tag(String?.none)
-                Divider()
-                ForEach(Array(Set(entries.compactMap(\.account))).sorted(), id: \.self) { Text($0).tag(Optional($0)) }
-            }
-            .labelsHidden()
-            .fixedSize()
-            Toggle("Alleen fouten", isOn: $errorsOnly)
-                .toggleStyle(.button)
-                .fixedSize()
-            Spacer()
-            Button {
-                withAnimation { frozen = frozen == nil ? app.log : nil }
-            } label: {
-                if frozen != nil {
-                    Label(pending > 0 ? "Gepauzeerd · \(pending) nieuw" : "Gepauzeerd", systemImage: "pause.fill")
-                } else {
-                    Label {
-                        Text("Live")
-                    } icon: {
-                        Circle().fill(.green).frame(width: 7, height: 7).symbolEffect(.pulse)
-                    }
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) { pickers }
+                HStack(spacing: 10) {
+                    errorsToggle
+                    liveButton
                 }
             }
-            .contentTransition(.opacity)
-            .fixedSize()
-            .help(frozen == nil ? "Pauzeer de lijst; nieuwe verzoeken worden geteld" : "Toon weer elk nieuw verzoek")
         }
         .controlSize(.small)
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
+    }
+
+    @ViewBuilder private var pickers: some View {
+        Picker("Client", selection: $client) {
+            Text("Alle clients").tag(String?.none)
+            Divider()
+            ForEach(Array(Set(entries.map(\.client))).sorted(), id: \.self) { Text($0).tag(Optional($0)) }
+        }
+        .labelsHidden()
+        .fixedSize()
+        Picker("Account", selection: $account) {
+            Text("Alle accounts").tag(String?.none)
+            Divider()
+            ForEach(Array(Set(entries.compactMap(\.account))).sorted(), id: \.self) { Text($0).tag(Optional($0)) }
+        }
+        .labelsHidden()
+        .fixedSize()
+    }
+
+    private var errorsToggle: some View {
+        Toggle("Alleen fouten", isOn: $errorsOnly)
+            .toggleStyle(.button)
+            .fixedSize()
+    }
+
+    private var liveButton: some View {
+        Button {
+            withAnimation { frozen = frozen == nil ? app.log : nil }
+        } label: {
+            if frozen != nil {
+                Label(pending > 0 ? "Gepauzeerd · \(pending) nieuw" : "Gepauzeerd", systemImage: "pause.fill")
+            } else {
+                Label {
+                    Text("Live")
+                } icon: {
+                    Circle().fill(.green).frame(width: 7, height: 7).symbolEffect(.pulse)
+                }
+            }
+        }
+        .contentTransition(.opacity)
+        .fixedSize()
+        .help(frozen == nil ? "Pauzeer de lijst; nieuwe verzoeken worden geteld" : "Toon weer elk nieuw verzoek")
     }
 
     private var legend: some View {
@@ -214,7 +239,7 @@ struct RequestsView: View {
                     RoundedRectangle(cornerRadius: 2).fill(PhaseColor.of(phase)).frame(width: 10, height: 6)
                 }
             }
-            Spacer()
+            .fixedSize()
         }
         .font(.caption)
         .foregroundStyle(.secondary)
