@@ -134,6 +134,12 @@ extension View {
     func statusText(_ color: StatusColor?) -> some View { modifier(StatusText(color: color)) }
 }
 
+extension Words {
+    /// Where a title too long for its place is cut: in the middle when a name of somebody else stands in it, so its closing »
+    /// stays (docs/APPROVAL.md); at the end when it is all our own words.
+    static func cut(_ title: String) -> Text.TruncationMode { holdsName(title) ? .middle : .tail }
+}
+
 /// Movement for who wants it: with Verminder beweging on, what would slide in only fades in.
 enum Motion {
     static var reduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }

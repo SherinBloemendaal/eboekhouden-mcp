@@ -227,7 +227,8 @@ struct RequestsView: View {
             TableColumn("Tijd") { row in
                 Text(LogTexts.time(row.entry.at)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
-            .width(min: 84, ideal: 86, max: 100)
+            // A call under its tool stands further in, with its time whole.
+            .width(min: 98, ideal: 98, max: 110)
             TableColumn("Bron") { row in
                 SourceBadge(entry: row.entry)
             }

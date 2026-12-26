@@ -267,10 +267,9 @@ private struct QueueRow: View {
         HStack(alignment: .top, spacing: 10) {
             KindMark(tool: proposal.tool, danger: proposal.danger)
             VStack(alignment: .leading, spacing: 2) {
-                // Cut in the middle: a name of somebody else keeps its closing » (docs/APPROVAL.md).
-                Text(parts.what).fontWeight(.medium).lineLimit(2).truncationMode(.middle)
+                Text(parts.what).fontWeight(.medium).lineLimit(2).truncationMode(Words.cut(parts.what))
                 if let subject = parts.subject {
-                    Text(subject).lineLimit(1).truncationMode(.middle)
+                    Text(subject).lineLimit(1).truncationMode(Words.cut(subject))
                 }
                 // The age stays whole beside a long account.
                 HStack(spacing: 0) {
@@ -627,7 +626,7 @@ private struct HistoryPane: View {
             .width(104)
             TableColumn("Wijziging") { record in
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(record.proposal.title).lineLimit(1).truncationMode(.middle).help(record.proposal.title)
+                    Text(record.proposal.title).lineLimit(1).truncationMode(Words.cut(record.proposal.title)).help(record.proposal.title)
                     Text("Voorstel \(record.proposal.id) · \(record.proposal.account)\(record.proposal.client.isEmpty ? "" : " · \(record.proposal.client)")")
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -807,34 +806,6 @@ private struct RecordDetail: View {
             try? await Task.sleep(for: .seconds(1.6))
             withAnimation { copied = false }
         }
-    }
-}
-
-/// JSON as the core gave it, laid out to read.
-enum Json {
-    static func pretty(_ text: String, indent: Int = 0) -> String {
-        guard let data = text.data(using: .utf8),
-              let value = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]),
-              let out = try? JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys, .fragmentsAllowed, .withoutEscapingSlashes]),
-              let pretty = String(data: out, encoding: .utf8)
-        else { return text }
-        guard indent > 0 else { return pretty }
-        return pretty.replacingOccurrences(of: "\n", with: "\n" + String(repeating: " ", count: indent))
-    }
-
-    /// The JSON on one line, for a table cell: `{"code":"STAD01","naam":"Café Het Stadsplein"}`.
-    static func line(_ text: String) -> String {
-        guard let data = text.data(using: .utf8),
-              let value = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]),
-              let out = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .fragmentsAllowed, .withoutEscapingSlashes]),
-              let line = String(data: out, encoding: .utf8)
-        else { return text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: " ") }
-        return line
-    }
-
-    static func isEmpty(_ text: String) -> Bool {
-        let trimmed = text.trimmingCharacters(in: .whitespaces)
-        return trimmed.isEmpty || trimmed == "null"
     }
 }
 

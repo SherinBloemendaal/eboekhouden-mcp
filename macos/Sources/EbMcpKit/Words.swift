@@ -17,6 +17,9 @@ public enum Words {
         now < startedAt + 60_000 ? "Zojuist ingelogd" : "\(since(startedAt, now: now)) ingelogd"
     }
 
+    /// Words of somebody else stand in this title, between « and ».
+    public static func holdsName(_ title: String) -> Bool { title.contains("«") }
+
     /// A sentence that ends in a name: "B.V." brings its own full stop, so it never becomes "B.V..".
     public static func stop(_ sentence: String) -> String { sentence.hasSuffix(".") ? sentence : sentence + "." }
 

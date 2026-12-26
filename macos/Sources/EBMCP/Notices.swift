@@ -170,8 +170,7 @@ private struct ToastView: View {
                 .padding(.top, 1)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                // Cut in the middle: a name of somebody else keeps its closing » (docs/APPROVAL.md).
-                Text(proposal.title).fontWeight(.semibold).lineLimit(2).truncationMode(.middle).help(proposal.title)
+                Text(proposal.title).fontWeight(.semibold).lineLimit(2).truncationMode(Words.cut(proposal.title)).help(proposal.title)
                 Text("Voorstel \(proposal.id) · \(proposal.account) · \(proposal.client)")
                     .font(.callout).foregroundStyle(.secondary).lineLimit(1)
                 Button("Bekijken", action: open)

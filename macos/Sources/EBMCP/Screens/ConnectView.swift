@@ -558,7 +558,7 @@ private struct LinkSheet: View {
 private struct BulletStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            configuration.icon.font(.system(size: 4)).foregroundStyle(.secondary).alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 1 }
+            configuration.icon.font(.system(size: 4)).foregroundStyle(.secondary).alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
             configuration.title.fixedSize(horizontal: false, vertical: true)
         }
     }
