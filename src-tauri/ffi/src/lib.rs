@@ -322,7 +322,7 @@ impl EbMcp {
             Backend::Demo(demo) => {
                 demo.scene.map_or(Ok(()), |scene| scene.save("Opslaan"))?;
                 Ok(demo.account("").account)
-            },
+            }
         }
     }
 
@@ -343,7 +343,7 @@ impl EbMcp {
             Backend::Demo(demo) => {
                 demo.scene.map_or(Ok(()), |scene| scene.save("Opslaan"))?;
                 Ok(demo.account(&id).account)
-            },
+            }
         }
     }
 
@@ -470,7 +470,7 @@ impl EbMcp {
             Backend::Demo(demo) => {
                 demo.scene.map_or(Ok(()), |scene| scene.save("Opslaan"))?;
                 Ok(demo.settings.clone())
-            },
+            }
         }
     }
 
@@ -589,7 +589,9 @@ impl EbMcp {
     pub fn approval_file(&self, id: u64) -> Result<FilePreview, EbError> {
         match &self.backend {
             Backend::Live(live) => live.service.approval_file(id)?.try_into(),
-            Backend::Demo(demo) => demo.scene.map_or(Err(EbError::NotInDemo), |scene| scene.file(demo, id)),
+            Backend::Demo(demo) => demo
+                .scene
+                .map_or(Err(EbError::NotInDemo), |scene| scene.file(demo, id)),
         }
     }
 
@@ -602,7 +604,7 @@ impl EbMcp {
                 demo.scene
                     .map_or(Err(EbError::NotInDemo), |scene| scene.file(demo, id))?;
                 Err(EbError::NotInDemo)
-            },
+            }
         }
     }
 
@@ -724,9 +726,7 @@ impl EbMcp {
     pub fn token_reveal(&self) -> Result<String, EbError> {
         match &self.backend {
             Backend::Live(live) => Ok(live.service.token_reveal()),
-            Backend::Demo(demo) => demo
-                .scene
-                .map_or(Err(EbError::NotInDemo), DemoScene::token),
+            Backend::Demo(demo) => demo.scene.map_or(Err(EbError::NotInDemo), DemoScene::token),
         }
     }
 
@@ -734,7 +734,9 @@ impl EbMcp {
     pub fn token_renew(&self) -> Result<String, EbError> {
         match &self.backend {
             Backend::Live(live) => Ok(live.service.token_renew()?),
-            Backend::Demo(demo) => demo.scene.map_or(Err(EbError::NotInDemo), |scene| scene.token().map(|_| "d3m0".into())),
+            Backend::Demo(demo) => demo.scene.map_or(Err(EbError::NotInDemo), |scene| {
+                scene.token().map(|_| "d3m0".into())
+            }),
         }
     }
 
@@ -754,7 +756,9 @@ impl EbMcp {
     pub fn connect_preview(&self, client: McpClient) -> Result<ConnectPreview, EbError> {
         match &self.backend {
             Backend::Live(live) => Ok(live.service.connect_preview(client.into())?.into()),
-            Backend::Demo(demo) => demo.scene.map_or(Err(EbError::NotInDemo), |scene| scene.preview(client)),
+            Backend::Demo(demo) => demo
+                .scene
+                .map_or(Err(EbError::NotInDemo), |scene| scene.preview(client)),
         }
     }
 
@@ -776,7 +780,9 @@ impl EbMcp {
     pub fn other_client_settings(&self) -> Result<String, EbError> {
         match &self.backend {
             Backend::Live(live) => Ok(live.service.other_client_settings()),
-            Backend::Demo(demo) => demo.scene.map_or(Err(EbError::NotInDemo), |scene| scene.token()),
+            Backend::Demo(demo) => demo
+                .scene
+                .map_or(Err(EbError::NotInDemo), |scene| scene.token()),
         }
     }
 

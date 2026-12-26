@@ -46,8 +46,7 @@ fn failed<T>(message: &str) -> Result<T, crate::EbError> {
 }
 
 /// What a button gives in `trouble`.
-const NO_ANSWER: &str =
-    "e-Boekhouden gaf geen antwoord. Er is niets gewijzigd. Probeer het over een paar minuten opnieuw.";
+const NO_ANSWER: &str = "e-Boekhouden gaf geen antwoord. Er is niets gewijzigd. Probeer het over een paar minuten opnieuw.";
 
 impl DemoScene {
     /// Changes the demo into this scene. `now` is the clock it counts back from.
@@ -100,10 +99,20 @@ impl DemoScene {
             suggested,
         };
         let mut items = vec![
-            item("e-Boekhouden Korenbloem", "Administratie", "korenbloem", true),
+            item(
+                "e-Boekhouden Korenbloem",
+                "Administratie",
+                "korenbloem",
+                true,
+            ),
             item("e-Boekhouden Van Dijk", "Klanten", "vandijk.fietsen", true),
             item("e-Boekhouden Atelier Zuid", "Klanten", "", true),
-            item("Drukkerij Papierwerk", "Klanten", "inkoop@example.nl", false),
+            item(
+                "Drukkerij Papierwerk",
+                "Klanten",
+                "inkoop@example.nl",
+                false,
+            ),
             item("Kassa", "Winkel", "beheer", false),
             item("Webwinkel", "Winkel", "bestellingen@example.nl", false),
         ];
@@ -114,7 +123,14 @@ impl DemoScene {
                 "penningmeester.samenwerkende.muziekverenigingen@voorbeeldadres-met-een-lange-naam.example",
                 true,
             ));
-            items.extend((1..=60).map(|n| item(&format!("Voorbeeldlogin {n}"), "Klanten", "naam@example.nl", false)));
+            items.extend((1..=60).map(|n| {
+                item(
+                    &format!("Voorbeeldlogin {n}"),
+                    "Klanten",
+                    "naam@example.nl",
+                    false,
+                )
+            }));
         }
         Ok(items)
     }
@@ -141,12 +157,16 @@ impl DemoScene {
             ),
             McpClient::ClaudeCode => (
                 "~/.claude.json",
-                format!("{{\"type\":\"http\",\"url\":\"{url}\",\"headers\":{{\"Authorization\":\"Bearer ••••••••••••d3m0\"}}}}"),
+                format!(
+                    "{{\"type\":\"http\",\"url\":\"{url}\",\"headers\":{{\"Authorization\":\"Bearer ••••••••••••d3m0\"}}}}"
+                ),
                 None,
             ),
             McpClient::Cursor => (
                 "~/.cursor/mcp.json",
-                format!("{{\"url\":\"{url}\",\"headers\":{{\"Authorization\":\"Bearer ••••••••••••d3m0\"}}}}"),
+                format!(
+                    "{{\"url\":\"{url}\",\"headers\":{{\"Authorization\":\"Bearer ••••••••••••d3m0\"}}}}"
+                ),
                 None,
             ),
             McpClient::Codex => (
@@ -311,21 +331,25 @@ fn trouble(demo: &mut Demo, now: u64) {
     other.signin = Some(event(
         &other,
         SigninStep::Unknown,
-        Some("e-Boekhouden gaf na het inloggen geen token (status 200, pagina: Nieuwe voorwaarden)"),
+        Some(
+            "e-Boekhouden gaf na het inloggen geen token (status 200, pagina: Nieuwe voorwaarden)",
+        ),
     ));
     accounts.push(other);
-    let trace = |id: &str, label: &str, ago: u64, outcome: Option<&str>, lines: &[(u64, &str)]| SigninTrace {
-        account_id: id.into(),
-        label: label.into(),
-        started_at: now - ago * MINUTE,
-        outcome: outcome.map(Into::into),
-        lines: lines
-            .iter()
-            .map(|(ms, text)| TraceLine {
-                ms: *ms,
-                text: (*text).into(),
-            })
-            .collect(),
+    let trace = |id: &str, label: &str, ago: u64, outcome: Option<&str>, lines: &[(u64, &str)]| {
+        SigninTrace {
+            account_id: id.into(),
+            label: label.into(),
+            started_at: now - ago * MINUTE,
+            outcome: outcome.map(Into::into),
+            lines: lines
+                .iter()
+                .map(|(ms, text)| TraceLine {
+                    ms: *ms,
+                    text: (*text).into(),
+                })
+                .collect(),
+        }
     };
     *demo.traces_mut() = vec![
         trace(
@@ -347,7 +371,10 @@ fn trouble(demo: &mut Demo, now: u64) {
                 (0, "Inloggegevens gelezen uit de sleutelhanger"),
                 (398, "Inlogpagina van e-Boekhouden geladen"),
                 (941, "Gebruikersnaam en wachtwoord verstuurd"),
-                (1_260, "Uitkomst: geweigerd: Gebruikersnaam en/of wachtwoord is onjuist."),
+                (
+                    1_260,
+                    "Uitkomst: geweigerd: Gebruikersnaam en/of wachtwoord is onjuist.",
+                ),
             ],
         ),
         trace(
@@ -371,7 +398,13 @@ fn trouble(demo: &mut Demo, now: u64) {
                 (3_020, "Administratie gekozen; ingelogd"),
             ],
         ),
-        trace("demo-groenrijk", "Groenrijk", 80, Some("Cancelled"), &[(2_000, "Geannuleerd")]),
+        trace(
+            "demo-groenrijk",
+            "Groenrijk",
+            80,
+            Some("Cancelled"),
+            &[(2_000, "Geannuleerd")],
+        ),
     ];
     demo.clients[1].state = LinkState::Stale;
     demo.clients[2].state = LinkState::Broken;
@@ -410,14 +443,59 @@ fn trouble(demo: &mut Demo, now: u64) {
     // Every outcome a change can have that the plain demo leaves out.
     let mut more = Vec::new();
     for (id, status, decision, note, error) in [
-        (26, ApprovalStatus::Running, Some(Decision::Approved), None, None),
-        (27, ApprovalStatus::Done, Some(Decision::Approved), Some("De mutatie is geboekt, maar de bijlage niet: e-Boekhouden weigerde het bestand. Voeg de bijlage zelf toe."), None),
-        (28, ApprovalStatus::Lapsed, Some(Decision::Lapsed), None, None),
-        (29, ApprovalStatus::Lapsed, Some(Decision::Approved), None, None),
-        (30, ApprovalStatus::Withdrawn, Some(Decision::Withdrawn), None, Some("Ingetrokken door Claude: de factuur was dubbel. Er is niets gewijzigd in e-Boekhouden.")),
-        (31, ApprovalStatus::Unknown, Some(Decision::Approved), None, None),
+        (
+            26,
+            ApprovalStatus::Running,
+            Some(Decision::Approved),
+            None,
+            None,
+        ),
+        (
+            27,
+            ApprovalStatus::Done,
+            Some(Decision::Approved),
+            Some(
+                "De mutatie is geboekt, maar de bijlage niet: e-Boekhouden weigerde het bestand. Voeg de bijlage zelf toe.",
+            ),
+            None,
+        ),
+        (
+            28,
+            ApprovalStatus::Lapsed,
+            Some(Decision::Lapsed),
+            None,
+            None,
+        ),
+        (
+            29,
+            ApprovalStatus::Lapsed,
+            Some(Decision::Approved),
+            None,
+            None,
+        ),
+        (
+            30,
+            ApprovalStatus::Withdrawn,
+            Some(Decision::Withdrawn),
+            None,
+            Some(
+                "Ingetrokken door Claude: de factuur was dubbel. Er is niets gewijzigd in e-Boekhouden.",
+            ),
+        ),
+        (
+            31,
+            ApprovalStatus::Unknown,
+            Some(Decision::Approved),
+            None,
+            None,
+        ),
     ] {
-        let Some(mut detail) = demo.records.iter().find(|d| d.record.proposal.id == 34).cloned() else {
+        let Some(mut detail) = demo
+            .records
+            .iter()
+            .find(|d| d.record.proposal.id == 34)
+            .cloned()
+        else {
             continue;
         };
         detail.record.proposal.id = id;
@@ -467,9 +545,9 @@ fn long(demo: &mut Demo, now: u64) {
     let mut first = demo.queue[0].clone();
     first.account = LONG_NAME.into();
     first.client = "Een AI-client met een lange naam".into();
-    first.title = "Factuur 2026-0000000318 mailen naar «Stichting Samenwerkende Muziekverenigingen Noordoost-Nergenshuizen en Omstreken in liquidatie: secretariaat»".into();
+    first.title = "Factuur «2026-0000000318» mailen naar «Stichting Samenwerkende Muziekverenigingen Noordoost-Nergenshuizen en Omstreken in liquidatie: secretariaat»".into();
     first.lines = vec![
-        ("Aan", LONG_MAIL.to_owned()),
+        ("Aan", format!("«{LONG_MAIL}»")),
         ("Let op, veranderd", "in e-Boekhouden is dit nu anders dan wat je eerder zag. Er is niets verstuurd.\ntotaal van de factuur: was 1.234.567.890,12, is nu 1.234.567.890,21".to_owned()),
         ("Een heel lang bijschrift dat niet past", "«Bakkerij Zonder Spaties».".repeat(12)),
         ("Bedrag", "-1.234.567.890,12".to_owned()),
@@ -480,7 +558,7 @@ fn long(demo: &mut Demo, now: u64) {
     .map(|(label, value)| ProposalLine { label: label.into(), value })
     .chain((1..=40).map(|n| ProposalLine {
         label: format!("Regel {n}"),
-        value: format!("{} Inkopen grondstoffen: {},00 (BTW laag 9% inkopen)", 7000 + n, n * 17),
+        value: format!("{},00 op «{} Inkopen grondstoffen», btw «BTW laag 9% inkopen»", n * 17, 7000 + n),
     }))
     .collect();
     let many = demo.queue[1].clone();
@@ -488,7 +566,7 @@ fn long(demo: &mut Demo, now: u64) {
     demo.queue.extend((0..120).map(|n| {
         let mut proposal = many.clone();
         proposal.id = 100 + n;
-        proposal.title = format!("Factuur 2026-{:04} toevoegen", 400 + n);
+        proposal.title = format!("Factuur «2026-{:04}» toevoegen", 400 + n);
         proposal
     }));
     if let Some(detail) = demo
@@ -519,11 +597,31 @@ fn long(demo: &mut Demo, now: u64) {
 
 fn files(demo: &mut Demo) {
     let kinds: [(&str, Option<&str>, bool, u64); 5] = [
-        ("factuur-VN-2026-0457.pdf", Some("application/pdf"), true, 84_233),
-        ("bon-molen-de-hoop.png", Some("image/png"), true, RECEIPT.len() as u64),
+        (
+            "factuur-VN-2026-0457.pdf",
+            Some("application/pdf"),
+            true,
+            84_233,
+        ),
+        (
+            "bon-molen-de-hoop.png",
+            Some("image/png"),
+            true,
+            RECEIPT.len() as u64,
+        ),
         ("factuur-VN-2026-0457.xml", None, false, 6_140),
-        ("gewijzigd-factuur-VN-2026-0457.pdf", Some("application/pdf"), true, 84_233),
-        ("weg-factuur-VN-2026-0457.pdf", Some("application/pdf"), true, 84_233),
+        (
+            "gewijzigd-factuur-VN-2026-0457.pdf",
+            Some("application/pdf"),
+            true,
+            84_233,
+        ),
+        (
+            "weg-factuur-VN-2026-0457.pdf",
+            Some("application/pdf"),
+            true,
+            84_233,
+        ),
     ];
     let base = demo.queue[0].clone();
     demo.queue.retain(|p| p.id != STATEMENT_ID);
