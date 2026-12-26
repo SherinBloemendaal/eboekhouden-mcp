@@ -1017,7 +1017,10 @@ impl Statement {
                 self.rules.remove(index);
             }
             Edit::Tick { lines, included } => {
+                // As the rules alone have it: of a line that was unticked by hand the sheet does not say whether a rule leaves it out as well.
+                let by_hand = std::mem::take(&mut self.overrides);
                 let rows = self.rows();
+                self.overrides = by_hand;
                 for line in lines {
                     // Only a line that can be read in can be ticked; its tick is kept only where it differs
                     // from what the rules say.
@@ -1027,13 +1030,12 @@ impl Statement {
                     if matches!(row.out, Some(Out::BeforeStart | Out::Unreadable { .. })) {
                         continue;
                     }
-                    let by_rules =
-                        !matches!(row.out, Some(Out::Rule { .. })) && row.overruled.is_none();
-                    if by_rules == included {
-                        self.overrides.remove(&line);
-                    } else {
+                    if row.out.is_none() != included {
                         self.overrides.insert(line, included);
+                    } else if included || self.overrides.get(&line) == Some(&true) {
+                        self.overrides.remove(&line);
                     }
+                    // Unticked twice it stays unticked by hand, also when the rule that leaves it out as well goes away.
                 }
             }
             Edit::ClearTicks => self.overrides.clear(),
@@ -1794,6 +1796,42 @@ mod tests {
             })
             .unwrap();
         assert_eq!(statement.overrides, BTreeMap::from([(7, false)]));
+        // Unticked by hand, and then a rule leaves it out as well: one tick brings it back.
+        let mut both = statement.clone();
+        let test = Test::Contains {
+            text: "CORRECTIE".into(),
+        };
+        let line = both.rows().iter().find(|row| row.included).unwrap().line;
+        let tick = |included| Edit::Tick {
+            lines: vec![line],
+            included,
+        };
+        both.apply(tick(false)).unwrap();
+        both.apply(Edit::AddRule { test }).unwrap();
+        both.apply(tick(true)).unwrap();
+        let row = |sheet: &Statement| {
+            let rows = sheet.rows();
+            rows.into_iter().find(|row| row.line == line).unwrap()
+        };
+        assert!(row(&both).included && row(&both).overruled.is_some());
+        both.apply(tick(false)).unwrap();
+        assert!(matches!(row(&both).out, Some(Out::Rule { .. })));
+        // Unticked before the rule and once more after it: without the rule it stays out.
+        let rule = both.rules.len() - 1;
+        both.apply(Edit::ToggleRule {
+            index: rule,
+            on: false,
+        })
+        .unwrap();
+        both.apply(tick(false)).unwrap();
+        both.apply(Edit::ToggleRule {
+            index: rule,
+            on: true,
+        })
+        .unwrap();
+        both.apply(tick(false)).unwrap();
+        both.apply(Edit::RemoveRule { index: rule }).unwrap();
+        assert!(matches!(row(&both).out, Some(Out::User)));
         let args = statement.as_args();
         assert_eq!(args["rekening"], "1820");
         assert_eq!(args["kolommen"]["bedrag"], "Bedrag in EUR");
