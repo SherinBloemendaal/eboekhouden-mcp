@@ -346,7 +346,9 @@ private struct BarList: View {
                     NoCalls()
                 }
                 let most = max(1, items.map(\.count).max() ?? 1)
-                // One grid, so every bar starts at the same x: the name column is as wide as the longest name, up to 200.
+                // One grid, so every bar starts at the same x: the name column is as wide as the longest name, up to 200,
+                // and gives way to a number of more than three signs. That number never runs over its bar.
+                let widest = max(120, 200 - 8 * CGFloat(max(0, Words.number(most).count - 3)))
                 Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 8) {
                     ForEach(items, id: \.name) { item in
                         GridRow {
@@ -354,8 +356,8 @@ private struct BarList: View {
                                 Text(item.name).font(mono ? .callout.monospaced() : .callout).lineLimit(1).truncationMode(.tail)
                                 if let sub = item.sub { Text(sub).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
                             }
-                            // Its natural width between 120 and 200: the column is as wide as the longest name.
-                            .frame(minWidth: 120, maxWidth: 200, alignment: .leading)
+                            // Its natural width from 120: the column is as wide as the longest name.
+                            .frame(minWidth: 120, maxWidth: widest, alignment: .leading)
                             .fixedSize(horizontal: true, vertical: true)
                             .help(item.name)
                             GeometryReader { geometry in
@@ -367,7 +369,8 @@ private struct BarList: View {
                             }
                             .frame(height: 6)
                             .frame(minWidth: 40, maxWidth: .infinity)
-                            Text(Words.number(item.count)).font(.callout.monospacedDigit()).lineLimit(1).fixedSize().frame(minWidth: 28, alignment: .trailing)
+                            Text(Words.number(item.count)).font(.callout.monospacedDigit())
+                                .lineLimit(1).fixedSize().frame(minWidth: 28, alignment: .trailing)
                                 .gridColumnAlignment(.trailing)
                         }
                     }
