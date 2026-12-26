@@ -873,15 +873,15 @@ impl RequestLog {
     /// Leegmaken: the log only, in memory and on disk. The statistics keep counting. Saves right
     /// away, so the cleared entries do not come back after a restart; with an empty log that file
     /// is small, but the save may wait for one that runs: async code calls this through `spawn_blocking`.
-    pub fn clear(&self) {
+    /// An error when it could not be saved: the entries are gone here, and still stand in the file.
+    pub fn clear(&self) -> Result<(), String> {
         self.entries.lock().unwrap().clear();
         self.changed();
+        self.save()?;
         if let Some(file) = self.file.get() {
             logstore::remove_aside(file);
         }
-        if let Err(e) = self.save() {
-            log::warn!("request log: the cleared log could not be saved: {e}");
-        }
+        Ok(())
     }
 
     /// Forgets the calls that began `days` or more before `now`, a time that can be believed (clock.rs). One that still runs, or
@@ -1386,7 +1386,7 @@ mod tests {
             Some((Uuid::nil(), "SN".into())),
             true,
         );
-        log.clear();
+        log.clear().unwrap();
         assert_eq!(log.len(), 0);
         let stats = log.stats(None);
         assert_eq!((stats.eb, stats.errors), (2, 1));

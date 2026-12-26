@@ -134,10 +134,28 @@ extension View {
     func statusText(_ color: StatusColor?) -> some View { modifier(StatusText(color: color)) }
 }
 
-extension Words {
-    /// Where a title too long for its place is cut: in the middle when a name of somebody else stands in it, so its closing »
-    /// stays (docs/APPROVAL.md); at the end when it is all our own words.
-    static func cut(_ title: String) -> Text.TruncationMode { holdsName(title) ? .middle : .tail }
+/// The title of a change in the room there is, on one line or on two. A name of somebody else in it gives way first, within its
+/// own « » (`Words.fit`); the whole title stands in the tooltip and is what VoiceOver says.
+struct TitleText: View {
+    let title: String
+    var lines = 1
+
+    var body: some View {
+        Group {
+            if lines == 1 {
+                ViewThatFits(in: .horizontal) {
+                    ForEach([Int.max, 120, 100, 85, 72, 60, 52, 46, 40, 35, 30, 26, 22], id: \.self) { most in
+                        Text(Words.fit(title, most)).lineLimit(1).fixedSize()
+                    }
+                    Text(Words.fit(title, 0)).lineLimit(1)
+                }
+            } else {
+                Text(Words.fit(title, 28 * lines)).lineLimit(lines)
+            }
+        }
+        .help(title)
+        .accessibilityLabel(title)
+    }
 }
 
 /// Movement for who wants it: with Verminder beweging on, what would slide in only fades in.

@@ -661,7 +661,7 @@ mod tests {
         log.open(file.clone());
         filled(&log);
         log.save().unwrap();
-        log.clear();
+        log.clear().unwrap();
         assert!(!log.dirty(), "clearing saves right away");
 
         let again = RequestLog::default();
@@ -672,11 +672,25 @@ mod tests {
     }
 
     #[test]
+    fn clearing_says_when_the_file_could_not_be_written() {
+        let dir = TempDir::new();
+        let file = log_file(&dir.0);
+        let log = RequestLog::default();
+        log.open(file.clone());
+        filled(&log);
+        // A folder in the place of the file: nothing can be written there.
+        let _ = std::fs::remove_file(&file);
+        std::fs::create_dir_all(file.join("in de weg")).unwrap();
+        assert!(log.clear().is_err());
+        assert!(log.dirty(), "it is tried again with the next save");
+    }
+
+    #[test]
     fn a_log_without_a_file_never_writes() {
         let log = RequestLog::default();
         filled(&log);
         assert!(!log.save().unwrap());
-        log.clear();
+        log.clear().unwrap();
         assert_eq!(log.len(), 0);
     }
 

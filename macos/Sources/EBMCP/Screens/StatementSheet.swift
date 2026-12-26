@@ -172,7 +172,11 @@ struct StatementSheet: View {
                         columnRow("Omschrijving", view: view, value: view.mapping.description) { mapping, column in mapping.description = column }
                         columnRow("Bedrag", view: view, value: view.mapping.amount) { mapping, column in mapping.amount = column }
                         GridRow {
+                            // On two lines, as wide as "Omschrijving": the names of the columns above it need the room, and which
+                            // column is read is what is checked here.
                             Text("Starten vanaf regel").foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(width: 84, alignment: .leading)
                             TextField("Starten vanaf regel", value: $start, format: .number)
                                 .labelsHidden()
                                 .textFieldStyle(.roundedBorder)

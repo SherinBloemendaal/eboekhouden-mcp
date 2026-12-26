@@ -170,7 +170,7 @@ private struct ToastView: View {
                 .padding(.top, 1)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(proposal.title).fontWeight(.semibold).lineLimit(2).truncationMode(Words.cut(proposal.title)).help(proposal.title)
+                TitleText(title: proposal.title, lines: 2).fontWeight(.semibold)
                 Text("Voorstel \(proposal.id) · \(proposal.account) · \(proposal.client)")
                     .font(.callout).foregroundStyle(.secondary).lineLimit(1)
                 Button("Bekijken", action: open)

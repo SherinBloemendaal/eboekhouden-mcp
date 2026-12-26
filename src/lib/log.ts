@@ -122,7 +122,7 @@ export async function connectLog(onChange?: () => void): Promise<void> {
 }
 
 export const entryDetail = (id: number) => invoke<Entry | null>('log_get', { id })
-export const clearLog = () => invoke('log_clear').then(refreshLog)
+export const clearLog = () => invoke('log_clear').finally(refreshLog)
 /** Writes a debug export of the request log to a file; resolves to its absolute path, rejects with a Dutch sentence. */
 export const exportLog = () => invoke<string>('log_export')
 /** The statistics over everything counted, or with `since` (an hour since the epoch) from that hour on. */

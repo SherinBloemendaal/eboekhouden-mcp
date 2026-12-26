@@ -246,7 +246,6 @@ public enum LogTexts {
         ms < 60_000 ? duration(ms) : waited(ms)
     }
 
-    /// The muted text next to the work time: "+ 47,3 s gewacht", "wacht al 4 min"; empty without a wait.
     /// The tooltip of a Duur cell: "1,20 s aan het werk, 2 min 3 s gewacht op akkoord", or only the work time.
     public static func durationTitle(_ entry: LogEntry, now: UInt64) -> String {
         let work = duration(self.work(entry, now: now))
@@ -254,6 +253,13 @@ public enum LogTexts {
         return "\(work) aan het werk, \(p.waiting ? "wacht al \(waitingFor(p.waitMs))" : "\(waited(p.waitMs)) gewacht") op akkoord"
     }
 
+    /// The change of this call waits for a yes.
+    public static func waits(_ entry: LogEntry) -> Bool { entry.mcp?.outcome == .waiting }
+
+    /// This call still works.
+    public static func runs(_ entry: LogEntry) -> Bool { entry.mcp?.outcome == .running }
+
+    /// The muted text next to the work time: "+ 47,3 s gewacht", "wacht al 4 min"; empty without a wait.
     public static func waitNote(_ entry: LogEntry, now: UInt64) -> String {
         guard let call = entry.mcp, let p = phases(call, now: now) else { return "" }
         return p.waiting ? "wacht al \(waitingFor(p.waitMs))" : "+ \(waited(p.waitMs)) gewacht"

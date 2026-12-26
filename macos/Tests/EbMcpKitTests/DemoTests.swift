@@ -126,7 +126,6 @@ import Testing
         #expect(Words.initials("De Korenbloem") == "DK")
         #expect(Words.initials("Groenrijk") == "GR")
         #expect(Words.initials("") == "")
-        #expect(Words.holdsName("Relatie wijzigen: «Zorgcentrum De Linde»") && !Words.holdsName("Mutatie toevoegen: Factuur ontvangen"))
         #expect(Words.number(1_234_567) == "1.234.567")
         #expect(ApprovalTexts.size(3_221_225_472) == "3,0 GB")
         #expect(Words.stop("Voor De Korenbloem") == "Voor De Korenbloem.")

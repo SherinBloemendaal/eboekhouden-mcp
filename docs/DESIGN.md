@@ -1,0 +1,51 @@
+# The design of EB MCP
+
+The screens are drawn on the canvas **EB MCP** in Doop (`Vi7D5U8Lt6`), a frame of real HTML for each screen and state, built from the parts on its page
+Components. The drawings and the app say the same thing.
+
+## How to change a screen
+
+1. Change the frame first and look at its picture. A part that stands on more screens is changed in Components.
+2. Then change the code, in the app of the screen: `macos/Sources/EBMCP` for the Mac, `src/` for Windows.
+3. Build the demo, take a picture of the same state and hold it beside the frame.
+4. The same: write "gelijk aan de app" with the date in the name of the frame. Not the same on purpose: write what and why under "Not the same on purpose".
+
+A frame of something that is not built has "voorstel" in its name. One that is over has "(vervallen)" and stands on the page Vervallen. No status is set in
+Doop: whether a design is approved is for the owner to say.
+
+Only invented data stands on the canvas, the same as in the demo: De Korenbloem, Studio Noordlicht, Fietsenmaker Van Dijk, Groenrijk, and addresses at
+`example.nl`.
+
+## Which demo shows what
+
+`macos/scripts/build-app.sh` makes `macos/build/EB MCP Debug.app`. It starts with `open "macos/build/EB MCP Debug.app" --args --demo` and what stands here:
+
+| Argument | What it shows |
+|---|---|
+| `--screen dashboard`, `accounts`, `approvals`, `requests` or `connect` | The screen it opens on |
+| `--pane history`, `statement`, `settings`, `toasts`, `signin`, `wait` or `answer` | A part of a screen: Geschiedenis, the statement sheet, Instellingen, the messages at the top right, a sign-in, a call that waits, an answer of e-Boekhouden |
+| `--show-panel` | The panel of the menu bar in a window |
+| `--first-week` | The banner of the first week |
+| `--scene empty` | Nothing yet: no accounts, calls or changes, no client linked |
+| `--scene quiet` | All is well: every account signed in, nothing waits, a week of traffic. 1Password is locked |
+| `--scene trouble` | What can go wrong does: the server is off, a session ended, sign-ins fail or wait, files of clients are broken, nothing can be saved, 1Password is missing |
+| `--scene long` | Very long names, very large numbers, 125 changes that wait |
+| `--scene files` | Changes with a file: a PDF, an image, one without a preview, one that changed since, one that is gone |
+
+Only an app that is a debug build shows the scenes. All of it is made up: a demo starts no server, signs in nowhere and keeps nothing.
+
+## Not the same on purpose
+
+| In the drawing | In the app | Why |
+|---|---|---|
+| The letters are Inter where a browser has no San Francisco | San Francisco | The letters of the system may not be sent along |
+| A table has no lines between its column heads and no empty striped rows | macOS draws both | They are of the system's table, and say nothing |
+| The times and ages stand still | They count on | A picture has one moment |
+
+## Rules the drawings do not show
+
+- Words of somebody else stand between « and ». Where there is no room the name is shortened between them, never past one of them (`docs/APPROVAL.md`).
+- What cannot be undone, what an AI client may do in an account, how long something waits: these are never cut. The name beside them gives way.
+- Small coloured text uses the colours of `StatusColors.swift`, at least 4.5 to 1 on what it stands on. The colours of the system are for dots, bars and
+  signs. On a chosen row text and sign take the colour of the row.
+- With Verminder beweging on, what would slide only fades.

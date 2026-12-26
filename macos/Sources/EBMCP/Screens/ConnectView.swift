@@ -75,7 +75,7 @@ struct ConnectView: View {
     @State private var shownToken: String?
     @State private var copied: String?
     @State private var confirming: ConnectPreview?
-    @State private var failure: String?
+    @State private var failure: ConnectTexts.Failed?
     @State private var done: McpClient?
     @State private var renewing = false
     @State private var unlinking: McpClient?
@@ -117,15 +117,15 @@ struct ConnectView: View {
                 case .success:
                     show(done: preview.client)
                 case .failure(let error):
-                    failure = error.text
+                    failure = .init(.link, error.text)
                 }
                 load()
             }
         }
-        .alert("Koppelen lukte niet", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+        .alert(failure?.title ?? "", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("OK") { failure = nil }
         } message: {
-            Text("\(failure ?? "")\n\nEr is niets veranderd. Herstel het bestand of zet de reservekopie terug, en probeer het opnieuw.")
+            Text(failure?.message ?? "")
         }
         .alert("Nieuw token maken?", isPresented: $renewing) {
             Button("Annuleren", role: .cancel) {}
@@ -179,7 +179,7 @@ struct ConnectView: View {
                                 do {
                                     copy(try app.core.tokenReveal(), "token")
                                 } catch {
-                                    failure = message(of: error)
+                                    failure = .init(.token, message(of: error))
                                 }
                             }
                             Button { renewing = true } label: { Label("Vernieuwen", systemImage: "arrow.clockwise") }
@@ -218,7 +218,7 @@ struct ConnectView: View {
                     do {
                         copy(try app.core.otherClientSettings(), "other")
                     } catch {
-                        failure = message(of: error)
+                        failure = .init(.copy, message(of: error))
                     }
                 }
             }
@@ -257,7 +257,7 @@ struct ConnectView: View {
                 withAnimation { shownToken = nil }
             }
         } catch {
-            failure = message(of: error)
+            failure = .init(.token, message(of: error))
         }
     }
 
@@ -265,7 +265,7 @@ struct ConnectView: View {
         do {
             confirming = try app.core.connectPreview(client: client)
         } catch {
-            failure = message(of: error)
+            failure = .init(.link, message(of: error))
         }
     }
 
@@ -283,7 +283,7 @@ struct ConnectView: View {
         do {
             try app.core.connectUnlink(client: client)
         } catch {
-            failure = message(of: error)
+            failure = .init(.unlink, message(of: error))
         }
         load()
     }
@@ -293,7 +293,7 @@ struct ConnectView: View {
         do {
             _ = try app.core.tokenRenew()
         } catch {
-            failure = message(of: error)
+            failure = .init(.renew, message(of: error))
         }
         app.reload()
         load()

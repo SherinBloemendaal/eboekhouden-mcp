@@ -505,7 +505,7 @@ async fn no_copy_stays_beside_the_files() {
 
     // Leegmaken of the calls takes it along at once.
     std::fs::write(&aside[1], b"Uw factuur").unwrap();
-    again.state.log.clear();
+    again.state.log.clear().unwrap();
     assert!(!aside[1].exists());
 }
 

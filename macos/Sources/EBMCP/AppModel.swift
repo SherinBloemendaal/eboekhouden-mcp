@@ -167,8 +167,9 @@ final class AppModel {
 
     /// Empties the request log; the dashboard keeps counting.
     func clearLog() async throws {
+        // Also after an error: what could not be saved is still gone here.
+        defer { log = core.logList() }
         try await core.logClear()
-        log = core.logList()
     }
 
     /// The menu bar icon's state; while busy the core asks to be asked again for the next frame of the dots.

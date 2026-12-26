@@ -267,9 +267,9 @@ private struct QueueRow: View {
         HStack(alignment: .top, spacing: 10) {
             KindMark(tool: proposal.tool, danger: proposal.danger)
             VStack(alignment: .leading, spacing: 2) {
-                Text(parts.what).fontWeight(.medium).lineLimit(2).truncationMode(Words.cut(parts.what))
+                TitleText(title: parts.what, lines: 2).fontWeight(.medium)
                 if let subject = parts.subject {
-                    Text(subject).lineLimit(1).truncationMode(Words.cut(subject))
+                    TitleText(title: subject)
                 }
                 // The age stays whole beside a long account.
                 HStack(spacing: 0) {
@@ -626,7 +626,7 @@ private struct HistoryPane: View {
             .width(104)
             TableColumn("Wijziging") { record in
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(record.proposal.title).lineLimit(1).truncationMode(Words.cut(record.proposal.title)).help(record.proposal.title)
+                    TitleText(title: record.proposal.title)
                     Text("Voorstel \(record.proposal.id) · \(record.proposal.account)\(record.proposal.client.isEmpty ? "" : " · \(record.proposal.client)")")
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -640,7 +640,7 @@ private struct HistoryPane: View {
                 }
             }
             // "Zonder akkoord" beside "Uitgevoerd"; what the change was gets the rest.
-            .width(min: 120, ideal: 180, max: 184)
+            .width(184)
         }
     }
 }

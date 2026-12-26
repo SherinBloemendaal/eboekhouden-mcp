@@ -6,7 +6,7 @@
 //! write, a file), with invented answers, or in `trouble` with the words the app shows when it goes wrong. Still
 //! nothing is read, stored or sent. No name, address or number here is of a real company.
 
-use crate::demo::{Demo, STATEMENT_ID};
+use crate::demo::Demo;
 use crate::types::*;
 
 const MINUTE: u64 = 60_000;
@@ -279,6 +279,20 @@ fn quiet(demo: &mut Demo, now: u64) {
     demo.queue.clear();
     demo.records
         .retain(|detail| detail.record.status != ApprovalStatus::Waiting);
+    // Nor in Verzoeken: a call that waits goes, with the calls it made.
+    let waiting: Vec<u64> = demo
+        .log
+        .iter()
+        .filter_map(|entry| match entry {
+            LogEntry::Mcp { call } if call.outcome == Outcome::Waiting => Some(call.id),
+            _ => None,
+        })
+        .collect();
+    demo.log.retain(|entry| match entry {
+        LogEntry::Mcp { call } => !waiting.contains(&call.id),
+        LogEntry::Eb { call } => !call.parent.is_some_and(|parent| waiting.contains(&parent)),
+    });
+    demo.recount(now);
     // An hour of work, minute by minute, and a week of it.
     let minute = now / MINUTE;
     demo.stats.minutes = (0..60)
@@ -638,8 +652,14 @@ fn files(demo: &mut Demo) {
         ),
     ];
     let base = demo.queue[0].clone();
-    demo.queue.retain(|p| p.id != STATEMENT_ID);
+    let detail = demo
+        .records
+        .iter()
+        .find(|d| d.record.proposal.id == base.id);
+    let detail = detail.expect("what waits has its record").clone();
     demo.queue.clear();
+    demo.records
+        .retain(|d| d.record.status != ApprovalStatus::Waiting);
     for (n, (name, kind, openable, size)) in kinds.into_iter().enumerate() {
         let mut proposal = base.clone();
         proposal.id = 51 + n as u64;
@@ -665,6 +685,9 @@ fn files(demo: &mut Demo) {
             fingerprint: String::new(),
             openable,
         });
+        let mut detail = detail.clone();
+        detail.record.proposal = proposal.clone();
+        demo.records.push(detail);
         demo.queue.push(proposal);
     }
 }
@@ -688,6 +711,18 @@ mod tests {
         let quiet = demo(DemoScene::Quiet);
         assert!(quiet.accounts().iter().all(|a| a.session.is_some()));
         assert!(quiet.queue().is_empty() && !quiet.history(None).is_empty());
+        let calls = quiet.log_list();
+        assert!(calls.len() > 10);
+        assert!(
+            !calls
+                .iter()
+                .any(|e| matches!(e, LogEntry::Mcp { call } if call.outcome == Outcome::Waiting))
+        );
+    }
+
+    #[test]
+    fn an_account_can_be_added_where_there_is_none() {
+        assert!(!demo(DemoScene::Empty).account("").account.label.is_empty());
     }
 
     #[test]
@@ -730,6 +765,19 @@ mod tests {
     #[test]
     fn files_have_a_preview_or_a_reason() {
         let demo = demo(DemoScene::Files);
+        let waiting = |r: &&ApprovalRecord| r.status == ApprovalStatus::Waiting;
+        let history = demo.history(None);
+        let mut ids: Vec<_> = history
+            .iter()
+            .filter(waiting)
+            .map(|r| r.proposal.id)
+            .collect();
+        ids.sort_unstable();
+        assert_eq!(
+            ids,
+            [51, 52, 53, 54, 55],
+            "the history has what the queue has"
+        );
         let file = |id| DemoScene::Files.file(&demo, id);
         assert!(file(51).unwrap().data.starts_with(b"%PDF"));
         assert!(file(52).unwrap().data.starts_with(b"\x89PNG"));
@@ -755,9 +803,34 @@ mod tests {
             DemoScene::Files,
         ] {
             let demo = demo(scene);
+            let mut texts: Vec<String> = Vec::new();
             for account in demo.accounts() {
-                let name = &account.account.username;
-                assert!(!name.contains('@') || name.ends_with(".example"), "{name}");
+                texts.push(account.account.username);
+            }
+            for detail in &demo.records {
+                texts.push(detail.record.proposal.title.clone());
+                texts.push(detail.args_json.clone());
+                texts.push(detail.body_json.clone());
+                texts.extend(
+                    detail
+                        .record
+                        .proposal
+                        .lines
+                        .iter()
+                        .map(|line| line.value.clone()),
+                );
+            }
+            for item in scene.op_items().unwrap_or_default() {
+                texts.push(item.username);
+            }
+            let signs = |c: char| c.is_whitespace() || "«»<>\"',;:()".contains(c);
+            for address in texts
+                .iter()
+                .flat_map(|t| t.split(signs))
+                .filter(|w| w.contains('@'))
+            {
+                let invented = address.ends_with("example.nl") || address.ends_with(".example");
+                assert!(invented, "{address}");
             }
         }
         assert!(DemoScene::Long.op_items().unwrap().len() > 60);

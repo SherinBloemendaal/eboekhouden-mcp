@@ -184,11 +184,17 @@ function clearFilters() {
   errorsOnly.value = false
 }
 
+const clearError = ref<string | null>(null)
 async function confirmClear() {
-  await clearLog()
   clearing.value = false
+  clearError.value = null
   selectedId.value = null
   detail.value = null
+  try {
+    await clearLog()
+  } catch (error) {
+    clearError.value = String(error)
+  }
 }
 
 function calls(n: number): string {
@@ -214,6 +220,7 @@ function initials(text: string | null): string {
 
   <div class="page">
     <ExportNotice :state="exported">Het bestand bevat je verzoeken met de antwoorden van e-Boekhouden, dus ook boekhoudgegevens: deel het alleen met wie dat mag zien.</ExportNotice>
+    <p v-if="clearError" class="note bad clear-error selectable" role="alert">{{ clearError }}</p>
     <div class="filters">
       <div class="tabs" role="tablist" aria-label="Bron">
         <button v-for="t in (['all', 'mcp', 'eb'] as Tab[])" :key="t" type="button" role="tab" :aria-selected="tab === t" class="tab" :class="{ on: tab === t }" @click="tab = t">
@@ -403,6 +410,7 @@ function initials(text: string | null): string {
 
 <style scoped>
 .page { height: 100%; display: flex; flex-direction: column; }
+.clear-error { flex: none; margin: 0 16px 10px; }
 .filters { flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 2px 16px 10px; }
 .tabs { display: inline-flex; gap: 2px; padding: 2px; border-radius: 999px; background: var(--seg-track); }
 .tab { height: 24px; padding: 0 11px; border: 0; border-radius: 999px; background: transparent; font-size: 12px; display: inline-flex; gap: 5px; align-items: center; transition: background-color 180ms var(--ease), box-shadow 180ms var(--ease); }

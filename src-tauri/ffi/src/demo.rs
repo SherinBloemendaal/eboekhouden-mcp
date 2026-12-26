@@ -610,6 +610,11 @@ impl Demo {
         demo
     }
 
+    /// The statistics again, after a scene changed the log.
+    pub fn recount(&mut self, now: u64) {
+        self.stats = stats(&Clock { now }, &self.log);
+    }
+
     pub fn accounts_mut(&mut self) -> &mut Vec<AccountView> {
         self.accounts
             .get_mut()
@@ -739,14 +744,15 @@ impl Demo {
         lock(&self.accounts).clone()
     }
 
-    /// The account with this id, or the first one, as the Vue demo answers a save.
+    /// The account with this id, or the first one, as the Vue demo answers a save. Without any account, the first one of the
+    /// ordinary demo.
     pub fn account(&self, id: &str) -> AccountView {
         let accounts = lock(&self.accounts);
-        accounts
-            .iter()
-            .find(|a| a.account.id == id)
-            .unwrap_or(&accounts[0])
-            .clone()
+        let found = accounts.iter().find(|a| a.account.id == id);
+        match found.or_else(|| accounts.first()) {
+            Some(view) => view.clone(),
+            None => Self::new().accounts().remove(0),
+        }
     }
 
     pub fn traces(&self) -> Vec<SigninTrace> {

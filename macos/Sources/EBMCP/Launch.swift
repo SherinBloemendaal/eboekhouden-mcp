@@ -26,10 +26,11 @@ enum Launch {
     }
 
     /// Demo only: `--scene trouble` shows the same invented data in another state (`DemoScene`: empty, quiet, trouble, long,
-    /// files), to look at the screens as they are then. docs/DESIGN.md says which scene shows what. Only a debug build
-    /// knows the scenes: the released app has another bundle identifier, and there this is always nil.
+    /// files), to look at the screens as they are then. docs/DESIGN.md says which scene shows what. Only an app that says of
+    /// itself that it is a debug build shows them: the released app has another bundle identifier, and a binary outside an
+    /// app has none.
     static var demoScene: DemoScene? {
-        guard isDemo, isDebugBuild, let index = arguments.firstIndex(of: "--scene"), arguments.indices.contains(index + 1) else { return nil }
+        guard isDemo, Bundle.main.bundleIdentifier?.hasSuffix(".debug") == true, let index = arguments.firstIndex(of: "--scene"), arguments.indices.contains(index + 1) else { return nil }
         return switch arguments[index + 1] {
         case "empty": .empty
         case "quiet": .quiet

@@ -130,12 +130,12 @@ struct RequestsView: View {
         .alert(app.log.count == 1 ? "1 verzoek leegmaken?" : "\(app.log.count) verzoeken leegmaken?", isPresented: $clearing) {
             Button("Annuleren", role: .cancel) {}
             Button("Leegmaken", role: .destructive) {
+                clearError = nil
+                selected = nil
+                frozen = nil
                 Task {
                     do {
                         try await app.clearLog()
-                        clearError = nil
-                        selected = nil
-                        frozen = nil
                     } catch {
                         clearError = message(of: error)
                     }
@@ -343,10 +343,9 @@ private struct StatusCell: View {
     var body: some View {
         let bad = LogTexts.isError(entry)
         let refused = entry.mcp?.outcome == .refused
-        let pending = entry.mcp?.outcome == .waiting || entry.mcp?.outcome == .running
         HStack(spacing: 5) {
-            // Orange while it waits for a yes, as its part of the bar; green only once it went well.
-            Circle().fill(bad ? Color.red : pending ? Color.orange : Color.green).frame(width: 6, height: 6)
+            // The colours of the legend: blue while it works, orange while it waits for a yes. Green only once it went well.
+            Circle().fill(bad ? Color.red : LogTexts.waits(entry) ? .orange : LogTexts.runs(entry) ? .blue : .green).frame(width: 6, height: 6)
             Text(LogTexts.status(entry)).lineLimit(1)
                 .statusText(refused ? .warn : bad ? .bad : nil)
         }
@@ -366,9 +365,9 @@ private struct DurationCell: View {
         let parts = LogTexts.segments(entry, scale: scale, now: now)
         let note = LogTexts.waitNote(entry, now: now)
         return HStack(spacing: 6) {
-            Text(LogTexts.duration(work)).font(.caption.monospacedDigit()).lineLimit(1).layoutPriority(1)
+            Text(LogTexts.duration(work)).font(.caption.monospacedDigit()).lineLimit(1).fixedSize()
             if !note.isEmpty {
-                Text(note).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                Text(note).font(.caption2).foregroundStyle(.secondary).lineLimit(1).layoutPriority(1)
             }
             Spacer(minLength: 0)
             GeometryReader { geometry in
@@ -389,7 +388,9 @@ private struct DurationCell: View {
                 .frame(height: 4)
                 .frame(maxHeight: .infinity)
             }
-            .frame(width: 44, height: 10)
+            // The bar gives way to a long wait: "wacht al 1 u 26 min" says more than its last points.
+            .frame(minWidth: 12, idealWidth: 44, maxWidth: 44)
+            .frame(height: 10)
             .background(alignment: .center) { Capsule().fill(.fill.tertiary).frame(height: 4) }
         }
         .help(LogTexts.durationTitle(entry, now: now))
@@ -563,9 +564,8 @@ private struct FlowChips: View {
 
     var body: some View {
         let bad = LogTexts.isError(entry)
-        let pending = entry.mcp?.outcome == .waiting || entry.mcp?.outcome == .running
         Flow(spacing: 4) {
-            Chip(text: LogTexts.status(entry), tone: bad ? .bad : pending ? .warn : .ok)
+            Chip(text: LogTexts.status(entry), tone: bad ? .bad : LogTexts.waits(entry) ? .warn : LogTexts.runs(entry) ? .info : .ok)
             Chip(text: LogTexts.duration(LogTexts.work(entry, now: now)))
                 .help(phases != nil ? "Aan het werk, zonder het wachten op akkoord" : "")
             Chip(text: ApprovalTexts.size(entry.bytes))
