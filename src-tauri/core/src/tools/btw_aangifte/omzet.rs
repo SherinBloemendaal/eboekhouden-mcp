@@ -678,7 +678,11 @@ fn verschil_negeren(
 impl EbMcp {
     #[tool(
         description = "De verstuurde aangiftes (het scherm Verstuurde aangiftes): btw-aangiftes (soort OB), suppleties (soort SUP) en ICP-opgaven, met datum, periode, status en betaalstatus. Het id opent een btw-aangifte met btwaangifte, een suppletie met suppletie en een ICP-opgave met icp_opgave.",
-        annotations(title = "Verstuurde aangiftes", read_only_hint = true)
+        annotations(
+            title = "Verstuurde aangiftes",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn btwaangiftes(
         &self,
@@ -704,7 +708,7 @@ impl EbMcp {
 
     #[tool(
         description = "Eén verstuurde btw-aangifte, op id (uit btwaangiftes, soort OB): alle rubrieken zoals verstuurd, de gegevens van de verzending en of er een suppletie bij hoort. De aangifte zoals e-Boekhouden hem voor een periode berekent geeft de tool btw.",
-        annotations(title = "Btw-aangifte", read_only_hint = true)
+        annotations(title = "Btw-aangifte", read_only_hint = true, open_world_hint = false)
     )]
     async fn btwaangifte(
         &self,
@@ -743,7 +747,11 @@ impl EbMcp {
 
     #[tool(
         description = "De mutaties achter één rubriek van de btw-aangifte over een periode (het scherm Specificatie btw rubriek): nummer, datum, omschrijving, relatie, factuur, bedragen en btw-code. Rubriek 1a, 1b, 1c, 2a, 4a of 4b; de voorbelasting (5b) staat in het grootboek.",
-        annotations(title = "Mutaties achter een btw-rubriek", read_only_hint = true)
+        annotations(
+            title = "Mutaties achter een btw-rubriek",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn btwaangifte_mutaties(
         &self,
@@ -781,7 +789,11 @@ impl EbMcp {
 
     #[tool(
         description = "De correcties van eerdere perioden in één rubriek van de btw-aangifte (het scherm Correcties btw-aangifte): per eerdere periode wat toen is aangegeven, wat de boekhouding nu zegt, het verschil en of dat verschil genegeerd wordt. Met btwaangifte_verschil_negeren telt een verschil niet meer mee.",
-        annotations(title = "Correcties btw-aangifte", read_only_hint = true)
+        annotations(
+            title = "Correcties btw-aangifte",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn btwaangifte_correcties(
         &self,
@@ -818,7 +830,7 @@ impl EbMcp {
 
     #[tool(
         description = "De verstuurde suppleties (soort SUP in de verstuurde aangiftes), met datum, periode en status. Open er een met suppletie.",
-        annotations(title = "Suppleties", read_only_hint = true)
+        annotations(title = "Suppleties", read_only_hint = true, open_world_hint = false)
     )]
     async fn suppleties(
         &self,
@@ -841,7 +853,7 @@ impl EbMcp {
 
     #[tool(
         description = "Een suppletie. Met id (uit suppleties, soort SUP): de verstuurde suppletie met alle rubrieken. Met aangifte_id (een verstuurde btw-aangifte uit btwaangiftes): of e-Boekhouden een suppletie toestaat, en zo ja de suppletie die het voorstelt, per rubriek wat verstuurd is, wat de boekhouding nu zegt en het voorstel. Geef id of aangifte_id.",
-        annotations(title = "Suppletie", read_only_hint = true)
+        annotations(title = "Suppletie", read_only_hint = true, open_world_hint = false)
     )]
     async fn suppletie(
         &self,
@@ -914,7 +926,8 @@ impl EbMcp {
             title = "Btw-aangifte verwerken",
             read_only_hint = false,
             destructive_hint = true,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn btwaangifte_verwerken(
@@ -951,7 +964,8 @@ impl EbMcp {
             title = "Btw-verschil negeren",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn btwaangifte_verschil_negeren(
@@ -998,7 +1012,8 @@ impl EbMcp {
             title = "Suppletie verwerken",
             read_only_hint = false,
             destructive_hint = true,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn suppletie_verwerken(

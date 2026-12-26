@@ -679,7 +679,7 @@ impl EbMcp {
 impl EbMcp {
     #[tool(
         description = "De automatische importregels: regels die geïmporteerde bankregels zelf als mutatie boeken. Per regel: id, bijAf (Bijschrijving of Afschrijving), omschrijving en omschrijving2 (tekst die in de bankregel moet voorkomen), bedragVan, bedragTot, mutatiesoort en tegenrekening. De bankregels zelf geeft bankregels.",
-        annotations(title = "Importregels", read_only_hint = true)
+        annotations(title = "Importregels", read_only_hint = true, open_world_hint = false)
     )]
     async fn importregels(
         &self,
@@ -701,7 +701,7 @@ impl EbMcp {
 
     #[tool(
         description = "Eén automatische importregel, op id (uit importregels): de criteria, als welke mutatiesoort hij boekt, de tegenrekening met code en naam, de btw-code en of hij actief is.",
-        annotations(title = "Importregel", read_only_hint = true)
+        annotations(title = "Importregel", read_only_hint = true, open_world_hint = false)
     )]
     async fn importregel(
         &self,
@@ -740,7 +740,8 @@ impl EbMcp {
             title = "Importregel toevoegen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn importregel_toevoegen(
@@ -773,7 +774,8 @@ impl EbMcp {
             title = "Importregel wijzigen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn importregel_wijzigen(
@@ -815,7 +817,8 @@ impl EbMcp {
             title = "Importregel verwijderen",
             read_only_hint = false,
             destructive_hint = true,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn importregel_verwijderen(
@@ -858,7 +861,8 @@ impl EbMcp {
             title = "Importregels opnieuw verwerken",
             read_only_hint = false,
             destructive_hint = true,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn importregels_verwerken(
@@ -904,7 +908,8 @@ impl EbMcp {
             title = "Opmerking bij bankregel",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = true
+            idempotent_hint = true,
+            open_world_hint = false
         )
     )]
     async fn bankregel_opmerking_wijzigen(

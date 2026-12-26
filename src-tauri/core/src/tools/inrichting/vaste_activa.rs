@@ -774,7 +774,7 @@ impl EbMcp {
 impl EbMcp {
     #[tool(
         description = "De vaste activa (bedrijfsmiddelen die worden afgeschreven). Per actief: id, naam (groep), omschrijving, datum (aanschaf), aanschafWaarde, afgeschreven, afTeSchrijven en huidigeWaarde. afschrijvingen_te_boeken zegt hoeveel afschrijvingen klaarstaan om te boeken (afschrijvingen_boeken).",
-        annotations(title = "Vaste activa", read_only_hint = true)
+        annotations(title = "Vaste activa", read_only_hint = true, open_world_hint = false)
     )]
     async fn vaste_activa(
         &self,
@@ -804,7 +804,7 @@ impl EbMcp {
 
     #[tool(
         description = "Eén vast actief, op id (uit vaste_activa): groep, omschrijving, aanschafdatum, aanschafwaarde, restwaarde, aantal jaren, boeken per jaar of maand, de rekening activa en de rekening afschrijvingen met code en naam, en de geavanceerde start van het afschrijven. Het schema geeft afschrijvingsschema.",
-        annotations(title = "Vast actief", read_only_hint = true)
+        annotations(title = "Vast actief", read_only_hint = true, open_world_hint = false)
     )]
     async fn vastactief(
         &self,
@@ -833,7 +833,11 @@ impl EbMcp {
 
     #[tool(
         description = "De vaste-activagroepen: per groep id, naam, aantalJaren en de standaard rekening activa (grootboekrekeningActivaId) en rekening afschrijvingen (grootboekrekeningAfschrijvingId). Een nieuw vast actief hoort in een groep en neemt die waarden over.",
-        annotations(title = "Vaste-activagroepen", read_only_hint = true)
+        annotations(
+            title = "Vaste-activagroepen",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn vaste_activa_groepen(
         &self,
@@ -853,7 +857,11 @@ impl EbMcp {
 
     #[tool(
         description = "Het afschrijfschema van één vast actief, op id (uit vaste_activa): per regel datum, omschrijving, bedrag, datumUitgevoerd (wanneer geboekt) en mutatieNr (de mutatie van de boeking, leeg zolang die niet geboekt is).",
-        annotations(title = "Afschrijvingsschema", read_only_hint = true)
+        annotations(
+            title = "Afschrijvingsschema",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn afschrijvingsschema(
         &self,
@@ -884,7 +892,8 @@ impl EbMcp {
             title = "Vast actief toevoegen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn vastactief_toevoegen(
@@ -917,7 +926,8 @@ impl EbMcp {
             title = "Vast actief wijzigen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn vastactief_wijzigen(
@@ -967,7 +977,8 @@ impl EbMcp {
             title = "Vast actief verwijderen",
             read_only_hint = false,
             destructive_hint = true,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn vastactief_verwijderen(
@@ -1004,7 +1015,8 @@ impl EbMcp {
             title = "Afschrijvingen boeken",
             read_only_hint = false,
             destructive_hint = true,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn afschrijvingen_boeken(

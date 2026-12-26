@@ -5861,7 +5861,7 @@ impl EbMcp {
 
     #[tool(
         description = "Relaties (klanten en leveranciers) zoeken of opsommen.",
-        annotations(title = "Relaties", read_only_hint = true)
+        annotations(title = "Relaties", read_only_hint = true, open_world_hint = false)
     )]
     async fn relaties(
         &self,
@@ -5885,7 +5885,7 @@ impl EbMcp {
 
     #[tool(
         description = "Alle gegevens van één relatie, op id.",
-        annotations(title = "Relatie", read_only_hint = true)
+        annotations(title = "Relatie", read_only_hint = true, open_world_hint = false)
     )]
     async fn relatie(
         &self,
@@ -5906,7 +5906,7 @@ impl EbMcp {
 
     #[tool(
         description = "Mutaties (boekingen) zoeken, op periode, relatie, omschrijving of factuurnummer.",
-        annotations(title = "Mutaties", read_only_hint = true)
+        annotations(title = "Mutaties", read_only_hint = true, open_world_hint = false)
     )]
     async fn mutaties(
         &self,
@@ -5943,7 +5943,7 @@ impl EbMcp {
 
     #[tool(
         description = "Open posten: facturen die nog betaald moeten worden, van debiteuren of crediteuren. Per post onder meer mutFactuur, mutNr, relatieId, sBedrag (factuurbedrag), sBetaald en teOntvangen (wat nog open staat, ook bij crediteuren). lastBeDatum is de datum waarop er voor deze factuur een betaalopdracht in een betaalbestand is gezet (leeg als dat nog niet is gebeurd): zo zie je welke facturen al in een batch zaten.",
-        annotations(title = "Open posten", read_only_hint = true)
+        annotations(title = "Open posten", read_only_hint = true, open_world_hint = false)
     )]
     async fn open_posten(
         &self,
@@ -5979,7 +5979,7 @@ impl EbMcp {
     // bankregel_opmerking_wijzigen; writing lines off in bulk (`import/bulk/wegboeken`) is never called.
     #[tool(
         description = "Geïmporteerde bankregels (afschriftregels) die nog niet verwerkt zijn tot een mutatie. Per regel: id, datum (van de import), rekening (IBAN van de eigen bankrekening), mutDatum (boekdatum), mutBedrag (negatief is af), mutOmschrijving (met naam en IBAN van de tegenpartij), mutFactuur, grootboekId, opmerking, hasFiles en verwerkFailureReason. Te filteren op boekdatum en omschrijving. Alleen lezen. Eén regel verwerken kan met mutatie_toevoegen (bankregel_id); alle regels opnieuw door de automatische importregels halen kan met importregels_verwerken; een opmerking bij een regel zetten of wissen (bijvoorbeeld \"wacht op factuur\") kan met bankregel_opmerking_wijzigen.",
-        annotations(title = "Bankregels", read_only_hint = true)
+        annotations(title = "Bankregels", read_only_hint = true, open_world_hint = false)
     )]
     async fn bankregels(
         &self,
@@ -6001,7 +6001,7 @@ impl EbMcp {
 
     #[tool(
         description = "Het rekeningschema: alle grootboekrekeningen met code en omschrijving.",
-        annotations(title = "Grootboek", read_only_hint = true)
+        annotations(title = "Grootboek", read_only_hint = true, open_world_hint = false)
     )]
     async fn grootboek(
         &self,
@@ -6022,7 +6022,7 @@ impl EbMcp {
 
     #[tool(
         description = "De balans per datum.",
-        annotations(title = "Balans", read_only_hint = true)
+        annotations(title = "Balans", read_only_hint = true, open_world_hint = false)
     )]
     async fn balans(
         &self,
@@ -6055,7 +6055,11 @@ impl EbMcp {
 
     #[tool(
         description = "Winst en verlies over een periode (standaard dit jaar tot vandaag).",
-        annotations(title = "Winst en verlies", read_only_hint = true)
+        annotations(
+            title = "Winst en verlies",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn winst_en_verlies(
         &self,
@@ -6106,7 +6110,7 @@ impl EbMcp {
 
     #[tool(
         description = "De btw-aangifte van een maand, kwartaal of jaar, zoals e-Boekhouden hem berekent.",
-        annotations(title = "Btw", read_only_hint = true)
+        annotations(title = "Btw", read_only_hint = true, open_world_hint = false)
     )]
     async fn btw(
         &self,
@@ -6151,7 +6155,7 @@ impl EbMcp {
 
     #[tool(
         description = "Geschreven uren over een periode, eventueel per project of activiteit.",
-        annotations(title = "Uren", read_only_hint = true)
+        annotations(title = "Uren", read_only_hint = true, open_world_hint = false)
     )]
     async fn uren(
         &self,
@@ -6195,7 +6199,11 @@ impl EbMcp {
 
     #[tool(
         description = "Het digitaal archief. Zonder map_id: alle mappen (id, naam, parent; 0 is de hoofdmap). Met map_id: de submappen van die map (mappen) en één pagina van zijn bestanden (data), nieuwste eerst, per bestand id, naam, datum, grootte in bytes, gekoppeld (aan hoeveel mutaties of andere dingen) en status (bijvoorbeeld het mutatienummer waaronder hij is ingevoerd). Bladeren: limit (standaard 50, hoogstens 200) en offset. Het antwoord geeft totaal (bestanden in de map, na zoek), offset, aantal en volgende_offset: geef die als offset mee voor de volgende pagina; ontbreekt hij, dan is dit de laatste pagina. Een pagina stopt ook eerder dan limit als het antwoord anders te groot wordt. Zoek op een deel van de bestandsnaam met zoek. Bestanden in de prullenbak staan er niet in. Bekijk een bestand met bijlage_bekijken, of sla het op met bijlage_downloaden.",
-        annotations(title = "Digitaal archief", read_only_hint = true)
+        annotations(
+            title = "Digitaal archief",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn digitaal_archief(
         &self,
@@ -6233,7 +6241,11 @@ impl EbMcp {
 
     #[tool(
         description = "De bestanden uit het digitaal archief die aan een mutatie gekoppeld zijn (bonnen, facturen), op mutatienummer: id, naam, datum en grootte. Bekijk een bestand met bijlage_bekijken, of sla het op met bijlage_downloaden.",
-        annotations(title = "Bijlagen van een mutatie", read_only_hint = true)
+        annotations(
+            title = "Bijlagen van een mutatie",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn mutatie_bijlagen(
         &self,
@@ -6266,7 +6278,11 @@ impl EbMcp {
 
     #[tool(
         description = "Een bestand uit het digitaal archief (een bon of factuur, meestal pdf of jpg) op deze computer opslaan, op id (uit mutatie_bijlagen of digitaal_archief). Standaard in de map Downloads/EB MCP/<administratie>; een eigen map kan alleen voor een pdf, afbeelding, xml, txt, csv, xlsx of docx. Het antwoord geeft het volledige pad, de bestandsnaam, de grootte en het soort bestand; het bestand zelf gaat nergens anders heen. Verandert niets in e-Boekhouden. Bestaande bestanden worden niet overschreven.",
-        annotations(title = "Bijlage downloaden", read_only_hint = true)
+        annotations(
+            title = "Bijlage downloaden",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn bijlage_downloaden(
         &self,
@@ -6289,7 +6305,11 @@ impl EbMcp {
 
     #[tool(
         description = "Een bestand uit het digitaal archief (een bon of factuur) bekijken, op id (uit mutatie_bijlagen of digitaal_archief). Een jpg, png, gif of webp komt terug als afbeelding, een pdf als document, samen met id, bestandsnaam, grootte en soort. Hoogstens 5 MB. Slaat niets op en verandert niets in e-Boekhouden. Andere soorten bestanden worden geweigerd.",
-        annotations(title = "Bijlage bekijken", read_only_hint = true)
+        annotations(
+            title = "Bijlage bekijken",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn bijlage_bekijken(
         &self,
@@ -6312,7 +6332,7 @@ impl EbMcp {
 
     #[tool(
         description = "Een leesbaar pad van de interne API van e-Boekhouden opvragen (GET onder /v1/api/). Alleen paden van de API-kaart die niets veranderen; al het andere wordt geweigerd zonder dat er iets naar e-Boekhouden gaat.",
-        annotations(title = "GET", read_only_hint = true)
+        annotations(title = "GET", read_only_hint = true, open_world_hint = true)
     )]
     async fn get(
         &self,
@@ -6344,7 +6364,7 @@ impl EbMcp {
 
     #[tool(
         description = "Eén mutatie met al zijn regels, op mutatienummer.",
-        annotations(title = "Mutatie", read_only_hint = true)
+        annotations(title = "Mutatie", read_only_hint = true, open_world_hint = false)
     )]
     async fn mutatie(
         &self,
@@ -6365,7 +6385,11 @@ impl EbMcp {
 
     #[tool(
         description = "Meerdere mutaties met al hun regels in één aanroep, op mutatienummer (nrs, hoogstens 25): voor een controle van veel mutaties, in plaats van per mutatie de tool mutatie. Het antwoord heeft per nummer de mutatie zoals mutatie hem geeft (mutaties), en apart de nummers die niet zijn opgehaald met de reden (niet_opgehaald). Is er niemand ingelogd of houdt EB MCP de aanroepen tegen, dan stopt de tool en staan de rest van de nummers bij niet_opgehaald: vraag die later opnieuw.",
-        annotations(title = "Mutaties met regels", read_only_hint = true)
+        annotations(
+            title = "Mutaties met regels",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn mutaties_met_regels(
         &self,
@@ -6428,7 +6452,8 @@ impl EbMcp {
             title = "Mutatie toevoegen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn mutatie_toevoegen(
@@ -6516,7 +6541,8 @@ impl EbMcp {
             title = "Mutatie wijzigen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn mutatie_wijzigen(
@@ -6574,7 +6600,8 @@ impl EbMcp {
             title = "Bestand uploaden",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn archief_uploaden(
@@ -6637,7 +6664,8 @@ impl EbMcp {
             title = "Bestand koppelen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = true
+            idempotent_hint = true,
+            open_world_hint = false
         )
     )]
     async fn archief_koppelen(
@@ -6668,7 +6696,7 @@ impl EbMcp {
 
     #[tool(
         description = "De verkoopfacturen uit e-Boekhouden: id, nummer, datum, relatie, bedragen en of de factuur verwerkt is.",
-        annotations(title = "Facturen", read_only_hint = true)
+        annotations(title = "Facturen", read_only_hint = true, open_world_hint = false)
     )]
     async fn facturen(
         &self,
@@ -6690,7 +6718,7 @@ impl EbMcp {
 
     #[tool(
         description = "Eén verkoopfactuur met zijn regels, op id (uit facturen).",
-        annotations(title = "Factuur", read_only_hint = true)
+        annotations(title = "Factuur", read_only_hint = true, open_world_hint = false)
     )]
     async fn factuur(
         &self,
@@ -6714,7 +6742,8 @@ impl EbMcp {
             title = "Factuur toevoegen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn factuur_toevoegen(
@@ -6756,7 +6785,8 @@ impl EbMcp {
             title = "Factuur wijzigen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = true
         )
     )]
     async fn factuur_wijzigen(
@@ -6800,7 +6830,8 @@ impl EbMcp {
             title = "Factuur verwijderen",
             read_only_hint = false,
             destructive_hint = true,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn factuur_verwijderen(
@@ -6866,7 +6897,8 @@ impl EbMcp {
             title = "Factuur crediteren",
             read_only_hint = false,
             destructive_hint = true,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn factuur_crediteren(
@@ -6909,7 +6941,8 @@ impl EbMcp {
             title = "Factuur verwerken",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = true
         )
     )]
     async fn factuur_verwerken(
@@ -6976,7 +7009,7 @@ impl EbMcp {
 
     #[tool(
         description = "De abonnementen: id, naam, relatie, frequentie, startdatum, prolongatiedatum en bedrag.",
-        annotations(title = "Abonnementen", read_only_hint = true)
+        annotations(title = "Abonnementen", read_only_hint = true, open_world_hint = false)
     )]
     async fn abonnementen(
         &self,
@@ -6998,7 +7031,7 @@ impl EbMcp {
 
     #[tool(
         description = "Eén abonnement met zijn data en regels, op id (uit abonnementen).",
-        annotations(title = "Abonnement", read_only_hint = true)
+        annotations(title = "Abonnement", read_only_hint = true, open_world_hint = false)
     )]
     async fn abonnement(
         &self,
@@ -7026,7 +7059,8 @@ impl EbMcp {
             title = "Abonnement toevoegen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = true
         )
     )]
     async fn abonnement_toevoegen(
@@ -7070,7 +7104,8 @@ impl EbMcp {
             title = "Abonnement wijzigen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = true
         )
     )]
     async fn abonnement_wijzigen(
@@ -7120,7 +7155,8 @@ impl EbMcp {
             title = "Abonnement verwijderen",
             read_only_hint = false,
             destructive_hint = true,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn abonnement_verwijderen(
@@ -7181,7 +7217,8 @@ impl EbMcp {
             title = "Abonnementen factureren",
             read_only_hint = false,
             destructive_hint = true,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = true
         )
     )]
     async fn abonnementen_factureren(
@@ -7236,7 +7273,8 @@ impl EbMcp {
             title = "Mutatie verwijderen",
             read_only_hint = false,
             destructive_hint = true,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn mutatie_verwijderen(
@@ -7318,7 +7356,8 @@ impl EbMcp {
             title = "Bestand verwijderen",
             read_only_hint = false,
             destructive_hint = true,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn archief_verwijderen(
@@ -7395,7 +7434,11 @@ impl EbMcp {
 
     #[tool(
         description = "Een verkoopfactuur als pdf ophalen, op id (uit facturen). De pdf wordt op deze computer opgeslagen, standaard in de map Downloads; het antwoord geeft het volledige pad en de pdf zelf als bijlage, zodat je hem kunt lezen en de gebruiker hem kan openen. Bestaande bestanden worden niet overschreven.",
-        annotations(title = "Factuur als pdf", read_only_hint = true)
+        annotations(
+            title = "Factuur als pdf",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn factuur_pdf(
         &self,
@@ -7503,7 +7546,11 @@ impl EbMcp {
 
     #[tool(
         description = "De e-mailsjablonen van de administratie, met onderwerp, bericht (HTML), afzender en waarvoor ze te kiezen zijn. In onderwerp en bericht staan codes die e-Boekhouden invult, zoals [FACTNUMMER], [FACTKENMERK], [RELBEDRIJF], [RELCONTACTPERSOON], [RELAANHEF], [RELADRES], [RELPOSTCODE], [RELPLAATS], [DATUM] en [ABBEDRIJF].",
-        annotations(title = "E-mailsjablonen", read_only_hint = true)
+        annotations(
+            title = "E-mailsjablonen",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn emailsjablonen(
         &self,
@@ -7527,7 +7574,8 @@ impl EbMcp {
             title = "E-mailsjabloon toevoegen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn emailsjabloon_toevoegen(
@@ -7578,7 +7626,8 @@ impl EbMcp {
             title = "E-mailsjabloon wijzigen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = true
         )
     )]
     async fn emailsjabloon_wijzigen(
@@ -7674,7 +7723,8 @@ impl EbMcp {
             title = "E-mailsjabloon verwijderen",
             read_only_hint = false,
             destructive_hint = true,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = true
         )
     )]
     async fn emailsjabloon_verwijderen(
@@ -7705,7 +7755,7 @@ impl EbMcp {
 
     #[tool(
         description = "De offertes: id, nummer, status, datum, vervaldatum, relatie, kenmerk en bedragen.",
-        annotations(title = "Offertes", read_only_hint = true)
+        annotations(title = "Offertes", read_only_hint = true, open_world_hint = false)
     )]
     async fn offertes(
         &self,
@@ -7727,7 +7777,7 @@ impl EbMcp {
 
     #[tool(
         description = "Eén offerte met zijn regels, op id (uit offertes), plus de offertestatussen om uit te kiezen.",
-        annotations(title = "Offerte", read_only_hint = true)
+        annotations(title = "Offerte", read_only_hint = true, open_world_hint = false)
     )]
     async fn offerte(
         &self,
@@ -7750,7 +7800,11 @@ impl EbMcp {
 
     #[tool(
         description = "Een offerte als pdf ophalen, op id (uit offertes). De pdf wordt op deze computer opgeslagen, standaard in de map Downloads; het antwoord geeft het volledige pad en de pdf zelf als bijlage. Bestaande bestanden worden niet overschreven.",
-        annotations(title = "Offerte als pdf", read_only_hint = true)
+        annotations(
+            title = "Offerte als pdf",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn offerte_pdf(
         &self,
@@ -7779,7 +7833,8 @@ impl EbMcp {
             title = "Offerte toevoegen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn offerte_toevoegen(
@@ -7849,7 +7904,8 @@ impl EbMcp {
             title = "Offerte wijzigen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn offerte_wijzigen(
@@ -7904,7 +7960,8 @@ impl EbMcp {
             title = "Offerte verwijderen",
             read_only_hint = false,
             destructive_hint = true,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn offerte_verwijderen(
@@ -7972,7 +8029,7 @@ impl EbMcp {
 
     #[tool(
         description = "De sjablonen van één soort: factuur (opmaak van de factuur-pdf), offerte (opmaak van de offerte-pdf) of aanmaan (herinneringen en aanmaningen). E-mailsjablonen staan bij emailsjablonen.",
-        annotations(title = "Sjablonen", read_only_hint = true)
+        annotations(title = "Sjablonen", read_only_hint = true, open_world_hint = false)
     )]
     async fn sjablonen(
         &self,
@@ -7995,7 +8052,7 @@ impl EbMcp {
 
     #[tool(
         description = "Eén sjabloon lezen, op soort en id. Bij aanmaan: het onderwerp en de tekst. Bij factuur en offerte: de opmaak zoals e-Boekhoudens sjabloon-editor hem kent (`opmaak`: elements met id, tag, plaats x en y, width, height en content als HTML met codes; documentDefinition met het paginaformaat; sjabloon met de algemene instellingen) en `codes`, alle codes die e-Boekhouden invult met hun uitleg. Geef `opmaak` met je wijzigingen terug aan sjabloon_wijzigen.",
-        annotations(title = "Sjabloon", read_only_hint = true)
+        annotations(title = "Sjabloon", read_only_hint = true, open_world_hint = false)
     )]
     async fn sjabloon(
         &self,
@@ -8036,7 +8093,8 @@ impl EbMcp {
             title = "Sjabloon toevoegen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn sjabloon_toevoegen(
@@ -8099,7 +8157,8 @@ impl EbMcp {
             title = "Sjabloon wijzigen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = true
         )
     )]
     async fn sjabloon_wijzigen(
@@ -8210,7 +8269,8 @@ impl EbMcp {
             title = "Sjabloon verwijderen",
             read_only_hint = false,
             destructive_hint = true,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = true
         )
     )]
     async fn sjabloon_verwijderen(
@@ -8308,7 +8368,8 @@ impl EbMcp {
             title = "Relatie toevoegen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn relatie_toevoegen(
@@ -8386,7 +8447,8 @@ impl EbMcp {
             title = "Relatie wijzigen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = true
         )
     )]
     async fn relatie_wijzigen(
@@ -8469,7 +8531,8 @@ impl EbMcp {
             title = "Relatie verwijderen",
             read_only_hint = false,
             destructive_hint = true,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = true
         )
     )]
     async fn relatie_verwijderen(
@@ -9092,6 +9155,35 @@ mod tests {
             .collect();
         for tool in crate::accounts::SENDS {
             assert!(names.iter().any(|n| n == tool), "{tool} is not a tool");
+        }
+    }
+
+    /// Each tool says whether it reaches outside the administration, as `outside.rs` has it with the reason.
+    #[test]
+    fn every_tool_says_whether_it_reaches_outside() {
+        use crate::outside::{REACHES, STAYS, reaches};
+        let tools = EbMcp::routers().list_all();
+        for tool in &tools {
+            let hints = tool.annotations.as_ref();
+            let said = hints.and_then(|hints| hints.open_world_hint);
+            assert_eq!(said, Some(reaches(&tool.name)), "{}", tool.name);
+            let stays = STAYS.iter().flat_map(|(_, names)| *names);
+            let times = stays.filter(|name| **name == tool.name).count();
+            let only_reads = hints.is_some_and(|hints| hints.read_only_hint == Some(true));
+            let within = !only_reads && !reaches(&tool.name);
+            assert_eq!(times, usize::from(within), "{} needs a reason", tool.name);
+        }
+        for name in STAYS.iter().flat_map(|(_, names)| *names) {
+            assert!(tools.iter().any(|tool| tool.name == *name), "{name}");
+        }
+        for (name, why) in REACHES {
+            assert!(tools.iter().any(|tool| tool.name == *name), "{name}");
+            assert!(why.len() > 20, "{name}");
+            let times = REACHES.iter().filter(|(other, _)| other == name).count();
+            assert_eq!(times, 1, "{name}");
+        }
+        for tool in crate::accounts::SENDS {
+            assert!(reaches(tool), "{tool} sends something out");
         }
     }
 

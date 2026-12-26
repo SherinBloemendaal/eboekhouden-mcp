@@ -226,6 +226,13 @@ and after the yes the period is opened and exactly that is put in it.
 
 `print` is asked by no tool that changes something.
 
+### What reaches outside
+
+Each tool says in `openWorldHint` whether somebody outside the administration gets or sees something by it: now, or later
+by itself, as with a subscription that mails its own invoices. In doubt it says so. A program between the client and this
+server, such as hando, asks a heavier yes by it. `core/src/outside.rs` has the rule, and the reason for each tool that
+reaches outside or changes something. It changes nothing about when EB MCP itself asks: that is the kind of change (`accounts.rs`).
+
 ## Never twice
 
 - A yes takes the proposal out of the queue under one lock. A second one finds nothing.
