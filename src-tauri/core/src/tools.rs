@@ -1064,12 +1064,21 @@ struct Progress {
     some_done: bool,
     /// The last one was, as far as its status says.
     last_done: bool,
+    /// It left at all.
+    last_left: bool,
     /// A request went out and no clear answer came: nobody knows whether it was carried out.
     unclear: bool,
     /// The bank line this change would book is not among the unprocessed ones.
     line_gone: bool,
     /// When the reading of what decides the next request began (`Run::deciding`).
     deciding: Option<Now>,
+}
+
+impl Progress {
+    /// Whether the last request, that ended in this, surely did nothing: it never left, or e-Boekhouden said no to all of it.
+    fn last_did_nothing(&self, halt: &Halt) -> bool {
+        !self.last_left || (!self.unclear && halt.nothing_happened())
+    }
 }
 
 impl WriteRun {
@@ -1942,6 +1951,10 @@ fn some_was_done(answer: &Value) -> bool {
     })
 }
 
+/// What e-Boekhouden answers of a file for the archive that it did not take.
+const FILE_REFUSED: &str = "e-Boekhouden weigert het bestand";
+const FILE_NOT_KEPT: &str = "e-Boekhouden heeft het bestand niet opgeslagen";
+
 /// Whether an error of a change means e-Boekhouden certainly did not do it: it refused in words, the session
 /// was gone, or the request never went out.
 fn certainly_not_done(error: &str) -> bool {
@@ -1952,6 +1965,8 @@ fn certainly_not_done(error: &str) -> bool {
         "Geen toegang",
         "Dit bestaat niet (meer) bij e-Boekhouden",
         "e-Boekhouden vraagt om rustiger",
+        FILE_REFUSED,
+        FILE_NOT_KEPT,
         crate::ebapi::TOO_LATE,
     ]
     .iter()
@@ -3030,15 +3045,11 @@ impl EbMcp {
             .and_then(Value::as_str)
             .filter(|e| !e.is_empty())
         {
-            return Err(Halt::Error(format!(
-                "e-Boekhouden weigert het bestand: {}",
-                theirs(error)
-            )));
+            let why = format!("{FILE_REFUSED}: {}", theirs(error));
+            return Err(run.said_no(&uploaded, why));
         }
         if uploaded.get("saved").and_then(Value::as_bool) == Some(false) {
-            return Err(Halt::Error(
-                "e-Boekhouden heeft het bestand niet opgeslagen".into(),
-            ));
+            return Err(run.said_no(&uploaded, FILE_NOT_KEPT.into()));
         }
         let id = uploaded.get("folderId").and_then(Value::as_u64);
         id.ok_or_else(|| {
@@ -3116,7 +3127,22 @@ impl EbMcp {
         };
         let id = match self.upload(run, name, data, false, 0).await {
             Ok(id) => id,
-            Err(Halt::Error(message) | Halt::Refused(message) | Halt::Held(message)) => {
+            Err(halt)
+                if run
+                    .write
+                    .as_ref()
+                    .is_some_and(|write| !write.progress().last_did_nothing(&halt)) =>
+            {
+                return json!({
+                    "naam": name,
+                    "gekoppeld_aan_mutatie": Value::Null,
+                    "uitkomst": "onbekend",
+                    "fout": halt.text(),
+                    "let_op": format!("Mutatie {nr} is geboekt; of de bijlage in het archief staat, is niet zeker. Boek de mutatie niet opnieuw en upload het bestand niet meteen nog eens. Kijk eerst met digitaal_archief of {} er staat, in de Basismap. Staat het er, met de datum van vandaag en nog nergens aan gekoppeld, koppel het dan met archief_koppelen (mutatie_nr {nr}). Staat het er niet, zet het er dan bij met archief_uploaden en mutatie_nr {nr}.", theirs(name)),
+                });
+            }
+            Err(halt) => {
+                let message = halt.text();
                 return json!({
                     "naam": name,
                     "gekoppeld_aan_mutatie": Value::Null,
@@ -3592,6 +3618,7 @@ impl EbMcp {
             }
         }
         progress.unclear |= call.unclear;
+        progress.last_left = call.went;
         let before = std::mem::replace(&mut progress.last_done, call.ok());
         progress.some_done |= before;
     }
@@ -3607,6 +3634,9 @@ impl EbMcp {
             Some(write) if !first => write.progress().stop.clone(),
             _ => self.state.stop_mark(),
         };
+        if let Some(write) = &run.write {
+            write.progress().last_left = false;
+        }
         let by = self.let_go(run)?;
         if let (true, Some(write)) = (first, &run.write) {
             write.progress().stop = stop.clone();
@@ -4636,6 +4666,10 @@ fn missed(data: &Value) -> Option<String> {
         if bijlage.get("bestand_id").is_some_and(|id| !id.is_null()) {
             format!(
                 "De boeking staat in e-Boekhouden en het bestand in het archief, maar ze zijn niet aan elkaar gekoppeld: {fout}"
+            )
+        } else if bijlage.get("uitkomst").is_some_and(|how| how == "onbekend") {
+            format!(
+                "De boeking staat in e-Boekhouden. Of de bijlage in het archief staat, is niet zeker, dus kijk daar eerst: {fout}"
             )
         } else {
             format!("De boeking staat in e-Boekhouden, maar de bijlage is niet toegevoegd: {fout}")
@@ -9155,6 +9189,29 @@ mod tests {
             .collect();
         for tool in crate::accounts::SENDS {
             assert!(names.iter().any(|n| n == tool), "{tool} is not a tool");
+        }
+    }
+
+    /// One that never left did nothing, whatever it says. One that did leave only when e-Boekhouden said no, and to all of it.
+    #[test]
+    fn a_request_did_nothing_when_it_never_left_or_was_refused() {
+        let paused = "e-Boekhouden gaf net fouten, dus EB MCP wacht nog 2 minuten";
+        let refused = format!("{FILE_REFUSED}: vol");
+        for (left, unclear, says, nothing) in [
+            (false, false, paused, true),
+            (true, false, paused, false),
+            (true, false, &refused, true),
+            // It says no, and that a part was done.
+            (true, true, &refused, false),
+            (true, false, "e-Boekhouden gaf 409", false),
+        ] {
+            let progress = Progress {
+                last_left: left,
+                unclear,
+                ..Progress::default()
+            };
+            let halt = Halt::Error(says.into());
+            assert_eq!(progress.last_did_nothing(&halt), nothing, "{left} {says}");
         }
     }
 

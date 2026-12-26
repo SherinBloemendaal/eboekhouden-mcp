@@ -1075,6 +1075,10 @@ async fn an_answer_that_does_not_say_it_is_no_refusal() {
             assert!(approvals.decide(id, true, now_ms()));
             let record = fake.ended(id).await;
             assert_eq!(record.status, ends, "{tool} {answer}: {record:?}");
+            if tool == "archief_uploaden" && ends == Status::Failed {
+                let part = approvals.get(id).unwrap().some_done;
+                assert!(!part, "{answer}: nothing of it is there");
+            }
             if ends == Status::Unknown {
                 let note = record.note.unwrap();
                 assert!(note.contains(says), "{note}");
@@ -1532,4 +1536,61 @@ async fn taking_back_what_failed_does_not_say_that_nothing_was_changed() {
         "{}",
         back.text
     );
+}
+
+/// The booking stands, and of its file nobody knows whether it is in the archive: then nobody is told to upload it again before looking. When
+/// e-Boekhouden said no to it, it is not there.
+#[tokio::test]
+async fn a_file_that_may_be_in_the_archive_is_looked_for_first() {
+    let no = json!({"errorMessage": "vol", "saved": false});
+    for (answer, unsure) in [
+        (json!({"__cut": true}), true),
+        (json!({"__status": 502}), true),
+        (json!({"saved": true}), true),
+        // It says no and names a file all the same.
+        (json!({"errorMessage": "vol", "fileId": 5}), true),
+        (json!({"saved": false}), false),
+        (no, false),
+    ] {
+        let fake = Fake::new(Rights::ASK).await.serve(false).await;
+        fake.answer("POST folder/upload", answer.clone());
+        let mut call = booking();
+        call["bijlage_base64"] = json!("JVBERi0xLjQ=");
+        call["bijlage_naam"] = json!("bon.pdf");
+        let id = fake.talk().await.call("mutatie_toevoegen", call).await.id();
+        assert!(fake.state.approvals.decide(id, true, now_ms()));
+        let record = fake.ended(id).await;
+        assert_eq!(record.status, Status::Done, "{answer}: the booking stands");
+        let result = fake.state.approvals.get(id).unwrap().result.unwrap();
+        let file = &result["data"]["bijlage"];
+        let (said, note) = (file["let_op"].as_str().unwrap(), record.note.unwrap());
+        assert!(said.contains("niet opnieuw"), "{said}");
+        assert_eq!(file["uitkomst"] == "onbekend", unsure, "{answer}: {file}");
+        assert_eq!(said.contains("Kijk eerst"), unsure, "{answer}: {said}");
+        assert_eq!(note.contains("niet zeker"), unsure, "{answer}: {note}");
+        assert_eq!(
+            note.contains("niet toegevoegd"),
+            !unsure,
+            "{answer}: {note}"
+        );
+        assert_eq!(fake.sent().len(), 2, "{answer}: nothing is linked");
+    }
+}
+
+/// A mail of a series with an answer that is neither a no nor silence: it may have gone, and the series stops there.
+#[tokio::test]
+async fn a_mail_with_an_odd_answer_may_have_gone() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    two_invoices(&fake);
+    fake.answer("POST factuur/mail", json!({"__status": 409}));
+    let id = fake.talk().await.call("facturen_mailen", bulk()).await.id();
+    assert!(fake.state.approvals.decide(id, true, now_ms()));
+    let record = fake.ended(id).await;
+    assert_eq!(record.status, Status::Unknown);
+    let note = record.note.unwrap();
+    assert!(
+        note.contains("mogelijk verstuurd") && note.contains("Niet geprobeerd: «F00013»"),
+        "{note}"
+    );
+    assert_eq!(fake.sent().len(), 1);
 }

@@ -658,10 +658,34 @@ mod tests {
         assert_eq!(without_credentials(&accounts, &server), ["Zonder"]);
     }
 
+    /// What the command line says while a server has the folder.
+    const IN_USE: &str = "service off";
+
+    /// Does it when the folder is free. A test beside this one that starts a program holds every open file for a moment, and so the lock of
+    /// the folder as well. One that is really held stays so, and then this gives up.
+    fn once_free<T>(mut what: impl FnMut() -> Result<T, String>) -> Result<T, String> {
+        for _ in 0..100 {
+            match what() {
+                Err(why) if why.contains(IN_USE) => {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                done => return done,
+            }
+        }
+        what()
+    }
+
     /// The history commands work on the folder of a server that is off, and refuse one that runs.
     #[test]
     fn clears_and_settles_the_history_of_a_server_that_is_off() {
         let dir = std::env::temp_dir().join(format!("eb-mcp-admin-{}", Uuid::new_v4()));
+        let opens = |approvals: &Approvals| {
+            let opened = approvals.open_in(&dir);
+            opened.map_err(|why| match why {
+                crate::proposals::NotOpen::InUse => IN_USE.to_owned(),
+                why => format!("{why:?}"),
+            })
+        };
         std::fs::create_dir_all(&dir).unwrap();
         assert!(
             history_clear(&dir)
@@ -686,17 +710,19 @@ mod tests {
             "records": [record(1, "done"), record(2, "unknown"), record(3, "refused")]
         });
         crate::logstore::write_gz(&approvals::history_file(&dir), &history).unwrap();
-        let open = history_open(&dir).unwrap();
+        let open = once_free(|| history_open(&dir)).unwrap();
         assert!(
             open.contains("2  ") && open.contains("Mutatie toevoegen: 2") && !open.contains(": 1"),
             "{open}"
         );
-        assert!(history_settle(&dir, 1).is_err());
-        assert!(history_settle(&dir, 2).unwrap().contains("nagekeken"));
-        assert!(history_open(&dir).unwrap().contains("niets onbekend"));
+        assert!(once_free(|| history_settle(&dir, 1)).is_err());
+        let settled = once_free(|| history_settle(&dir, 2)).unwrap();
+        assert!(settled.contains("nagekeken"));
+        let open = once_free(|| history_open(&dir)).unwrap();
+        assert!(open.contains("niets onbekend"));
         // One that runs has the folder.
         let runs = Approvals::default();
-        runs.open_in(&dir).unwrap();
+        once_free(|| opens(&runs)).unwrap();
         let log = crate::reqlog::RequestLog::default();
         log.open(crate::logstore::log_file(&dir));
         log.start_mcp(
@@ -715,7 +741,7 @@ mod tests {
             assert!(refused.unwrap_err().contains("service off"));
         }
         drop(runs);
-        let cleared = history_clear(&dir).unwrap();
+        let cleared = once_free(|| history_clear(&dir)).unwrap();
         assert!(cleared.starts_with("2 wijzigingen") && cleared.contains("requests clear"));
         // That one is another file, with the same words in it. When it cannot be written it does not say that they are gone.
         #[cfg(unix)]
@@ -725,29 +751,19 @@ mod tests {
                 std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap()
             };
             may(0o500);
-            let refused = requests_clear(&dir);
+            let refused = once_free(|| requests_clear(&dir));
             may(0o700);
             assert!(refused.unwrap_err().contains("ze staan er nog"));
         }
-        assert!(requests_clear(&dir).unwrap().starts_with("1 verzoeken"));
+        let cleared = once_free(|| requests_clear(&dir)).unwrap();
+        assert!(cleared.starts_with("1 verzoeken"));
         let log = crate::reqlog::RequestLog::default();
         log.open(crate::logstore::log_file(&dir));
         assert!(log.is_empty());
         std::fs::remove_file(crate::logstore::log_file(&dir)).unwrap();
         assert!(requests_clear(&dir).unwrap_err().contains("geen verzoeken"));
-        // A test beside this one that starts a program holds every open file for a moment, and so the lock of the one above.
         let left = Approvals::default();
-        for _ in 0..100 {
-            match left.open_in(&dir) {
-                Err(crate::proposals::NotOpen::InUse) => {
-                    std::thread::sleep(std::time::Duration::from_millis(20));
-                }
-                opened => {
-                    opened.unwrap();
-                    break;
-                }
-            }
-        }
+        once_free(|| opens(&left)).unwrap();
         let left: Vec<u64> = left.history(None).iter().map(|r| r.proposal.id).collect();
         assert_eq!(left, [2]);
         std::fs::remove_dir_all(&dir).unwrap();
