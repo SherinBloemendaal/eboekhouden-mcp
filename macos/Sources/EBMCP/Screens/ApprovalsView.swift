@@ -272,8 +272,12 @@ private struct QueueRow: View {
                 if let subject = parts.subject {
                     Text(subject).lineLimit(1).truncationMode(.middle)
                 }
-                Text("\(proposal.account) · \(ApprovalTexts.ago(proposal.askedAt, now: now))")
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                // The age stays whole beside a long account.
+                HStack(spacing: 0) {
+                    Text(proposal.account).lineLimit(1)
+                    Text(" · \(ApprovalTexts.ago(proposal.askedAt, now: now))").fixedSize()
+                }
+                .font(.caption).foregroundStyle(.secondary)
                 if proposal.danger || signedOut {
                     // In rows: what cannot be undone is never cut short to make room for the other.
                     Flow(spacing: 4) {

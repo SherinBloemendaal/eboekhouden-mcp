@@ -103,7 +103,9 @@ struct AccountsView: View {
                         HStack(spacing: 6) {
                             Text(view.account.label).fontWeight(.medium).lineLimit(1)
                             if let chip = AccountTexts.chip(view.account.rights) {
+                                // Whole beside a long name: what an AI client may do here counts more than the end of the name.
                                 Chip(text: chip.label, tone: chip.warns ? .warn : .info)
+                                    .fixedSize()
                                     .help(AccountTexts.summary(view.account.rights))
                             }
                         }
@@ -112,7 +114,7 @@ struct AccountsView: View {
                 }
                 .padding(.vertical, 4)
             }
-            .width(min: 262, ideal: 282)
+            .width(min: 260, ideal: 266)
             TableColumn("Administratie") { view in
                 Text(view.account.administration ?? "Na eerste keer inloggen")
                     .foregroundStyle(view.account.administration == nil ? .secondary : .primary)
@@ -146,7 +148,7 @@ struct AccountsView: View {
                 }
             }
             // As wide as its buttons: the room it had beyond them goes to the administration name.
-            .width(124)
+            .width(112)
         }
         .contextMenu(forSelectionType: String.self) { ids in
             if let id = ids.first, let view = app.account(id) {

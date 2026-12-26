@@ -174,7 +174,8 @@ public enum ApprovalTexts {
         func one(_ value: Double) -> String { String(format: "%.1f", value).replacingOccurrences(of: ".", with: ",") }
         if bytes < 1024 { return "\(bytes) B" }
         if bytes < 1024 * 1024 { return "\(one(Double(bytes) / 1024)) kB" }
-        return "\(one(Double(bytes) / 1024 / 1024)) MB"
+        if bytes < 1024 * 1024 * 1024 { return "\(one(Double(bytes) / 1024 / 1024)) MB" }
+        return "\(one(Double(bytes) / 1024 / 1024 / 1024)) GB"
     }
 
     /// Where a proposal asked to be opened is shown: in the queue while it waits there, else in Geschiedenis.

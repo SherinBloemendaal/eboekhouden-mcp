@@ -85,7 +85,7 @@ struct DashboardView: View {
                 HStack(alignment: .top, spacing: 16) {
                     chartCard(stats)
                     VStack(spacing: 16) {
-                        BarList(title: "MCP per client", items: stats.clients.map { ($0.name, "\($0.eb) naar e-Boekhouden", $0.count) }, style: .purple)
+                        BarList(title: "MCP per client", items: stats.clients.map { ($0.name, "\(Words.number($0.eb)) naar e-Boekhouden", $0.count) }, style: .purple)
                         BarList(title: "Naar e-Boekhouden per account", items: stats.accounts.map { ($0.name, nil, $0.count) }, style: .tint)
                     }
                     .frame(width: 300)
@@ -112,17 +112,17 @@ struct DashboardView: View {
         let recentErrors = minutes.suffix(10).reduce(0) { $0 + $1.errors }
         let rate = total > 0 ? Double(stats.errors) / Double(total) * 100 : 0
         return LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 12)], spacing: 12) {
-            Tile(label: "Nu", sub: "e-Boekhouden \(current?.eb ?? 0) · MCP \(current?.mcp ?? 0)") {
+            Tile(label: "Nu", sub: "e-Boekhouden \(Words.number(current?.eb ?? 0)) · MCP \(Words.number(current?.mcp ?? 0))") {
                 HStack(alignment: .lastTextBaseline, spacing: 8) {
                     Text("\((current?.eb ?? 0) + (current?.mcp ?? 0))\(Text("/min").font(.callout).foregroundStyle(.secondary))")
                     Spark(values: minutes.suffix(30).map { Double($0.eb + $0.mcp) })
                         .frame(width: 80, height: 24)
                 }
             }
-            Tile(label: "Aanroepen", sub: "\(period.words) · MCP \(stats.mcp) · e-Boekhouden \(stats.eb)") {
-                Text(total.formatted(.number.locale(Locale(identifier: "nl_NL"))))
+            Tile(label: "Aanroepen", sub: "\(period.words) · MCP \(Words.number(stats.mcp)) · e-Boekhouden \(Words.number(stats.eb))") {
+                Text(Words.number(total))
             }
-            Tile(label: "Foutpercentage", sub: "\(stats.errors) van \(total)\(recentErrors > 0 ? " · \(recentErrors) in de laatste 10 min" : "")", bad: recentErrors >= 3) {
+            Tile(label: "Foutpercentage", sub: "\(Words.number(stats.errors)) van \(Words.number(total))\(recentErrors > 0 ? " · \(recentErrors) in de laatste 10 min" : "")", bad: recentErrors >= 3) {
                 Text(StatsTexts.percent(rate))
             }
             Tile(label: "Duur e-Boekhouden", sub: "gemiddeld · p95 \(LogTexts.duration(stats.p95Ms))") {
@@ -367,7 +367,7 @@ private struct BarList: View {
                             }
                             .frame(height: 6)
                             .frame(minWidth: 40, maxWidth: .infinity)
-                            Text("\(item.count)").font(.callout.monospacedDigit()).frame(minWidth: 28, alignment: .trailing)
+                            Text(Words.number(item.count)).font(.callout.monospacedDigit()).lineLimit(1).fixedSize().frame(minWidth: 28, alignment: .trailing)
                                 .gridColumnAlignment(.trailing)
                         }
                     }
@@ -409,7 +409,7 @@ private struct EndpointsCard: View {
                         GridRow {
                             Text(endpoint.path).font(.callout.monospaced()).lineLimit(1).truncationMode(.tail).help(endpoint.path)
                                 .statusText(failing == endpoint.path ? .bad : nil)
-                            Text("\(endpoint.count)").monospacedDigit()
+                            Text(Words.number(endpoint.count)).monospacedDigit()
                             Text(LogTexts.duration(endpoint.avgMs)).monospacedDigit()
                             HStack(spacing: 6) {
                                 GeometryReader { geometry in
@@ -426,7 +426,7 @@ private struct EndpointsCard: View {
                                 .frame(width: 70, height: 6)
                                 Text(LogTexts.duration(endpoint.p95Ms)).monospacedDigit().fixedSize()
                             }
-                            Text("\(endpoint.errors)").monospacedDigit()
+                            Text(Words.number(endpoint.errors)).monospacedDigit()
                                 .statusText(endpoint.errors > 0 ? .bad : nil)
                             Text(ApprovalTexts.size(endpoint.bytes)).monospacedDigit().foregroundStyle(.secondary)
                         }
