@@ -75,7 +75,7 @@ struct AccountForm: View {
             footer
         }
         .animation(.easeOut(duration: 0.2), value: error)
-        .frame(width: 620, height: 680)
+        .sheetSize(CGSize(width: 620, height: 680))
     }
 
     private var header: some View {
@@ -363,7 +363,7 @@ private struct PresetTile: View {
             Hovering { hovering in
                 VStack(alignment: .leading, spacing: 4) {
                     Text(preset.label).fontWeight(.semibold)
-                    Text(preset.description)
+                    Text(Words.whole(preset.description))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

@@ -519,7 +519,7 @@ private struct LinkSheet: View {
             }
             .padding(16)
         }
-        .frame(width: 640, height: 600)
+        .sheetSize(CGSize(width: 640, height: 600))
     }
 
     private var bullets: [String] {

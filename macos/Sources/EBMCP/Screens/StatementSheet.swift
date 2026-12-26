@@ -28,6 +28,10 @@ struct StatementSheet: View {
     @State private var returning = false
     @State private var start: Int = 1
     @FocusState private var startFocused: Bool
+    /// The columns, the search field and the reasons beside the descriptions need this much; in less they stand below.
+    @Environment(\.windowSize) private var window
+    private static let size = CGSize(width: 1060, height: 680)
+    private var narrow: Bool { SheetRoom.width(Self.size.width, in: window) < 1000 }
     /// How many lines are drawn; a long statement grows by a click instead of drawing thousands at once.
     @State private var shown = StatementTexts.page
 
@@ -56,7 +60,7 @@ struct StatementSheet: View {
             Divider()
             footer
         }
-        .frame(width: 1060, height: 680)
+        .sheetSize(Self.size)
         // Escape closes the innermost first: the rule adder, then the remark box, then the sheet. The exit command
         // only reaches the sheet while something in it has the focus; the hidden cancel button takes Escape always.
         .onExitCommand(perform: escape)
@@ -191,7 +195,7 @@ struct StatementSheet: View {
 
                 Toggle(isOn: Binding(get: { view.dedupe }, set: { edit(.dedupe(on: $0)) })) {
                     Text("Ontdubbelen")
-                    Text("e-Boekhouden slaat over wat er al staat")
+                    Text(Words.whole("e-Boekhouden slaat over wat er al staat"))
                 }
                 .toggleStyle(.switch)
                 .controlSize(.small)
@@ -277,26 +281,30 @@ struct StatementSheet: View {
         let all = StatementTexts.allState(rows)
         let visible = Array(rows.prefix(shown))
         return VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                MixedCheckbox(state: all, label: "Alle regels in deze lijst") {
-                    edit(.tick(lines: tickable.map(\.line), included: all != .on))
-                }
-                // An AppKit view takes all the room it is offered; the box keeps its own size.
-                .fixedSize()
-                .disabled(saving || tickable.isEmpty)
-                .help("Alle regels in deze lijst")
-                Picker("Welke regels", selection: $tab) {
-                    ForEach(StatementTexts.Tab.allCases, id: \.self) { tab in
-                        Text("\(tab.label) \(StatementTexts.count(view.totals, tab: tab))").tag(tab)
+            // One layout for both, so the search field keeps what is typed in it when the window changes.
+            let layout = narrow ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
+            layout {
+                HStack(spacing: 10) {
+                    MixedCheckbox(state: all, label: "Alle regels in deze lijst") {
+                        edit(.tick(lines: tickable.map(\.line), included: all != .on))
                     }
+                    // An AppKit view takes all the room it is offered; the box keeps its own size.
+                    .fixedSize()
+                    .disabled(saving || tickable.isEmpty)
+                    .help("Alle regels in deze lijst")
+                    Picker("Welke regels", selection: $tab) {
+                        ForEach(StatementTexts.Tab.allCases, id: \.self) { tab in
+                            Text("\(tab.label) \(StatementTexts.count(view.totals, tab: tab))").tag(tab)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                Spacer()
+                if !narrow { Spacer() }
                 TextField("Zoek in de regels", text: $query)
                     .textFieldStyle(.roundedBorder)
-                    .frame(width: 220)
+                    .frame(width: narrow ? nil : 220)
             }
             .padding(12)
             if let shown = error ?? failure {
@@ -330,20 +338,27 @@ struct StatementSheet: View {
                     }
                     .width(80)
                     TableColumn("Omschrijving") { row in
-                        HStack(spacing: 6) {
+                        let below = narrow && StatementTexts.reasonBelow(row, lit: lit.contains(row.line))
+                        let layout = below ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3)) : AnyLayout(HStackLayout(spacing: 6))
+                        layout {
                             Text(row.description.isEmpty ? row.cells.joined(separator: " ") : row.description)
                                 .lineLimit(1)
                                 .strikethrough(!row.included, color: .secondary)
                                 .foregroundStyle(row.included ? .primary : .secondary)
                                 .help(row.cells.joined(separator: " · "))
                             if lit.contains(row.line) {
-                                Chip(text: "Valt onder de nieuwe regel", tone: .warn)
+                                Chip(text: "Valt onder de nieuwe regel", tone: .warn, wraps: below)
                             } else if let out = row.out {
-                                Chip(text: StatementTexts.reason(out, rules: view.rules), tone: StatementTexts.isUnreadable(row) ? .bad : .plain)
-                            } else if row.overruled != nil {
-                                Chip(text: "Zelf aangezet", tone: .info)
+                                Chip(text: StatementTexts.reason(out, rules: view.rules), tone: StatementTexts.isUnreadable(row) ? .bad : .plain, wraps: below)
+                            } else if let rule = row.overruled {
+                                ZStack(alignment: .topLeading) {
+                                    // As high as the reason it takes the place of, so the rows under it stay where they are.
+                                    if below { Chip(text: StatementTexts.reason(.rule(rule: rule), rules: view.rules), wraps: true).hidden() }
+                                    Chip(text: "Zelf aangezet", tone: .info)
+                                }
                             }
                         }
+                        .padding(.vertical, below ? 2 : 0)
                     }
                     TableColumn("Bedrag €") { row in
                         Text(row.cents.map(StatementTexts.euro) ?? "")

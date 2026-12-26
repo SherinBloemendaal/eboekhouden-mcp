@@ -56,7 +56,7 @@ struct SettingsView: View {
                 .pickerStyle(.segmented)
                 Toggle(isOn: binding(\.keepSignedIn, card: .view)) {
                     Text("Blijf ingelogd")
-                    Text("EB MCP houdt elke sessie op de achtergrond actief bij e-Boekhouden, ook als je lang niets doet. Uit: uitloggen na stilte.")
+                    Text(Words.whole("EB MCP houdt elke sessie op de achtergrond actief bij e-Boekhouden, ook als je lang niets doet. Uit: uitloggen na stilte."))
                 }
                 Picker(selection: binding(\.idleMinutes, card: .view)) {
                     Text("15 minuten").tag(UInt32(15))

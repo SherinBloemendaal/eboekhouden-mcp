@@ -331,7 +331,14 @@ private struct ProposalDetail: View {
     let decide: (Bool) -> Void
     let giveBack: (String) -> Void
     let checkLines: () -> Void
-    @State private var boxHeight: CGFloat = 180
+    /// How high this pane and its answers are: what is left between the proposal and the answers is for the box.
+    @State private var height: CGFloat = 10_000
+    @State private var answersHeight: CGFloat = 0
+    /// What it is about stays in sight while the box below it is open.
+    private static let inSight: CGFloat = 84
+    /// What there is for the box, with the usual space around it; when that is low, the space gives way as well.
+    private var room: CGFloat { height - Self.inSight - 1 - answersHeight - 28 }
+    private var low: Bool { ReturnBox.isLow(room) }
 
     /// Until when it waits for an answer.
     private var until: String {
@@ -370,11 +377,11 @@ private struct ProposalDetail: View {
                 .padding(20)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            // What it is about stays in sight while the box below it is open.
-            .frame(minHeight: 88)
+            .frame(minHeight: Self.inSight)
             Divider()
             footer.layoutPriority(1)
         }
+        .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
     }
 
     private var header: some View {
@@ -396,14 +403,11 @@ private struct ProposalDetail: View {
     private var footer: some View {
         VStack(alignment: .leading, spacing: 0) {
             if returning == proposal.id {
-                // As tall as it is, and in a low window it scrolls in what is left between the proposal and its answers.
-                ScrollView {
-                    ReturnBox(client: proposal.client, busy: busy == .giveBack, send: giveBack) { returning = nil }
-                        .onGeometryChange(for: CGFloat.self, of: \.size.height) { boxHeight = $0 }
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(minHeight: 48, maxHeight: max(48, boxHeight))
-                .padding([.horizontal, .top], 16)
+                ReturnBox(
+                    client: proposal.client, busy: busy == .giveBack, room: room, send: giveBack
+                ) { returning = nil }
+                .padding(.horizontal, 16)
+                .padding(.top, low ? 8 : 16)
                 .transition(Motion.slide(.bottom))
             }
             // Every answer has a line of its own rather than being cut: beside where it stands, below it, or below each other.
@@ -426,9 +430,10 @@ private struct ProposalDetail: View {
             }
             .controlSize(.large)
             .padding([.horizontal, .bottom], 16)
-            .padding(.top, returning == proposal.id ? 12 : 16)
             // Always whole, and at the bottom: they stay where they are when the box opens.
             .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self, of: \.size.height) { answersHeight = $0 }
+            .padding(.top, returning != proposal.id ? 16 : low ? 8 : 12)
         }
         .animation(.easeOut(duration: 0.2), value: returning)
     }
@@ -510,13 +515,55 @@ struct ReturnBox: View {
     let busy: Bool
     /// Sent back from the statement sheet: what was changed there goes along.
     var statement = false
+    /// The height there is for it, where that can be less than it needs. Its own buttons are always in sight: a low box stands
+    /// closer together and its field starts with fewer lines, and only then what is above the buttons scrolls.
+    var room: CGFloat = .infinity
     let send: (String) -> Void
     let cancel: () -> Void
     @State private var remark = ""
+    @State private var askedHeight: CGFloat = 120
     @FocusState private var focused: Bool
 
+    static func isLow(_ room: CGFloat) -> Bool { room < 166 }
+    private var low: Bool { Self.isLow(room) }
+    private let ring: CGFloat = 4
+    private var spacing: CGFloat { low ? 4 : 8 }
+    /// How many lines of the remark fit, up to six. What is around them is 96 points high in a low box, which has 12 more for
+    /// the space it leaves out, and 114 in any other.
+    private var lines: Int { Int(min(6, max(1, (room - (low ? 84 : 114)) / 16))) }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: spacing) {
+            if room.isFinite {
+                ScrollView {
+                    asked
+                        // The ring around the field is drawn outside it.
+                        .padding(ring)
+                        .onGeometryChange(for: CGFloat.self, of: \.size.height) { askedHeight = $0 }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .defaultScrollAnchor(.bottom)
+                .frame(minHeight: 32, maxHeight: max(32, askedHeight))
+                .padding(-ring)
+            } else {
+                asked
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack { buttons }
+                VStack(alignment: .trailing, spacing: spacing) { buttons }
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(low ? 8 : 12)
+        .background(.fill.quinary, in: .rect(cornerRadius: 10))
+        // After the box stands there: in the statement sheet the search field would else keep the cursor, and the remark would
+        // filter the lines.
+        .task { focused = true }
+    }
+
+    private var asked: some View {
+        VStack(alignment: .leading, spacing: spacing) {
             // What it promises is never cut: below the question where there is no room beside it.
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 6) {
@@ -524,30 +571,20 @@ struct ReturnBox: View {
                     Spacer()
                     promise
                 }
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: low ? 4 : 6) {
                     HStack(spacing: 6) { question }
                     promise
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             TextField("Bijvoorbeeld: deze regels horen op een andere rekening", text: $remark, axis: .vertical)
-                .lineLimit(3...6)
+                .lineLimit(min(3, lines)...lines)
                 .textFieldStyle(.roundedBorder)
                 .focused($focused)
                 .disabled(busy)
                 .onChange(of: remark) { _, text in if text.count > 2000 { remark = String(text.prefix(2000)) } }
                 .onKeyPress(.escape) { cancel(); return .handled }
-            ViewThatFits(in: .horizontal) {
-                HStack { buttons }
-                VStack(alignment: .trailing, spacing: 8) { buttons }
-            }
-            .frame(maxWidth: .infinity, alignment: .trailing)
         }
-        .padding(12)
-        .background(.fill.quinary, in: .rect(cornerRadius: 10))
-        // After the box stands there: in the statement sheet the search field would else keep the cursor, and the remark would
-        // filter the lines.
-        .task { focused = true }
     }
 
     @ViewBuilder private var question: some View {
@@ -624,7 +661,7 @@ private struct HistoryPane: View {
             Button("Annuleren", role: .cancel) {}
             Button("Leegmaken", role: .destructive, action: clear)
         } message: {
-            Text("\(over == 1 ? "1 wijziging gaat weg en komt" : "\(over) wijzigingen gaan weg en komen") niet terug. Wat wacht, loopt of onbekend is, blijft staan. In e-Boekhouden verandert niets.\n\nDezelfde teksten staan ook in Verzoeken, tot de bewaartijd daarvan voorbij is. Wil je ze daar nu ook weg? Klik dan op Verzoeken op Leegmaken.\n\nExports en back-ups ruimt EB MCP niet op. Verwijder die zelf.")
+            Text(Words.whole("\(over == 1 ? "1 wijziging gaat weg en komt" : "\(over) wijzigingen gaan weg en komen") niet terug. Wat wacht, loopt of onbekend is, blijft staan. In e-Boekhouden verandert niets.\n\nDezelfde teksten staan ook in Verzoeken, tot de bewaartijd daarvan voorbij is. Wil je ze daar nu ook weg? Klik dan op Verzoeken op Leegmaken.\n\nExports en back-ups ruimt EB MCP niet op. Verwijder die zelf."))
         }
         .inspector(isPresented: Binding(get: { chosen != nil }, set: { if !$0 { selected = nil } })) {
             ZStack {
@@ -910,6 +947,13 @@ private struct ApproveAllSheet: View {
 
     /// How many rows it names, as the Vue app; the rest as "en nog N". One with a warning is always named.
     private static let most = 8
+    /// How high the sheet is without its rows: in a low window the rows get what is left, and the buttons stay inside it.
+    @Environment(\.windowSize) private var window
+    @State private var sheetHeight: CGFloat = 0
+    @State private var rowsHeight: CGFloat = 0
+    private var rowsLimit: CGFloat {
+        sheetHeight == 0 ? 300 : min(300, max(96, SheetRoom.height(.infinity, in: window) - (sheetHeight - rowsHeight)))
+    }
     private var named: [Proposal] { ApprovalTexts.namedInAll(pending.proposals, most: Self.most) }
 
     var body: some View {
@@ -917,7 +961,7 @@ private struct ApproveAllSheet: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text("\(ApprovalTexts.changes(pending.proposals.count)) goedkeuren?")
                     .font(.title3.weight(.semibold))
-                Text("\(Words.stop("Voor \(ApprovalTexts.names(pending.proposals.map(\.account)))")) EB MCP voert ze daarna een voor een uit in e-Boekhouden.")
+                Text("\(Words.stop("Voor \(ApprovalTexts.names(pending.proposals.map(\.account)))")) \(Words.whole("EB MCP voert ze daarna een voor een uit in e-Boekhouden."))")
                     .fixedSize(horizontal: false, vertical: true)
                 rows
                 ForEach(notes, id: \.text) { note in
@@ -955,6 +999,7 @@ private struct ApproveAllSheet: View {
             .padding(16)
         }
         .frame(width: 520)
+        .onGeometryChange(for: CGFloat.self, of: \.size.height) { sheetHeight = $0 }
         // Escape cancels too when Annuleren holds Return. The exit command only reaches the sheet while something in it has the
         // focus; the hidden cancel button takes Escape always.
         .onExitCommand { if !busy { cancel() } }
@@ -987,8 +1032,11 @@ private struct ApproveAllSheet: View {
                 }
             }
         }
-        .frame(maxHeight: 300)
+        // The list can end between two rows: the bar shows for a moment that there is more.
+        .scrollIndicatorsFlash(onAppear: true)
+        .frame(maxHeight: rowsLimit)
         .fixedSize(horizontal: false, vertical: true)
+        .onGeometryChange(for: CGFloat.self, of: \.size.height) { rowsHeight = $0 }
         .background(.fill.quinary, in: .rect(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.separator))
     }

@@ -18,7 +18,7 @@ struct AccountsView: View {
                 ContentUnavailableView {
                     Label("Nog geen accounts", systemImage: "person.2")
                 } description: {
-                    Text("Voeg een account toe met je gegevens uit 1Password of de sleutelhanger. EB MCP logt daarmee zelf in bij e-Boekhouden, op de achtergrond.")
+                    Text(Words.whole("Voeg een account toe met je gegevens uit 1Password of de sleutelhanger. EB MCP logt daarmee zelf in bij e-Boekhouden, op de achtergrond."))
                 } actions: {
                     Button("Account toevoegen") { adding = true }
                         .buttonStyle(.borderedProminent)

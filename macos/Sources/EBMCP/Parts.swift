@@ -96,10 +96,10 @@ struct HelpTip: View {
             .labelStyle(.iconOnly)
             .buttonStyle(.borderless)
             .foregroundStyle(.secondary)
-            .help(text)
+            .help(Words.whole(text))
             .accessibilityHint(text)
             .popover(isPresented: $isShown, arrowEdge: .bottom) {
-                Text(text)
+                Text(Words.whole(text))
                     .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
