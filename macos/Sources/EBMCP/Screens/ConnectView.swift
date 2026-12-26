@@ -174,17 +174,16 @@ struct ConnectView: View {
                         Text(shownToken ?? Clients.masked(server.tokenTail))
                             .font(.body.monospaced()).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
                             .contentTransition(.opacity)
-                        HStack(spacing: 6) {
-                            Spacer()
-                            Button(shownToken == nil ? "Tonen" : "Verbergen", action: toggleToken)
-                            CopyButton(title: "Kopiëren", copied: copied == "token") {
-                                do {
-                                    copy(try app.core.tokenReveal(), "token")
-                                } catch {
-                                    failure = .init(.token, message(of: error))
-                                }
+                        // Only their signs where there is no room for their words, which stay in the tooltip and for VoiceOver.
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 6) {
+                                Spacer(minLength: 0)
+                                tokenButtons
                             }
-                            Button { renewing = true } label: { Label("Vernieuwen", systemImage: "arrow.clockwise") }
+                            HStack(spacing: 6) {
+                                Spacer(minLength: 0)
+                                tokenButtons.labelStyle(.iconOnly)
+                            }
                         }
                     }
                 }
@@ -198,6 +197,20 @@ struct ConnectView: View {
             }
             .padding(6)
         }
+    }
+
+    @ViewBuilder private var tokenButtons: some View {
+        Button(shownToken == nil ? "Tonen" : "Verbergen", action: toggleToken)
+        CopyButton(title: "Kopiëren", copied: copied == "token") {
+            do {
+                copy(try app.core.tokenReveal(), "token")
+            } catch {
+                failure = .init(.token, message(of: error))
+            }
+        }
+        .help("Kopiëren")
+        Button { renewing = true } label: { Label("Vernieuwen", systemImage: "arrow.clockwise") }
+            .help("Vernieuwen")
     }
 
     private var otherCard: some View {

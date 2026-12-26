@@ -519,7 +519,8 @@ private struct MixedCheckbox: NSViewRepresentable {
     func makeNSView(context: Context) -> NSButton {
         let box = NSButton(checkboxWithTitle: "", target: context.coordinator, action: #selector(Coordinator.clicked))
         box.allowsMixedState = true
-        box.setAccessibilityLabel(label)
+        // VoiceOver reads the cell of an AppKit button, not the button around it.
+        box.cell?.setAccessibilityLabel(label)
         return box
     }
 
