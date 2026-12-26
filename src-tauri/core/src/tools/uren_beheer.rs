@@ -381,7 +381,7 @@ impl EbMcp {
 
     #[tool(
         description = "Eén urenregel, op id (uit uren): datum, medewerker (gebruikerId), project, activiteit, aantal uren en kilometers en opmerkingen.",
-        annotations(title = "Urenregel", read_only_hint = true)
+        annotations(title = "Urenregel", read_only_hint = true, open_world_hint = false)
     )]
     async fn uur(
         &self,
@@ -402,7 +402,11 @@ impl EbMcp {
 
     #[tool(
         description = "Overzicht van de uren per project over een periode (standaard dit jaar tot vandaag), in aantal uren of in euro's, eventueel alleen voor één activiteit. Het overzicht Uren per project van e-Boekhouden.",
-        annotations(title = "Uren per project", read_only_hint = true)
+        annotations(
+            title = "Uren per project",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn uren_per_project(
         &self,
@@ -435,7 +439,11 @@ impl EbMcp {
 
     #[tool(
         description = "Overzicht van de uren per activiteit over een periode (standaard dit jaar tot vandaag), in aantal uren of in euro's, eventueel alleen voor één project. Het overzicht Uren per activiteit van e-Boekhouden.",
-        annotations(title = "Uren per activiteit", read_only_hint = true)
+        annotations(
+            title = "Uren per activiteit",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn uren_per_activiteit(
         &self,
@@ -468,7 +476,11 @@ impl EbMcp {
 
     #[tool(
         description = "Overzicht van de uren van één kalenderjaar per gebruiker en per maand (jan tot en met dec), in aantal uren of in euro's, eventueel alleen voor één project of één activiteit. Het overzicht Uren per jaar van e-Boekhouden.",
-        annotations(title = "Uren per jaar", read_only_hint = true)
+        annotations(
+            title = "Uren per jaar",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn uren_per_jaar(
         &self,
@@ -504,7 +516,7 @@ impl EbMcp {
 
     #[tool(
         description = "De gebruikers (medewerkers) van de administratie met hun id, voor medewerker_id bij uren en gebruiker_ids bij projecten.",
-        annotations(title = "Medewerkers", read_only_hint = true)
+        annotations(title = "Medewerkers", read_only_hint = true, open_world_hint = false)
     )]
     async fn uren_medewerkers(
         &self,
@@ -524,7 +536,7 @@ impl EbMcp {
 
     #[tool(
         description = "Projecten voor de urenregistratie zoeken of opsommen, met hun relatie. Te filteren op naam en relatie.",
-        annotations(title = "Projecten", read_only_hint = true)
+        annotations(title = "Projecten", read_only_hint = true, open_world_hint = false)
     )]
     async fn projecten(
         &self,
@@ -549,7 +561,7 @@ impl EbMcp {
 
     #[tool(
         description = "Eén project, op id (uit projecten): naam, relatie, omschrijving, facturabel en actief, de ids van de gebruikers die er uren op mogen schrijven, en de afwijkende tarieven per medewerker en activiteit.",
-        annotations(title = "Project", read_only_hint = true)
+        annotations(title = "Project", read_only_hint = true, open_world_hint = false)
     )]
     async fn project(
         &self,
@@ -588,7 +600,7 @@ impl EbMcp {
 
     #[tool(
         description = "Activiteiten voor de urenregistratie zoeken of opsommen, met tarieven. Te filteren op naam.",
-        annotations(title = "Activiteiten", read_only_hint = true)
+        annotations(title = "Activiteiten", read_only_hint = true, open_world_hint = false)
     )]
     async fn activiteiten(
         &self,
@@ -612,7 +624,7 @@ impl EbMcp {
 
     #[tool(
         description = "Eén activiteit, op id (uit activiteiten): naam, omschrijving, uur- en kilometertarief, facturabel, factuuromschrijving, btw-code, tegenrekening (grootboekRekeningId) en actief.",
-        annotations(title = "Activiteit", read_only_hint = true)
+        annotations(title = "Activiteit", read_only_hint = true, open_world_hint = false)
     )]
     async fn activiteit(
         &self,
@@ -633,7 +645,11 @@ impl EbMcp {
 
     #[tool(
         description = "De lijst van Uren > Factureren: urenregels met datum, facturabel, medewerker, project, activiteit, uren, uurtarief, kilometers, km-tarief, factuur en opmerkingen. Standaard de nog niet gefactureerde uren van deze maand. per_relatie zegt per relatie welke factuur er van de gelezen regels (deze pagina, volgens limit en offset) zou komen: de ids, het aantal factuurregels (één per project en activiteit), de uren, de kilometers en het bedrag volgens tarief (zonder btw). Let op: uren_factureren zonder uur_ids factureert alle regels die aan de filters voldoen, ook die op andere pagina's. Er verandert niets.",
-        annotations(title = "Uren te factureren", read_only_hint = true)
+        annotations(
+            title = "Uren te factureren",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn uren_te_factureren(
         &self,
@@ -687,7 +703,11 @@ impl EbMcp {
 
     #[tool(
         description = "De factuurinstellingen van het menu Uren: eenheid voor uren en kilometers, factuursjabloon, opmaak van de factuurregel, betalingstermijn, en of facturen klaargezet worden voor post of e-mail, geïncasseerd en meteen verwerkt worden. Met de eenheden en actieve factuursjablonen om uit te kiezen. bestaat zegt of ze al zijn ingesteld; zonder kan uren_factureren niet.",
-        annotations(title = "Factuurinstellingen uren", read_only_hint = true)
+        annotations(
+            title = "Factuurinstellingen uren",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn uren_factuurinstellingen(
         &self,
@@ -728,7 +748,8 @@ impl EbMcp {
             title = "Uren toevoegen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn uur_toevoegen(
@@ -791,7 +812,8 @@ impl EbMcp {
             title = "Uren wijzigen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn uur_wijzigen(
@@ -855,7 +877,8 @@ impl EbMcp {
             title = "Uren verwijderen",
             read_only_hint = false,
             destructive_hint = true,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn uur_verwijderen(
@@ -914,7 +937,8 @@ impl EbMcp {
             title = "Project toevoegen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn project_toevoegen(
@@ -958,7 +982,8 @@ impl EbMcp {
             title = "Project wijzigen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn project_wijzigen(
@@ -1019,7 +1044,8 @@ impl EbMcp {
             title = "Project verwijderen",
             read_only_hint = false,
             destructive_hint = true,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn project_verwijderen(
@@ -1084,7 +1110,8 @@ impl EbMcp {
             title = "Activiteit toevoegen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn activiteit_toevoegen(
@@ -1117,7 +1144,8 @@ impl EbMcp {
             title = "Activiteit wijzigen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn activiteit_wijzigen(
@@ -1191,7 +1219,8 @@ impl EbMcp {
             title = "Activiteit verwijderen",
             read_only_hint = false,
             destructive_hint = true,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = false
         )
     )]
     async fn activiteit_verwijderen(
@@ -1259,7 +1288,8 @@ impl EbMcp {
             title = "Uren factureren",
             read_only_hint = false,
             destructive_hint = true,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = true
         )
     )]
     async fn uren_factureren(
@@ -1322,7 +1352,8 @@ impl EbMcp {
             title = "Uren bij factuur",
             read_only_hint = false,
             destructive_hint = true,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = true
         )
     )]
     async fn uren_bij_factuur(
@@ -1460,7 +1491,8 @@ impl EbMcp {
             title = "Factuurinstellingen uren wijzigen",
             read_only_hint = false,
             destructive_hint = false,
-            idempotent_hint = false
+            idempotent_hint = false,
+            open_world_hint = true
         )
     )]
     async fn uren_factuurinstellingen_wijzigen(
