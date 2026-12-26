@@ -1,0 +1,63 @@
+name: Mac app
+
+# The Swift tests, the app itself and pictures of its screens, when something changes that the Mac app is made of. The Rust tests
+# run in ci.yml, and release.yml builds the app as it is released.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/mac.yml
+      - macos/**
+      - src-tauri/core/**
+      - src-tauri/ffi/**
+      - src-tauri/Cargo.lock
+  pull_request:
+    paths:
+      - .github/workflows/mac.yml
+      - macos/**
+      - src-tauri/core/**
+      - src-tauri/ffi/**
+      - src-tauri/Cargo.lock
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    name: Swift tests and pictures
+    # The toolchain of the release (release.yml, native-macos).
+    runs-on: xcode-27
+    timeout-minutes: 40
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: mac-debug
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build the app
+        run: macos/scripts/build-app.sh
+      - name: Swift tests
+        run: swift test
+        working-directory: macos
+      # To lay beside the frames of the design (docs/DESIGN.md). A picture that fails is no reason to stop a change.
+      - name: Pictures of the screens
+        id: pictures
+        continue-on-error: true
+        run: macos/scripts/pictures.sh "$RUNNER_TEMP/pictures"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.pictures.outcome != 'skipped' }}
+        with:
+          name: pictures-of-the-mac-app
+          path: ${{ runner.temp }}/pictures
+          retention-days: 14
+          if-no-files-found: warn

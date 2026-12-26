@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Pictures of the screens of the Mac app on the invented data of the demo, to lay beside their frames in Doop (docs/DESIGN.md).
+#
+#   macos/scripts/build-app.sh
+#   macos/scripts/pictures.sh <folder> [name ...]    all of them, or only those whose name holds one of the words
+#
+# It needs a Mac somebody is logged in to: the app shows its windows for a few seconds each.
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")/.." && pwd)"
+app="$here/build/EB MCP Debug.app/Contents/MacOS/EBMCP"
+out="${1:?usage: $0 <folder> [name ...]}"
+shift
+[ -x "$app" ] || { echo "Build the app first: macos/scripts/build-app.sh" >&2; exit 1; }
+mkdir -p "$out"
+helper="$(mktemp -d)"
+trap 'rm -rf "$helper"' EXIT
+clang -dynamiclib -fobjc-arc -framework AppKit -o "$helper/pictures.dylib" "$here/scripts/pictures.m"
+
+wanted=("$@")
+failed=0
+picture() {
+    local name="$1" look="$2" window="$3"
+    shift 3
+    if [ ${#wanted[@]} -gt 0 ]; then
+        local word hit=
+        for word in "${wanted[@]}"; do [[ "$name" == *"$word"* ]] && hit=1; done
+        [ -n "$hit" ] || return 0
+    fi
+    # A second try for a runner that is slow to show the first window.
+    local after
+    for after in 3 8; do
+        if env ${window:+"EB_MCP_PICTURE_WINDOW=$window"} EB_MCP_PICTURE="$out/$name.png" EB_MCP_PICTURE_LOOK="$look" \
+            EB_MCP_PICTURE_AFTER="$after" DYLD_INSERT_LIBRARIES="$helper/pictures.dylib" \
+            "$app" --demo -ApplePersistenceIgnoreState YES "$@" >/dev/null 2>&1; then
+            echo "$name"
+            return 0
+        fi
+    done
+    echo "$name: no picture" >&2
+    failed=1
+}
+
+for look in light dark; do
+    for screen in dashboard accounts approvals requests connect; do
+        picture "$screen-$look" "$look" "" --screen "$screen"
+        for scene in empty quiet trouble long; do picture "$screen-$scene-$look" "$look" "" --screen "$screen" --scene "$scene"; done
+    done
+    picture "approvals-files-$look" "$look" "" --screen approvals --scene files
+    picture "approvals-history-$look" "$look" "" --screen approvals --pane history
+    picture "approvals-statement-$look" "$look" "" --screen approvals --pane statement
+    picture "requests-wait-$look" "$look" "" --screen requests --pane wait
+    picture "requests-answer-$look" "$look" "" --screen requests --pane answer
+    picture "requests-first-week-$look" "$look" "" --screen requests --first-week
+    picture "connect-toasts-$look" "$look" "" --screen connect --pane toasts
+    picture "settings-$look" "$look" "Instellingen" --pane settings
+done
+exit "$failed"

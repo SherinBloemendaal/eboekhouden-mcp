@@ -32,6 +32,9 @@ Only invented data stands on the canvas, the same as in the demo: De Korenbloem,
 | `--scene long` | Very long names, very large numbers, 125 changes that wait |
 | `--scene files` | Changes with a file: a PDF, an image, one without a preview, one that changed since, one that is gone |
 
+`macos/scripts/pictures.sh <folder>` pictures all of these in light and dark. The check "Mac app" does so too for every pull request that changes the Mac
+app, and keeps the pictures for 14 days as `pictures-of-the-mac-app`: lay them beside the frames.
+
 Only an app that is a debug build shows the scenes. All of it is made up: a demo starts no server, signs in nowhere and keeps nothing.
 
 ## Not the same on purpose
