@@ -24,9 +24,18 @@ struct TitleText: View {
 private struct WithinLines: Layout {
     let lines: Int
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    /// The ideal size, measured once for a text: SwiftUI makes a new cache when the text or its font changes.
+    func makeCache(subviews: Subviews) -> CGSize? { nil }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout CGSize?) -> CGSize {
         guard let text = subviews.first else { return .zero }
         guard proposal.width == nil else { return text.sizeThatFits(proposal) }
+        let size = cache ?? ideal(text)
+        cache = size
+        return size
+    }
+
+    private func ideal(_ text: LayoutSubview) -> CGSize {
         let whole = text.sizeThatFits(.unspecified)
         guard lines > 1 else { return whole }
         func fits(_ width: CGFloat) -> Bool {
@@ -40,7 +49,7 @@ private struct WithinLines: Layout {
         return CGSize(width: wide, height: text.sizeThatFits(.init(width: wide, height: nil)).height)
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout CGSize?) {
         subviews.first?.place(at: bounds.origin, proposal: .init(bounds.size))
     }
 }

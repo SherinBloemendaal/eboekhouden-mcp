@@ -17,7 +17,8 @@ public enum Titles {
     /// Our own words up to the first name: cutting these at the end loses no sign. "…" where a name comes first.
     public static func last(_ title: String) -> String {
         let parts = split(title)
-        return parts.contains(where: \.theirs) ? heads(parts).last ?? "…" : title
+        guard parts.contains(where: \.theirs) else { return title }
+        return heads(parts).last { !$0.unicodeScalars.contains("«") } ?? "…"
     }
 
     /// Of a name at least this much stays: "ad…nl".

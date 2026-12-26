@@ -391,11 +391,12 @@ private struct ProposalDetail: View {
                 ReturnBox(client: proposal.client, busy: busy == .giveBack, send: giveBack) { returning = nil }
                     .transition(Motion.slide(.bottom))
             }
-            // Every answer whole, also in the smallest window: beside where it stands, below it, or below each other. Only the
-            // buttons decide which: the count beside them changes while they are used.
+            // Every answer has a line of its own rather than being cut: beside where it stands, below it, or below each other.
+            // Only the buttons decide which, and they stay where they are when the count beside them changes: it takes all the
+            // width there is and grows upward.
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    place.frame(minWidth: 110, idealWidth: 110, maxWidth: .infinity, alignment: .leading)
+                HStack(alignment: .bottom, spacing: 8) {
+                    place.frame(minWidth: 110, idealWidth: 110, maxWidth: .infinity, minHeight: 28, alignment: .leading)
                     answers.fixedSize()
                 }
                 VStack(alignment: .trailing, spacing: 8) {
@@ -406,6 +407,7 @@ private struct ProposalDetail: View {
                     place
                     answers
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .controlSize(.large)
         }
@@ -497,11 +499,18 @@ struct ReturnBox: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Text("Wat moet \(client) anders doen?").fontWeight(.medium)
-                HelpTip(text: "\(client) krijgt je tekst als antwoord op zijn aanroep\(statement ? ", samen met wat je in dit scherm hebt aangepast: de regels, de vinkjes en de kolommen" : ""). Dit voorstel gaat uit de wachtrij en staat in Geschiedenis als Teruggestuurd; \(client) kan een nieuw voorstel doen.")
-                Spacer()
-                Chip(text: "Er wordt niets gewijzigd")
+            // What it promises is never cut: below the question where there is no room beside it.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    question
+                    Spacer()
+                    promise
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) { question }
+                    promise
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             TextField("Bijvoorbeeld: deze regels horen op een andere rekening", text: $remark, axis: .vertical)
                 .lineLimit(3...6)
@@ -524,6 +533,15 @@ struct ReturnBox: View {
         .padding(12)
         .background(.fill.quinary, in: .rect(cornerRadius: 10))
         .onAppear { focused = true }
+    }
+
+    @ViewBuilder private var question: some View {
+        Text("Wat moet \(client) anders doen?").fontWeight(.medium)
+        HelpTip(text: "\(client) krijgt je tekst als antwoord op zijn aanroep\(statement ? ", samen met wat je in dit scherm hebt aangepast: de regels, de vinkjes en de kolommen" : ""). Dit voorstel gaat uit de wachtrij en staat in Geschiedenis als Teruggestuurd; \(client) kan een nieuw voorstel doen.")
+    }
+
+    private var promise: some View {
+        Chip(text: "Er wordt niets gewijzigd").fixedSize()
     }
 }
 

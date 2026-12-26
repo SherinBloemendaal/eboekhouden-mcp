@@ -54,6 +54,7 @@ import Testing
         #expect(Titles.shorter("Een « zonder einde, heel erg lang") == ["Een « zonder einde, heel erg lang"])
         // A name that comes first leaves nothing of ours before it.
         #expect(Titles.last("«Café Het Stadsplein» verwijderen") == "…")
+        #expect(Titles.last("«Café Het Stadsplein» voor «Bakkerij De Molen»") == "…")
     }
 
     @Test func eachActionOfKoppelenFailsByItsOwnName() {
