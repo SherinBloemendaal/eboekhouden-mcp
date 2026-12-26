@@ -72,7 +72,7 @@ struct RequestsView: View {
                     ContentUnavailableView {
                         Label("Nog geen verzoeken", systemImage: "tray")
                     } description: {
-                        Text("Elke MCP-aanroep en de aanroepen naar e-Boekhouden die hij veroorzaakt, verschijnen hier. EB MCP bewaart de laatste 1000, ook na een herstart of update, tot je ze leegmaakt.")
+                        Text(Words.whole("Elke MCP-aanroep en de aanroepen naar e-Boekhouden die hij veroorzaakt, verschijnen hier. EB MCP bewaart de laatste 1000, ook na een herstart of update, tot je ze leegmaakt."))
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if rows.isEmpty {

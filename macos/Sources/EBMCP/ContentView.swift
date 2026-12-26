@@ -22,6 +22,7 @@ struct ContentView: View {
             .animation(.easeOut(duration: 0.15), value: app.screen)
             .notices(app)
         }
+        .measuresSheetRoom()
         .onAppear {
             // `--pane settings` opens Instellingen at launch, for screenshots of the demo.
             if Launch.firstPane == "settings" {

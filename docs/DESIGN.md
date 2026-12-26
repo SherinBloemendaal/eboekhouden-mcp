@@ -46,7 +46,7 @@ purpose":
 | Page in Doop | Frames |
 |---|---|
 | Accounts en inloggen | The list, its troubles and empty; adding and changing an account; choosing from 1Password; removing; six states of a sign-in |
-| Akkoord | The queue with a plain change, one that cannot be undone, a statement, a changed file and none; Terug naar; Alles goedkeuren; the statement sheet; the files; Geschiedenis and its details; the smallest window |
+| Akkoord | The queue with a plain change, one that cannot be undone, a statement, a changed file and none; Terug naar; Alles goedkeuren; the statement sheet; the files; Geschiedenis and its details; the smallest window, also with three notes and with the statement sheet |
 | Dashboard | Today, trouble, seven days, the smallest window |
 | Verzoeken | The list, an open call, the details, the smallest window |
 | Koppelen | Trouble, a token that is shown, what is written, the smallest window |
@@ -78,5 +78,11 @@ The Windows app has each main screen once, drawn from its own demo. Its states a
   change or call beside it with a note above them: notes were cut or covered. It is kept as low as 560 with a small MacBook set to larger text in mind; that was
   not tried on one. In it the cards of the Dashboard and the answers on Akkoord stand below each other. A button never moves because a box opens, a number
   changes or a token is shown.
+- A sheet is never larger than its window: it takes the size of its drawing, less where the window has less. The statement sheet then sets its search field on a
+  line of its own, and the reason a line is left out below the description. All rows are of one height there, and in a wide sheet as well: a tick, or a rule that is being made,
+  never brings another line under the next click.
+- The list of Alles goedkeuren shows a sign at its lower edge as long as there is more below.
+- The buttons of "Terug naar" are always in sight. In a low window the box stands closer together, and its field has the lines that fit.
+- "e-Boekhouden" is written with a hyphen that does not break wherever a text of ours can wrap (`Words.whole`).
 - The quiet grey of small text is the secondary colour of macOS, about 4 to 1 in the light look and 6 to 1 in the dark one. It is lighter than 4.5 to 1
   on purpose, as in every app of the system, and gets darker with Verhoog contrast.

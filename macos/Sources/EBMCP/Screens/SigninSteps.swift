@@ -93,7 +93,7 @@ struct SigninSteps: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 4) {
                 Text("Code uit je authenticator-app").fontWeight(.medium)
-                HelpTip(text: "Of een back-upcode. EB MCP geeft de code door aan e-Boekhouden en bewaart hem niet.")
+                HelpTip(text: Words.whole("Of een back-upcode. EB MCP geeft de code door aan e-Boekhouden en bewaart hem niet."))
             }
             .font(compact ? .system(size: 12) : .body)
             HStack {
