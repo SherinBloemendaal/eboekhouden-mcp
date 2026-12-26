@@ -20,6 +20,7 @@ clang -dynamiclib -fobjc-arc -framework AppKit -o "$helper/pictures.dylib" "$her
 
 wanted=("$@")
 failed=0
+found=0
 picture() {
     local name="$1" look="$2" window="$3"
     shift 3
@@ -28,17 +29,20 @@ picture() {
         for word in "${wanted[@]}"; do [[ "$name" == *"$word"* ]] && hit=1; done
         [ -n "$hit" ] || return 0
     fi
+    found=1
+    # The app can end well without a picture: a second copy hands over to one that already runs. So the file has to be there.
+    rm -f "$out/$name.png"
     # A second try for a runner that is slow to show the first window.
     local after
     for after in 3 8; do
         if env ${window:+"EB_MCP_PICTURE_WINDOW=$window"} EB_MCP_PICTURE="$out/$name.png" EB_MCP_PICTURE_LOOK="$look" \
             EB_MCP_PICTURE_AFTER="$after" DYLD_INSERT_LIBRARIES="$helper/pictures.dylib" \
-            "$app" --demo -ApplePersistenceIgnoreState YES "$@" >/dev/null 2>&1; then
+            "$app" --demo -ApplePersistenceIgnoreState YES "$@" >/dev/null 2>&1 && [ -s "$out/$name.png" ]; then
             echo "$name"
             return 0
         fi
     done
-    echo "$name: no picture" >&2
+    echo "$name: no picture. Is another debug copy of EB MCP open?" >&2
     failed=1
 }
 
@@ -57,4 +61,5 @@ for look in light dark; do
     picture "panel-$look" "$look" "Menubalk" --show-panel
     picture "settings-$look" "$look" "Instellingen" --pane settings
 done
+[ "$found" = 1 ] || { echo "No picture has one of these words in its name: ${wanted[*]}" >&2; exit 1; }
 exit "$failed"

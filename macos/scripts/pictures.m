@@ -65,4 +65,9 @@ __attribute__((constructor)) static void begin(void) {
     if (!getenv("EB_MCP_PICTURE_WINDOW")) dispatch_async(dispatch_get_main_queue(), ^{ size(50); });
     double after = atof(getenv("EB_MCP_PICTURE_AFTER") ?: "3");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(after * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ take(); });
+    // Beside the main queue, so an app that hangs ends too.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((after + 15) * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+        fprintf(stderr, "took too long\n");
+        _exit(1);
+    });
 }
