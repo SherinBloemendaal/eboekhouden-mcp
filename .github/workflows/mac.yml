@@ -30,7 +30,7 @@ permissions:
 
 concurrency:
   group: mac-${{ github.ref }}
-  # A commit on main keeps its own answer.
+  # A run on main is not stopped by the next one. Of several that wait, GitHub keeps the newest.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
