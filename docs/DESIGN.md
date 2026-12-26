@@ -51,10 +51,12 @@ purpose":
 | Verzoeken | The list, an open call, the details, the smallest window |
 | Koppelen | Trouble, a token that is shown, what is written, the smallest window |
 | Instellingen, Menubalk | All of them |
-| Vragen, meldingen en menu's | The empty screens, the bars on every screen, the questions of Leegmaken, Vernieuwen and Ontkoppelen |
+| Vragen, meldingen en menu's | The empty screens, the bars on every screen and after an export or an answer that fails, the questions of Leegmaken, Vernieuwen and Ontkoppelen |
 
-Held beside the text in the code only, because the demo does not show them: the questions at quitting, an update, a start that fails and a shorter time to keep; the
-bars after an export or an answer; the messages of macOS; the menus; Over EB MCP; and a few states in a frame that shows more than one, such as a preview that loads.
+Held beside the text in the code only: the questions at quitting, an update, a start that fails and a shorter time to keep; the bars after Alles goedkeuren, Terug
+naar and Leegmaken; the messages of macOS; the menus; Over EB MCP; and a few states in a frame that shows more than one, such as a preview that loads. Such a frame has
+"deels gelijk aan de app" in its name.
+
 The Windows app has each main screen once, drawn from its own demo. Its states are not drawn.
 
 ## Not the same on purpose
