@@ -51,10 +51,12 @@ purpose":
 | Verzoeken | The list, an open call, the details, the smallest window |
 | Koppelen | Trouble, a token that is shown, what is written, the smallest window |
 | Instellingen, Menubalk | All of them |
-| Vragen, meldingen en menu's | The empty screens, the bars on every screen, the questions of Leegmaken, Vernieuwen and Ontkoppelen |
+| Vragen, meldingen en menu's | The empty screens, the bars on every screen and after an export or an answer that fails, the questions of Leegmaken, Vernieuwen and Ontkoppelen |
 
-Held beside the text in the code only, because the demo does not show them: the questions at quitting, an update, a start that fails and a shorter time to keep; the
-bars after an export or an answer; the messages of macOS; the menus; Over EB MCP; and a few states in a frame that shows more than one, such as a preview that loads.
+Held beside the text in the code only: the questions at quitting, an update, a start that fails and a shorter time to keep; the bars after Alles goedkeuren, Terug
+naar and Leegmaken; the messages of macOS; the menus; Over EB MCP; and a few states in a frame that shows more than one, such as a preview that loads. Such a frame has
+"deels gelijk aan de app" in its name.
+
 The Windows app has each main screen once, drawn from its own demo. Its states are not drawn.
 
 ## Not the same on purpose
@@ -72,8 +74,9 @@ The Windows app has each main screen once, drawn from its own demo. Its states a
 - Small coloured text uses the colours of `StatusColors.swift`, at least 4.5 to 1 on what it stands on. The colours of the system are for dots, bars and
   signs. On a chosen row text and sign take the colour of the row.
 - With Verminder beweging on, what would slide only fades.
-- The smallest window is 860 by 560 points without its title bar: room for the sidebar, the list and an open change or call beside it, with a note above
-  them. In it the cards of the Dashboard and the answers on Akkoord stand below each other. A button never moves because a box opens, a number changes or a
-  token is shown.
+- The smallest window is 860 by 560 points without its title bar. It was 760 by 500 up to 0.14.2, and that had no room for the sidebar, the list and an open
+  change or call beside it with a note above them: notes were cut or covered. It is kept as low as 560 with a small MacBook set to larger text in mind; that was
+  not tried on one. In it the cards of the Dashboard and the answers on Akkoord stand below each other. A button never moves because a box opens, a number
+  changes or a token is shown.
 - The quiet grey of small text is the secondary colour of macOS, about 4 to 1 in the light look and 6 to 1 in the dark one. It is lighter than 4.5 to 1
   on purpose, as in every app of the system, and gets darker with Verhoog contrast.
