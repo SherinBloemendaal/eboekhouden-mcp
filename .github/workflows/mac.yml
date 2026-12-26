@@ -49,6 +49,22 @@ jobs:
       - name: Swift tests
         run: swift test
         working-directory: macos
+      # The screen of a runner is smaller than the window, and what stands outside it is not in a picture.
+      - name: A screen large enough
+        continue-on-error: true
+        run: |
+          swift - <<'SWIFT'
+          import CoreGraphics
+          let screen = CGMainDisplayID()
+          let modes = CGDisplayCopyAllDisplayModes(screen, nil) as? [CGDisplayMode] ?? []
+          let large = modes.filter { $0.width >= 1280 && $0.height >= 800 && $0.isUsableForDesktopGUI() }
+          guard let mode = large.min(by: { $0.width * $0.height < $1.width * $1.height }) else { fatalError("no larger screen") }
+          var change: CGDisplayConfigRef?
+          CGBeginDisplayConfiguration(&change)
+          CGConfigureDisplayWithDisplayMode(change, screen, mode, nil)
+          CGCompleteDisplayConfiguration(change, .forSession)
+          print("\(CGDisplayPixelsWide(screen)) by \(CGDisplayPixelsHigh(screen))")
+          SWIFT
       # To lay beside the frames of the design (docs/DESIGN.md). A picture that fails is no reason to stop a change.
       - name: Pictures of the screens
         id: pictures

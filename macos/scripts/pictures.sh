@@ -4,7 +4,8 @@
 #   macos/scripts/build-app.sh
 #   macos/scripts/pictures.sh <folder> [name ...]    all of them, or only those whose name holds one of the words
 #
-# It needs a Mac somebody is logged in to: the app shows its windows for a few seconds each.
+# It needs a Mac somebody is logged in to, with a screen of at least 1200 by 800: the app shows its windows for a few seconds
+# each, and what stands outside the screen is not in the picture.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -53,6 +54,7 @@ for look in light dark; do
     picture "requests-answer-$look" "$look" "" --screen requests --pane answer
     picture "requests-first-week-$look" "$look" "" --screen requests --first-week
     picture "connect-toasts-$look" "$look" "" --screen connect --pane toasts
+    picture "panel-$look" "$look" "Menubalk" --show-panel
     picture "settings-$look" "$look" "Instellingen" --pane settings
 done
 exit "$failed"

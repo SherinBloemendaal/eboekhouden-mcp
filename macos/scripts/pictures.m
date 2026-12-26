@@ -21,6 +21,16 @@ static NSWindow *chosen(void) {
     return best;
 }
 
+// Again and again in the first second: SwiftUI gives the window the size it had last time, and one with a sheet does not change
+// its size any more.
+static void size(int left) {
+    NSWindow *window = chosen();
+    NSRect screen = NSScreen.screens.firstObject.visibleFrame;
+    NSRect frame = NSMakeRect(NSMinX(screen), NSMaxY(screen) - 760, 1200, 760);
+    if (window && !NSEqualRects(window.frame, frame)) [window setFrame:frame display:YES];
+    if (left > 0) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 50), dispatch_get_main_queue(), ^{ size(left - 1); });
+}
+
 static void take(void) {
     NSWindow *window = chosen();
     CGFloat top = NSMaxY(NSScreen.screens.firstObject.frame);
@@ -51,9 +61,8 @@ __attribute__((constructor)) static void begin(void) {
         [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidBecomeMainNotification object:chosen()];
         NSString *look = @(getenv("EB_MCP_PICTURE_LOOK") ?: "light");
         NSApp.appearance = [NSAppearance appearanceNamed:[look isEqual:@"dark"] ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
-        NSRect screen = NSScreen.screens.firstObject.visibleFrame;
-        if (!getenv("EB_MCP_PICTURE_WINDOW")) [chosen() setFrame:NSMakeRect(NSMinX(screen), NSMaxY(screen) - 760, 1200, 760) display:YES];
     });
+    if (!getenv("EB_MCP_PICTURE_WINDOW")) dispatch_async(dispatch_get_main_queue(), ^{ size(50); });
     double after = atof(getenv("EB_MCP_PICTURE_AFTER") ?: "3");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(after * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ take(); });
 }
