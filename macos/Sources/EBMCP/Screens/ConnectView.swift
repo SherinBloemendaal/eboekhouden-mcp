@@ -2,7 +2,7 @@ import AppKit
 import EbMcpKit
 import SwiftUI
 
-/// The names and words of the MCP clients, as `src/lib/connect.ts` has them.
+/// The names and words of the MCP clients.
 enum Clients {
     static func name(_ client: McpClient) -> String {
         switch client {

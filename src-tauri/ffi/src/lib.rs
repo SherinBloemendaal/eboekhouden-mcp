@@ -1,12 +1,11 @@
 //! EB MCP's core for the native macOS app, as one typed interface through UniFFI.
 //!
 //! Swift makes one [`EbMcp`]: `live` starts the core's `Service` (the stores, the MCP server, the loops) on a runtime
-//! of its own, `demo` serves the invented data of the Vue app's demo entry (`src/demo/fixtures.ts`) and touches
-//! nothing on disk or on the network. Both answer the same methods, one per command of the Tauri app that does not
-//! need a window. What the app hears without asking (state changes, the steps of a sign-in, proposals that came up)
-//! goes to the [`EventListener`] Swift passes in, on a background thread.
+//! of its own, `demo` serves invented data and touches nothing on disk or on the network. Both answer the same methods,
+//! one per thing a button does that does not need a window. What the app hears without asking (state changes, the
+//! steps of a sign-in, proposals that came up) goes to the [`EventListener`] Swift passes in, on a background thread.
 //!
-//! The commands that only a window does (the panel's height, the glass, the Dock icon, opening a URL or a file,
+//! The commands that only a window does (the Dock icon, opening a URL or a file,
 //! autostart, the updater) are the Swift app's own; for opening a file or an export this interface hands out the
 //! path once it has checked that the file may be opened.
 
@@ -115,7 +114,7 @@ pub fn issues_url() -> String {
     links::ISSUES.to_owned()
 }
 
-/// The core's version, the one the Tauri app has.
+/// The core's version, the one the app has.
 #[uniffi::export]
 pub fn core_version() -> String {
     eb_mcp_core::reqlog::APP_VERSION.to_owned()
@@ -241,7 +240,7 @@ impl EbMcp {
         }))
     }
 
-    /// The demo: the invented accounts, proposals, request log and numbers of the Vue app's demo entry. Reads
+    /// The demo: the invented accounts, proposals, request log and numbers. Reads
     /// answer with them; changes do nothing; what needs 1Password, a file or the token is refused.
     #[uniffi::constructor]
     pub fn demo() -> Arc<Self> {

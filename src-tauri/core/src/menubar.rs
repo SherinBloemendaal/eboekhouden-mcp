@@ -1,6 +1,6 @@
 //! What the menu-bar icon shows, whatever draws it: one state of EB MCP, so a glance tells whether anyone is signed
 //! in, an AI client is at work or something needs the user, with the count of changes that wait next to it and a
-//! tooltip that names both. The shells draw the pictures (the Tauri app's `tray.rs`, the native macOS app).
+//! tooltip that names both. The Mac app draws the pictures.
 
 use std::time::{Duration, Instant};
 

@@ -6,7 +6,7 @@ extension StatementRow: Identifiable {
 
 extension Ledger: Identifiable {}
 
-/// The words and the sums of the sheet "Afschrift controleren", as the Vue app has them (lib/approvals.ts).
+/// The words and the sums of the sheet "Afschrift controleren".
 public enum StatementTexts {
     /// Which lines the list shows.
     public enum Tab: Hashable, Sendable, CaseIterable {

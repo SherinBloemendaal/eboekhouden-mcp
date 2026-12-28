@@ -143,7 +143,7 @@ public struct LogRow: Identifiable, Sendable {
     }
 }
 
-/// The words and sums of Verzoeken, as `src/lib/log.ts` has them.
+/// The words and sums of Verzoeken.
 public enum LogTexts {
     /// "640 ms", "4,20 s".
     public static func duration(_ ms: UInt64) -> String {

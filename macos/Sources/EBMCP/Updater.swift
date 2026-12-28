@@ -1,9 +1,9 @@
 import AppKit
 import EbMcpKit
 
-/// Updates through Sparkle, as the Tauri app does (src-tauri/src/updates.rs): Sparkle's own windows ask, show the
-/// release notes, download, verify the EdDSA signature and relaunch. The framework is bundled by build-app.sh when
-/// .sparkle holds it (npm run sparkle) and loaded at runtime, so a build without it, or without a feed in its
+/// Updates through Sparkle: Sparkle's own windows ask, show the release notes,
+/// download, verify the EdDSA signature and relaunch. The framework is bundled by build-app.sh when
+/// .sparkle holds it (node scripts/fetch-sparkle.mjs) and loaded at runtime, so a build without it, or without a feed in its
 /// Info.plist (every development build), simply has no updater.
 ///
 /// Before Sparkle relaunches into an update it asks EB MCP. Sessions live only in memory, so EB MCP signs every

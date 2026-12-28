@@ -2,7 +2,7 @@ import Testing
 
 @testable import EbMcpKit
 
-/// What Alles goedkeuren names before one yes goes for all of them, as the Vue app does (`namedInAll` in approvals.ts).
+/// What Alles goedkeuren names before one yes goes for all of them.
 @Suite struct ApproveAllTests {
     private func proposal(_ id: UInt64, _ labels: String...) -> Proposal {
         Proposal(

@@ -1,6 +1,6 @@
 /// Which waiting proposals get a toast: each new one once, newest on top, none while Akkoord itself is open (its
 /// list shows them already), and one answered elsewhere takes its toast with it. The proposals of the first read
-/// are not news (AppShell.vue in the Vue app).
+/// are not news.
 public struct ToastQueue: Equatable, Sendable {
     /// The proposals that have a toast now, newest first.
     public private(set) var ids: [UInt64] = []

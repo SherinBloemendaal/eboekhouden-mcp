@@ -21,7 +21,7 @@ fn index(value: u64) -> Result<usize, EbError> {
     })
 }
 
-/// Free JSON as text, the way the Vue app shows it.
+/// Free JSON as text, the way the app shows it.
 pub(crate) fn json(value: &serde_json::Value) -> String {
     serde_json::to_string_pretty(value).unwrap_or_default()
 }

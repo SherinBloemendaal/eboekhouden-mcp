@@ -1,8 +1,8 @@
-//! The demo: the invented data of the Vue app's demo entry (`src/demo/fixtures.ts`), in the interface's own types.
+//! The demo: invented data in the interface's own types.
 //! Nothing here comes from a real administration: the companies, usernames, numbers and addresses are made up.
 //! Every time counts back from the moment the demo starts, so "12 min geleden" always reads right.
 //!
-//! As in `src/demo/main.ts`: reads answer with this data, changes do nothing, and what needs 1Password, a file on
+//! Reads answer with this data, changes do nothing, and what needs 1Password, a file on
 //! disk or the token is refused (`EbError::NotInDemo`).
 
 use std::collections::BTreeMap;
@@ -569,7 +569,7 @@ fn demo_statement() -> statement::Statement {
 }
 
 /// The calls of an AI client the demo says are still running, for the question before quitting only: one. The menu
-/// bar icon keeps its own picture, so the demo's look stays as the Vue demo shows it.
+/// bar icon keeps its own picture, so the demo looks the same every time.
 pub const RUNNING_CALLS: u64 = 1;
 
 pub struct Demo {
@@ -747,7 +747,7 @@ impl Demo {
         lock(&self.accounts).clone()
     }
 
-    /// The account with this id, or the first one, as the Vue demo answers a save. Without any account, the first one of the
+    /// The account with this id, or the first one, as the answer of a save. Without any account, the first one of the
     /// ordinary demo.
     pub fn account(&self, id: &str) -> AccountView {
         let accounts = lock(&self.accounts);
@@ -1625,7 +1625,7 @@ fn stats(clock: &Clock, log: &[LogEntry]) -> Stats {
         .collect();
     let named = |of: &dyn Fn(&McpCall) -> Option<String>| -> Vec<NamedCount> {
         // Counted in the order names first appear (the log is newest first), then sorted by count; a stable sort
-        // keeps that order among equals, as the Vue demo's does.
+        // keeps that order among equals.
         let mut order: Vec<String> = Vec::new();
         let mut counts: BTreeMap<String, (u32, u32)> = BTreeMap::new();
         for call in &mcp {
@@ -1712,7 +1712,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_demo_holds_what_the_vue_demo_shows() {
+    fn the_demo_holds_what_the_screens_need() {
         let demo = Demo::at(1_800_000_000_000);
         assert_eq!(demo.accounts().len(), 4);
         assert_eq!(
@@ -1722,7 +1722,7 @@ mod tests {
                 .count(),
             3
         );
-        // The five that wait, oldest first: the Vue demo's four and the statement.
+        // The five that wait, oldest first: four proposals and the statement.
         assert_eq!(
             demo.queue.iter().map(|p| p.id).collect::<Vec<_>>(),
             vec![41, 42, 43, 44, STATEMENT_ID]

@@ -17,7 +17,7 @@ pub const API_BASE: &str = "https://secure20.e-boekhouden.nl/v1/api/";
 /// The same budget EB Sessions keeps (DECISIONS.md, 2026-10-30) for how many run at a time: 2.
 /// 60 starts a minute (Sherin's trial of 0.2.0, 2026-11-11: with the earlier 30 a tool that changes something was
 /// refused on its own reads; it reads a handful of things first). e-Boekhouden's own pages make more calls than
-/// this per page. Shown as the limit line on the Dashboard (LIMIT_PER_MINUTE in DashboardView.vue).
+/// this per page. Shown as the limit line on the Dashboard.
 /// Both count per account (`in_lane`): each administration is a user of its own at e-Boekhouden, so several AI
 /// workers in different administrations do not use up one another's minute (Sherin, 2026-12-07).
 const PER_MINUTE: usize = 60;

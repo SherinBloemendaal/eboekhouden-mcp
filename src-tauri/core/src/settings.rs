@@ -1,6 +1,6 @@
 //! Small app settings on disk (no secrets): the idle sign-out time, staying signed in, the appearance, the
 //! Dock icon, the notification of a new proposal and whether a tool call waits for the user's approval.
-//! Opening at login is not kept here: the system's own login item is the truth (lib.rs, autostart).
+//! Opening at login is not kept here: the system's own login item is the truth.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -58,7 +58,7 @@ pub struct Settings {
     /// macOS: an icon in the Dock as well as in the menu bar. On by default (Sherin, 2026-11-10).
     pub show_in_dock: bool,
     /// Melding bij een nieuw voorstel: a system notification when a change comes up for approval while no EB MCP
-    /// window has the focus (lib.rs). On by default.
+    /// window has the focus. On by default.
     pub notify_approvals: bool,
     /// Wacht op akkoord in de aanroep: a tool whose change needs approval keeps its MCP call open until the user
     /// answered (or `wait_minutes` passed) and answers with the outcome, so the AI client carries on by itself.

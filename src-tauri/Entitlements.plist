@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
   <!-- The app runs with the hardened runtime. Library validation only accepts code signed with the app's own Team ID,
-       and the app loads Sparkle.framework at runtime (src/updates.rs). A build without a Developer ID is ad-hoc signed
+       and the app loads Sparkle.framework at runtime (macos/Sources/EBMCP/Updater.swift). A build without a Developer ID is ad-hoc signed
        (no Team ID), so it is turned off. A release signed with a Developer ID signs Sparkle with the same team
        (.github/workflows/release.yml) and no longer needs this: drop it there once such a release has been seen
        loading Sparkle, because an app that cannot load it cannot update itself any more. -->

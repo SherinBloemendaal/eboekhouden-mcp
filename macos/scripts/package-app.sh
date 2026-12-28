@@ -63,7 +63,7 @@ archive="$dist/eb-mcp-native-macos.app.tar.gz"
 tar -czf "$archive" -C build "EB MCP.app"
 if [ -n "${SPARKLE_PRIVATE_KEY:-}" ]; then
     sign_update="$here/../.sparkle/bin/sign_update"
-    [ -x "$sign_update" ] || { echo "No $sign_update: run npm run sparkle first." >&2; exit 1; }
+    [ -x "$sign_update" ] || { echo "No $sign_update: run node scripts/fetch-sparkle.mjs first." >&2; exit 1; }
     printf '%s' "$SPARKLE_PRIVATE_KEY" | "$sign_update" --ed-key-file - "$archive" > "$archive.sparkle"
     signature="$(sed -nE 's/.*sparkle:edSignature="([^"]+)".*/\1/p' "$archive.sparkle")"
     [ -n "$signature" ] || { echo "sign_update gave no signature." >&2; exit 1; }

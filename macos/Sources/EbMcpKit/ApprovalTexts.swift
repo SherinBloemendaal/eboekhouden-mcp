@@ -3,7 +3,7 @@ import Foundation
 /// How a status reads: running, done, wrong, unsure, set aside, or sent back.
 public enum StatusTone: Sendable { case running, ok, bad, warn, off, back }
 
-/// The texts of Akkoord, as `src/lib/approvals.ts` writes them.
+/// The texts of Akkoord.
 public enum ApprovalTexts {
     public static let statuses: [(status: ApprovalStatus, label: String, tone: StatusTone)] = [
         (.waiting, "Wacht", .running),
@@ -36,13 +36,13 @@ public enum ApprovalTexts {
         }
     }
 
-    /// A line that EB MCP itself puts above a proposal, since something is off: "Let op, veranderd" (`isWarning` in approvals.ts).
+    /// A line that EB MCP itself puts above a proposal, since something is off: "Let op, veranderd".
     public static func isWarning(_ label: String) -> Bool { label.hasPrefix("Let op, ") || label == "Nog niet verstuurd" }
 
     public static func warnings(_ proposal: Proposal) -> [ProposalLine] { proposal.lines.filter { isWarning($0.label) } }
 
     /// The proposals Alles goedkeuren names: each one with a warning, first and however many there are, and then others up to
-    /// `most` (`namedInAll` in approvals.ts).
+    /// `most`.
     public static func namedInAll(_ proposals: [Proposal], most: Int) -> [Proposal] {
         let warned = proposals.filter { !warnings($0).isEmpty }
         let others = proposals.filter { warnings($0).isEmpty }

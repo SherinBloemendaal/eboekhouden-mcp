@@ -116,7 +116,7 @@ private struct ServerLine: View {
     }
 }
 
-/// "127.0.0.1:47831" from the server's address (`hostPort` in server.ts).
+/// "127.0.0.1:47831" from the server's address.
 func hostPort(_ url: String) -> String {
     guard let parts = URLComponents(string: url), let host = parts.host else { return url }
     return parts.port.map { "\(host):\($0)" } ?? host

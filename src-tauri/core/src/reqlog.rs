@@ -27,7 +27,7 @@
 //! entries and exports read the same. `wait_started_at` and `wait_ended_at` say when the proposal went
 //! up and when the wait ended (approved, refused or lapsed), and `waited_ms` is that wait: 0 for a call
 //! that never waited. What EB MCP itself worked on the call is `duration_ms - waited_ms`, the work
-//! time Verzoeken shows (`workMs` in src/lib/log.ts).
+//! time Verzoeken shows (`LogTexts` in macos/).
 //! The e-Boekhouden calls of a waiting call fall before `wait_started_at` (preparing) or after
 //! `wait_ended_at` (making the change). The statistics never count the wait: they hold the times of
 //! e-Boekhouden calls only.

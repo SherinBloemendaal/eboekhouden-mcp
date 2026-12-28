@@ -93,7 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Any way out that skipped Afsluiten (an update's relaunch, the system logging out): the request log is saved
-    /// once more when it changed since the last save, as the Tauri app does on RunEvent::Exit.
+    /// once more when it changed since the last save.
     func applicationWillTerminate(_ notification: Notification) {
         app.core.saveAtExit()
     }
