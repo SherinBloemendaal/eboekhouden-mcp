@@ -1,19 +1,23 @@
 name: Release
 
-# A tag v1.2.3 builds EB MCP for macOS (the native app in macos/, universal) and Windows (x64, the Tauri app) and
-# publishes it as a GitHub release with the update feeds the installed apps read. Ported from Tresso's release
-# workflow. A pull request that changes the release, and a run by hand, build the same files without publishing them.
+# A tag v1.2.3 builds EB MCP for macOS (the native app in macos/, universal) and publishes it as a GitHub release with
+# the update feed the installed apps read. Ported from Tresso's release workflow. A pull request that changes the
+# release, and a run by hand, build the same files without publishing them.
 #
 # The same tag also publishes eb-mcp-server, the server without windows, as a program of its own for macOS (arm64)
-# and Linux (x86_64): the job "server" below. It is no part of either app. The Docker image of the same server is
+# and Linux (x86_64): the job "server" below. It is no part of the app. The Docker image of the same server is
 # built by docker.yml.
 #
 # A push to main builds them too, without publishing: a tag's build may only read caches saved on main, so this
 # is what keeps a release from compiling every dependency from nothing.
 #
-# Repository variables: SPARKLE_PUBLIC_KEY, TAURI_UPDATER_PUBKEY (public halves, scripts/release-config.mjs).
-# Repository secrets: SPARKLE_PRIVATE_KEY (EdDSA), TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD.
-# The private keys live in 1Password and are never rotated: installed apps trust only these keys.
+# The jobs hand their files on in the draft of the release (.github/release.sh), and not through the storage of GitHub
+# Actions: that is one for the whole account, and when it is full no release could be made. Only who may write to this
+# repository sees a draft. What is out is never changed: a second run of its tag stops. One that did not get that far
+# can run again.
+#
+# Repository variable: SPARKLE_PUBLIC_KEY (the public half). Repository secret: SPARKLE_PRIVATE_KEY (EdDSA). The private
+# key lives in 1Password and is never rotated: installed apps trust only this key.
 #
 # The macOS app is signed with a Developer ID and notarized by Apple when all six of these secrets are set:
 # APPLE_CERTIFICATE (the Developer ID Application certificate with its key, a .p12 in base64),
@@ -32,6 +36,8 @@ on:
   pull_request:
     paths:
       - .github/workflows/release.yml
+      - .github/release*
+      - .github/last-windows/**
       - src-tauri/**
       - scripts/**
       - macos/**
@@ -41,10 +47,9 @@ permissions:
   contents: read
 
 env:
-  # Whether the builds of a run are kept: for the job that publishes a release, and for who asks for them by hand. A pull request
-  # and a push to main build them to see that it goes well, and nobody takes them from there. The room for the files of
-  # workflows is one for the whole account, and when it is full no workflow can keep a file: two days, and no more than that.
-  KEEP_BUILDS: ${{ github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' }}
+  # Only a tag that was pushed makes a release. A pull request and a push to main build to see that it goes well, and a
+  # run by hand keeps its builds for two days, for who asks for them.
+  RELEASE: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
 
 concurrency:
   group: release-${{ github.ref }}
@@ -54,7 +59,11 @@ jobs:
   version:
     name: Version
     runs-on: ubuntu-latest
+    # For the draft. This job builds nothing.
+    permissions:
+      contents: write
     outputs:
+      draft: ${{ steps.draft.outputs.id }}
       version: ${{ steps.version.outputs.version }}
       prerelease: ${{ steps.version.outputs.prerelease }}
       # Sparkle compares CFBundleVersion and cannot order 0.3.0-beta.1 before 0.3.0, so macOS builds carry this run's
@@ -68,7 +77,7 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          # Builds that are not published get 0.0.0: Windows Installer only takes numeric versions.
+          # Builds that are not published get 0.0.0.
           if [ "${REF_TYPE}" = "tag" ]; then version="${REF_NAME#v}"; else version="0.0.0"; fi
           if ! [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
             echo "The tag ${REF_NAME} is not v<major>.<minor>.<patch>[-<pre>]." >&2
@@ -79,308 +88,43 @@ jobs:
           echo "version=${version}" >> "${GITHUB_OUTPUT}"
           echo "prerelease=${prerelease}" >> "${GITHUB_OUTPUT}"
 
-  build:
-    name: Build ${{ matrix.name }}
-    needs: version
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # The Tauri app is built for Windows only: macOS is the native app (native-macos below). The steps marked
-          # macOS no longer run; they stay until the Windows steps that name them are tidied, so this job's Windows
-          # path is unchanged by the switch.
-          - name: windows-x64
-            os: windows-latest
-            target: x86_64-pc-windows-msvc
-            rust-targets: x86_64-pc-windows-msvc
-            bundles: nsis,msi
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        if: env.RELEASE == 'true'
         with:
-          node-version: '24'
-          cache: npm
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.rust-targets }}
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-          key: ${{ matrix.target }}
-          # Only main's cache is within reach of later tags; one saved by a tag or a pull request just fills the quota.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: npm ci
+          fetch-depth: 0
+          persist-credentials: false
 
-      # Decides how the macOS app is signed and, for a Developer ID, puts the certificate in a keychain of its own that
-      # lasts for this job. Sparkle ships ad-hoc signed and Apple notarizes only code signed by the app's own team, so
-      # its helpers are signed here, inside out, before Tauri copies the framework into the app.
-      - name: Prepare signing (macOS)
-        id: signing
-        if: runner.os == 'macOS'
+      # The notes are what the user reads on the release page and in the app's update window. A release that has its own
+      # text (release-notes/<tag>.md) shows that; any other lists its commits, without the merges and the release
+      # commit, which say nothing about what changed.
+      - name: Write the notes
+        if: env.RELEASE == 'true'
         shell: bash
         env:
-          TAG: ${{ github.ref_type == 'tag' }}
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          missing=()
-          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_TEAM_ID APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_P8; do
-            [ -n "${!name}" ] || missing+=("${name}")
-          done
-          if [ "${#missing[@]}" -gt 0 ]; then
-            if [ "${#missing[@]}" -lt 6 ]; then
-              if [ "${TAG}" = "true" ]; then
-                echo "A release is signed with a Developer ID or not at all. Missing: ${missing[*]}." >&2
-                exit 1
-              fi
-              echo "::warning::Ad-hoc signature: these secrets are missing: ${missing[*]}."
-            else
-              echo "No Developer ID here: an ad-hoc signature, so Apple Silicon runs the app once the quarantine is lifted."
-            fi
-            echo "identity=-" >> "${GITHUB_OUTPUT}"
-            echo "notarize=false" >> "${GITHUB_OUTPUT}"
-            exit 0
-          fi
-
-          keychain="${RUNNER_TEMP}/signing.keychain-db"
-          keychain_password="$(openssl rand -hex 24)"
-          certificate="${RUNNER_TEMP}/certificate.p12"
-          security create-keychain -p "${keychain_password}" "${keychain}"
-          security set-keychain-settings -lut 21600 "${keychain}"
-          security unlock-keychain -p "${keychain_password}" "${keychain}"
-          printf '%s' "${APPLE_CERTIFICATE}" | base64 --decode > "${certificate}"
-          security import "${certificate}" -f pkcs12 -k "${keychain}" -P "${APPLE_CERTIFICATE_PASSWORD}" -T /usr/bin/codesign
-          echo "The certificate is in the signing keychain."
-          rm -f "${certificate}"
-          # Apple's intermediate that issued the certificate: a runner without it finds no valid identity. Pinned,
-          # so nothing else can be put into the chain.
-          intermediate="${RUNNER_TEMP}/DeveloperIDG2CA.cer"
-          curl --fail --silent --show-error --location --retry 3 https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer -o "${intermediate}"
-          echo "f16cd3c54c7f83cea4bf1a3e6a0819c8aaa8e4a1528fd144715f350643d2df3a  ${intermediate}" | shasum -a 256 --check --quiet
-          # A runner that already trusts this intermediate refuses a second copy; the identity check below is what
-          # tells whether the chain is complete.
-          if ! imported="$(security import "${intermediate}" -k "${keychain}" 2>&1)"; then
-            case "${imported}" in
-              *"already exists"*) echo "The runner already has Apple's intermediate." ;;
-              *) echo "${imported}" >&2; exit 1 ;;
-            esac
-          fi
-          rm -f "${intermediate}"
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "${keychain_password}" "${keychain}" > /dev/null
-          # In front of the keychains that are already searched, so codesign finds the identity by its name.
-          existing=()
-          while IFS= read -r line; do
-            line="${line#"${line%%[![:space:]]*}"}"
-            line="${line#\"}"; line="${line%\"}"
-            if [ -n "${line}" ]; then existing+=("${line}"); fi
-          done < <(security list-keychains -d user)
-          security list-keychains -d user -s "${keychain}" ${existing[@]+"${existing[@]}"}
-
-          # Only an identity whose chain to Apple checks out is listed as valid, so this also catches a certificate
-          # that expired or was revoked.
-          identity="$(security find-identity -v -p codesigning "${keychain}" | sed -nE 's/.*"(Developer ID Application: [^"]+)".*/\1/p' | head -n 1)"
-          if [ -z "${identity}" ]; then
-            echo "APPLE_CERTIFICATE holds no valid Developer ID Application identity:" >&2
-            security find-identity -p codesigning "${keychain}" >&2
-            exit 1
-          fi
-          case "${identity}" in
-            *"(${APPLE_TEAM_ID})") ;;
-            *) echo "The certificate is not of team APPLE_TEAM_ID." >&2; exit 1 ;;
-          esac
-
-          npm run sparkle
-          framework=".sparkle/Sparkle.framework"
-          version="${framework}/Versions/B"
-          test -d "${version}" || { echo "Sparkle.framework has no Versions/B: check the signing paths below." >&2; exit 1; }
-          sign() { codesign --force --timestamp --options runtime --sign "${identity}" "$@"; }
-          sign "${version}/XPCServices/Installer.xpc"
-          # The downloader keeps the entitlements Sparkle gave it.
-          sign --preserve-metadata=entitlements "${version}/XPCServices/Downloader.xpc"
-          sign "${version}/Autoupdate"
-          sign "${version}/Updater.app"
-          sign "${framework}"
-          codesign --verify --deep --strict "${framework}"
-
-          # The key Apple notarizes with, as the file notarytool and Tauri read. Removed again when the job ends.
-          ( umask 077; printf '%s\n' "${APPLE_API_KEY_P8}" > "${RUNNER_TEMP}/notarization-key.p8" )
-          xcrun notarytool history --key "${RUNNER_TEMP}/notarization-key.p8" --key-id "${APPLE_API_KEY}" --issuer "${APPLE_API_ISSUER}" > /dev/null \
-            || { echo "Apple does not accept the notarization key (APPLE_API_KEY, APPLE_API_ISSUER, APPLE_API_KEY_P8)." >&2; exit 1; }
-
-          echo "identity=${identity}" >> "${GITHUB_OUTPUT}"
-          echo "notarize=true" >> "${GITHUB_OUTPUT}"
-
-      - name: Build and bundle
-        shell: bash
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
-          BUILD: ${{ needs.version.outputs.build }}
-          PRERELEASE: ${{ needs.version.outputs.prerelease }}
-          TARGET: ${{ matrix.target }}
-          BUNDLES: ${{ matrix.bundles }}
-          SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
-          TAURI_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
-          TAG: ${{ github.ref_type == 'tag' }}
-          # The Developer ID's name, or "-" for an ad-hoc signature (Prepare signing). Tauri signs the app with it and,
-          # given the key below, has Apple notarize the app and staples the ticket to it.
-          APPLE_SIGNING_IDENTITY: ${{ steps.signing.outputs.identity }}
-          NOTARIZE: ${{ steps.signing.outputs.notarize }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          APPLE_API_KEY_PATH: ${{ runner.temp }}/notarization-key.p8
-          TAURI_BUNDLER_DMG_IGNORE_CI: 'true'
-        run: |
-          set -euo pipefail
-          # Tauri notarizes as soon as these exist, also when they are empty, and an ad-hoc signed app cannot be
-          # notarized: without a Developer ID they must not be there at all.
-          if [ "${NOTARIZE}" != "true" ]; then unset APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_PATH; fi
-          if [ -n "${SPARKLE_PUBLIC_KEY}" ] && [ -n "${TAURI_UPDATER_PUBKEY}" ]; then
-            config="$(node scripts/release-config.mjs "${VERSION}" "${BUILD}")"
-          elif [ "${TAG}" = "true" ]; then
-            echo "A release needs the variables SPARKLE_PUBLIC_KEY and TAURI_UPDATER_PUBKEY." >&2
-            exit 1
+          if [ -f "release-notes/${TAG}.md" ]; then
+            cp "release-notes/${TAG}.md" notes.md
           else
-            echo "No update keys here: this build does not update itself."
-            config="{\"version\":\"${VERSION}\",\"bundle\":{\"macOS\":{\"bundleVersion\":\"${BUILD}\"}}}"
+            previous="$(git describe --tags --abbrev=0 --match 'v*' "${TAG}^" 2>/dev/null || true)"
+            { echo "## Nieuw"; echo; git log --no-merges --format='- %s' "${previous:+${previous}..}${TAG}" | grep -v '^- chore(release)' || true; } > notes.md
           fi
-          # Windows Installer only takes numeric versions, so a prerelease ships the setup.exe alone.
-          if [ "${PRERELEASE}" = "true" ]; then BUNDLES="${BUNDLES//,msi/}"; fi
-          npx tauri build --target "${TARGET}" --bundles "${BUNDLES}" --config "${config}"
 
-      # Tauri notarizes the app; the disk image around it is what people download, so it gets a ticket of its own
-      # and opens without a warning, also offline. Then everything is checked the way Gatekeeper will check it.
-      - name: Notarize the disk image (macOS)
-        if: runner.os == 'macOS' && steps.signing.outputs.notarize == 'true'
+      - name: Make the draft
+        id: draft
+        if: env.RELEASE == 'true'
         shell: bash
         env:
-          TARGET: ${{ matrix.target }}
-          IDENTITY: ${{ steps.signing.outputs.identity }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          TITLE: EB MCP ${{ github.ref_name }}
+          NOTES: notes.md
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
         run: |
           set -euo pipefail
-          bundle="src-tauri/target/${TARGET}/release/bundle"
-          app="${bundle}/macos/EB MCP.app"
-          shopt -s nullglob
-          images=("${bundle}"/dmg/*.dmg)
-          [ "${#images[@]}" -eq 1 ] || { echo "Expected one disk image, found: ${images[*]}" >&2; exit 1; }
-          image="${images[0]}"
-
-          # Every piece of code in the app is of this team, has the hardened runtime and carries Apple's ticket.
-          codesign --verify --deep --strict --verbose=2 "${app}"
-          while IFS= read -r -d '' code; do
-            details="$(codesign --display --verbose=2 "${code}" 2>&1)"
-            grep -q "^TeamIdentifier=${APPLE_TEAM_ID}$" <<< "${details}" || { echo "Not signed by the team: ${code}" >&2; exit 1; }
-          done < <(find "${app}" \( -name '*.app' -o -name '*.xpc' -o -name '*.framework' -o -name Autoupdate -o -path '*/Contents/MacOS/*' \) -not -type l -print0)
-          xcrun stapler validate "${app}"
-          spctl --assess --type execute --verbose=2 "${app}"
-
-          codesign --force --timestamp --sign "${IDENTITY}" "${image}"
-          xcrun notarytool submit "${image}" --key "${RUNNER_TEMP}/notarization-key.p8" --key-id "${APPLE_API_KEY}" --issuer "${APPLE_API_ISSUER}" --wait --output-format json | tee notarization.json
-          [ "$(node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync("notarization.json","utf8")).status ?? "")')" = "Accepted" ] || { echo "Apple did not accept the disk image." >&2; exit 1; }
-          rm -f notarization.json
-          xcrun stapler staple "${image}"
-          xcrun stapler validate "${image}"
-          spctl --assess --type open --context context:primary-signature --verbose=2 "${image}"
-
-      - name: Remove the signing keychain and the notarization key (macOS)
-        if: always() && runner.os == 'macOS'
-        shell: bash
-        run: |
-          rm -f "${RUNNER_TEMP}/notarization-key.p8" "${RUNNER_TEMP}/certificate.p12"
-          if [ -f "${RUNNER_TEMP}/signing.keychain-db" ]; then security delete-keychain "${RUNNER_TEMP}/signing.keychain-db"; fi
-
-      - name: Collect files
-        shell: bash
-        env:
-          NAME: ${{ matrix.name }}
-          TARGET: ${{ matrix.target }}
-          VERSION: ${{ needs.version.outputs.version }}
-          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
-          TAG: ${{ github.ref_type == 'tag' }}
-        run: |
-          set -euo pipefail
-          bundle="src-tauri/target/${TARGET}/release/bundle"
-          mkdir -p dist
-          shopt -s nullglob
-          one() {
-            local found=("$@")
-            if [ "${#found[@]}" -ne 1 ] || [ ! -e "${found[0]}" ]; then echo "Expected one file, found: ${found[*]}" >&2; exit 1; fi
-            printf '%s' "${found[0]}"
-          }
-          case "${NAME}" in
-            macos-*)
-              cp "$(one "${bundle}"/dmg/*.dmg)" "dist/eb-mcp-${NAME}.dmg"
-              # The same disk image under the name people download: <AppNaam>-<versie>.dmg, as the other apps of
-              # sherin.dev name theirs. The fixed name above stays, so a link to it keeps working.
-              cp "dist/eb-mcp-${NAME}.dmg" "dist/EB-MCP-${VERSION}.dmg"
-              app="${bundle}/macos/EB MCP.app"
-              # Sparkle updates the app and the bridge links Claude Desktop: a bundle without either is broken.
-              test -x "${app}/Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate" || { echo "No Sparkle.framework" >&2; exit 1; }
-              test -x "${app}/Contents/MacOS/eb-mcp-bridge" || { echo "No eb-mcp-bridge" >&2; exit 1; }
-              # The bundle must start the app itself. 0.7.5 started the server without windows, which stops at once.
-              main="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "${app}/Contents/Info.plist")"
-              [ "${main}" = "eb-mcp" ] || { echo "The bundle starts ${main}, not eb-mcp" >&2; exit 1; }
-              test -x "${app}/Contents/MacOS/eb-mcp" || { echo "No eb-mcp in the bundle" >&2; exit 1; }
-              # The server without windows is no part of the app: it is built apart (server.Dockerfile).
-              if [ -e "${app}/Contents/MacOS/eb-mcp-server" ]; then echo "eb-mcp-server is in the bundle" >&2; exit 1; fi
-              codesign --verify --deep --strict "${app}"
-              export COPYFILE_DISABLE=1
-              tar -czf "dist/eb-mcp-${NAME}.app.tar.gz" -C "${bundle}/macos" "EB MCP.app"
-              # Sparkle's EdDSA signature of the archive, checked right away. The key goes in on stdin, never to disk.
-              if [ -n "${SPARKLE_PRIVATE_KEY}" ]; then
-                archive="dist/eb-mcp-${NAME}.app.tar.gz"
-                printf '%s' "${SPARKLE_PRIVATE_KEY}" | .sparkle/bin/sign_update --ed-key-file - "${archive}" > "${archive}.sparkle"
-                signature="$(sed -nE 's/.*sparkle:edSignature="([^"]+)".*/\1/p' "${archive}.sparkle")"
-                printf '%s' "${SPARKLE_PRIVATE_KEY}" | .sparkle/bin/sign_update --verify --ed-key-file - "${archive}" "${signature}"
-              elif [ "${TAG}" = "true" ]; then
-                echo "A release needs SPARKLE_PRIVATE_KEY to sign its update." >&2
-                exit 1
-              fi
-              ;;
-            windows-*)
-              cp "$(one "${bundle}"/nsis/*-setup.exe)" "dist/eb-mcp-${NAME}-setup.exe"
-              msi=("${bundle}"/msi/*.msi)
-              if [ "${#msi[@]}" -gt 0 ]; then cp "$(one "${msi[@]}")" "dist/eb-mcp-${NAME}.msi"; fi
-              ;;
-          esac
-          ls -la dist
-
-      # Tauri's updater (Windows) installs only files signed with this key, bound to the version.
-      - name: Sign the update (Windows)
-        if: runner.os == 'Windows'
-        shell: bash
-        env:
-          NAME: ${{ matrix.name }}
-          VERSION: ${{ needs.version.outputs.version }}
-          TAG: ${{ github.ref_type == 'tag' }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          if [ -z "${TAURI_SIGNING_PRIVATE_KEY}" ]; then
-            if [ "${TAG}" = "true" ]; then echo "A release needs TAURI_SIGNING_PRIVATE_KEY." >&2; exit 1; fi
-            echo "No signing key here: the update stays unsigned."
-            exit 0
-          fi
-          file="dist/eb-mcp-${NAME}-setup.exe"
-          npx tauri signer sign --app-version "${VERSION}" "${file}" > /dev/null
-          test -s "${file}.sig"
-
-      - uses: actions/upload-artifact@v4
-        if: env.KEEP_BUILDS == 'true'
-        with:
-          name: eb-mcp-${{ matrix.name }}
-          path: dist/*
-          retention-days: 2
-          if-no-files-found: error
+          id="$(.github/release.sh draft)"
+          echo "id=${id}" >> "${GITHUB_OUTPUT}"
 
   # The macOS app: the native app (macos/, SwiftUI over the same Rust core), in the place of the Tauri app. Same bundle
   # identifier, feed, update key and file names as the Tauri app had, so an installed Tauri EB MCP updates to it.
@@ -390,6 +134,16 @@ jobs:
     # Xcode 27.3 (Swift 6.4.4), the toolchain the app is made with. The macos-26 image has Xcode 26.6 at most, whose
     # Swift 6.3.3 crashes compiling the app's x86_64 slice (macos/README.md).
     runs-on: xcode-27
+    # To put the files in the draft. Only that step is handed the token, and the checkout leaves none behind. That is no
+    # lock: with this right any step could ask for `github.token`, so the actions here are held to one commit.
+    permissions:
+      contents: write
+    # The checksums go to the last job beside the draft, and so does Sparkle's signature: it is no file of the release.
+    outputs:
+      image: ${{ steps.upload.outputs.image }}
+      named: ${{ steps.upload.outputs.named }}
+      archive: ${{ steps.upload.outputs.archive }}
+      sparkle: ${{ steps.upload.outputs.sparkle }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
     steps:
@@ -397,14 +151,17 @@ jobs:
         run: |
           xcodebuild -version
           swift --version
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '24'
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: stable
           targets: aarch64-apple-darwin,x86_64-apple-darwin
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: src-tauri
           key: native-universal-apple-darwin
@@ -489,9 +246,31 @@ jobs:
           rm -f "${RUNNER_TEMP}/native-notarization-key.p8" "${RUNNER_TEMP}/native-certificate.p12"
           if [ -f "${RUNNER_TEMP}/native-signing.keychain-db" ]; then security delete-keychain "${RUNNER_TEMP}/native-signing.keychain-db"; fi
 
-      # Named eb-mcp-*: the release job downloads it into the release.
+      - name: Put the files in the draft
+        id: upload
+        if: env.RELEASE == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          DRAFT: ${{ needs.version.outputs.draft }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          sparkle="$(cat dist/eb-mcp-macos-universal.app.tar.gz.sparkle)"
+          [ "$(wc -l <<< "${sparkle}")" -eq 1 ] || { echo "Sparkle's signature is not one line." >&2; exit 1; }
+          image="$(.github/release.sh put "${DRAFT}" dist/eb-mcp-macos-universal.dmg)"
+          named="$(.github/release.sh put "${DRAFT}" "dist/EB-MCP-${VERSION}.dmg")"
+          archive="$(.github/release.sh put "${DRAFT}" dist/eb-mcp-macos-universal.app.tar.gz)"
+          {
+            echo "image=${image}"
+            echo "named=${named}"
+            echo "archive=${archive}"
+            echo "sparkle=${sparkle}"
+          } >> "${GITHUB_OUTPUT}"
+
       - uses: actions/upload-artifact@v4
-        if: env.KEEP_BUILDS == 'true'
+        if: github.event_name == 'workflow_dispatch'
         with:
           name: eb-mcp-macos-universal
           path: dist/*
@@ -505,6 +284,14 @@ jobs:
     needs: version
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }}
+    # To put the files in the draft. Only that step is handed the token, and the checkout leaves none behind. That is no
+    # lock: with this right any step could ask for `github.token`, so the actions here are held to one commit.
+    permissions:
+      contents: write
+    # The checksum of each archive, by its target. It goes to the last job beside the draft.
+    outputs:
+      aarch64-apple-darwin: ${{ steps.upload.outputs.aarch64-apple-darwin }}
+      x86_64-unknown-linux-gnu: ${{ steps.upload.outputs.x86_64-unknown-linux-gnu }}
     strategy:
       fail-fast: false
       matrix:
@@ -521,10 +308,13 @@ jobs:
             target: x86_64-unknown-linux-gnu
             container: rust:1-slim-bookworm
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         if: runner.os == 'macOS'
         with:
+          toolchain: stable
           targets: ${{ matrix.target }}
       - name: Toolchain
         shell: bash
@@ -535,7 +325,7 @@ jobs:
           rustc --version --verbose
           host="$(rustc --version --verbose | sed -n 's/^host: //p')"
           [ "${host}" = "${TARGET}" ] || { echo "This runner builds for ${host}, not ${TARGET}." >&2; exit 1; }
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: src-tauri
           key: server-${{ matrix.target }}
@@ -663,9 +453,26 @@ jobs:
           tar -tzvf "dist/eb-mcp-server-${TARGET}.tar.gz"
           [ "$(tar -tzf "dist/eb-mcp-server-${TARGET}.tar.gz")" = "eb-mcp-server" ] || { echo "The archive holds more than the program." >&2; exit 1; }
 
-      # Named eb-mcp-*: the release job downloads it into the release.
+      - name: Install curl and jq (Linux)
+        if: env.RELEASE == 'true' && runner.os == 'Linux'
+        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl jq
+
+      - name: Put the archive in the draft
+        id: upload
+        if: env.RELEASE == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          DRAFT: ${{ needs.version.outputs.draft }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          sum="$(.github/release.sh put "${DRAFT}" "dist/eb-mcp-server-${TARGET}.tar.gz")"
+          echo "${TARGET}=${sum}" >> "${GITHUB_OUTPUT}"
+
       - uses: actions/upload-artifact@v4
-        if: env.KEEP_BUILDS == 'true'
+        if: github.event_name == 'workflow_dispatch'
         with:
           name: eb-mcp-server-${{ matrix.name }}
           path: dist/*
@@ -674,93 +481,62 @@ jobs:
 
   release:
     name: Publish release
-    needs: [version, build, native-macos, server]
+    needs: [version, native-macos, server]
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v5
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '24'
-      - uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-          pattern: eb-mcp-*
-          merge-multiple: true
 
-      - name: Write SHA256SUMS
-        shell: bash
-        env:
-          PRERELEASE: ${{ needs.version.outputs.prerelease }}
-          VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          set -euo pipefail
-          cd artifacts
-          expected=(eb-mcp-macos-universal.dmg "EB-MCP-${VERSION}.dmg" eb-mcp-macos-universal.app.tar.gz)
-          # The server without windows, one archive per system (the job "server").
-          expected+=(eb-mcp-server-aarch64-apple-darwin.tar.gz eb-mcp-server-x86_64-unknown-linux-gnu.tar.gz)
-          if [ -f eb-mcp-windows-x64-setup.exe ]; then
-            expected+=(eb-mcp-windows-x64-setup.exe)
-            [ "${PRERELEASE}" != "true" ] && expected+=(eb-mcp-windows-x64.msi)
-          fi
-          for name in "${expected[@]}"; do [ -f "${name}" ] || { echo "Missing ${name}" >&2; exit 1; }; done
-          sha256sum "${expected[@]}" | LC_ALL=C sort -k2 > SHA256SUMS
-          cat SHA256SUMS
-
-      # A draft first, with every file but the update feeds: installed apps see the release only once it is
-      # published with its feeds, below.
-      - name: Create the draft release
+      # Exactly these five, each as the job that built it had it.
+      - name: Check the files and write SHA256SUMS
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+          DRAFT: ${{ needs.version.outputs.draft }}
+          # What the next step puts in, for when this job runs again.
+          MADE_AFTER: appcast.xml latest.json
+          BUILT: |
+            ${{ needs.native-macos.outputs.named }}  EB-MCP-${{ needs.version.outputs.version }}.dmg
+            ${{ needs.native-macos.outputs.archive }}  eb-mcp-macos-universal.app.tar.gz
+            ${{ needs.native-macos.outputs.image }}  eb-mcp-macos-universal.dmg
+            ${{ needs.server.outputs.aarch64-apple-darwin }}  eb-mcp-server-aarch64-apple-darwin.tar.gz
+            ${{ needs.server.outputs.x86_64-unknown-linux-gnu }}  eb-mcp-server-x86_64-unknown-linux-gnu.tar.gz
         run: |
           set -euo pipefail
-          previous="$(git describe --tags --abbrev=0 --match 'v*' "${TAG}^" 2>/dev/null || true)"
-          # The notes are what the user reads on the release page and in the app's update window. A release that
-          # has its own text (release-notes/<tag>.md) shows that; any other lists its commits, without the
-          # merges and the release commit, which say nothing about what changed.
-          if [ -f "release-notes/${TAG}.md" ]; then
-            cp "release-notes/${TAG}.md" notes.md
-          else
-            { echo "## Nieuw"; echo; git log --no-merges --format='- %s' "${previous:+${previous}..}${TAG}" | grep -v '^- chore(release)' || true; } > notes.md
-          fi
-          files=(artifacts/SHA256SUMS)
-          while read -r _ name; do
-            files+=("artifacts/${name#\*}")
-            [ -f "artifacts/${name#\*}.sig" ] && files+=("artifacts/${name#\*}.sig")
-          done < artifacts/SHA256SUMS
-          if gh release view "${TAG}" >/dev/null 2>&1; then
-            [ "$(gh release view "${TAG}" --json isDraft --jq .isDraft)" = "true" ] || { echo "${TAG} is already published." >&2; exit 1; }
-            gh release upload "${TAG}" "${files[@]}" --clobber
-          else
-            flags=(--draft --verify-tag --title "EB MCP ${TAG}" --notes-file notes.md)
-            [ "${PRERELEASE}" = "true" ] && flags+=(--prerelease)
-            gh release create "${TAG}" "${files[@]}" "${flags[@]}"
-          fi
+          printf '%s' "${BUILT}" | .github/release.sh check "${DRAFT}" artifacts
 
-      - name: Publish the update feeds and the release
+      # Installed apps see the release only once it is published, and then its feed is there. The notes in it are those
+      # of the draft.
+      - name: Put the update feeds in the draft
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+          DRAFT: ${{ needs.version.outputs.draft }}
           BUILD: ${{ needs.version.outputs.build }}
-          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+          SPARKLE: ${{ needs.native-macos.outputs.sparkle }}
         run: |
           set -euo pipefail
-          gh release view "${TAG}" --json body --jq .body > update-notes.md
+          printf '%s\n' "${SPARKLE}" > artifacts/eb-mcp-macos-universal.app.tar.gz.sparkle
+          gh api "repos/${GITHUB_REPOSITORY}/releases/${DRAFT}" --jq .body > update-notes.md
           gh api markdown -f text="$(cat update-notes.md)" -f mode=gfm -f context="${GITHUB_REPOSITORY}" > update-notes.html
           node scripts/update-feeds.mjs artifacts "${TAG}" "${BUILD}" update-notes.md update-notes.html
-          feeds=(artifacts/appcast.xml)
-          [ -f artifacts/latest.json ] && feeds+=(artifacts/latest.json)
-          gh release upload "${TAG}" "${feeds[@]}" --clobber
-          if [ "${PRERELEASE}" = "true" ]; then
-            gh release edit "${TAG}" --draft=false --prerelease --latest=false
-          else
-            gh release edit "${TAG}" --draft=false --latest
-          fi
+          .github/release.sh put "${DRAFT}" artifacts/appcast.xml
+          # For a Windows app that is still installed: there is none after v0.14.2 (.github/last-windows/README.md).
+          .github/release.sh put "${DRAFT}" .github/last-windows/latest.json
+
+      - name: Publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          DRAFT: ${{ needs.version.outputs.draft }}
+        run: .github/release.sh publish "${DRAFT}"

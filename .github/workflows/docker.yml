@@ -37,6 +37,10 @@ jobs:
   build:
     name: Build ${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
+    # Handed on as text: files between jobs take from the storage of the whole account, which can be full.
+    outputs:
+      amd64: ${{ steps.image.outputs.amd64 }}
+      arm64: ${{ steps.image.outputs.arm64 }}
     strategy:
       fail-fast: false
       matrix:
@@ -80,6 +84,7 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Build the image
+        id: image
         shell: bash
         env:
           IMAGE: ${{ vars.DOCKERHUB_IMAGE }}
@@ -109,22 +114,13 @@ jobs:
             --output "${output}" \
             --metadata-file metadata.json \
             src-tauri
-          mkdir -p digests
           if [ "${PUSH}" = "true" ]; then
             digest="$(jq -r '."containerimage.digest"' metadata.json)"
             case "${digest}" in
-              sha256:*) printf '%s' "${digest}" > "digests/${ARCH}" ;;
+              sha256:*) echo "${ARCH}=${digest}" >> "${GITHUB_OUTPUT}" ;;
               *) echo "The build gave no digest: ${digest}" >&2; exit 1 ;;
             esac
           fi
-
-      - uses: actions/upload-artifact@v4
-        if: steps.hub.outputs.push == 'true'
-        with:
-          name: digest-${{ matrix.arch }}
-          path: digests/${{ matrix.arch }}
-          if-no-files-found: error
-          retention-days: 1
 
   publish:
     name: Publish image
@@ -132,12 +128,6 @@ jobs:
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: digest-*
-          path: digests
-          merge-multiple: true
-
       - uses: docker/setup-buildx-action@v3
 
       - uses: docker/login-action@v3
@@ -150,6 +140,8 @@ jobs:
         env:
           IMAGE: ${{ vars.DOCKERHUB_IMAGE }}
           TAG_NAME: ${{ github.ref_name }}
+          AMD64: ${{ needs.build.outputs.amd64 }}
+          ARM64: ${{ needs.build.outputs.arm64 }}
         run: |
           set -euo pipefail
           version="${TAG_NAME#v}"
@@ -157,9 +149,9 @@ jobs:
           # A prerelease (1.2.3-beta.1) is not what "latest" should give.
           if [[ "${version}" != *-* ]]; then tags+=(--tag "${IMAGE}:latest"); fi
           sources=()
-          for arch in amd64 arm64; do
-            test -s "digests/${arch}" || { echo "No image for ${arch}" >&2; exit 1; }
-            sources+=("${IMAGE}@$(cat "digests/${arch}")")
+          for digest in "${AMD64}" "${ARM64}"; do
+            [[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "An image has no digest: ${digest}" >&2; exit 1; }
+            sources+=("${IMAGE}@${digest}")
           done
           docker buildx imagetools create "${tags[@]}" "${sources[@]}"
           docker buildx imagetools inspect "${IMAGE}:${version}"
