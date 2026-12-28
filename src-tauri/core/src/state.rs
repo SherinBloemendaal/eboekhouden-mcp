@@ -45,8 +45,36 @@ pub struct Session {
     /// Where the session's cookies are in the CookieJar.
     pub key: String,
     pub started_at: u64,
+    /// For how long it was not used: this one does not go on while the computer sleeps, as no call does then.
     pub last_used: Instant,
+    /// When that was, by the clock of the day.
+    pub used_at: u64,
     pub expired: bool,
+}
+
+/// What becomes here of a session that nobody uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stays {
+    /// Blijf ingelogd: it is kept alive.
+    Kept,
+    /// It is signed out after this long without use.
+    Idle(Duration),
+}
+
+/// How often Blijf ingelogd asks e-Boekhouden whether each session still stands. How long e-Boekhouden keeps
+/// an unused session is not published; five minutes is well inside the half hour its sessions were seen to
+/// last, and costs one small request per account.
+const KEEP_ALIVE_EVERY: Duration = Duration::from_secs(5 * 60);
+
+/// How long a sign-in holds. e-Boekhouden can end it sooner, and does not say when: that shows only once it has (`SignedIn::Expired`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Holds {
+    /// Until when it is not signed out here, also when nobody uses it. Each use moves it. `None` when it is kept, or not known yet.
+    pub until: Option<u64>,
+    /// It is not signed out here at all, and kept alive.
+    pub kept: bool,
+    /// When it was last used, or began when it was not yet: any call to e-Boekhouden in it, but not the check that keeps it alive.
+    pub used_at: u64,
 }
 
 /// A session as the UI and the `status` tool see it.
@@ -102,7 +130,11 @@ pub enum AppEvent {
 }
 
 /// The cookies of a live session and the account's label.
-type SessionCookies = (Vec<(String, String)>, String);
+struct SessionCookies {
+    cookies: Vec<(String, String)>,
+    label: String,
+    key: String,
+}
 
 pub struct AppState {
     pub accounts: AccountStore,
@@ -162,6 +194,8 @@ pub struct AppState {
     pub after_turn: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     /// When EB MCP last signed an account in again by itself after its session expired (`revive`).
     revived: Mutex<HashMap<Uuid, Instant>>,
+    /// What becomes of a session that nobody uses. `None` until the program said so.
+    stays: Mutex<Option<Stays>>,
 }
 
 /// Akkoord via de client: which changes that need approval a server lets the AI client put to the user, as a
@@ -251,6 +285,53 @@ impl AppState {
             pasts: Default::default(),
             books: Mutex::default(),
             revived: Mutex::default(),
+            stays: Mutex::default(),
+        }
+    }
+
+    /// Says what becomes of a session that nobody uses, for who asks (`holds`). What does it is `look_after_sessions`.
+    pub fn set_stays(&self, stays: Stays) {
+        *self.stays.lock().unwrap_or_else(|e| e.into_inner()) = Some(stays);
+    }
+
+    /// How long the sign-in of this account holds, as far as that is known. `None`: it is not signed in.
+    pub fn holds(&self, account_id: Uuid) -> Option<Holds> {
+        let (unused, used_at) = {
+            let sessions = self.sessions.read().unwrap();
+            let session = sessions.get(&account_id).filter(|s| !s.expired)?;
+            (session.last_used.elapsed(), session.used_at)
+        };
+        let stays = *self.stays.lock().unwrap_or_else(|e| e.into_inner());
+        let until = match stays {
+            // To the minute before it, for it is not over sooner. It is looked at once a minute, so it goes in the two minutes after this.
+            Some(Stays::Idle(idle)) => {
+                let left = idle.saturating_sub(unused).as_millis() as u64;
+                Some((now_ms() + left) / 60_000 * 60_000)
+            }
+            Some(Stays::Kept) | None => None,
+        };
+        Some(Holds {
+            until,
+            kept: stays == Some(Stays::Kept),
+            used_at,
+        })
+    }
+
+    /// Once a minute, by every program that signs in: keeps the sessions alive, or signs out the ones nobody used. `asked`: when they were
+    /// kept alive last, by this very function.
+    pub async fn look_after_sessions(&self, stays: Stays, asked: &mut Option<Instant>) {
+        self.set_stays(stays);
+        match stays {
+            // Right after it is turned on, then every KEEP_ALIVE_EVERY.
+            Stays::Kept if asked.is_none_or(|at| at.elapsed() >= KEEP_ALIVE_EVERY) => {
+                *asked = Some(Instant::now());
+                self.keep_alive_all().await;
+            }
+            Stays::Kept => {}
+            Stays::Idle(idle) => {
+                *asked = None;
+                self.sign_out_idle(idle);
+            }
         }
     }
 
@@ -616,7 +697,7 @@ impl AppState {
                 label: s.label.clone(),
                 administration: s.administration.clone(),
                 started_at: s.started_at,
-                last_used_at: now_ms().saturating_sub(s.last_used.elapsed().as_millis() as u64),
+                last_used_at: s.used_at,
                 expired: s.expired,
             })
             .collect();
@@ -661,6 +742,7 @@ impl AppState {
             key: key.to_owned(),
             started_at: now_ms(),
             last_used: Instant::now(),
+            used_at: now_ms(),
             expired: false,
         };
         if let Some(old) = self.sessions.write().unwrap().insert(account_id, session)
@@ -707,7 +789,7 @@ impl AppState {
     }
 
     /// Forgets sessions no AI client used for `idle`.
-    pub fn sign_out_idle(&self, idle: Duration) -> Vec<Uuid> {
+    fn sign_out_idle(&self, idle: Duration) -> Vec<Uuid> {
         let stale: Vec<Uuid> = self
             .sessions
             .read()
@@ -752,11 +834,15 @@ impl AppState {
             .unwrap_or_else(|| self.label_of(account_id));
         match session
             .filter(|s| !s.expired)
-            .and_then(|s| self.jar.cookies(&s.key).ok())
+            .and_then(|s| Some((self.jar.cookies(&s.key).ok()?, s.key)))
         {
-            Some(cookies) => {
+            Some((cookies, key)) => {
                 self.note_use(account_id);
-                Ok((cookies, label))
+                Ok(SessionCookies {
+                    cookies,
+                    label,
+                    key,
+                })
             }
             None => Err(Box::new((self.not_signed_in(path, &[], &label), label))),
         }
@@ -790,12 +876,16 @@ impl AppState {
                 self.log_call(&call, account_id, label, parent, client, false);
                 (call, None)
             }
-            Ok((cookies, label)) => {
+            Ok(SessionCookies {
+                cookies,
+                label,
+                key,
+            }) => {
                 let (call, hash) =
                     crate::ebapi::in_lane(account_id, self.client.editor_open(&cookies, path))
                         .await;
                 if call.error.is_some() && matches!(call.status, 300..=399 | 401) {
-                    self.mark_expired(account_id);
+                    self.mark_expired(account_id, &key);
                 }
                 self.log_call(&call, account_id, label, parent, client, true);
                 (call, hash)
@@ -821,7 +911,7 @@ impl AppState {
                 self.log_call(&call, account_id, label, parent, client, false);
                 call
             }
-            Ok((cookies, label)) => {
+            Ok(SessionCookies { cookies, label, .. }) => {
                 let call = crate::ebapi::in_lane(
                     account_id,
                     self.client.editor(&cookies, method, path, body),
@@ -869,7 +959,9 @@ impl AppState {
                 self.log_call(&call, account_id, label, parent, client, false);
                 (call, None)
             }
-            Ok((mut cookies, label)) => {
+            Ok(SessionCookies {
+                mut cookies, label, ..
+            }) => {
                 if let Some(classic) = key.and_then(|k| self.jar.cookies(&classic_key(&k)).ok()) {
                     cookies.extend(classic);
                 }
@@ -899,12 +991,16 @@ impl AppState {
                 self.log_call(&call, account_id, label, parent, client, false);
                 (call, None)
             }
-            Ok((cookies, label)) => {
+            Ok(SessionCookies {
+                cookies,
+                label,
+                key,
+            }) => {
                 let (call, file) =
                     crate::ebapi::in_lane(account_id, self.client.download(&cookies, path, query))
                         .await;
                 if matches!(call.status, 300..=399 | 401) {
-                    self.mark_expired(account_id);
+                    self.mark_expired(account_id, &key);
                 }
                 self.log_call(&call, account_id, label, parent, client, true);
                 (call, file)
@@ -930,10 +1026,10 @@ impl AppState {
         let path = format!("hub/{hub}");
         let cookies = session
             .filter(|s| !s.expired)
-            .and_then(|s| self.jar.cookies(&s.key).ok());
+            .and_then(|s| Some((self.jar.cookies(&s.key).ok()?, s.key)));
         let (call, had_session) = match cookies {
             None => (self.not_signed_in(&path, &[], &label), false),
-            Some(cookies) => {
+            Some((cookies, key)) => {
                 self.note_use(account_id);
                 let call = crate::ebapi::in_lane(
                     account_id,
@@ -941,7 +1037,7 @@ impl AppState {
                 )
                 .await;
                 if call.status == 401 {
-                    self.mark_expired(account_id);
+                    self.mark_expired(account_id, &key);
                 }
                 (call, true)
             }
@@ -991,6 +1087,14 @@ impl AppState {
         call
     }
 
+    fn stands(&self, account_id: Uuid) -> bool {
+        self.sessions
+            .read()
+            .unwrap()
+            .get(&account_id)
+            .is_some_and(|s| !s.expired)
+    }
+
     fn is_expired(&self, account_id: Uuid) -> bool {
         self.sessions
             .read()
@@ -1006,7 +1110,12 @@ impl AppState {
     /// Only for a session that expired: an account the user signed out, or that never signed in, stays theirs to
     /// start. One sign-in at a time per account (signin.rs refuses a second while one runs, and every call that
     /// comes meanwhile waits for that same one), and one try per `REVIVE_EVERY`.
+    ///
+    /// Also `true` when it stands already: the call that failed had the cookies of the session before this one.
     async fn revive(&self, account_id: Uuid) -> bool {
+        if self.stands(account_id) {
+            return true;
+        }
         if !self.is_expired(account_id)
             || self.is_updating()
             || NO_SIGN_IN.try_with(|()| ()).is_ok()
@@ -1074,7 +1183,7 @@ impl AppState {
                     .await;
                     // Only these mean "not signed in". A 403 is a part this account may not see.
                     if matches!(call.status, 300..=399 | 401) {
-                        self.mark_expired(account_id);
+                        self.mark_expired(account_id, &session.key);
                     }
                     (call, !cookies.is_empty())
                 }
@@ -1121,7 +1230,7 @@ impl AppState {
                     self.note_use(account_id);
                     let call = crate::ebapi::in_lane(account_id, self.client.auth(&cookies)).await;
                     if matches!(call.status, 300..=399 | 401) {
-                        self.mark_expired(account_id);
+                        self.mark_expired(account_id, &session.key);
                     }
                     (call, !cookies.is_empty())
                 }
@@ -1196,7 +1305,7 @@ impl AppState {
             (account_id, session.label.clone()),
         );
         let _ = self.events.send(AppEvent::LogChanged);
-        self.mark_expired(account_id);
+        self.mark_expired(account_id, &session.key);
         KeepAlive::Expired
     }
 
@@ -1241,28 +1350,34 @@ impl AppState {
     fn note_use(&self, account_id: Uuid) {
         if let Some(s) = self.sessions.write().unwrap().get_mut(&account_id) {
             s.last_used = Instant::now();
+            s.used_at = now_ms();
         }
     }
 
     #[cfg(test)]
     pub(crate) fn expire_for_test(&self, account_id: Uuid) {
-        self.mark_expired(account_id);
+        let key = self.sessions.read().unwrap()[&account_id].key.clone();
+        self.mark_expired(account_id, &key);
     }
 
-    fn mark_expired(&self, account_id: Uuid) {
+    /// e-Boekhouden does not know the session with this key any more. A call can wait for its turn, so it can hear that when the account has
+    /// signed in again: then nothing ended.
+    fn mark_expired(&self, account_id: Uuid, key: &str) {
         let label = {
             let mut sessions = self.sessions.write().unwrap();
             let Some(s) = sessions.get_mut(&account_id) else {
                 return;
             };
-            if s.expired {
+            if s.expired || s.key != key {
                 return;
             }
             s.expired = true;
             self.signins.turn(account_id);
+            // How long e-Boekhouden keeps one is not published. This says it each time.
             log::info!(
-                "sessie verlopen {}: e-Boekhouden kent hem niet meer",
-                s.label
+                "sessie verlopen {}: e-Boekhouden kent hem niet meer, {} minuten na het inloggen",
+                s.label,
+                now_ms().saturating_sub(s.started_at) / 60_000
             );
             s.label.clone()
         };
@@ -1434,8 +1549,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn signs_out_idle_sessions_only() {
+    #[tokio::test]
+    async fn signs_out_idle_sessions_only() {
         let jar = Arc::new(FakeJar::default());
         let state = state_with(jar.clone(), "http://127.0.0.1:9/v1/api/");
         let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
@@ -1448,7 +1563,25 @@ mod tests {
             .get_mut(&a)
             .unwrap()
             .last_used = Instant::now() - Duration::from_secs(31 * 60);
-        assert_eq!(state.sign_out_idle(Duration::from_secs(30 * 60)), vec![a]);
+        let holds = |id| state.holds(id).unwrap();
+        // Nobody said yet what becomes of it: then it is not said that it is kept either.
+        assert_eq!((holds(a).until, holds(a).kept), (None, false));
+        // Kept: nothing of it ends here. It was asked after just now, so that is not done again.
+        let mut asked = Some(Instant::now());
+        state.look_after_sessions(Stays::Kept, &mut asked).await;
+        assert_eq!((holds(a).until, holds(a).kept), (None, true));
+        let half_hour = Stays::Idle(Duration::from_secs(30 * 60));
+        state.set_stays(half_hour);
+        let (now, minute) = (now_ms(), 60_000);
+        // It is over already. The other one has its half hour, and never less than is said.
+        assert!((now - minute..=now + minute).contains(&holds(a).until.unwrap()));
+        let until = holds(b).until.unwrap();
+        assert!((now + 28 * minute..=now + 30 * minute).contains(&until));
+        assert_eq!((until % minute, holds(b).kept), (0, false));
+        // The time of day of the last use goes on while the computer sleeps, and the idle time does not.
+        assert!(holds(a).used_at > now - minute);
+        state.look_after_sessions(half_hour, &mut asked).await;
+        assert_eq!((state.holds(a), asked), (None, None));
         assert_eq!(
             state
                 .sessions()
@@ -1561,6 +1694,42 @@ mod tests {
         let call = state.api_get(id, "lezen", &[], None, "test").await;
         assert!(call.error.unwrap().starts_with("Niet ingelogd bij"));
         assert_eq!(started.load(Ordering::SeqCst), 2);
+    }
+
+    /// A call that waited for its turn hears that its session is gone when the account has signed in again: the new one stays, and
+    /// the read is asked again in it, without another sign-in.
+    #[tokio::test]
+    async fn a_late_401_ends_nothing_of_a_newer_sign_in() {
+        use axum::http::{HeaderMap, StatusCode};
+        let here: Arc<OnceLock<std::sync::Weak<AppState>>> = Arc::default();
+        let id = Uuid::new_v4();
+        let of = here.clone();
+        let read = move |headers: HeaderMap| {
+            let of = of.clone();
+            async move {
+                let cookie = headers.get("cookie").and_then(|v| v.to_str().ok());
+                if cookie.is_some_and(|cookie| cookie.contains("nieuw")) {
+                    return (StatusCode::OK, "[1]");
+                }
+                let state = of.get().unwrap().upgrade().unwrap();
+                state.jar_put("nieuw", vec![("auth-token".into(), "nieuw".into())]);
+                state.add_session(id, "A", "nieuw");
+                (StatusCode::UNAUTHORIZED, "")
+            }
+        };
+        let app = axum::Router::new().route("/v1/api/lezen", axum::routing::get(read));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let jar = Arc::new(FakeJar::default());
+        jar.put("oud", vec![("auth-token".into(), "oud".into())]);
+        let state = Arc::new(state_with(jar, &format!("http://{addr}/v1/api/")));
+        here.set(Arc::downgrade(&state)).unwrap();
+        state.on_sign_in(|_| panic!("it is signed in"));
+        state.add_session(id, "A", "oud");
+        let call = state.api_get(id, "lezen", &[], None, "test").await;
+        assert_eq!(call.status, 200, "{:?}", call.error);
+        assert!(!state.sessions()[0].expired);
     }
 
     #[tokio::test]
@@ -1729,7 +1898,7 @@ mod tests {
         let (signed_in, expired, never) = (add("In"), add("Verlopen"), add("Nooit"));
         state.add_session(signed_in, "In", "eb-1");
         state.add_session(expired, "Verlopen", "eb-2");
-        state.mark_expired(expired);
+        state.expire_for_test(expired);
         let mut todo = state.signed_out_accounts();
         todo.sort();
         let mut expected = vec![expired, never];
