@@ -57,6 +57,10 @@
       "value": "412,61 op «4390 Overige autokosten», btw «BTW hoog 21%»"
     },
     {
+      "label": "Btw",
+      "value": "71,61"
+    },
+    {
       "label": "Totaal",
       "value": "412,61"
     },
@@ -88,7 +92,7 @@
       }
     ],
     "payments": [],
-    "vat": null,
+    "vat": "7161",
     "bank": {
       "id": "771",
       "day": "2026-12-21",

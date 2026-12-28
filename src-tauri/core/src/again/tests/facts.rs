@@ -104,8 +104,15 @@ async fn a_btw_that_is_not_sure_is_not_said() {
         (
             "incl",
             json!([regel(1.01, "HOOG_INK_21")]),
-            Value::Null,
+            json!("18"),
             json!("101"),
+        ),
+        // By line it is 34,72 and together 34,71.
+        (
+            "incl",
+            json!([regel(100.0, "HOOG_INK_21"), regel(100.0, "HOOG_INK_21")]),
+            Value::Null,
+            json!("20000"),
         ),
         (
             "excl",
@@ -637,10 +644,19 @@ async fn an_edit_does_not_take_the_btw_away() {
         (
             json!({"bedragen": "incl"}),
             vec![
-                "Btw: rekent e-Boekhouden uit",
+                "Btw: 17,36",
                 "Btw was: 21,00",
                 "Totaal: 100,00",
                 "Totaal was: 121,00",
+            ],
+            false,
+        ),
+        (
+            json!({"bedragen": "incl", "regels": regels(&[(100.0, "HOOG_INK_21"), (100.0, "HOOG_INK_21")])}),
+            vec![
+                "Btw: rekent e-Boekhouden uit",
+                "Btw was: 21,00",
+                "Totaal: 200,00",
             ],
             false,
         ),

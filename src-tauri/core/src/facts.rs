@@ -207,6 +207,33 @@ pub fn vat_on(lines: &[(i64, i64)]) -> Option<i64> {
     (up < 49 && down < 49).then_some(vat)
 }
 
+/// The btw in lines whose amounts have it in them. e-Boekhouden rounds the amount without btw and the rest is btw: 100,00 with 21% was booked as
+/// 82,64 and 17,36, and not as the 17,35 that 21% of 82,64 is (seen in bookings, 28 December 2026). Whether it does so by line or for more lines
+/// together was not seen, so it is said only when that gives the same. `lines`: the cents, the percentage. `None`: only e-Boekhouden can say it.
+pub fn vat_in(lines: &[(i64, i64)]) -> Option<i64> {
+    // What is left over is counted in parts of a cent that both 1,09 and 1,21 divide.
+    const PARTS: i64 = 100 * 109 * 121;
+    let (mut vat, mut up, mut down) = (0i64, 0i64, 0i64);
+    for (cents, percentage) in lines {
+        let whole = 100 + percentage;
+        if PARTS % whole != 0 {
+            return None;
+        }
+        let hundred = cents.checked_mul(100)?;
+        // Never just between two cents: 1,09 and 1,21 do not divide so.
+        let without = hundred.checked_add(whole / 2 * hundred.signum())? / whole;
+        let over = (without * whole - hundred) * (PARTS / whole);
+        if over > 0 {
+            up += over
+        } else {
+            down -= over
+        }
+        vat = vat.checked_add(cents - without)?;
+    }
+    let near_half = PARTS / 100 * 49;
+    (up < near_half && down < near_half || lines.len() == 1).then_some(vat)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -240,34 +267,74 @@ mod tests {
         assert_eq!(vat_on(&[(i64::MAX, 21)]), None);
     }
 
-    /// Every way the lines can be taken together gives what was said.
+    /// The first two as they stood in bookings of e-Boekhouden, the rest by the same rule. Nothing where the lines together can give
+    /// another cent.
+    #[test]
+    fn the_btw_in_an_amount_is_what_is_left_of_it() {
+        for (cents, percentage, vat) in [
+            (10_000, 21, 1_736),
+            (50_000, 21, 8_678),
+            (101, 21, 18),
+            // Nearly between two cents. One line by itself is sure all the same.
+            (49, 21, 9),
+            (170, 21, 30),
+            (10_900, 9, 900),
+            (5_000, 0, 0),
+            (-10_000, 21, -1_736),
+        ] {
+            assert_eq!(vat_in(&[(cents, percentage)]), Some(vat), "{cents}");
+        }
+        assert_eq!(vat_in(&[]), Some(0));
+        assert_eq!(
+            vat_in(&[(12_100, 21), (10_900, 9), (5_000, 0)]),
+            Some(3_000)
+        );
+        // 82,64 twice, and 165,29 together.
+        assert_eq!(vat_in(&[(10_000, 21), (10_000, 21)]), None);
+        assert_eq!(vat_in(&[(10_000, 6)]), None, "it is not known here");
+        assert_eq!(vat_in(&[(i64::MAX, 21)]), None);
+    }
+
+    /// Every way the lines can be taken together gives what was said, with the btw in the amounts and without it.
     #[test]
     fn a_btw_that_was_said_holds_for_every_grouping() {
-        let near = |hundredths: i64| (hundredths + 50 * hundredths.signum()) / 100;
+        // Lines of another percentage are never rounded as one amount, but what is left of them can be: so in parts all divide.
+        const PARTS: i64 = 100 * 109 * 121;
+        let near = |parts: i64| (parts + PARTS / 2 * parts.signum()) / PARTS;
+        let on = |(cents, p): (i64, i64)| cents * p * (PARTS / 100);
+        let without = |(cents, p): (i64, i64)| cents * 100 * (PARTS / (100 + p));
         let mut seed = 7u64;
         let mut next = |most: u64| {
             seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
             (seed >> 33) % most
         };
-        let mut said = 0;
+        let (mut said_on, mut said_in) = (0, 0);
         for _ in 0..20_000 {
             let lines: Vec<(i64, i64)> = (0..1 + next(4))
                 .map(|_| (next(40_000) as i64 - 10_000, [0, 9, 21][next(3) as usize]))
                 .collect();
-            let Some(vat) = vat_on(&lines) else { continue };
-            said += 1;
+            let whole: i64 = lines.iter().map(|(cents, _)| cents).sum();
+            let (on_them, in_them) = (vat_on(&lines), vat_in(&lines));
+            said_on += usize::from(on_them.is_some());
+            said_in += usize::from(in_them.is_some());
             for groups in 0..1u64 << lines.len() {
-                let sum = |which: u64| -> i64 {
-                    let of = lines
-                        .iter()
-                        .enumerate()
-                        .filter(|(at, _)| groups >> at & 1 == which);
-                    of.map(|(_, (cents, p))| cents * p).sum()
+                let rounded = |of: &dyn Fn((i64, i64)) -> i64| -> i64 {
+                    let sum = |which: u64| -> i64 {
+                        let these = lines.iter().enumerate();
+                        let these = these.filter(|(at, _)| groups >> at & 1 == which);
+                        these.map(|(_, line)| of(*line)).sum()
+                    };
+                    near(sum(0)) + near(sum(1))
                 };
-                assert_eq!(near(sum(0)) + near(sum(1)), vat, "{lines:?} {groups:b}");
+                if let Some(vat) = on_them {
+                    assert_eq!(rounded(&on), vat, "{lines:?} {groups:b}");
+                }
+                if let Some(vat) = in_them {
+                    assert_eq!(whole - rounded(&without), vat, "{lines:?} {groups:b}");
+                }
             }
         }
-        assert!(said > 5_000, "{said}");
+        assert!(said_on > 5_000 && said_in > 5_000, "{said_on} {said_in}");
     }
 
     #[test]

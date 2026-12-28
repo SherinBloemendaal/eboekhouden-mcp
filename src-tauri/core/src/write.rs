@@ -1503,11 +1503,13 @@ pub fn booking_facts(body: &Value, books: &Books, bankregel: Option<&Bankregel>)
         None
     } else if none {
         Some(0)
-    } else if with_vat {
-        // 1,01 with 21% in it is 17 cents or 18, by what is rounded first, and that is written nowhere.
-        None
     } else {
-        known.as_ref().and_then(|known| facts::vat_on(known))
+        let of = if with_vat {
+            facts::vat_in
+        } else {
+            facts::vat_on
+        };
+        known.as_deref().and_then(of)
     };
     let total = if soort.is_betaling() || none || (with_vat && known.is_some()) {
         Some(sum)

@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -46,11 +47,22 @@ impl Asked {
 
 /// What was found, by the number of the proposal.
 #[derive(Default)]
-pub struct Pasts(Mutex<HashMap<u64, (Asked, Value)>>);
+pub struct Pasts {
+    found: Mutex<HashMap<u64, (Asked, Value)>>,
+    /// How many changes went to e-Boekhouden.
+    changes: AtomicU64,
+}
 
 impl Pasts {
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<u64, (Asked, Value)>> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+        self.found.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A change of this company was sent (`EbMcp::sending`, where every one passes). It can be the first mutation of a relation that was new, for which another one waits.
+    pub fn changed(&self, account: Uuid) {
+        self.changes.fetch_add(1, Ordering::SeqCst);
+        self.lock()
+            .retain(|_, (asked, past)| asked.account != account || past["new"] != true);
     }
 
     /// As the contract has it. Null when nobody looked, or that did not work.
@@ -65,9 +77,13 @@ impl Pasts {
             .map_or(Value::Null, |(_, past)| past.clone())
     }
 
-    fn keep(&self, state: &AppState, id: u64, found: (Asked, Value)) {
+    /// `changes`: how many there were before it was read.
+    fn keep(&self, state: &AppState, id: u64, found: (Asked, Value), changes: u64) {
         let mut all = self.lock();
         all.retain(|id, _| state.approvals.open_of(*id).is_some());
+        if found.1["new"] == true && self.changes.load(Ordering::SeqCst) != changes {
+            return;
+        }
         all.insert(id, found);
     }
 
@@ -81,11 +97,11 @@ pub async fn read(state: &AppState, id: u64) {
     let Some(asked) = state.approvals.whole(id).as_ref().and_then(Asked::of) else {
         return;
     };
+    let changes = state.pasts.changes.load(Ordering::SeqCst);
     let found = crate::state::without_signing_in(last(state, asked)).await;
-    if let Some(last) = found {
-        // Whether there is really nothing cannot be told from an empty list: nobody knows whether e-Boekhouden keeps it to a period.
-        let past = json!({"new": false, "last": last});
-        state.pasts.keep(state, id, (asked, past));
+    if let Some((new, last)) = found {
+        let past = json!({"new": new, "last": last});
+        state.pasts.keep(state, id, (asked, past), changes);
     }
 }
 
@@ -96,13 +112,17 @@ struct Row {
     total: i64,
 }
 
-/// The last ones of the same kind, the newest first. `None` when it cannot be told.
-async fn last(state: &AppState, asked: Asked) -> Option<Vec<Value>> {
+/// Whether the relation has no mutation at all, and the last ones of the same kind, the newest first. `None` when it cannot be told.
+///
+/// Without a period in the query e-Boekhouden gives those of all years, from the first one on, also of one relation: so it was in two
+/// administrations on 28 December 2026, over four years. So an empty list is one of a relation that is new.
+async fn last(state: &AppState, asked: Asked) -> Option<(bool, Vec<Value>)> {
     let query = crate::tools::mutations_of(asked.relation);
     let list = get(state, asked.account, "mutatie/gridtable", &query).await?;
     let list = crate::tools::named_rows(list);
+    let none = list.get("rowCount").and_then(Value::as_u64) == Some(0);
     let list = list.get("data")?.as_array()?;
-    // In which order they come is not known, so with a full page the newest can be missing.
+    // They come by their number and not by their day, so with a full page the newest can be missing.
     if list.len() >= crate::tools::MAX_ROWS as usize {
         return None;
     }
@@ -122,7 +142,7 @@ async fn last(state: &AppState, asked: Asked) -> Option<Vec<Value>> {
     rows.sort_by(|a, b| (&b.day, b.number).cmp(&(&a.day, a.number)));
     rows.truncate(MOST);
     if rows.is_empty() {
-        return Some(Vec::new());
+        return Some((none && list.is_empty(), Vec::new()));
     }
     // The look read these a moment ago.
     let books = state.books_of(asked.account)?;
@@ -142,7 +162,7 @@ async fn last(state: &AppState, asked: Asked) -> Option<Vec<Value>> {
             "ledgers": ledgers,
         })
     });
-    Some(told.collect())
+    Some((false, told.collect()))
 }
 
 /// What a mutation was booked on, each once.

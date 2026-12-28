@@ -3685,6 +3685,8 @@ impl EbMcp {
             None => call.await,
         };
         self.went(run, first, &call);
+        #[cfg(unix)]
+        self.state.pasts.changed(run.account.id);
         if let (true, Some(write)) = (first, &run.write) {
             write.progress().held = held.lock().unwrap_or_else(|e| e.into_inner()).take();
         }
