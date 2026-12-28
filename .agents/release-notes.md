@@ -11,7 +11,7 @@ back to a list of commit titles, which is not what a release should show.
 
 ## Format
 
-Dutch, in at most two sections, in this order. Leave a section out when it has nothing.
+Dutch, in at most three sections, in this order: Nieuw, Opgelost, and Goed om te weten for what somebody has to know or do. Leave a section out when it has nothing.
 
 ```markdown
 ## Nieuw
