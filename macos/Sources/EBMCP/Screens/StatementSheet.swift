@@ -119,7 +119,7 @@ struct StatementSheet: View {
     private var footer: some View {
         VStack(alignment: .leading, spacing: 12) {
             if returning {
-                ReturnBox(client: client, busy: busy == .giveBack, statement: true, remark: $remark, send: giveBack) {
+                ReturnBox(client: client, busy: busy == .giveBack, statement: true, remark: $remark, held: adding, send: giveBack) {
                     withAnimation(.easeOut(duration: 0.2)) { returning = false }
                 }
                 .transition(Motion.slide(.bottom))

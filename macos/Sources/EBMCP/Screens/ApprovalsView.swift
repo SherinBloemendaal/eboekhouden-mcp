@@ -176,7 +176,12 @@ struct QueuePane: View {
         // Each box begins empty.
         .onChange(of: returning) { _, now in if now != nil { remark = "" } }
         .onChange(of: app.openApproval, initial: true) { openAsked() }
-        .onChange(of: checking) { openAsked() }
+        .onChange(of: checking) { _, sheet in
+            guard sheet == nil else { return }
+            // Answered elsewhere while the sheet was open: nothing to choose any more, now or later.
+            if let id = app.openApproval, !queue.contains(where: { $0.id == id }) { app.openApproval = nil }
+            openAsked()
+        }
         // One row per change, so they are told apart at a
         // glance. It stays open while the batch runs, with Goedkeuren busy.
         // Presented with its item, so the sheet keeps its content while it closes instead of shrinking to nothing.
@@ -192,11 +197,12 @@ struct QueuePane: View {
     }
 
     /// Chooses the change that was asked for, from a notification for one. Not under the statement sheet: that stays about its own
-    /// change, with the box and the text in it, and this one is chosen when it closes.
+    /// change, with the box and the text in it, and this one is chosen when it closes. Not while a remark is being written either,
+    /// also not once that is done: the answers would then be about another change than the one just looked at. It is in the list.
     private func openAsked() {
         guard checking == nil, let id = app.openApproval, queue.contains(where: { $0.id == id }) else { return }
-        current = id
         app.openApproval = nil
+        if returning == nil { current = id }
     }
 
     private var list: some View {
@@ -232,7 +238,8 @@ struct QueuePane: View {
         Task {
             do {
                 try await app.giveBack(proposal.id, remark: remark)
-                returning = nil
+                // Meanwhile the box of another change can have been opened.
+                if returning == proposal.id { returning = nil }
                 feedback = (.ok, "Voorstel \(proposal.id) is teruggestuurd naar \(proposal.client) met je opmerking. Er is niets gewijzigd in e-Boekhouden.")
             } catch {
                 feedback = (.bad, "\(proposal.title): \(message(of: error))")
@@ -536,6 +543,8 @@ struct ReturnBox: View {
     /// closer together and its field starts with fewer lines, and only then what is above the buttons scrolls.
     var room: CGFloat = .infinity
     @Binding var remark: String
+    /// Something lies over it that takes the keys: Cmd+Return is not for this one then.
+    var held = false
     let send: (String) -> Void
     let cancel: () -> Void
     @State private var askedHeight: CGFloat = 120
@@ -614,6 +623,8 @@ struct ReturnBox: View {
                 .disabled(busy)
                 .onChange(of: remark) { _, text in if text.count > 2000 { remark = String(text.prefix(2000)) } }
                 .onKeyPress(.escape) { cancel(); return .handled }
+                // Return ends the typing in a field like this and selects all of it.
+                .onSubmit { Task { await Self.cursorToEnd(of: remark) } }
         }
     }
 
@@ -629,7 +640,7 @@ struct ReturnBox: View {
         }
         .buttonStyle(.borderedProminent)
         .keyboardShortcut(.return, modifiers: .command)
-        .disabled(busy || remark.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        .disabled(busy || held || remark.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     private var promise: some View {
