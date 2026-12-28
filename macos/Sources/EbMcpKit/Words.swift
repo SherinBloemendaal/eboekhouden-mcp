@@ -1,8 +1,8 @@
 import Foundation
 
-/// The app's short texts that depend on numbers or time, the same as the Vue app writes them (`src/lib`).
+/// The app's short texts that depend on numbers or time.
 public enum Words {
-    /// "net", "12 min", "2 u", "2 u 30 min" (`since` in accounts.ts).
+    /// "net", "12 min", "2 u", "2 u 30 min".
     public static func since(_ milliseconds: UInt64, now: UInt64) -> String {
         let minutes = now > milliseconds ? (now - milliseconds) / 60_000 : 0
         if minutes < 1 { return "net" }
@@ -12,7 +12,7 @@ public enum Words {
         return rest == 0 ? "\(hours) u" : "\(hours) u \(rest) min"
     }
 
-    /// "Zojuist ingelogd", "12 min ingelogd" (`sessionAge` in accounts.ts).
+    /// "Zojuist ingelogd", "12 min ingelogd".
     public static func sessionAge(startedAt: UInt64, now: UInt64) -> String {
         now < startedAt + 60_000 ? "Zojuist ingelogd" : "\(since(startedAt, now: now)) ingelogd"
     }
@@ -28,7 +28,7 @@ public enum Words {
     /// A text in which "e-Boekhouden" never breaks after its "e-": with a hyphen that does not break.
     public static func whole(_ text: String) -> String { text.replacingOccurrences(of: "e-Boekhouden", with: "e\u{2011}Boekhouden") }
 
-    /// "1 wijziging wacht op je akkoord" (`waitingText` in approvals.ts).
+    /// "1 wijziging wacht op je akkoord".
     public static func waiting(_ count: Int) -> String {
         count == 1 ? "1 wijziging wacht op je akkoord" : "\(count) wijzigingen wachten op je akkoord"
     }
@@ -48,7 +48,7 @@ public enum Words {
         return parts.joined(separator: " ")
     }
 
-    /// What restarting into an update costs, as the Vue app's update question says it.
+    /// What restarting into an update costs.
     public static func restartWarning(signedIn labels: [String]) -> String {
         guard !labels.isEmpty else { return "EB MCP start daarna opnieuw. Lopende aanroepen maken eerst af." }
         let names = labels.count == 1 ? labels[0] : labels.dropLast().joined(separator: ", ") + " en " + labels[labels.count - 1]
@@ -77,7 +77,7 @@ public enum Words {
         }
     }
 
-    /// The letters in an account's avatar (`initials` in accounts.ts): the first letters of the first two words,
+    /// The letters in an account's avatar: the first letters of the first two words,
     /// or the first two letters of a single word. "De Korenbloem" gives "DK", "Groenrijk" gives "GR".
     public static func initials(_ label: String) -> String {
         let words = label.split(whereSeparator: \.isWhitespace)

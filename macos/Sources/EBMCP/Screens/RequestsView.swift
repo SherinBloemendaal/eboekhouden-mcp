@@ -492,7 +492,7 @@ private struct EntryDetail: View {
             }
         }
         .task(id: "\(entry.id) \(entry.mcp?.waitEndedAt ?? 0)") { readAnswer() }
-        // Read again when this entry changes and whenever the log moves (`RequestsView.vue` reads on every change), so a
+        // Read again when this entry changes and whenever the log moves, so a
         // call that goes from waiting to refused or done shows its new result.
         .task(id: entry) { await readFull() }
         .onChange(of: app.log) { Task { await readFull() } }

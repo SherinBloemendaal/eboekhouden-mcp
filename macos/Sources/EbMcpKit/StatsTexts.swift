@@ -32,7 +32,7 @@ public struct Bar: Identifiable, Sendable {
     public var total: UInt32 { eb + mcp + errors }
 }
 
-/// The sums of the Dashboard, as `src/lib/log.ts` and `DashboardView.vue` have them.
+/// The sums of the Dashboard.
 public enum StatsTexts {
     static let hour: UInt64 = 3_600_000
 

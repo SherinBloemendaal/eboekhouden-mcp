@@ -1,8 +1,7 @@
 import AppKit
 
 /// 1Password's consent prompt and Touch ID take the focus. Without a Dock icon EB MCP then sits behind other apps and
-/// looks gone, so its open windows come back to the front, as the Tauri app does (src-tauri/src/app.rs,
-/// `refocus_after_prompt`). Unless the user went on to another app meanwhile: then whatever they are typing in keeps
+/// looks gone, so its open windows come back to the front. Unless the user went on to another app meanwhile: then whatever they are typing in keeps
 /// the focus.
 enum Refocus {
     /// `panelSignin`: a sign-in started from the menu bar panel still runs. The prompt closed the panel (it closes

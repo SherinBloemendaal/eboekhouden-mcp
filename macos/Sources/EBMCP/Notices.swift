@@ -12,8 +12,8 @@ struct Notices: ViewModifier {
             if !(app.screen ?? .dashboard).hostsBanners { Banners(app: app) }
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                // Over the page, under the banners: as the Vue app's ToastStack in .content-area (AppShell.vue), 8
-                // points from the top and 16 from the right, so a toast never covers a banner's button.
+                // Over the page, under the banners: 8 points
+                // from the top and 16 from the right, so a toast never covers a banner's button.
                 .overlay(alignment: .topTrailing) {
                     ToastStack(app: app)
                         .padding(.trailing, 16)

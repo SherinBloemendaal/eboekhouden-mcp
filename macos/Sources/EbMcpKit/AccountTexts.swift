@@ -1,6 +1,6 @@
 import Foundation
 
-/// One kind of change an account sets a level for, as the app names it (`KINDS` in accounts.ts).
+/// One kind of change an account sets a level for, as the app names it.
 public struct RightKind: Identifiable, Sendable {
     public let id: WritableKeyPath<Rights, Level> & Sendable
     public let label: String
@@ -9,7 +9,7 @@ public struct RightKind: Identifiable, Sendable {
     public let levels: [Level]
 }
 
-/// One of the usual choices in one click (`PRESETS` in accounts.ts).
+/// One of the usual choices in one click.
 public struct RightsPreset: Identifiable, Sendable {
     public let id: String
     public let label: String
@@ -92,7 +92,7 @@ public enum AccountTexts {
         return ![.done, .failed, .unknown, .cancelled].contains(step)
     }
 
-    /// What removing an account does, as its confirmation says it (AccountsView.vue).
+    /// What removing an account does, as its confirmation says it.
     public static func removeText(store: CredentialStore) -> String {
         var text = "EB MCP vergeet de sessie van dit account"
         text += store == .system ? " en haalt het wachtwoord uit je sleutelhanger." : "."
@@ -155,14 +155,14 @@ public enum AccountTexts {
     }
 }
 
-/// One row of a sign-in's steps (`SigninSteps.vue`).
+/// One row of a sign-in's steps.
 public struct SigninRow: Equatable, Sendable {
     public enum State: Sendable { case done, running, waiting, failed }
     public let label: String
     public let state: State
 }
 
-/// Follows a sign-in's steps as the core reports them, the way `SigninSteps.vue` does: the code row only appears
+/// Follows a sign-in's steps as the core reports them: the code row only appears
 /// when e-Boekhouden asked for a code.
 public struct SigninProgress: Sendable {
     private static let order: [SigninStep] = [.credentials, .submit, .code, .administration]

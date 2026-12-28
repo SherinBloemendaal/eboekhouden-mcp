@@ -87,7 +87,7 @@ pub enum NotStarted {
     Nothing,
 }
 
-/// Things the UI should hear about. lib.rs forwards them as Tauri events.
+/// Things the UI should hear about.
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum AppEvent {
@@ -127,10 +127,10 @@ pub struct AppState {
     pub pasts: crate::owner::past::Pasts,
     /// The ledgers of each account as they were read last, for their names alone.
     books: Mutex<HashMap<Uuid, Arc<crate::write::Books>>>,
-    /// Starts a sign-in the way the app's own button does. Set once the app runs (lib.rs).
+    /// Starts a sign-in the way the app's own button does. Set once the service runs.
     sign_in: OnceLock<Box<dyn Fn(Uuid) + Send + Sync>>,
     /// How long a tool call waits for the user's approval, in seconds; 0 when it answers at once with status
-    /// wacht (Instellingen, Wacht op akkoord in de aanroep). Set by lib.rs from the settings.
+    /// wacht (Instellingen, Wacht op akkoord in de aanroep). Set from the settings.
     approval_wait_secs: AtomicU64,
     /// How long contents are kept (Instellingen, Bewaren; on a server its settings).
     keep: std::sync::Mutex<Keep>,

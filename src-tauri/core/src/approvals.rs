@@ -2144,7 +2144,7 @@ impl Default for Approvals {
 }
 
 /// Where the history lives in the app's config folder. Development builds keep their own file, as the
-/// request log does, so a `tauri dev` run never touches the installed app's history.
+/// request log does, so a debug build never touches the installed app's history.
 pub fn history_file(dir: &Path) -> PathBuf {
     dir.join(if cfg!(debug_assertions) {
         "dev-approvals.json.gz"

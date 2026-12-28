@@ -1,5 +1,5 @@
 //! EB MCP's core, without a window: sign-in, the e-Boekhouden API, the MCP tools, the approval queue, the
-//! request log and the client configs. The menu-bar app (the `eb-mcp` crate) puts Tauri around it, and
+//! request log and the client configs. The Mac app (`macos/`, through `eb-mcp-ffi`) puts its windows around it, and
 //! `eb-mcp-server` (`server.rs`) runs it headless, behind an MCP gateway. What a window shows goes out on
 //! `state::AppState::events`, a broadcast channel each shell subscribes to.
 

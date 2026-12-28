@@ -8,7 +8,7 @@ struct AppCommands: Commands {
     let app: AppModel
 
     var body: some Commands {
-        // As the Tauri app's About: a line on what EB MCP is, and its website.
+        // A line on what EB MCP is, and its website.
         CommandGroup(replacing: .appInfo) {
             Button("Over EB MCP") { About.show() }
             Button("Zoek naar updates…") { Updater.shared.check() }
@@ -37,7 +37,7 @@ struct AppCommands: Commands {
                 .disabled(!Updater.shared.isRunning)
         }
         // The screens and the sidebar in one group: a group placed before .sidebar disappears once .sidebar is
-        // replaced. SidebarCommands adds nothing to this menu here, so the item is the app's own, as in the Tauri menu.
+        // replaced. SidebarCommands adds nothing to this menu here, so the item is the app's own.
         CommandGroup(replacing: .sidebar) {
             ForEach(Array(Screen.allCases.enumerated()), id: \.element) { index, screen in
                 Button(screen.title) { show(screen) }

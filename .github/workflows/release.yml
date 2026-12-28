@@ -126,8 +126,8 @@ jobs:
           id="$(.github/release.sh draft)"
           echo "id=${id}" >> "${GITHUB_OUTPUT}"
 
-  # The macOS app: the native app (macos/, SwiftUI over the same Rust core), in the place of the Tauri app. Same bundle
-  # identifier, feed, update key and file names as the Tauri app had, so an installed Tauri EB MCP updates to it.
+  # The macOS app: the native app (macos/, SwiftUI over the same Rust core), in the place of the Tauri app of
+  # before 0.8. Same bundle identifier, feed, update key and file names as that one had, so an installed one updates to it.
   native-macos:
     name: Build native macOS app
     needs: version
@@ -199,7 +199,7 @@ jobs:
           set -euo pipefail
           # An ad-hoc signed app cannot be notarized: without a Developer ID the key must not be there at all.
           if [ "${NOTARIZE}" != "true" ]; then unset APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_PATH; fi
-          # The feed the Tauri app reads (scripts/release-config.mjs), so installed copies of either find this release.
+          # The feed the Tauri app read, so installed copies of either find this release.
           if [ -n "${SPARKLE_PUBLIC_KEY}" ]; then
             export SPARKLE_FEED_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/appcast.xml"
           elif [ "${TAG}" = "true" ]; then
@@ -278,7 +278,7 @@ jobs:
           if-no-files-found: error
 
   # eb-mcp-server, the server without windows (src-tauri/core/src/server.rs), as a program to run without Docker:
-  # one archive per system with the program in it. No Tauri and no WebKit: a build without the default features.
+  # one archive per system with the program in it.
   server:
     name: Build server ${{ matrix.name }}
     needs: version
@@ -338,7 +338,7 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          cargo build --release --locked --no-default-features --features server --bin eb-mcp-server --target "${TARGET}"
+          cargo build --release --locked --bin eb-mcp-server --target "${TARGET}"
           mkdir -p ../stage
           cp "target/${TARGET}/release/eb-mcp-server" ../stage/eb-mcp-server
           chmod 755 ../stage/eb-mcp-server
@@ -528,7 +528,7 @@ jobs:
           printf '%s\n' "${SPARKLE}" > artifacts/eb-mcp-macos-universal.app.tar.gz.sparkle
           gh api "repos/${GITHUB_REPOSITORY}/releases/${DRAFT}" --jq .body > update-notes.md
           gh api markdown -f text="$(cat update-notes.md)" -f mode=gfm -f context="${GITHUB_REPOSITORY}" > update-notes.html
-          node scripts/update-feeds.mjs artifacts "${TAG}" "${BUILD}" update-notes.md update-notes.html
+          node scripts/update-feed.mjs artifacts "${TAG}" "${BUILD}" update-notes.html
           .github/release.sh put "${DRAFT}" artifacts/appcast.xml
           # For a Windows app that is still installed: there is none after v0.14.2 (.github/last-windows/README.md).
           .github/release.sh put "${DRAFT}" .github/last-windows/latest.json

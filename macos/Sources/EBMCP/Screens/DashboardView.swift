@@ -38,7 +38,7 @@ struct DashboardView: View {
         }
         .navigationTitle("Dashboard")
         .toolbar {
-            // Nothing to switch between before the first call, as in the Vue app.
+            // Nothing to switch between before the first call.
             if !isEmpty {
                 ToolbarItem(placement: .principal) {
                     Picker("Periode", selection: $period) {
@@ -234,8 +234,8 @@ struct DashboardView: View {
         }
     }
 
-    /// Where the axis has a label. Today's hours are labelled at their edges, so the day runs from 00:00 to 24:00
-    /// as in the Vue app; the other views label their bars.
+    /// Where the axis has a label. Today's hours are labelled at their edges, so the day runs from 00:00 to 24:00;
+    /// the other views label their bars.
     private func axisValues(_ bars: [Bar]) -> [Double] {
         if live { return [0, Double(bars.count - 1)] }
         if period == .today { return [0, 6, 12, 18, 24].map { Double($0) - 0.5 } }

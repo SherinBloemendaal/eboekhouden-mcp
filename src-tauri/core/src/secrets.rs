@@ -153,7 +153,7 @@ impl FileStore {
 }
 
 /// Where the MCP token file lives in the app's config folder. Development
-/// builds keep their own file, so a `tauri dev` run never touches the token of
+/// builds keep their own file, so a debug build never touches the token of
 /// the installed app.
 pub fn token_file(dir: &Path) -> PathBuf {
     dir.join(if cfg!(debug_assertions) {

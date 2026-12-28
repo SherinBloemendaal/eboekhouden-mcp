@@ -98,7 +98,7 @@ plutil -replace CFBundleShortVersionString -string "$version" "$plist"
 plutil -replace CFBundleVersion -string "$build" "$plist"
 
 # Updates through Sparkle (Sources/EBMCP/Updater.swift), only in a build that is given a feed and the key its updates
-# are signed with: then the framework from .sparkle (npm run sparkle) goes into the bundle and its settings into the
+# are signed with: then the framework from .sparkle (node scripts/fetch-sparkle.mjs) goes into the bundle and its settings into the
 # Info.plist. Without them (any development build) the app has no updater at all.
 sparkle=""
 if [ -n "${SPARKLE_FEED_URL:-}" ] || [ -n "${SPARKLE_PUBLIC_KEY:-}" ]; then
@@ -106,7 +106,7 @@ if [ -n "${SPARKLE_FEED_URL:-}" ] || [ -n "${SPARKLE_PUBLIC_KEY:-}" ]; then
         || { echo "An updating build needs both SPARKLE_FEED_URL and SPARKLE_PUBLIC_KEY." >&2; exit 1; }
     [[ "$SPARKLE_PUBLIC_KEY" =~ ^[A-Za-z0-9+/]{43}=$ ]] || { echo "SPARKLE_PUBLIC_KEY is not an EdDSA public key." >&2; exit 1; }
     framework="$repo/.sparkle/Sparkle.framework"
-    [ -d "$framework" ] || { echo "No $framework: run npm run sparkle first." >&2; exit 1; }
+    [ -d "$framework" ] || { echo "No $framework: run node scripts/fetch-sparkle.mjs first." >&2; exit 1; }
     mkdir -p "$app/Contents/Frameworks"
     sparkle="$app/Contents/Frameworks/Sparkle.framework"
     ditto "$framework" "$sparkle"
@@ -128,8 +128,8 @@ if [ "$identity" = "-" ]; then
 fi
 
 # A Developer ID: every piece of code is signed by the team with the hardened runtime and a secure timestamp, inside
-# out, as Apple's notarization asks. Sparkle ships ad-hoc signed, so its helpers are signed here too, the way the
-# release workflow signs them for the Tauri app. The app gets the Tauri app's entitlements.
+# out, as Apple's notarization asks. Sparkle ships ad-hoc signed, so its helpers are signed here too. The app
+# gets the entitlements of src-tauri/Entitlements.plist.
 sign() { codesign --force --timestamp --options runtime --sign "$identity" "$@"; }
 if [ -n "$sparkle" ]; then
     versioned="$sparkle/Versions/B"

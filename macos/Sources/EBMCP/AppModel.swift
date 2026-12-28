@@ -334,7 +334,7 @@ final class AppModel {
         let launched = NSApp.isRunning && NSApp.isActive
         NSApp.setActivationPolicy(policy)
         // Changing the policy deactivates the app and sends the window behind the others, which looks like it closed.
-        // Once macOS has applied it, that window comes back to the front, as in the Tauri app (apply_dock).
+        // Once macOS has applied it, that window comes back to the front.
         // The window in front (Instellingen, where the switch is) stays in front.
         guard launched, let window = NSApp.keyWindow ?? NSApp.mainWindow else { return }
         Task {

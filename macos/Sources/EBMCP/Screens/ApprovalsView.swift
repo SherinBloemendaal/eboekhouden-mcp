@@ -173,8 +173,8 @@ struct QueuePane: View {
             current = id
             app.openApproval = nil
         }
-        // As the Vue app's confirmation (ApprovalsView.vue, Alert with .confirm-list): one row per change, so they are
-        // told apart at a glance. It stays open while the batch runs, with Goedkeuren busy, as the Vue app does.
+        // One row per change, so they are told apart at a
+        // glance. It stays open while the batch runs, with Goedkeuren busy.
         // Presented with its item, so the sheet keeps its content while it closes instead of shrinking to nothing.
         .sheet(item: Binding(get: { confirming }, set: { if $0 == nil, bulk != .approve { confirming = nil } })) { pending in
             ApproveAllSheet(
@@ -945,7 +945,7 @@ private struct ApproveAllSheet: View {
     let cancel: () -> Void
     let approve: () -> Void
 
-    /// How many rows it names, as the Vue app; the rest as "en nog N". One with a warning is always named.
+    /// How many rows it names; the rest as "en nog N". One with a warning is always named.
     private static let most = 8
     /// How high the sheet is without its rows: in a low window the rows get what is left, and the buttons stay inside it.
     @Environment(\.windowSize) private var window
@@ -1091,7 +1091,7 @@ private struct ApproveAllSheet: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// The lines under the list, as the Vue app has them.
+    /// The lines under the list.
     private var notes: [(text: String, danger: Bool)] {
         var notes: [(text: String, danger: Bool)] = []
         let danger = pending.danger

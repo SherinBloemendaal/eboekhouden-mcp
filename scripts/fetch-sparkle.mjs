@@ -1,6 +1,6 @@
 // Fetches Sparkle, the macOS update framework, into .sparkle: the framework the app bundles
-// (src-tauri/tauri.macos.conf.json) and the tools the release signs its updates with. Pinned and checked against its SHA-256,
-// so a build never runs code it did not expect. Does nothing on other systems, which update through Tauri instead.
+// (macos/scripts/build-app.sh) and the tools the release signs its updates with. Pinned and checked against its SHA-256,
+// so a build never runs code it did not expect. Does nothing on other systems.
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'

@@ -26,7 +26,7 @@ use crate::reqlog::{self, Entry, MASK, RequestLog, Snapshot};
 use crate::signin::Trace;
 
 /// Where the request log lives in the app's config folder. Development builds keep their own
-/// file, as `secrets::token_file` does, so a `tauri dev` run never touches the installed app's log.
+/// file, as `secrets::token_file` does, so a debug build never touches the installed app's log.
 pub fn log_file(dir: &Path) -> PathBuf {
     dir.join(if cfg!(debug_assertions) {
         "dev-request-log.json.gz"

@@ -1,6 +1,6 @@
 name: CI
 
-# Every push and pull request: the UI's typecheck and tests, and the Rust tests and lints on macOS and Windows.
+# Every push and pull request: the tests of the scripts, and the Rust tests and lints on macOS and Linux. The Mac app itself is tried in mac.yml.
 
 on:
   push:
@@ -15,18 +15,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  ui:
-    name: UI
+  scripts:
+    name: Scripts
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
           node-version: '24'
-          cache: npm
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
+      - run: node --test 'scripts/*.test.mjs'
       - run: python3 -m unittest discover -s scripts
       # The script release.yml hands its files on with, on a GitHub it makes up: a tag is never the first to try it.
       - run: shellcheck .github/release.sh
@@ -34,39 +31,25 @@ jobs:
       # Unchanged since v0.14.2, for a Windows app that is still installed (.github/last-windows/README.md).
       - run: echo "f8f7a1bee1d79d0e213b1e80a4cb325f8d4a50d2a310460bb2548d52e4915858  .github/last-windows/latest.json" | sha256sum --check
 
+  # On Linux as well: the server is released for it, and some of its tests are for Linux only.
   rust:
     name: Rust (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [macos-latest, ubuntu-latest]
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: '24'
-          cache: npm
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-      - run: npm ci
-      # tauri-build wants the bundled sidecar and the UI to exist.
-      - run: npm run sparkle && npm run bridge:dev && npm run build
       - run: cargo fmt --check
         working-directory: src-tauri
       - run: cargo clippy --workspace --all-targets -- -D warnings
         working-directory: src-tauri
       - run: cargo test --workspace
-        working-directory: src-tauri
-      # The server without windows is a build of its own (server.Dockerfile): no Tauri, no default features.
-      - run: cargo clippy --no-default-features --features server --bin eb-mcp-server --tests -- -D warnings
-        if: runner.os == 'macOS'
-        working-directory: src-tauri
-      # Its own tests: the workspace's tests above never build this program.
-      - run: cargo test --no-default-features --features server --bin eb-mcp-server
-        if: runner.os == 'macOS'
         working-directory: src-tauri

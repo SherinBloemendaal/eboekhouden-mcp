@@ -53,7 +53,7 @@ struct BusyLabel: View {
 enum AppImages {
     static let icon: NSImage = image("app-icon", size: NSSize(width: 128, height: 128), template: false)
 
-    /// The template picture of the menu bar item for this state (`icons/tray*.svg`), and the frame of the dots.
+    /// The template picture of the menu bar item for this state (drawn in `src-tauri/icons/tray*.svg`, made by scripts/build-icons.sh), and the frame of the dots.
     static func menubar(_ state: MenubarState, frame: Int) -> NSImage {
         let name = switch state {
         case .stopped: "tray-gestopt"

@@ -3,7 +3,7 @@ import Testing
 
 @testable import EbMcpKit
 
-/// The demo answers through the same interface as the live core, with the invented data of the Vue demo.
+/// The demo answers through the same interface as the live core, with invented data.
 @Suite struct DemoTests {
     let core = EbMcp.demo()
 
@@ -107,7 +107,7 @@ import Testing
     }
 }
 
-/// The texts that depend on numbers and time read as in the Vue app.
+/// The texts that depend on numbers and time read right.
 @Suite struct WordsTests {
     @Test func sessionAgeCountsHoursAndMinutes() {
         let start: UInt64 = 1_000_000_000
@@ -140,7 +140,7 @@ import Testing
     }
 }
 
-/// The account texts and the sign-in steps behave as in the Vue app.
+/// The account texts and the sign-in steps are right.
 @Suite struct AccountTextsTests {
     @Test func presetsAndChipsRead() {
         let free = Rights(change: .auto, delete: .ask, send: .ask, heavy: .ask)
@@ -194,7 +194,7 @@ import Testing
     }
 }
 
-/// How a sign-in ended reads as in the Vue app.
+/// How a sign-in ended reads right.
 @Suite struct TraceOutcomeTests {
     @Test func outcomesRead() {
         #expect(AccountTexts.outcome(nil).text == "Loopt")
@@ -205,7 +205,7 @@ import Testing
     }
 }
 
-/// The texts of Akkoord behave as in the Vue app.
+/// The texts of Akkoord are right.
 @Suite struct ApprovalTextsTests {
     @Test func theSelectionFollowsTheQueue() {
         #expect(ApprovalTexts.follow(before: [41, 42, 43], next: [41, 43], current: 42) == 43)
@@ -233,7 +233,7 @@ import Testing
     }
 }
 
-/// The sums of Verzoeken behave as in the Vue app.
+/// The sums of Verzoeken are right.
 @Suite struct LogTextsTests {
     @Test func durationsRead() {
         #expect(LogTexts.duration(640) == "640 ms")
@@ -285,7 +285,7 @@ import Testing
     }
 }
 
-/// The sums of the Dashboard behave as in the Vue app.
+/// The sums of the Dashboard are right.
 @Suite struct StatsTextsTests {
     @Test func barsCoverTheirPeriod() {
         let now = nowMilliseconds()
@@ -306,7 +306,7 @@ import Testing
     }
 }
 
-/// The sums and words of "Afschrift controleren" read as in the Vue app.
+/// The sums and words of "Afschrift controleren" read right.
 @Suite struct StatementTextsTests {
     private func row(_ line: UInt64, _ description: String, cents: Int64?, date: String? = "2026-11-06", included: Bool = true, out: LineOut? = nil) -> StatementRow {
         StatementRow(line: line, cells: [date ?? "", description], date: date, description: description, cents: cents, included: included, out: out, overruled: nil)
@@ -351,7 +351,7 @@ import Testing
     }
 }
 
-/// New proposals get a toast once, as in the Vue app.
+/// New proposals get a toast once.
 @Suite struct ToastQueueTests {
     @Test func onlyNewProposalsGetAToast() {
         var queue = ToastQueue()
@@ -389,7 +389,7 @@ import Testing
     }
 }
 
-/// The question before quitting says what it costs, as in the Vue app.
+/// The question before quitting says what it costs.
 @Suite struct QuitWarningTests {
     @Test func theWarningNamesWhatIsLost() {
         #expect(Words.quitWarning(running: 1, waiting: 0) == "Er loopt nog 1 aanroep van een AI-client; die krijgt dan een fout. EB MCP vergeet alle sessies.")
@@ -399,7 +399,7 @@ import Testing
     }
 }
 
-/// The question before restarting into an update names who is signed out, as in the Vue app.
+/// The question before restarting into an update names who is signed out.
 @Suite struct RestartWarningTests {
     @Test func theWarningNamesTheSessions() {
         #expect(Words.restartWarning(signedIn: []) == "EB MCP start daarna opnieuw. Lopende aanroepen maken eerst af.")
@@ -451,7 +451,7 @@ import Testing
     }
 }
 
-/// The date of a new rule starts empty, and the long list and the select-all box behave as in the Vue app.
+/// The date of a new rule starts empty, and the long list and the select-all box are right.
 @Suite struct StatementSheetLogicTests {
     @Test func aDateRuleNeedsADate() {
         var calendar = Calendar(identifier: .gregorian)

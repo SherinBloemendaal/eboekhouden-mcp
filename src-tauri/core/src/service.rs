@@ -1,6 +1,6 @@
 //! What the app does, without its windows: the stores opened, the MCP server started, the loops that save, keep
-//! sessions alive and gather new proposals, and one method per thing a button in the app does. Each shell (the
-//! Tauri app, the native macOS app through `eb-mcp-ffi`) starts one `Service` and calls it; what only a window can
+//! sessions alive and gather new proposals, and one method per thing a button in the app does. The shell (the
+//! Mac app, through `eb-mcp-ffi`) starts one `Service` and calls it; what only a window can
 //! do (open a file in its app, the Dock icon, a notification) the shell does itself through `Shell`.
 
 use std::path::{Path, PathBuf};
@@ -301,8 +301,8 @@ impl Service {
             }
         });
 
-        // A change of the queue or the history may lead to a notification and is saved. The shells forward the
-        // same events to their windows themselves.
+        // A change of the queue or the history may lead to a notification and is saved. The app forwards the
+        // same events to its windows itself.
         let mut events = self.state.events.subscribe();
         let watching = self.state.clone();
         let runtime = self.runtime.clone();

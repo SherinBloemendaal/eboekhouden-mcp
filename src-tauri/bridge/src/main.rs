@@ -483,8 +483,8 @@ fn read_token_file(path: &Path) -> Result<String, String> {
         .ok_or_else(|| "geen token in het tokenbestand; start EB MCP eerst".into())
 }
 
-/// Where EB MCP keeps its token file: its config folder, as Tauri's
-/// `app_config_dir()` gives it, plus `token.json`. Pure, so tests can feed it
+/// Where EB MCP keeps its token file: its config folder, plus
+/// `token.json`. Pure, so tests can feed it
 /// any OS and environment. None when the needed variable is missing.
 fn default_token_file(os: &str, env: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     let var = |key: &str| env(key).filter(|v| !v.is_empty()).map(PathBuf::from);

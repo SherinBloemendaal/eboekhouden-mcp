@@ -4,7 +4,7 @@ import Foundation
 
 /// How this run of the app was started.
 ///
-/// - `--demo` or `EB_MCP_DEMO=1`: the invented data of the Vue demo, no MCP server, nothing read or stored.
+/// - `--demo` or `EB_MCP_DEMO=1`: invented data, no MCP server, nothing read or stored.
 /// - Otherwise the live core, in a folder of this bundle's own and, in a debug build, on a port of its own,
 ///   so it never meets the installed EB MCP (port 47821, folder `dev.sherin.ebmcp`).
 enum Launch {

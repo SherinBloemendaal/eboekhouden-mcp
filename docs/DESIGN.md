@@ -6,7 +6,7 @@ Components. A frame with "gelijk aan de app" and a date in its name was held bes
 ## How to change a screen
 
 1. Change the frame first and look at its picture. A part that stands on more screens is changed in Components.
-2. Then change the code, in the app of the screen: `macos/Sources/EBMCP` for the Mac, `src/` for Windows.
+2. Then change the code, in `macos/Sources/EBMCP`.
 3. Build the demo, take a picture of the same state and hold it beside the frame.
 4. The same: write "gelijk aan de app" with the date in the name of the frame. Not the same on purpose: write what and why under "Not the same on purpose".
 
@@ -60,7 +60,7 @@ lapsed. Three were held beside the text in the code only: those of signing in an
 
 Every state by name, with the frame it is in, and what is not drawn and why: `docs/DESIGN-STATES.md`.
 
-The Windows app has each main screen once, drawn from its own demo. Its states are not drawn.
+The Windows app has stopped (28 December 2026). Its drawings stay on the canvas and are not kept up.
 
 ## Not the same on purpose
 

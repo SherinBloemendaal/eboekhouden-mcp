@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Decides how the release workflow signs the native app and, for a Developer ID, puts the certificate in a keychain of
-# its own that lasts for the job, and the notarization key in RUNNER_TEMP. The same checks as the Tauri job's
-# "Prepare signing" step (.github/workflows/release.yml), without Sparkle: build-app.sh signs it inside the app.
+# its own that lasts for the job, and the notarization key in RUNNER_TEMP. Sparkle is not signed
+# here: build-app.sh does that, inside the app.
 #
 # Reads APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_TEAM_ID, APPLE_API_KEY, APPLE_API_ISSUER and
 # APPLE_API_KEY_P8, TAG ("true" for a release) and RUNNER_TEMP. Writes identity=<name or -> and notarize=<true|false>

@@ -382,7 +382,7 @@ impl Signins {
 }
 
 /// What a sign-in tells the windows around it. The app shows each step and takes the focus back after a
-/// prompt (lib.rs, `app`); `eb-mcp-server` has no windows and only logs how a sign-in ended.
+/// prompt; `eb-mcp-server` has no windows and only logs how a sign-in ended.
 pub trait SigninView: Send + Sync {
     /// A step of a running sign-in, and its end.
     fn step(&self, event: &SigninEvent);
