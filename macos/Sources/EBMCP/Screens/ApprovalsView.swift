@@ -65,7 +65,9 @@ struct QueuePane: View {
     @State private var bulk: Busy?
     @State private var feedback: (tone: NoteTone, text: String)?
     @State private var confirming: Pending?
+    /// The proposal whose box "Terug naar" is open, here or in the statement sheet, and what is typed in it.
     @State private var returning: UInt64?
+    @State private var remark = ""
     /// The statement whose sheet "Afschrift controleren" is open.
     @State private var checking: UInt64?
 
@@ -113,7 +115,7 @@ struct QueuePane: View {
                         if let chosen {
                             ProposalDetail(
                                 app: app, proposal: chosen, position: (queue.firstIndex { $0.id == chosen.id } ?? 0) + 1,
-                                busy: busy[chosen.id], locked: bulk != nil, returning: $returning,
+                                busy: busy[chosen.id], locked: bulk != nil, returning: boxInQueue, remark: $remark,
                                 decide: { decide(chosen, approve: $0) }, giveBack: { giveBack(chosen, remark: $0) },
                                 checkLines: { checking = chosen.id }
                             )
@@ -139,8 +141,9 @@ struct QueuePane: View {
                 ToolbarItemGroup {
                     Button(role: .destructive) { refuseAll() } label: { BusyLabel(title: "Alles weigeren", busy: bulk == .refuse, inToolbar: true) }
                         .disabled(bulk != nil)
+                    // Its question approves on Return, the one that is being sent back as well: not while that is written.
                     Button { askApproveAll() } label: { BusyLabel(title: "Alles goedkeuren (\(queue.count))", busy: bulk == .approve, inToolbar: true) }
-                        .disabled(bulk != nil)
+                        .disabled(bulk != nil || returning != nil)
                 }
             }
         }
@@ -161,6 +164,7 @@ struct QueuePane: View {
                 StatementSheet(
                     app: app, proposal: proposal, busy: busy[proposal.id],
                     failure: feedback?.tone == .bad ? feedback?.text : nil,
+                    returning: Binding(get: { returning == proposal.id }, set: { returning = $0 ? proposal.id : nil }), remark: $remark,
                     decide: { decide(proposal, approve: $0) },
                     giveBack: { giveBack(proposal, remark: $0) },
                     close: { checking = nil }
@@ -168,6 +172,8 @@ struct QueuePane: View {
             }
         }
         .onChange(of: current) { returning = nil }
+        // Each box begins empty.
+        .onChange(of: returning) { _, now in if now != nil { remark = "" } }
         .onChange(of: app.openApproval, initial: true) { _, id in
             guard let id, queue.contains(where: { $0.id == id }) else { return }
             current = id
@@ -185,6 +191,11 @@ struct QueuePane: View {
                 approve: { approveAll(pending) }
             )
         }
+    }
+
+    /// The box as the queue shows it: not while the statement sheet lies over it and has it.
+    private var boxInQueue: Binding<UInt64?> {
+        Binding(get: { checking == nil ? returning : nil }, set: { returning = $0 })
     }
 
     private var list: some View {
@@ -230,7 +241,7 @@ struct QueuePane: View {
     }
 
     private func askApproveAll() {
-        guard !queue.isEmpty, bulk == nil else { return }
+        guard !queue.isEmpty, bulk == nil, returning == nil else { return }
         confirming = Pending(proposals: queue, signedOut: queue.filter { app.signedOut.contains($0.accountId) }.map(\.account))
     }
 
@@ -328,6 +339,7 @@ private struct ProposalDetail: View {
     let busy: QueuePane.Busy?
     let locked: Bool
     @Binding var returning: UInt64?
+    @Binding var remark: String
     let decide: (Bool) -> Void
     let giveBack: (String) -> Void
     let checkLines: () -> Void
@@ -404,7 +416,7 @@ private struct ProposalDetail: View {
         VStack(alignment: .leading, spacing: 0) {
             if returning == proposal.id {
                 ReturnBox(
-                    client: proposal.client, busy: busy == .giveBack, room: room, send: giveBack
+                    client: proposal.client, busy: busy == .giveBack, room: room, remark: $remark, send: giveBack
                 ) { returning = nil }
                 .padding(.horizontal, 16)
                 .padding(.top, low ? 8 : 16)
@@ -518,9 +530,9 @@ struct ReturnBox: View {
     /// The height there is for it, where that can be less than it needs. Its own buttons are always in sight: a low box stands
     /// closer together and its field starts with fewer lines, and only then what is above the buttons scrolls.
     var room: CGFloat = .infinity
+    @Binding var remark: String
     let send: (String) -> Void
     let cancel: () -> Void
-    @State private var remark = ""
     @State private var askedHeight: CGFloat = 120
     @FocusState private var focused: Bool
 
