@@ -30,6 +30,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::approvals::{Detail, Shown, Source};
+use crate::lock::Lock;
 use crate::logstore;
 use crate::statement::Statement;
 
@@ -297,8 +298,7 @@ fn sound(detail: &Detail, id: u64) -> Result<(), String> {
 /// The folder, open and locked.
 pub struct Folder {
     dir: PathBuf,
-    /// The lock goes with the file, also when the program is killed.
-    _lock: File,
+    _lock: Lock,
     /// Every write fails, as on a full disk.
     #[cfg(test)]
     pub full: std::sync::atomic::AtomicBool,
@@ -358,8 +358,8 @@ impl Folder {
             .write(true)
             .open(dir.join(LOCK))
             .map_err(failed)?;
-        match lock.try_lock() {
-            Ok(()) => {
+        match Lock::of(lock) {
+            Ok(lock) => {
                 let folder = Self {
                     dir,
                     _lock: lock,

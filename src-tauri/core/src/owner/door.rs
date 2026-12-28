@@ -26,6 +26,8 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::task::JoinHandle;
 
+use crate::lock::Lock;
+
 /// What to do for what only root can put right, where the command for it is not named.
 const SAYS_IT: &str = "Zet de socket opnieuw aan, dan staat er wat root moet doen: eb-mcp-server service socket on --user <naam>";
 
@@ -570,11 +572,11 @@ impl Door {
 
     /// Listens, with the lock on the folder: then a socket that is there is one of a server that ended. A second server, with a data folder
     /// of its own, could else take the place of this one.
-    fn listen(&self) -> Result<(UnixListener, std::fs::File), String> {
+    fn listen(&self) -> Result<(UnixListener, Lock), String> {
         self.check()?;
         let lock = for_us_alone_or_there(&self.folder.join("lock"))
             .map_err(|e| failed("De map van de socket is niet te gebruiken", e))?;
-        lock.try_lock()
+        let lock = Lock::of(lock)
             .map_err(|_| "Een andere server heeft deze socket al open.".to_owned())?;
         Ok((self.bind()?, lock))
     }
@@ -758,7 +760,7 @@ struct Opened {
     close: watch::Sender<bool>,
     serves: JoinHandle<()>,
     /// Held for as long as it is open.
-    _lock: std::fs::File,
+    _lock: Lock,
 }
 
 impl Opened {
@@ -829,7 +831,7 @@ pub async fn keep(data: PathBuf, calls: Calls, mut stop: watch::Receiver<bool>) 
     }
 }
 
-fn open(door: Door, listener: UnixListener, lock: std::fs::File, calls: &Calls) -> Opened {
+fn open(door: Door, listener: UnixListener, lock: Lock, calls: &Calls) -> Opened {
     let (close, mut closed) = watch::channel(false);
     let only = Only {
         listener,
@@ -1315,7 +1317,7 @@ pub(crate) mod tests {
             mark,
             close: watch::channel(false).0,
             serves: tokio::spawn(async {}),
-            _lock: for_us_alone_or_there(&door.folder.join("lock")).unwrap(),
+            _lock: Lock::on(&door.folder.join("lock"), Duration::ZERO).unwrap(),
         };
         let _first = door.bind().unwrap();
         let first = door.mark();
