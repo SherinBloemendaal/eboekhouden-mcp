@@ -1,13 +1,15 @@
 //! The account list on disk: label, username or 1Password reference,
 //! administration and which store holds the password. Never a password.
 
-use std::fs::{self, File};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+
+use crate::lock::Lock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -598,8 +600,8 @@ impl AccountStore {
     }
 
     /// The lock on the list, as long as what this gives is there. It goes with the program that has it, also when that is killed.
-    pub(crate) fn alone(&self) -> Result<File, String> {
-        crate::logstore::alone(&self.path.with_extension("lock"), LOCK_WAIT).map_err(|e| {
+    pub(crate) fn alone(&self) -> Result<Lock, String> {
+        Lock::on(&self.path.with_extension("lock"), LOCK_WAIT).map_err(|e| {
             match e.kind() {
                 std::io::ErrorKind::WouldBlock => "Een andere EB MCP wijzigt de lijst met accounts op dit moment. Er is niets gewijzigd. Probeer het zo opnieuw.".to_owned(),
                 _ => format!("De lijst met accounts is niet te wijzigen: {e}"),

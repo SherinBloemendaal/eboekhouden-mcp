@@ -863,8 +863,8 @@ fn write(home: &Path, stopped_at: Option<u64>) -> Result<(), String> {
         .map_err(|err| err.kind().to_string())
 }
 
-fn locked(home: &Path) -> Result<std::fs::File, String> {
-    crate::logstore::alone(&home.join(LOCK), Duration::from_secs(5))
+fn locked(home: &Path) -> Result<crate::lock::Lock, String> {
+    crate::lock::Lock::on(&home.join(LOCK), Duration::from_secs(5))
         .map_err(|err| err.kind().to_string())
 }
 

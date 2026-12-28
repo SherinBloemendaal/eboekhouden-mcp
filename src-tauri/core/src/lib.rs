@@ -26,6 +26,7 @@ pub mod hub;
 pub mod lenient;
 pub mod links;
 pub mod listed;
+pub mod lock;
 pub mod logstore;
 pub mod mail_text;
 pub mod mcp;
