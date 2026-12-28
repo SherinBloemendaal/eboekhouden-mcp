@@ -124,19 +124,19 @@ what the question in the client shows today.
 - A payment of more than ten relaties keeps the numbers: each name is a read, and there are 60 a minute.
 - **What waited since 0.10.0** becomes a new version at its yes, for every tool that has facts or other words now. Nothing is sent and it is asked again, as APPROVAL.md has it for another version of the program. The release notes say so. Since 0.14.1 a proposal in the words of an older version lapses at the start (APPROVAL.md).
 
-**The vat is said when it is sure and otherwise not.** e-Boekhouden works it out itself, and how it rounds is written nowhere. So:
+**The vat is said when it is sure and otherwise not.** e-Boekhouden works it out itself, and how it rounds is written nowhere. The owner let it be read once from bookings that exist (28 December 2026): with vat in the amount it rounds the amount without vat, and the rest is vat (100,00 is 82,64 and 17,36);
+without vat in the amounts it takes lines together before it rounds. By what it takes them together was not seen. So:
 
 | Lines | `vat` | `total` |
 |---|---|---|
 | All `GEEN`, or a payment | 0 | The sum |
-| With vat in the amounts | **Null.** € 1,01 with 21% is 18 cents or 17, by whether the amount without vat is rounded first | The sum, and null with a code that does more than add its percentage (a shifted vat): nothing here shows what e-Boekhouden books then |
+| With vat in the amounts, sure (`facts::vat_in`) | What is left of each amount when the rounded one without vat is taken off | The sum |
+| With vat in the amounts, not sure | Null: more lines, of which together another cent can be left than of each by itself, or a code that is not one of the five below | The sum, and null with a code that does more than add its percentage (a shifted vat): nothing here shows what e-Boekhouden books then |
 | Without vat in the amounts, sure | The sum of each rounded | The sum and the vat |
 | Without vat in the amounts, not sure | Null | Null |
 
 Sure is: each code is `HOOG_INK_21`, `HOOG_VERK_21`, `LAAG_INK_9`, `LAAG_VERK_9` or `GEEN`, has in `btwinfo/all` the percentage of its name and fits the kind of mutation; and what rounding each line leaves over, upwards together and downwards together,
-is each less than 0,49 cent. Then rounding by line, by code, by ledger or over the whole gives the same. In whole numbers. A memoriaal with any other code than `GEEN` is not sure.
-
-The mutations that exist say for each line what e-Boekhouden made of it (`btw`, `bedragExclusief`, `bedragInclusief`). A script that only reads, run by the owner, could settle the second row for good. That is a question to the owner, and until then it is null.
+is each less than 0,49 cent. Then rounding by line, by code, by ledger or over the whole gives the same. One line by itself with the vat in it is always sure: what is left of it is never just between two cents. In whole numbers. A memoriaal with any other code than `GEEN` is not sure.
 
 **`label` and `batch`** are two arguments every tool that changes something takes beside its own, read in `call_tool` where `ook_naast_voorstel` is read. They are not in what is
 kept to run the tool again, and make no other change of the same one. At most 80 characters each, one line; more is refused and not cut.
@@ -193,8 +193,8 @@ what its line in the history says (`ended_at`, `settled_at`, `said`): for this o
 
 **How each proposal can be approved** (`ways`): the chat takes only adding and changing, for half an hour, and no more once a client put the question to the user. Empty for one that could not be made anew, that ended, and for all while the owner stopped it. One that became another waits as a new version, and takes a yes as any other.
 
-**What was booked before** (`owner/past.rs`): the last three of the same kind of that relation, read when the owner looks at a proposal and never else: one call for the list, one for each to know its ledger. It is in memory, in no yes and not in `shown`. Whatever is not sure is null: a page that is full, a call that failed, nobody signed in. `new` is never true: whether e-Boekhouden
-keeps the list to a period by itself nobody has seen, and a test does not ask it.
+**What was booked before** (`owner/past.rs`): the last three of the same kind of that relation, read when the owner looks at a proposal and never else: one call for the list, one for each to know its ledger. It is in memory, in no yes and not in `shown`. Whatever is not sure is null: a page that is full, a call that failed, nobody signed in. `new` is true when
+the list is empty and says so: without a period e-Boekhouden gives the mutations of all years, also of one relation (seen in two administrations on 28 December 2026). As soon as a change of that company is sent, what said `new` goes until the next look: it can be the first mutation of that relation.
 
 **Where an answer was given** gets a field of its own in the record (`place`: `chat`, `gideon`, `window`), set by who gives it. Not guessed from the words.
 
@@ -301,7 +301,7 @@ No test calls e-Boekhouden: `EbClient` is made with an address of the test itsel
 ## What was not chosen
 
 - **Facts in `Built`:** 109 places that would say `None`.
-- **Working the vat out as e-Boekhouden's forms do and showing it always:** nobody has seen that the server of e-Boekhouden rounds like its forms.
+- **Working the vat out and showing it always:** by what e-Boekhouden takes more lines together before it rounds was not seen.
 - **Reading the pdf at the proposal:** it may mark an invoice as printed.
 - **Drawing the paper here:** a program that holds the books should not open a pdf of a stranger. Gideon does it, apart.
 - **One crate for the door, shared with mail-mcp:** the better end, but two repositories would wait for a third. The copy says where it comes from, and an issue says that they become one.
@@ -313,4 +313,4 @@ No test calls e-Boekhouden: `EbClient` is made with an address of the test itsel
 
 ## For the owner
 
-1. **What goes without a yes now** (`auto`) goes on without one. Advice: look at it once per company.
+Nothing is open. What goes without a yes (`auto`) was the last question: on 28 December 2026 the owner set booking to `ask` at every company, so no booking goes by itself now.

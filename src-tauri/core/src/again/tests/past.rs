@@ -177,12 +177,99 @@ async fn what_cannot_be_told_of_before_is_null() {
     assert_eq!(said.json()["proposal"]["before"], Value::Null);
     assert_eq!(open.proposal(id).await["before"], Value::Null);
     open.fake.answer("GET btwinfo/all", right);
-    // Nothing of this kind: not that the relation is new, for the list can be kept to a period.
+    // Nothing of this kind, but something of another: it is not new. New is a relation without any, and only when the list says so itself.
+    let paid = mutations(&[("2026-11-30", 880, 4, 964.12)]);
+    let mut no_count = mutations(&[]);
+    no_count["rowCount"] = Value::Null;
+    // It says that there are none, and gives one.
+    let mut odd = paid.clone();
+    odd["rowCount"] = json!(0);
+    for (list, new) in [
+        (paid, false),
+        (no_count, false),
+        (odd, false),
+        (mutations(&[]), true),
+    ] {
+        open.fake.answer("GET mutatie/gridtable", list);
+        assert_eq!(
+            open.looked(id).await["before"],
+            json!({"new": new, "last": []})
+        );
+    }
+}
+
+/// Two wait for a relation that is new. With the first one booked it is not new any more, and until somebody looks nothing is said.
+#[tokio::test]
+async fn a_relation_is_not_new_any_more_after_the_first_booking() {
+    let (open, first) = with_a_past().await;
+    let mut other = super::facts::wood();
+    other["factuur"] = json!("HE-26-4418");
+    let talk = open.fake.talk().await;
+    let second = talk.call("mutatie_toevoegen", other).await.id();
     open.fake.answer("GET mutatie/gridtable", mutations(&[]));
-    assert_eq!(
-        open.looked(id).await["before"],
-        json!({"new": false, "last": []})
+    for id in [first, second] {
+        assert_eq!(open.looked(id).await["before"]["new"], true);
+    }
+    assert_eq!(open.proposal(second).await["before"]["new"], true);
+    assert!(open.fake.state.approvals.decide(first, true, now_ms()));
+    open.fake.ended(first).await;
+    assert_eq!(open.fake.sent().len(), 1);
+    assert_eq!(open.proposal(second).await["before"], Value::Null);
+    // Invoices of subscriptions go another way, over the hub, and can be booked at once.
+    let mut ledgers = open.fake.answers.lock().unwrap()["GET grootboekrekening/gridtable"].clone();
+    let debtors = json!([13, "1300", "Debiteuren", "Debiteuren", false]);
+    ledgers["data"].as_array_mut().unwrap().push(debtors);
+    ledgers["rowCount"] = json!(ledgers["data"].as_array().unwrap().len());
+    open.fake.answer("GET grootboekrekening/gridtable", ledgers);
+    let columns = [
+        "id",
+        "nummer",
+        "relatie",
+        "relatieId",
+        "bedragExcl",
+        "bedragIncl",
+        "totaal",
+        "startDatum",
+        "expiratieDatum",
+        "eindDatum",
+        "per",
+    ];
+    let one = json!([[
+        1,
+        "Hosting",
+        "De Eik",
+        3,
+        12.5,
+        15.13,
+        15.13,
+        "2025-01-01T00:00:00",
+        "2026-01-01T00:00:00",
+        null,
+        "Jaar"
+    ]]);
+    open.fake
+        .answer("GET abonnement/gridtable", grid(&columns, one));
+    open.fake.answer(
+        "GET factuur/expiredabonnementencount",
+        json!({"expired": 1}),
     );
+    let all = talk.call("abonnementen_factureren", json!({})).await;
+    assert!(!all.error, "{}", all.text);
+    assert_eq!(open.looked(second).await["before"]["new"], true);
+    assert!(open.fake.state.approvals.decide(all.id(), true, now_ms()));
+    // The stand-in has no hub, so nothing was handed over and it waits again. That it was tried is enough: whoever sends cannot know more.
+    waits_again(&open, all.id()).await;
+    let tried = "POST hub/factuur/abonnementenfactureren/negotiate";
+    assert!(open.fake.asked.lock().unwrap().iter().any(|a| a == tried));
+    assert_eq!(open.proposal(second).await["before"], Value::Null);
+    // What was booked before stays: it is as true as it was.
+    open.fake.answer(
+        "GET mutatie/gridtable",
+        mutations(&[("2026-10-22", 840, 1, 77.0)]),
+    );
+    assert_eq!(open.looked(second).await["before"]["new"], false);
+    open.fake.state.pasts.changed(open.fake.account.id);
+    assert_eq!(open.proposal(second).await["before"]["new"], false);
 }
 
 /// Another proposal is about no relation, or changes one of those mutations itself.
