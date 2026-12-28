@@ -44,10 +44,13 @@ enum Launch {
     /// Demo only: `--first-week` starts with the banner of the first week, before old contents go for the first time.
     static var showsFirstWeek: Bool { isDemo && arguments.contains("--first-week") }
 
-    /// Started at login by the launch agent: EB MCP opens in the menu bar only.
+    /// Demo only: `--updated` starts as after an update, with every account signed out and the banner that says so.
+    static var showsUpdated: Bool { isDemo && arguments.contains("--updated") }
+
     /// Demo only: the menu bar panel also opens in an ordinary window, so it can be captured like the main window.
     static var showsPanelWindow: Bool { isDemo && arguments.contains("--show-panel") }
 
+    /// Started at login by the launch agent: EB MCP opens in the menu bar only.
     static var isAutostart: Bool { arguments.contains("--autostart") }
 
     /// Where EB MCP writes its log: ~/Library/Logs/<bundle identifier>.
