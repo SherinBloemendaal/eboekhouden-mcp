@@ -40,6 +40,12 @@ on:
 permissions:
   contents: read
 
+env:
+  # Whether the builds of a run are kept: for the job that publishes a release, and for who asks for them by hand. A pull request
+  # and a push to main build them to see that it goes well, and nobody takes them from there. The room for the files of
+  # workflows is one for the whole account, and when it is full no workflow can keep a file: two days, and no more than that.
+  KEEP_BUILDS: ${{ github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' }}
+
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
@@ -369,9 +375,11 @@ jobs:
           test -s "${file}.sig"
 
       - uses: actions/upload-artifact@v4
+        if: env.KEEP_BUILDS == 'true'
         with:
           name: eb-mcp-${{ matrix.name }}
           path: dist/*
+          retention-days: 2
           if-no-files-found: error
 
   # The macOS app: the native app (macos/, SwiftUI over the same Rust core), in the place of the Tauri app. Same bundle
@@ -483,9 +491,11 @@ jobs:
 
       # Named eb-mcp-*: the release job downloads it into the release.
       - uses: actions/upload-artifact@v4
+        if: env.KEEP_BUILDS == 'true'
         with:
           name: eb-mcp-macos-universal
           path: dist/*
+          retention-days: 2
           if-no-files-found: error
 
   # eb-mcp-server, the server without windows (src-tauri/core/src/server.rs), as a program to run without Docker:
@@ -655,9 +665,11 @@ jobs:
 
       # Named eb-mcp-*: the release job downloads it into the release.
       - uses: actions/upload-artifact@v4
+        if: env.KEEP_BUILDS == 'true'
         with:
           name: eb-mcp-server-${{ matrix.name }}
           path: dist/*
+          retention-days: 2
           if-no-files-found: error
 
   release:

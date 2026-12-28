@@ -81,5 +81,5 @@ jobs:
         with:
           name: pictures-of-the-mac-app
           path: ${{ runner.temp }}/pictures
-          retention-days: 14
+          retention-days: 2
           if-no-files-found: warn
