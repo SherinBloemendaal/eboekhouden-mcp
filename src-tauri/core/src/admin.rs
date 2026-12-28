@@ -720,7 +720,6 @@ mod tests {
         let cleared = history_clear(&dir).unwrap();
         assert!(cleared.starts_with("2 wijzigingen") && cleared.contains("requests clear"));
         // That one is another file, with the same words in it. When it cannot be written it does not say that they are gone.
-        #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             let may = |mode: u32| {

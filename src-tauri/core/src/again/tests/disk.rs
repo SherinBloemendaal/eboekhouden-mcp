@@ -373,7 +373,6 @@ async fn the_files_are_private_and_nothing_of_them_goes_elsewhere() {
         json!({"id": 3, "bedrijf": "De Eik", "email": "info@deeik.example", "portaalWachtwoord": "hunter2"}),
     );
     let mailed = talk.call("factuur_mailen", mail()).await.id();
-    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let mode =
@@ -835,7 +834,6 @@ async fn a_second_program_does_not_get_the_folder() {
 }
 
 /// What cannot be written down does not wait and does not leave.
-#[cfg(unix)]
 #[tokio::test]
 async fn nothing_waits_or_leaves_that_is_not_on_the_disk() {
     use std::os::unix::fs::PermissionsExt;

@@ -637,7 +637,6 @@ fn history(env_file: Option<PathBuf>, action: HistoryAction) -> Result<i32, Stri
 }
 
 /// The socket for an app of the owner that runs as another user (owner/door.rs). The server sees within seconds what is set here.
-#[cfg(unix)]
 async fn socket(env_file: Option<PathBuf>, action: SocketAction) -> Result<i32, String> {
     use eb_mcp_core::owner::door::{self, Door};
     let service = background::installed().ok().flatten();
@@ -688,11 +687,6 @@ async fn socket(env_file: Option<PathBuf>, action: SocketAction) -> Result<i32, 
         }
     }
     Ok(0)
-}
-
-#[cfg(not(unix))]
-async fn socket(_: Option<PathBuf>, _: SocketAction) -> Result<i32, String> {
-    Err("Deze socket is er alleen op een Mac en op Linux.".into())
 }
 
 fn account(env_file: Option<PathBuf>, action: Action) -> Result<i32, String> {

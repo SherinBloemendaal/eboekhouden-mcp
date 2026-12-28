@@ -152,10 +152,8 @@ pub struct AppState {
     /// The yeses of the owner in his own app, and the stop (`open_yeses`). Not there in the app with windows.
     yeses: OnceLock<Arc<crate::yes::Yeses>>,
     /// What came of those yeses.
-    #[cfg(unix)]
     tries: OnceLock<Arc<crate::owner::tries::Tries>>,
     /// What was booked before for the relation of a proposal, for the owner in his own app.
-    #[cfg(unix)]
     pub pasts: crate::owner::past::Pasts,
     /// The ledgers of each account as they were read last, for their names alone.
     books: Mutex<HashMap<Uuid, Arc<crate::write::Books>>>,
@@ -279,9 +277,7 @@ impl AppState {
             #[cfg(test)]
             after_turn: Mutex::default(),
             yeses: OnceLock::new(),
-            #[cfg(unix)]
             tries: OnceLock::new(),
-            #[cfg(unix)]
             pasts: Default::default(),
             books: Mutex::default(),
             revived: Mutex::default(),
@@ -366,12 +362,10 @@ impl AppState {
         let yeses = crate::yes::Yeses::new(data.to_path_buf(), checker, life);
         let yeses = self.yeses.get_or_init(|| Arc::new(yeses)).clone();
         self.approvals.stop_by(move || yeses.mark());
-        #[cfg(unix)]
         self.tries
             .get_or_init(|| Arc::new(crate::owner::tries::Tries::open(data, &self.approvals)));
     }
 
-    #[cfg(unix)]
     pub fn tries(&self) -> Option<&Arc<crate::owner::tries::Tries>> {
         self.tries.get()
     }
@@ -437,13 +431,12 @@ impl AppState {
     }
 
     /// The time in seconds since 1970, when it can be believed for throwing something away.
-    #[cfg(unix)]
     pub(crate) fn believed_s(&self) -> Option<u64> {
         self.clock.see(now_ms()).map(|now| now / 1000)
     }
 
     /// As after the week in which the clock proved itself.
-    #[cfg(all(test, unix))]
+    #[cfg(test)]
     pub(crate) fn believe_the_clock(&self) {
         self.clock.believe(now_ms());
     }
@@ -555,7 +548,6 @@ impl AppState {
     }
 
     /// How long the owner waits for a look (`owner::api::LOOK`).
-    #[cfg(unix)]
     pub fn look_wait(&self) -> Duration {
         #[cfg(test)]
         if let Some(wait) = *self.look_wait.lock().unwrap() {

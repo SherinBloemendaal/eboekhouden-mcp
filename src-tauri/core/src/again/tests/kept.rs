@@ -28,7 +28,7 @@ fn on_the_disk(dir: &std::path::Path) -> String {
             all += &on_the_disk(&path);
             continue;
         }
-        // The lock holds nothing, and Windows lets nobody else read it.
+        // The lock holds nothing.
         if path.ends_with("lock") || path.ends_with("accounts.json") {
             continue;
         }

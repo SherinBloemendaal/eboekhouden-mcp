@@ -296,7 +296,6 @@ impl Server {
         // What is tried here is never so long that it cannot be asked.
         let questions = questions.unwrap_or_else(|| panic!("{}: not asked", proposal.tool));
         pieces.extend(questions.into_iter().map(|q| ("question".to_owned(), q)));
-        #[cfg(unix)]
         {
             let whole = self.state.approvals.whole(proposal.id).unwrap();
             let whole = crate::owner::shapes::shown(&whole);

@@ -91,7 +91,6 @@ impl Config {
     }
 
     /// What this server goes by, to see who can change it.
-    #[cfg(unix)]
     fn ground<'a>(
         &'a self,
         program: &'a Path,
@@ -422,8 +421,6 @@ fn default_data(var: &impl Fn(&str) -> Option<String>) -> Result<PathBuf, String
     let folder = |name: &str| given(var, name).map(PathBuf::from);
     let base = if cfg!(target_os = "macos") {
         folder("HOME").map(|home| home.join("Library").join("Application Support"))
-    } else if cfg!(windows) {
-        folder("APPDATA")
     } else {
         folder("XDG_DATA_HOME")
             .filter(|data| data.is_absolute())
@@ -438,21 +435,16 @@ fn default_data(var: &impl Fn(&str) -> Option<String>) -> Result<PathBuf, String
 /// Makes `dir` when it is not there yet, for its user only: it holds the account list, the request log and
 /// the approval history. A folder that exists is left as it is.
 fn make_private(dir: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
     if dir.is_dir() {
         return Ok(());
     }
     let failed = |e: std::io::Error| format!("de map {} is niet te maken: {e}", dir.display());
     std::fs::create_dir_all(dir).map_err(failed)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(failed)?;
-    }
-    Ok(())
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(failed)
 }
 
 /// Lets only the yes of the owner count from now on, when nobody but root and the server itself can change what it goes by.
-#[cfg(unix)]
 pub fn approved_by_owner(config: &mut Config, env_file: Option<&Path>) -> Result<(), String> {
     let program = std::env::current_exe()
         .map_err(|e| format!("Het pad van dit programma is niet te vinden: {e}"))?;
@@ -460,11 +452,6 @@ pub fn approved_by_owner(config: &mut Config, env_file: Option<&Path>) -> Result
     crate::owner::ground::check(&config.ground(&program, env_file, &checker))?;
     config.owner_approval = true;
     Ok(())
-}
-
-#[cfg(not(unix))]
-pub fn approved_by_owner(_: &mut Config, _: Option<&Path>) -> Result<(), String> {
-    Err("Akkoord van de eigenaar kan alleen op een Mac en op Linux.".into())
 }
 
 fn list(value: &str) -> Vec<String> {
@@ -582,7 +569,6 @@ pub async fn run(mut config: Config, accounts: AccountStore) -> Result<(), Strin
     state.set_stays(stays);
     // Without one there is nothing to check a yes of the owner with, so none is taken.
     state.open_yeses(&config.data, config.checker());
-    #[cfg(unix)]
     if config.owner_approval && !matches!(crate::owner::door::door(&config.data), Ok(Some(_))) {
         log::warn!(
             "alleen een akkoord van de eigenaar telt, maar de socket voor Gideon staat uit: wat er wacht ziet hij nergens (service socket on)"
@@ -682,7 +668,6 @@ pub async fn run(mut config: Config, accounts: AccountStore) -> Result<(), Strin
     }
 
     // The lock on the proposals is ours by now, so a socket that is there is one of a server that ended.
-    #[cfg(unix)]
     let owner = {
         let (stop, stops) = tokio::sync::watch::channel(false);
         let serving = state.clone();
@@ -703,7 +688,6 @@ pub async fn run(mut config: Config, accounts: AccountStore) -> Result<(), Strin
         served = mcp::serve_at(config.listen, router) => served.map_err(|e| format!("de server stopte: {e}")),
         _ = stopped() => Ok(()),
     };
-    #[cfg(unix)]
     {
         let _ = owner.0.send(true);
         let _ = owner.1.await;
@@ -741,21 +725,14 @@ async fn open_approvals(approvals: &approvals::Approvals, data: &Path) -> Result
 
 /// Resolves when the process is asked to stop (SIGTERM from Docker, or Ctrl-C).
 async fn stopped() {
-    #[cfg(unix)]
-    {
-        use tokio::signal::unix::{SignalKind, signal};
-        let mut term = match signal(SignalKind::terminate()) {
-            Ok(term) => term,
-            Err(_) => return std::future::pending().await,
-        };
-        tokio::select! {
-            _ = term.recv() => {}
-            _ = tokio::signal::ctrl_c() => {}
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = tokio::signal::ctrl_c().await;
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut term = match signal(SignalKind::terminate()) {
+        Ok(term) => term,
+        Err(_) => return std::future::pending().await,
+    };
+    tokio::select! {
+        _ = term.recv() => {}
+        _ = tokio::signal::ctrl_c() => {}
     }
 }
 
@@ -818,7 +795,6 @@ mod tests {
     }
 
     /// The option gives the server what checks a yes, and what it goes by is held to who can change it.
-    #[cfg(unix)]
     #[test]
     fn what_the_owner_approves_by_follows_from_the_settings() {
         use crate::state::ClientApproval;
@@ -899,26 +875,21 @@ mod tests {
     fn keeps_its_files_in_the_users_own_folder_without_a_data_folder() {
         let home = std::env::temp_dir().join(format!("eb-mcp-server-home-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&home).unwrap();
-        let roaming = home.join("AppData");
         let env: HashMap<&str, String> = [
             ("EB_MCP_TOKEN", "x".repeat(40)),
             ("EB_MCP_DATA", "  ".to_owned()),
             ("HOME", home.display().to_string()),
-            ("APPDATA", roaming.display().to_string()),
         ]
         .into();
         let (config, accounts) = Config::from(|n| env.get(n).cloned()).unwrap();
         let expected = if cfg!(target_os = "macos") {
             home.join("Library/Application Support/eb-mcp-server")
-        } else if cfg!(windows) {
-            roaming.join("eb-mcp-server")
         } else {
             home.join(".local/share/eb-mcp-server")
         };
         assert_eq!(config.data, expected);
         assert!(config.data.is_dir(), "the folder is made");
         assert!(accounts.list().is_empty());
-        #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             let mode = std::fs::metadata(&config.data)
@@ -935,7 +906,7 @@ mod tests {
         let none = |_: &str| None;
         let error = default_data(&none).unwrap_err();
         assert!(error.contains("EB_MCP_DATA"), "{error}");
-        if cfg!(any(target_os = "macos", windows)) {
+        if cfg!(target_os = "macos") {
             return;
         }
         let xdg: HashMap<&str, String> = [

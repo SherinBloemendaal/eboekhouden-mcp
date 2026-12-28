@@ -6874,7 +6874,6 @@ mod tests {
         up(&approvals, ask(one, "Nu wel"), technical(), 3);
     }
 
-    #[cfg(unix)]
     #[test]
     fn the_history_file_is_private() {
         use std::os::unix::fs::PermissionsExt;
@@ -6964,7 +6963,6 @@ mod tests {
         assert_eq!(lines[1]["type"], "record");
         assert_eq!(lines[1]["result"]["id"], 9);
         assert!(!text.contains("jan.devries"));
-        #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(

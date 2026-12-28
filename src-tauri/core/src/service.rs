@@ -687,7 +687,7 @@ impl Service {
     }
 
     /// Akkoord: the file of a waiting proposal on disk, for the shell to open in its own app (Voorvertoning, the
-    /// PDF reader) or, with `reveal`, to show in Finder or Explorer. Only the file of a proposal that still waits,
+    /// PDF reader) or, with `reveal`, to show in Finder. Only the file of a proposal that still waits,
     /// and opening only a PDF or an image: the AI client named the file, and opening anything else could run it.
     pub fn approval_file_path(&self, id: u64, reveal: bool) -> Result<PathBuf, String> {
         let (file, _) = self
@@ -862,7 +862,7 @@ impl Service {
         written.map_err(|e| format!("De export kon niet worden bewaard: {e}"))
     }
 
-    /// An export from `log_export` or `approvals_export`, for the shell to show in Finder or Explorer. Only those
+    /// An export from `log_export` or `approvals_export`, for the shell to show in Finder. Only those
     /// files: any other path is refused.
     pub fn export_path(&self, path: &str) -> Result<PathBuf, String> {
         let path = PathBuf::from(path);
@@ -1001,15 +1001,10 @@ const NO_FILE: &str = "Dit voorstel wacht niet meer of heeft geen bestand.";
 
 /// Next to the app's own executable: inside the .app bundle, or target/<profile> in development.
 fn bridge_path() -> PathBuf {
-    let name = if cfg!(windows) {
-        "eb-mcp-bridge.exe"
-    } else {
-        "eb-mcp-bridge"
-    };
     std::env::current_exe()
         .ok()
-        .and_then(|p| p.parent().map(|d| d.join(name)))
-        .unwrap_or_else(|| name.into())
+        .and_then(|p| p.parent().map(|d| d.join("eb-mcp-bridge")))
+        .unwrap_or_else(|| "eb-mcp-bridge".into())
 }
 
 /// How long a tool call waits for the user's approval under these settings (state.rs, tools.rs).

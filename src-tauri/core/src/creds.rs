@@ -4,8 +4,7 @@
 //!   moment, in one start of `op`. The
 //!   1Password app asks the user itself. Stopping the sign-in kills `op`, and
 //!   so does a 1Password that gives no answer within 2 minutes.
-//! - System store: the password from the Keychain or Credential Manager, after
-//!   Touch ID or Windows Hello confirms it is the user.
+//! - System store: the password from the Keychain, after Touch ID confirms it is the user.
 //! - `eb-mcp-server` (`use_server`): nobody sits at a server to answer 1Password or Touch ID, so whatever
 //!   store the account names, its username and password come from the server's environment, or else the
 //!   username from the account list and the password from the server's own store (`server::password_store`:
@@ -363,7 +362,7 @@ fn run_op(
     String::from_utf8(output.stdout).map_err(|_| refused("1Password gaf geen leesbare tekst"))
 }
 
-/// What Touch ID and Windows Hello show: "EB MCP wil het wachtwoord van Studio Noord gebruiken".
+/// What Touch ID shows: "EB MCP wil het wachtwoord van Studio Noord gebruiken".
 fn confirm_text(label: &str) -> String {
     format!("EB MCP wil het wachtwoord van {label} gebruiken")
 }
@@ -684,32 +683,19 @@ pub fn op_message(stderr: &str, reference: &str) -> String {
 fn op_binary() -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> =
         vec!["/opt/homebrew/bin/op".into(), "/usr/local/bin/op".into()];
-    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        candidates.push(
-            PathBuf::from(local)
-                .join("Microsoft")
-                .join("WinGet")
-                .join("Links")
-                .join("op.exe"),
-        );
-    }
     if let Some(paths) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&paths) {
-            candidates.push(dir.join(if cfg!(windows) { "op.exe" } else { "op" }));
+            candidates.push(dir.join("op"));
         }
     }
     candidates.into_iter().find(|p| p.is_file())
 }
 
-/// Touch ID (or the account password) on macOS, Windows Hello on Windows, showing `reason` as is.
+/// Touch ID (or the account password) on macOS, showing `reason` as is.
 async fn confirm_user(reason: &str) -> Result<(), CredError> {
     #[cfg(target_os = "macos")]
     {
         return mac::confirm(reason).await;
-    }
-    #[cfg(target_os = "windows")]
-    {
-        return win::confirm(reason).await;
     }
     #[allow(unreachable_code)]
     {
@@ -767,36 +753,6 @@ mod mac {
         rx.await
             .map_err(|_| CredError("Touch ID gaf geen antwoord".into()))?
             .map_err(CredError)
-    }
-}
-
-#[cfg(target_os = "windows")]
-mod win {
-    use super::CredError;
-    use windows::Security::Credentials::UI::{UserConsentVerificationResult, UserConsentVerifier};
-    use windows::core::HSTRING;
-
-    pub async fn confirm(reason: &str) -> Result<(), CredError> {
-        let message = HSTRING::from(reason);
-        let result = tokio::task::spawn_blocking(
-            move || -> windows::core::Result<UserConsentVerificationResult> {
-                UserConsentVerifier::RequestVerificationAsync(&message)?.join()
-            },
-        )
-        .await
-        .map_err(|e| CredError(e.to_string()))?
-        .map_err(|e| CredError(format!("Windows Hello is niet gelukt: {e}")))?;
-        match result {
-            UserConsentVerificationResult::Verified => Ok(()),
-            UserConsentVerificationResult::Canceled => {
-                Err(CredError("Windows Hello geannuleerd".into()))
-            }
-            UserConsentVerificationResult::DeviceNotPresent
-            | UserConsentVerificationResult::NotConfiguredForUser => Err(CredError(
-                "Windows Hello staat niet aan op deze computer".into(),
-            )),
-            _ => Err(CredError("Windows Hello is niet gelukt".into())),
-        }
     }
 }
 
@@ -874,7 +830,6 @@ mod tests {
     }
 
     /// The wait for `op`, tried with harmless commands.
-    #[cfg(unix)]
     mod children {
         use crate::creds::{Waited, wait_child};
         use std::process::Command;

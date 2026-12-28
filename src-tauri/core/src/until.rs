@@ -88,7 +88,6 @@ impl Until {
     }
 }
 
-#[cfg(unix)]
 fn since_the_start() -> Duration {
     #[cfg(target_os = "macos")]
     const WITH_SLEEP: libc::clockid_t = libc::CLOCK_MONOTONIC_RAW;
@@ -104,13 +103,6 @@ fn since_the_start() -> Duration {
     assert_eq!(done, 0, "the machine has no clock that counts its sleep");
     let nanos = u32::try_from(time.tv_nsec).unwrap_or_default();
     Duration::new(u64::try_from(time.tv_sec).unwrap_or_default(), nanos)
-}
-
-/// On Windows, where no yes is taken, the clock of std goes on through sleep.
-#[cfg(not(unix))]
-fn since_the_start() -> Duration {
-    static BEGAN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    BEGAN.get_or_init(std::time::Instant::now).elapsed()
 }
 
 #[cfg(test)]
@@ -179,8 +171,6 @@ mod tests {
         let went = next.gone - first.gone;
         assert!(went >= Duration::from_millis(15) && went < Duration::from_secs(10));
         assert!(next.wall > first.wall);
-        // On Windows it counts from the first look at it.
-        #[cfg(unix)]
         assert!(first.gone > Duration::ZERO);
     }
 }

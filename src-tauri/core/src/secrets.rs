@@ -1,6 +1,5 @@
-//! Secrets the app keeps. Account passwords live in the system credential
-//! store (macOS Keychain, Windows Credential Manager), never in the app's own
-//! files. The MCP token lives in a file only the user can read (`FileStore`),
+//! Secrets the app keeps. Account passwords live in the system credential store
+//! (the macOS Keychain), never in the app's own files. The MCP token lives in a file only the user can read (`FileStore`),
 //! where the bridge can read it too without a Keychain prompt.
 
 use std::collections::BTreeMap;
@@ -64,8 +63,7 @@ impl SecretStore for NamedStore {
     }
 }
 
-/// The MCP token in a file only the user can read (mode 0600 on unix; on
-/// Windows the user's AppData ACL protects it). Not in the Keychain: the app is
+/// The MCP token in a file only the user can read (mode 0600). Not in the Keychain: the app is
 /// ad-hoc signed, so macOS would ask for the Keychain password at every start
 /// after each update, and the bridge would ask again on its own. Account
 /// passwords never go here; they stay in `SystemStore`.
@@ -133,20 +131,12 @@ impl FileStore {
 
     fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
         let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
+        options.write(true).create_new(true).mode(0o600);
         let mut file = options.open(path)?;
-        #[cfg(unix)]
-        {
-            // The mode above passes through the umask; make sure it is exact.
-            use std::os::unix::fs::PermissionsExt;
-            file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-        }
+        // The mode above passes through the umask; make sure it is exact.
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
         file.write_all(bytes)?;
         file.sync_all()
     }
@@ -329,7 +319,6 @@ mod tests {
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
-    #[cfg(unix)]
     #[test]
     fn the_file_store_keeps_the_token_private() {
         use std::os::unix::fs::PermissionsExt;

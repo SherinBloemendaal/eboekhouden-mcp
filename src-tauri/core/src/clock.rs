@@ -175,7 +175,7 @@ pub fn file(dir: &Path) -> PathBuf {
 }
 
 impl Clock {
-    #[cfg(all(test, unix))]
+    #[cfg(test)]
     pub fn believe(&self, now: u64) {
         self.seen
             .lock()

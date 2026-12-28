@@ -257,7 +257,6 @@ fn grid(limit: Option<u32>, offset: Option<u32>) -> Result<Vec<(String, String)>
 }
 
 /// The query for `mutatie/gridtable` of the mutations of one relation, as many as one page has.
-#[cfg(unix)]
 pub(crate) fn mutations_of(relation: u64) -> Vec<(String, String)> {
     let mut query = grid(Some(MAX_ROWS), None).unwrap_or_default();
     query.push(("relatieId".into(), relation.to_string()));
@@ -3685,7 +3684,6 @@ impl EbMcp {
             None => call.await,
         };
         self.went(run, first, &call);
-        #[cfg(unix)]
         self.state.pasts.changed(run.account.id);
         if let (true, Some(write)) = (first, &run.write) {
             write.progress().held = held.lock().unwrap_or_else(|e| e.into_inner()).take();
@@ -4968,7 +4966,8 @@ fn archief_pagina(
 }
 
 /// A name that is safe as one file or folder name on macOS and Windows: no folder separators, no characters
-/// Windows refuses, no control characters, no leading or trailing dots or spaces, at most 150 characters.
+/// Windows refuses, no control characters, no leading or trailing dots or spaces, at most 150 characters. EB MCP does not run on
+/// Windows, but the file can go to somebody who has it.
 fn safe_name(name: &str) -> Option<String> {
     let cleaned: String = name
         .chars()
@@ -5163,7 +5162,7 @@ fn download_dir_within(
             Ok(path)
         }
         (None, None) => {
-            let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+            let home = std::env::var_os("HOME")
                 .ok_or("De map Downloads is niet te vinden; geef een map op")?;
             let downloads = std::path::PathBuf::from(home).join("Downloads");
             if downloads.is_dir() {
@@ -5332,7 +5331,6 @@ impl EbMcp {
 }
 
 /// Whether a tool of this name can change something at e-Boekhouden.
-#[cfg(unix)]
 pub(crate) fn is_a_change(tool: &str) -> bool {
     static CHANGES: std::sync::LazyLock<std::collections::BTreeSet<String>> =
         std::sync::LazyLock::new(|| {
@@ -9407,7 +9405,6 @@ mod tests {
             );
         }
         // A link in the folder that points out of it is followed first.
-        #[cfg(unix)]
         {
             std::os::unix::fs::symlink(outside.join("omgeving"), folder.join("link.pdf")).unwrap();
             assert!(read(&folder.join("link.pdf"), Some(&within)).is_err());
@@ -9471,7 +9468,6 @@ mod tests {
         );
         assert!(read_upload(path, Some("map/bon.pdf")).is_err());
         assert_eq!(no_more_than(std::io::repeat(1), 9).unwrap().len(), 10);
-        #[cfg(unix)]
         {
             // A pipe nobody writes in: it is seen that it is no file, and not waited for.
             let pipe = dir.join("pijp.pdf").to_str().unwrap().to_owned();
@@ -9569,7 +9565,6 @@ mod tests {
     }
 
     /// On a server a file is made in the folder it was given, and not where a link on the way leads to.
-    #[cfg(unix)]
     #[test]
     fn a_download_does_not_leave_the_folder_of_the_server() {
         let at = std::env::temp_dir().canonicalize().unwrap();
@@ -9613,7 +9608,6 @@ mod tests {
             "never overwritten"
         );
         // A symlink with the wanted name is not followed: the file lands under the next name.
-        #[cfg(unix)]
         {
             let elsewhere = dir.join("elders.txt");
             std::os::unix::fs::symlink(&elsewhere, dir.join("F9.pdf")).unwrap();

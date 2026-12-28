@@ -547,38 +547,6 @@ mod platform {
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
-mod platform {
-    use super::*;
-
-    const UNSUPPORTED: &str = "Op dit systeem zet eb-mcp-server zichzelf niet als dienst. Start het programma vanuit je eigen servicemanager.";
-
-    pub fn file() -> Result<PathBuf, String> {
-        // Asked for, so the lookup of the user's folder is the same on every system.
-        home().and(Err(UNSUPPORTED.to_owned()))
-    }
-
-    pub fn log_hint() -> String {
-        UNSUPPORTED.to_owned()
-    }
-
-    pub fn runs(_text: &str) -> Option<Runs> {
-        None
-    }
-
-    pub fn running(_file: &Path) -> bool {
-        false
-    }
-
-    pub fn enable(_exe: &Path, _env_file: Option<&Path>) -> Result<PathBuf, String> {
-        Err(UNSUPPORTED.to_owned())
-    }
-
-    pub fn disable() -> Result<bool, String> {
-        Err(UNSUPPORTED.to_owned())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -158,7 +158,7 @@ Three pull requests: the queue (a no and a sending back for one version, the mar
   who the system says the connection is of, at most 32 at once.
 - There is no other door: one for the own user would be a second set of rules to guard, for nobody. A test makes its own.
 - The secret is new at each `on` and `renew`, is read at each call, and is not the token of `/mcp`. No call of the owner is on the TCP port, and a test holds that.
-- Unix only. The app does not open it: its owner has windows.
+- The app does not open it: its owner has windows.
 - The lock on `proposals` is held before the door opens, so a socket that is there is one of a server that ended.
 
 **The calls** (`owner/api.rs`, axum, `/api/v1`), as mail-mcp has them: `Authorization: Bearer`, a call with an `Origin` is refused, an unknown name in a query or a body is refused, at most

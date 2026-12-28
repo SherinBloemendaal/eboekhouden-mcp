@@ -259,8 +259,6 @@ fn fake_home(name: &str) -> PathBuf {
 fn default_token_file(home: &Path) -> PathBuf {
     let config = if cfg!(target_os = "macos") {
         home.join("Library").join("Application Support")
-    } else if cfg!(windows) {
-        home.join("AppData")
     } else {
         home.join(".config")
     };
@@ -273,8 +271,7 @@ fn bridge_in(home: &Path) -> Command {
     command
         .env_remove("EB_MCP_TOKEN")
         .env_remove("XDG_CONFIG_HOME")
-        .env("HOME", home)
-        .env("APPDATA", home.join("AppData"));
+        .env("HOME", home);
     command
 }
 
@@ -405,21 +402,19 @@ fn stuck(trace: &Trace) -> String {
     let steps = std::fs::read_to_string(&file)
         .unwrap_or_else(|e| format!("(no steps in {}: {e})", file.display()));
     report += &format!("\n\nThe bridge (pid {pid}) noted these steps:\n{steps}");
-    if cfg!(unix) {
-        let open = |pid: u32| {
-            run("lsof", &["-nP", "-p", &pid.to_string()])
-                .lines()
-                .filter(|l| l.contains("PIPE") || l.contains("TCP"))
-                .collect::<Vec<_>>()
-                .join("\n")
-        };
-        report += &format!("\n\nPipes and connections of the bridge:\n{}", open(pid));
-        report += &format!(
-            "\n\nPipes and connections of this test process (pid {}):\n{}",
-            std::process::id(),
-            open(std::process::id())
-        );
-    }
+    let open = |pid: u32| {
+        run("lsof", &["-nP", "-p", &pid.to_string()])
+            .lines()
+            .filter(|l| l.contains("PIPE") || l.contains("TCP"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    report += &format!("\n\nPipes and connections of the bridge:\n{}", open(pid));
+    report += &format!(
+        "\n\nPipes and connections of this test process (pid {}):\n{}",
+        std::process::id(),
+        open(std::process::id())
+    );
     if cfg!(target_os = "macos") {
         // What each thread waits in: the last part of `sample`, which counts the frames at the top of the stacks.
         let sampled = run("sample", &[&pid.to_string(), "1"]);

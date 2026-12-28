@@ -24,20 +24,13 @@ pub fn read(folder: &Path, path: &Path) -> io::Result<(PathBuf, File)> {
 }
 
 /// Whether the same file stands somewhere else as well: a link of that sort looks like a file of this folder, whatever it is.
-#[cfg(unix)]
 fn has_another_name(file: &File) -> io::Result<bool> {
     use std::os::unix::fs::MetadataExt;
     let is = file.metadata()?;
     Ok(is.is_file() && is.nlink() > 1)
 }
 
-#[cfg(not(unix))]
-fn has_another_name(_: &File) -> io::Result<bool> {
-    Ok(false)
-}
-
 /// Makes `dir` in `folder`, with what is missing on the way. No link is followed.
-#[cfg(unix)]
 pub fn make_folder(folder: &Path, dir: &Path) -> io::Result<()> {
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     use std::os::unix::ffi::OsStrExt;
@@ -68,16 +61,7 @@ pub fn make_folder(folder: &Path, dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(not(unix))]
-pub fn make_folder(folder: &Path, dir: &Path) -> io::Result<()> {
-    match dir.starts_with(folder) {
-        true => std::fs::create_dir_all(dir),
-        false => Err(outside()),
-    }
-}
-
 /// Makes a file `name` in `dir`, when that really is `folder` or in it. Never one that is there, nor what a link of that name leads to.
-#[cfg(unix)]
 pub fn make(folder: &Path, dir: &Path, name: &str) -> io::Result<File> {
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     if name.contains('/') {
@@ -98,34 +82,19 @@ pub fn make(folder: &Path, dir: &Path, name: &str) -> io::Result<File> {
     Ok(unsafe { OwnedFd::from_raw_fd(made) }.into())
 }
 
-#[cfg(not(unix))]
-pub fn make(folder: &Path, dir: &Path, name: &str) -> io::Result<File> {
-    if !dir.starts_with(folder) {
-        return Err(outside());
-    }
-    File::options()
-        .write(true)
-        .create_new(true)
-        .open(dir.join(name))
-}
-
 /// Not through a link in the last place, and without waiting for the other end of a pipe.
 fn no_link(options: &mut std::fs::OpenOptions) -> &mut std::fs::OpenOptions {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    options
+    use std::os::unix::fs::OpenOptionsExt;
+    options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
 }
 
 fn is_in(file: &File, folder: &Path) -> io::Result<bool> {
-    Ok(place_of(file)?.is_none_or(|place| place.starts_with(folder)))
+    Ok(place_of(file)?.starts_with(folder))
 }
 
-/// Where an open file is, as the system has it now. `None` where that cannot be asked.
+/// Where an open file is, as the system has it now.
 #[cfg(target_os = "macos")]
-fn place_of(file: &File) -> io::Result<Option<PathBuf>> {
+fn place_of(file: &File) -> io::Result<PathBuf> {
     use std::os::fd::AsRawFd;
     use std::os::unix::ffi::OsStringExt;
     let mut room = vec![0_u8; libc::PATH_MAX as usize];
@@ -135,21 +104,16 @@ fn place_of(file: &File) -> io::Result<Option<PathBuf>> {
         return Err(io::Error::last_os_error());
     }
     room.truncate(room.iter().position(|b| *b == 0).unwrap_or(room.len()));
-    Ok(Some(std::ffi::OsString::from_vec(room).into()))
+    Ok(std::ffi::OsString::from_vec(room).into())
 }
 
 #[cfg(target_os = "linux")]
-fn place_of(file: &File) -> io::Result<Option<std::path::PathBuf>> {
+fn place_of(file: &File) -> io::Result<PathBuf> {
     use std::os::fd::AsRawFd;
-    std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).map(Some)
+    std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn place_of(_: &File) -> io::Result<Option<std::path::PathBuf>> {
-    Ok(None)
-}
-
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use std::io::{Read, Write};
     use std::os::unix::fs::symlink;

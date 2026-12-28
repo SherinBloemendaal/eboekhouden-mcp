@@ -153,12 +153,6 @@ pub(super) fn has_list(folder: &Path) -> std::io::Result<bool> {
     Ok(false)
 }
 
-/// Not known here, so it is taken to have one.
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
-pub(super) fn has_list(_: &Path) -> std::io::Result<bool> {
-    Ok(true)
-}
-
 /// What is at this path, which has to be a folder and not a link to one. `None` when nothing is there.
 fn folder_at(path: &Path) -> Result<Option<std::fs::Metadata>, Wrong> {
     const NOT_HERE: &str = "Dit is niet de plek voor de socket.";

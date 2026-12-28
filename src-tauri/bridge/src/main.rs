@@ -454,7 +454,7 @@ fn token(
     }
     match token_file.map(Path::to_path_buf).or(default_file) {
         Some(path) => read_token_file(&path),
-        None => Err("geen token gevonden: de map van EB MCP is onbekend (HOME of APPDATA ontbreekt); start EB MCP eerst".into()),
+        None => Err("geen token gevonden: de map van EB MCP is onbekend (HOME ontbreekt); start EB MCP eerst".into()),
     }
 }
 
@@ -490,7 +490,6 @@ fn default_token_file(os: &str, env: impl Fn(&str) -> Option<OsString>) -> Optio
     let var = |key: &str| env(key).filter(|v| !v.is_empty()).map(PathBuf::from);
     let config = match os {
         "macos" => var("HOME")?.join("Library").join("Application Support"),
-        "windows" => var("APPDATA")?,
         _ => var("XDG_CONFIG_HOME")
             .filter(|p| p.is_absolute())
             .or_else(|| var("HOME").map(|home| home.join(".config")))?,
@@ -716,30 +715,13 @@ mod tests {
 
     #[test]
     fn finds_the_default_token_file_per_os() {
-        // XDG_CONFIG_HOME must be absolute on the host that runs the test.
-        let xdg = if cfg!(windows) {
-            "C:\\cfg"
-        } else {
-            "/home/jan/cfg"
-        };
-        let vars = [
-            ("HOME", "/Users/jan"),
-            ("APPDATA", "C:\\Users\\jan\\AppData\\Roaming"),
-            ("XDG_CONFIG_HOME", xdg),
-        ];
+        let xdg = "/home/jan/cfg";
+        let vars = [("HOME", "/Users/jan"), ("XDG_CONFIG_HOME", xdg)];
         assert_eq!(
             default_token_file("macos", env(&vars)),
             Some(PathBuf::from(
                 "/Users/jan/Library/Application Support/dev.sherin.ebmcp/token.json"
             ))
-        );
-        assert_eq!(
-            default_token_file("windows", env(&vars)),
-            Some(
-                PathBuf::from("C:\\Users\\jan\\AppData\\Roaming")
-                    .join("dev.sherin.ebmcp")
-                    .join("token.json")
-            )
         );
         assert_eq!(
             default_token_file("linux", env(&vars)),
@@ -768,7 +750,6 @@ mod tests {
     fn has_no_default_without_the_needed_variable() {
         assert_eq!(default_token_file("macos", env(&[])), None);
         assert_eq!(default_token_file("macos", env(&[("HOME", "")])), None);
-        assert_eq!(default_token_file("windows", env(&[("HOME", "/x")])), None);
         assert_eq!(default_token_file("linux", env(&[])), None);
     }
 
