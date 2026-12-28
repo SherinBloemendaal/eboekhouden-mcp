@@ -82,24 +82,15 @@ Gideon is an app of the owner that runs as a user of its own. This socket shows 
 - **Root makes that one folder and never touches anything in it.** Whoever runs as the user of the server can put a link in it, and root would follow that. `socket on` makes `run` in it itself, for the socket and the secret.
 - **Stop** in Gideon keeps everything from leaving, whoever said yes to it and however. A yes on the phone of the owner ends it. As long as such a yes is off, and when EB MCP cannot read whether it was stopped, `eb-mcp-server resume` does.
 - Only that one user can open it, and it needs a group of its own. The secret beside the socket is another one than the token of `/mcp`; `socket renew` replaces it at once.
-- It keeps out other users of the computer, and not a program that runs as the user of the server, such as an agent that can run commands there. [docs/OWNER.md](docs/OWNER.md) says what is needed for that.
+- It keeps out other users of the computer, and not a program that runs as the user of the server, such as an agent that can run commands there. [docs/OWNER.md](docs/OWNER.md) says which ways such a program has.
 - On a Mac and on Linux only. The app has no such socket.
 
-### With a user of its own, and only the yes of the owner
+### Only the yes of the owner
 
-An agent that runs commands as the user of the server can raise a right, read the password and answer the question in its place. A yes on the phone of the owner is worth something only when that is over. So root starts the server as a user that never logs in, with one more option:
+`serve --owner-approval` is built and stays off. With it a change that needs approval waits in Gideon, and only the yes of the owner there counts: a question in the client and a yes in the chat approve nothing. What an account allows without approval still goes by itself.
 
-```sh
-/usr/local/libexec/eb-mcp/eb-mcp-server serve --owner-approval --env-file /usr/local/etc/eb-mcp/server.env
-```
-
-- With it a change that needs approval waits in Gideon, and **only the yes of the owner there counts**. A question in the client and a yes in the chat approve nothing. What an account allows without approval still goes by itself.
-- It is in no setting: a program of the server could write that. Root writes it in the LaunchDaemon.
-- **The server does not start with it on ground that others can change.** The program, the settings file and the program that checks a yes (`/usr/local/libexec/gideon-yes/gideon-yes`) have to be of root, with every folder above them. The data folder is of the server alone (mode 700). `EB_MCP_PASSWORDS=bestand` keeps the passwords there, since such a user has no Keychain. `EB_MCP_CLIENT_APPROVAL` and `EB_MCP_CHAT_APPROVAL` are off.
-- **The settings file** is of root, with the group of the server and mode 640: the token stands in it, so nobody else may read it. No password of an account stands in it.
-- `EB_MCP_FILES`, when it is set, is a folder that the server and the daily user share, in a place of root, beside the data folder and not in it or above it.
-- Commands such as `account` and `resume` are given as that user: `/usr/bin/sudo -u _ebmcp /usr/local/libexec/eb-mcp/eb-mcp-server account list --env-file ...`.
-- **Set the companies up anew there, with new passwords at e-Boekhouden**, and take the old ones out of the Keychain of the daily user. An old password, or a list an agent could write in, brings everything along again. [docs/OWNER.md](docs/OWNER.md) has the whole of it.
+- It is in no setting, since a program of the server could write that: root gives it as an option of the service.
+- The server does not start with it on ground that others can change, and says what is wrong. [docs/OWNER.md](docs/OWNER.md) has the list, and why it is not used now.
 
 ### Accounts and passwords
 

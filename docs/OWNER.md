@@ -44,23 +44,13 @@ that can run a command has these ways to change the books, and **not one of them
 | Start a second server | The same signed program with another data folder and other settings: the Keychain gives it the passwords without asking |
 | Use the passwords | From the Keychain of that user, on the website of e-Boekhouden |
 | Change the program, or its data | `~/.local/bin/eb-mcp-server`, and the files in `proposals` |
-| Ask e-Boekhouden for a new password | By mail, when the address of the account is a mailbox agents read. Not verified here: to be looked at by the owner |
+| Ask e-Boekhouden for a new password | By mail, when the address of the account is a mailbox agents read |
 | The app EB MCP on another Mac | A queue, rights and sign-in of its own, with an approval in its window |
 
-A yes that is checked against a key is therefore worth something only when all of this holds, as SENDING.md says for mail:
+**The owner decided on 28 December 2026 that this stays so:** EB MCP gets no user of its own, and the passwords at e-Boekhouden stay as they are. What follows from that:
 
-1. The server runs as a user that never logs in (`_ebmcp`). Its program, its LaunchDaemon **and its settings file** belong to root, and its data folder is only its own. A settings file an
-   agent can write is a switch an agent can turn.
-2. The passwords are in a file in that folder: such a user has no login Keychain. The items of the daily user are removed, and also in the app EB MCP and in 1Password on machines where agents run. **The passwords at e-Boekhouden are changed**, and
-   the owner looks there for users, keys and a mail address that are not his own: a new password does not end what was made with the old one.
-3. The account list and the rights are set anew by root. `accounts.json` and `proposals` are not taken along: agents could write in them.
-4. With the yes of the owner on, no other yes counts: not the question in the client, not the chat, not `account rights`.
-5. The token of `/mcp` is given to Hando as a copy. It then gives reading, proposing, and what the owner lets go without a yes (`auto`), and no more.
-6. The password of root is never typed where agents run.
-
-Step E makes 2, 4 and 5 possible here. The installation is hub-setup, and the decision is the owner's.
-
-**What is left when all of it is done:** what stands on `auto`; the code itself, which agents write; root; whoever reads the mailbox for new passwords; and an owner who signs without reading.
+- Rights, questions and refusals in EB MCP hold for whoever comes in through `/mcp`: they guard against a mistake of an agent, not against a program that runs commands as the user of the server.
+- A yes that is checked against a key adds nothing against such a program, so `serve --owner-approval` (step E) stays off. It is worth something only with a user of its own.
 
 ## Step 0: the road itself
 
@@ -258,20 +248,20 @@ company**, also when a level was only said once more: when the owner takes a rig
 
 **Off** means: no setting and no file of this server turns it on. `prepare` works, `confirm` says `confirm_off` before it looks at anything, and a test holds that. What turns it on is step E.
 
-## Step E: its own user, and the switch
+## Step E: the switch, and its ground
 
 - **`serve --owner-approval`** is the switch: an option in the LaunchDaemon of root, and in no setting and no file of the server, as `contract/yes` has it. A change that needs a yes goes up and waits, whatever the client can show, and only a signature approves it.
+- **It is made for a server with a user of its own, that never logs in and that no agent runs as.** The program cannot see whether that is so, and starts for the daily user as well when the rest of the ground is right. Then it guards nothing.
 - **The ground** (`owner/ground.rs`) is looked at when it starts, and on another one the server does not start: one that went on without it would seem to guard what it does not. The program, the settings file and `gideon-yes` can only be changed by root, with every folder and every link on the way, by mode and by access list. The data folder
   is of the server alone, in a place of root. It is not root itself, the other two ways to a yes are off, and the passwords are in the data folder. The list of keys is looked at by `gideon-yes` at each check. The settings can be read by
   root and the group of the server only, since the token stands in them, and no password of an account does. The folder for files is in a place of root as well.
 - `EB_MCP_PASSWORDS=bestand`: the passwords in `secrets.json` in the data folder, also on a Mac.
-- **Files** (`within.rs`). `EB_MCP_FILES` was a folder of the daily user, whose user the server was as well. Now it is one that both use, so an agent writes in it beside the server, and could turn a folder on the way into a link to the data folder between the look at a path and the use of it: that would send `secrets.json` to
+- **Files** (`within.rs`). `EB_MCP_FILES` was a folder of the daily user, whose user the server was as well. With a user of its own it is one that both use, so an agent writes in it beside the server, and could turn a folder on the way into a link to the data folder between the look at a path and the use of it: that would send `secrets.json` to
   e-Boekhouden as an attachment. So what counts is where the file is that was opened, as the system says of the open file. The shared folder is not in the data folder or above it.
 - `GET /status` names `gideon` among the ways to a yes.
-- **Not built:** that `account rights` refuses to raise a level. It writes in the data folder, so only root and the server itself can give it by now, and root is who has to be able to.
-- The text for hub-setup and the script of the visit: the user, the LaunchDaemon, the settings, the folder for files, setting the companies anew, removing the old items.
+- **Not built:** that `account rights` refuses to raise a level. It writes in the data folder, so with a user of its own only root and the server itself can give it, and root is who has to be able to.
 
-It is built and stays off. The owner decides.
+It is built and stays off ("As which user it runs" above says why).
 
 ## Tests
 
@@ -316,8 +306,4 @@ No test calls e-Boekhouden: `EbClient` is made with an address of the test itsel
 
 ## For the owner
 
-1. **A user of its own for eb-mcp on the gateway, the companies set anew, and new passwords at e-Boekhouden.** Advice: yes. Without it a yes on the phone protects nothing.
-2. **From that day the question in the chat approves no bookings any more.** Advice: yes, together with mail.
-3. **To which mailbox does e-Boekhouden send a new password?** If agents can read it, they can take the account over. Advice: an address they cannot read.
-4. **What goes without a yes now** (`auto`) goes on without one. Advice: look at it once per company.
-5. **May a script read some things once: some mutations, to learn how e-Boekhouden rounds vat, and the list of one relation, to learn whether it goes back over all years?** It changes nothing and prints no names or amounts. Advice: yes. Without it the vat of an amount with vat in it is not shown.
+1. **What goes without a yes now** (`auto`) goes on without one. Advice: look at it once per company.
