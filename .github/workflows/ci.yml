@@ -28,6 +28,11 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: python3 -m unittest discover -s scripts
+      # The script release.yml hands its files on with, on a GitHub it makes up: a tag is never the first to try it.
+      - run: shellcheck .github/release.sh
+      - run: python3 -I .github/release_test.py
+      # Unchanged since v0.14.2, for a Windows app that is still installed (.github/last-windows/README.md).
+      - run: echo "f8f7a1bee1d79d0e213b1e80a4cb325f8d4a50d2a310460bb2548d52e4915858  .github/last-windows/latest.json" | sha256sum --check
 
   rust:
     name: Rust (${{ matrix.os }})

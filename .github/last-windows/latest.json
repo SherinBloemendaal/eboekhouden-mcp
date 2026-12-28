@@ -1,0 +1,15 @@
+{
+  "version": "0.14.2",
+  "notes": "## Opgelost\n\n- **Een akkoord blijft niet langer geldig dan bedoeld als de Mac slaapt of als iemand de klok terugzet.** Ging de Mac precies tussen het nakijken en het versturen slapen, dan kon een wijziging later alsnog weggaan zonder dat er opnieuw was gekeken. EB MCP meet de tijd nu ook met een tweede klok, die doorloopt als de Mac slaapt en die niemand kan verzetten.\n- Een ja op een vraag telt alleen als het binnen vijf minuten komt. Daarna wacht het voorstel gewoon verder en kun je de vraag opnieuw laten stellen. Een ja dat je in de chat of op een vraag geeft, is een half uur goed.\n\n## Voor Gideon (staat nog uit)\n\n- Komt een akkoord uit Gideon te laat, dan zegt EB MCP dat er meestal bij. Gideon kan dan met zekerheid vertellen dat er niets mee is gebeurd en ook niets meer mee gebeurt.\n\n## Goed om te weten\n\n- Ga je e-mail laten versturen? Een mail gaat naar één adres per veld. Staan er in e-Boekhouden bij een relatie of in een e-mailsjabloon twee adressen in één veld, dan gaat er niets uit tot je zelf het ene adres noemt.",
+  "pub_date": "2026-12-25T17:04:00Z",
+  "platforms": {
+    "windows-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSZHV0VnlQNkNUOWJBL0dKMTNKUzlkMXhpTFdEM2tWVUJnRWRWbGFVT0htSTJoRVBDaWVNck1ad0FGMjIxT1VXRzdyWUFsczQ4bG5jZ05DOTl1WlVCbE1SbFBKUWVsVGdNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MjE3NjM2CWZpbGU6ZWItbWNwLXdpbmRvd3MteDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuMTQuMgpsV2JDSS9kOFhsWWl6YXpycmp0RTQyVnZsdTQydGNlaWNWRnA3dnJHRmh6dGkvemprY1R4blNLZ3B3VjBETG5uQjh6WnRwd0dDUmVidjNrYTl1b2pCdz09Cg==",
+      "url": "https://github.com/SherinBloemendaal/eboekhouden-mcp/releases/download/v0.14.2/eb-mcp-windows-x64-setup.exe"
+    },
+    "windows-x86_64-nsis": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSZHV0VnlQNkNUOWJBL0dKMTNKUzlkMXhpTFdEM2tWVUJnRWRWbGFVT0htSTJoRVBDaWVNck1ad0FGMjIxT1VXRzdyWUFsczQ4bG5jZ05DOTl1WlVCbE1SbFBKUWVsVGdNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MjE3NjM2CWZpbGU6ZWItbWNwLXdpbmRvd3MteDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuMTQuMgpsV2JDSS9kOFhsWWl6YXpycmp0RTQyVnZsdTQydGNlaWNWRnA3dnJHRmh6dGkvemprY1R4blNLZ3B3VjBETG5uQjh6WnRwd0dDUmVidjNrYTl1b2pCdz09Cg==",
+      "url": "https://github.com/SherinBloemendaal/eboekhouden-mcp/releases/download/v0.14.2/eb-mcp-windows-x64-setup.exe"
+    }
+  }
+}
