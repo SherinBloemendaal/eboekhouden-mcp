@@ -54,9 +54,16 @@ import Testing
         #expect(AfterUpdate.signedOut(last: LastRunKeeper(version: "0.14.10", defaults: defaults).before, version: "0.14.10", accounts: ["a"]).isEmpty)
     }
 
-    @Test func theWordsFitOneAccountAndMore() {
-        #expect(AfterUpdate.text(version: "0.14.10", accounts: 1).contains("daarbij is je account uitgelogd"))
-        #expect(AfterUpdate.text(version: "0.14.10", accounts: 3).contains("naar 0.14.10 en daarbij zijn al je accounts uitgelogd"))
-        #expect(AfterUpdate.button(accounts: 1) == "Inloggen" && AfterUpdate.button(accounts: 2) == "Alles inloggen")
+    /// Only who was signed out by the update is named, and the button signs in no other.
+    @Test func theWordsAreAboutTheAccountsThatAreStillOut() {
+        func text(_ out: [String], of total: Int) -> String { AfterUpdate.text(version: "0.14.10", out: out, total: total) }
+        #expect(text(["A"], of: 1).contains("naar 0.14.10 en daarbij is je account uitgelogd."))
+        #expect(text(["A", "B"], of: 2).contains("daarbij zijn al je accounts uitgelogd."))
+        // One of them is in again, or was out before the update.
+        #expect(text(["A"], of: 2).contains("daarbij is A uitgelogd."))
+        #expect(text(["A", "B", "C"], of: 4).contains("daarbij zijn A, B en C uitgelogd."))
+        #expect(text(["A", "B", "C", "D"], of: 9).contains("daarbij zijn 4 van je 9 accounts uitgelogd."))
+        #expect(AfterUpdate.button(out: 2, total: 2) == "Alles inloggen")
+        #expect(AfterUpdate.button(out: 1, total: 1) == "Inloggen" && AfterUpdate.button(out: 2, total: 3) == "Inloggen")
     }
 }

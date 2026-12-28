@@ -92,8 +92,8 @@ final class AppModel {
         settings = core.settingsGet()
         screen = Launch.firstScreen ?? .dashboard
         notice = Launch.showsFirstWeek ? core.forgettingNotice() : core.startupNotice()
-        if Launch.showsUpdated {
-            signedOutByUpdate = Set(core.accountsList().filter { $0.session != nil }.map(\.account.id))
+        if let count = Launch.updatedAccounts {
+            signedOutByUpdate = Set(core.accountsList().prefix(count).map(\.account.id))
         } else if let lastRun {
             signedOutByUpdate = AfterUpdate.signedOut(last: lastRun.before, version: coreVersion(), accounts: core.accountsList().map(\.account.id))
         }
@@ -126,9 +126,10 @@ final class AppModel {
 
     private func readAccounts() -> [AccountView] {
         let accounts = core.accountsList()
-        guard Launch.showsUpdated else { return accounts }
-        return accounts.map { view in
+        guard let count = Launch.updatedAccounts else { return accounts }
+        return accounts.enumerated().map { index, view in
             var view = view
+            guard index < count else { return view }
             view.session = nil
             return view
         }
@@ -140,13 +141,18 @@ final class AppModel {
         lastRun?.note(signedIn: activeSessions.map(\.account.id), leaving: isQuitting || isLeaving)
     }
 
+    /// The accounts the banner after an update is about, as the list has them.
+    var accountsOutByUpdate: [AccountView] { accounts.filter { signedOutByUpdate.contains($0.account.id) } }
+
     func closeUpdated() { signedOutByUpdate = [] }
 
-    /// From the banner after an update: Accounts shows how each sign-in goes, and asks for a code there.
+    /// From the banner after an update: signs in the accounts it is about, and not one the user had signed out. Accounts shows how
+    /// each goes, and asks for a code there. The core runs a few at a time.
     func signInAfterUpdate() {
+        let out = accountsOutByUpdate.filter { !$0.signingIn }.map(\.account.id)
         signedOutByUpdate = []
         screen = .accounts
-        Task { await signInAll() }
+        for id in out { signIn(id) }
     }
 
     /// Reads everything again. Cheap: the core answers from memory.

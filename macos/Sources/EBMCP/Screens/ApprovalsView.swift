@@ -115,7 +115,7 @@ struct QueuePane: View {
                         if let chosen {
                             ProposalDetail(
                                 app: app, proposal: chosen, position: (queue.firstIndex { $0.id == chosen.id } ?? 0) + 1,
-                                busy: busy[chosen.id], locked: bulk != nil, returning: boxInQueue, remark: $remark,
+                                busy: busy[chosen.id], locked: bulk != nil, covered: checking != nil, returning: $returning, remark: $remark,
                                 decide: { decide(chosen, approve: $0) }, giveBack: { giveBack(chosen, remark: $0) },
                                 checkLines: { checking = chosen.id }
                             )
@@ -151,6 +151,7 @@ struct QueuePane: View {
             current = ApprovalTexts.follow(before: before, next: next, current: current)
             // Answered or sent back, from the sheet or elsewhere: the sheet has nothing left to check.
             if let checking, !next.contains(checking) { self.checking = nil }
+            if let returning, !next.contains(returning) { self.returning = nil }
         }
         .onAppear {
             // `--pane statement` opens the demo's statement on its sheet, for screenshots.
@@ -174,11 +175,8 @@ struct QueuePane: View {
         .onChange(of: current) { returning = nil }
         // Each box begins empty.
         .onChange(of: returning) { _, now in if now != nil { remark = "" } }
-        .onChange(of: app.openApproval, initial: true) { _, id in
-            guard let id, queue.contains(where: { $0.id == id }) else { return }
-            current = id
-            app.openApproval = nil
-        }
+        .onChange(of: app.openApproval, initial: true) { openAsked() }
+        .onChange(of: checking) { openAsked() }
         // One row per change, so they are told apart at a
         // glance. It stays open while the batch runs, with Goedkeuren busy.
         // Presented with its item, so the sheet keeps its content while it closes instead of shrinking to nothing.
@@ -193,9 +191,12 @@ struct QueuePane: View {
         }
     }
 
-    /// The box as the queue shows it: not while the statement sheet lies over it and has it.
-    private var boxInQueue: Binding<UInt64?> {
-        Binding(get: { checking == nil ? returning : nil }, set: { returning = $0 })
+    /// Chooses the change that was asked for, from a notification for one. Not under the statement sheet: that stays about its own
+    /// change, with the box and the text in it, and this one is chosen when it closes.
+    private func openAsked() {
+        guard checking == nil, let id = app.openApproval, queue.contains(where: { $0.id == id }) else { return }
+        current = id
+        app.openApproval = nil
     }
 
     private var list: some View {
@@ -338,6 +339,8 @@ private struct ProposalDetail: View {
     let position: Int
     let busy: QueuePane.Busy?
     let locked: Bool
+    /// The statement sheet lies over it and shows the box; here only its buttons follow.
+    let covered: Bool
     @Binding var returning: UInt64?
     @Binding var remark: String
     let decide: (Bool) -> Void
@@ -414,7 +417,7 @@ private struct ProposalDetail: View {
 
     private var footer: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if returning == proposal.id {
+            if showsBox {
                 ReturnBox(
                     client: proposal.client, busy: busy == .giveBack, room: room, remark: $remark, send: giveBack
                 ) { returning = nil }
@@ -445,10 +448,12 @@ private struct ProposalDetail: View {
             // Always whole, and at the bottom: they stay where they are when the box opens.
             .fixedSize(horizontal: false, vertical: true)
             .onGeometryChange(for: CGFloat.self, of: \.size.height) { answersHeight = $0 }
-            .padding(.top, returning != proposal.id ? 16 : low ? 8 : 12)
+            .padding(.top, !showsBox ? 16 : low ? 8 : 12)
         }
-        .animation(.easeOut(duration: 0.2), value: returning)
+        .animation(.easeOut(duration: 0.2), value: showsBox)
     }
+
+    private var showsBox: Bool { returning == proposal.id && !covered }
 
     private var place: some View {
         Text("Voorstel #\(proposal.id), \(position) van \(app.approvals.count) in de wachtrij")
@@ -571,7 +576,20 @@ struct ReturnBox: View {
         .background(.fill.quinary, in: .rect(cornerRadius: 10))
         // After the box stands there: in the statement sheet the search field would else keep the cursor, and the remark would
         // filter the lines.
-        .task { focused = true }
+        .task {
+            focused = true
+            await Self.cursorToEnd(of: remark)
+        }
+    }
+
+    /// A field that gets the cursor selects all it holds, and the next key would then replace a remark that was there already: one
+    /// that came along from the queue or the sheet, or from before a rule was made.
+    static func cursorToEnd(of remark: String) async {
+        guard !remark.isEmpty else { return }
+        try? await Task.sleep(for: .milliseconds(60))
+        let all = NSRange(location: 0, length: remark.utf16.count)
+        let editor = NSApp.windows.lazy.compactMap { $0.firstResponder as? NSTextView }.first { $0.string == remark && $0.selectedRange() == all }
+        editor?.setSelectedRange(NSRange(location: all.length, length: 0))
     }
 
     private var asked: some View {

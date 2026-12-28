@@ -46,9 +46,19 @@ public enum AfterUpdate {
         return Set(last.signedIn).intersection(accounts)
     }
 
-    public static func text(version: String, accounts: Int) -> String {
-        "EB MCP is bijgewerkt naar \(version) en daarbij \(accounts == 1 ? "is je account" : "zijn al je accounts") uitgelogd. Log opnieuw in; tot dan kan een AI-client er niets mee."
+    /// `out` are the names of the accounts the update signed out and that are not back yet, of `total` accounts there are. Only when
+    /// that is every one it says "al je accounts": an account that was out before, or is in again, was not signed out by this.
+    public static func text(version: String, out: [String], total: Int) -> String {
+        let who = if out.count == total {
+            total == 1 ? "is je account" : "zijn al je accounts"
+        } else if out.count <= 3 {
+            "\(out.count == 1 ? "is" : "zijn") \(ApprovalTexts.names(out))"
+        } else {
+            "zijn \(out.count) van je \(total) accounts"
+        }
+        return "EB MCP is bijgewerkt naar \(version) en daarbij \(who) uitgelogd. Log opnieuw in; tot dan kan een AI-client er niets mee."
     }
 
-    public static func button(accounts: Int) -> String { accounts == 1 ? "Inloggen" : "Alles inloggen" }
+    /// It signs in the accounts the text is about, and no other.
+    public static func button(out: Int, total: Int) -> String { out == total && total > 1 ? "Alles inloggen" : "Inloggen" }
 }

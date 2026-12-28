@@ -72,6 +72,7 @@ struct StatementSheet: View {
                 .hidden()
                 .accessibilityHidden(true)
         }
+        .onChange(of: adding) { _, open in if !open, returning { Task { await ReturnBox.cursorToEnd(of: remark) } } }
         .onChange(of: tab) { shown = StatementTexts.page }
         .onChange(of: query) { shown = StatementTexts.page }
         .task {
@@ -220,8 +221,8 @@ struct StatementSheet: View {
                         .transition(Motion.slide(.top))
                     }
                     Button {
+                        // The box "Terug naar" stays as it is: what is typed in it is not lost, and nothing can be read in meanwhile.
                         draft = StatementTexts.Draft()
-                        returning = false
                         adding = true
                     } label: {
                         Label("Regel toevoegen", systemImage: "plus")

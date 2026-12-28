@@ -77,9 +77,10 @@ struct Banners: View {
                 .transition(Motion.slide(.top))
             }
             if updated {
-                Note(text: AfterUpdate.text(version: coreVersion(), accounts: app.accounts.count), tone: .info, narrow: narrow) {
+                let out = app.accountsOutByUpdate.map(\.account.label)
+                Note(text: AfterUpdate.text(version: coreVersion(), out: out, total: app.accounts.count), tone: .info, narrow: narrow) {
                     HStack {
-                        Button(AfterUpdate.button(accounts: app.accounts.count)) { app.signInAfterUpdate() }
+                        Button(AfterUpdate.button(out: out.count, total: app.accounts.count)) { app.signInAfterUpdate() }
                         Button("Sluiten") { app.closeUpdated() }
                     }
                 }

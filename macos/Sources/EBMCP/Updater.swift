@@ -74,6 +74,7 @@ final class Updater {
     fileprivate func aborted() {
         relaunch = nil
         app?.updateWaiting = false
+        app?.isLeaving = false
     }
 
     private func askToRelaunch() {
