@@ -7,7 +7,10 @@
       "sign_in": {
         "state": "signed_in",
         "since": "2026-12-23T07:02:00Z",
-        "said": null
+        "said": null,
+        "until": null,
+        "kept": true,
+        "used_at": "2026-12-23T10:41:00Z"
       },
       "rights": {
         "change": "self",
@@ -23,7 +26,10 @@
       "sign_in": {
         "state": "signed_in",
         "since": "2026-12-23T07:02:00Z",
-        "said": null
+        "said": null,
+        "until": "2026-12-23T11:12:00Z",
+        "kept": false,
+        "used_at": "2026-12-23T10:41:30Z"
       },
       "rights": {
         "change": "asks",
@@ -39,7 +45,10 @@
       "sign_in": {
         "state": "failed",
         "since": "2026-12-23T10:40:00Z",
-        "said": "Gebruikersnaam en/of wachtwoord is onjuist."
+        "said": "Gebruikersnaam en/of wachtwoord is onjuist.",
+        "until": null,
+        "kept": false,
+        "used_at": null
       },
       "rights": {
         "change": "asks",
@@ -71,7 +80,10 @@
       "sign_in": {
         "state": "signed_in",
         "since": "2026-12-23T07:03:00Z",
-        "said": null
+        "said": null,
+        "until": null,
+        "kept": true,
+        "used_at": "2026-12-23T07:03:00Z"
       },
       "rights": {
         "change": "off",

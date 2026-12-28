@@ -61,7 +61,7 @@ use crate::accounts::AccountStore;
 use crate::ebapi::EbClient;
 use crate::settings::Keep;
 use crate::signin::{SessionJar, SigninEvent, SigninView};
-use crate::state::{AppEvent, AppState};
+use crate::state::{AppEvent, AppState, Stays};
 use crate::{approvals, creds, mcp, signin};
 
 /// How the server was asked to run.
@@ -160,9 +160,6 @@ const SAVE_EVERY: Duration = Duration::from_secs(30);
 const TAKE_OVER: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 15 });
 
 const MINUTE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 60 });
-
-/// How often Blijf ingelogd asks e-Boekhouden whether each session still stands (as in the app).
-const KEEP_ALIVE_EVERY: Duration = Duration::from_secs(5 * 60);
 
 impl Config {
     /// The configuration from the process's environment. The accounts are read from `EB_MCP_DATA` first,
@@ -577,6 +574,12 @@ pub async fn run(mut config: Config, accounts: AccountStore) -> Result<(), Strin
     state.set_chat_approval(config.chat_approval);
     state.set_client_approval(config.client_approval);
     state.set_keep(config.keep);
+    let stays = match config.keep_signed_in {
+        true => Stays::Kept,
+        false => Stays::Idle(Duration::from_secs(u64::from(config.idle_minutes) * 60)),
+    };
+    // Before the first that asks for it, and not only after the first minute.
+    state.set_stays(stays);
     // Without one there is nothing to check a yes of the owner with, so none is taken.
     state.open_yeses(&config.data, config.checker());
     #[cfg(unix)]
@@ -629,24 +632,13 @@ pub async fn run(mut config: Config, accounts: AccountStore) -> Result<(), Strin
     });
 
     // Every minute: with Blijf ingelogd the check that keeps the sessions alive, otherwise idle sign-out.
-    let (keep, idle) = (
-        config.keep_signed_in,
-        Duration::from_secs(u64::from(config.idle_minutes) * 60),
-    );
     let idle_state = state.clone();
     tokio::spawn(async move {
         let mut kept_alive: Option<std::time::Instant> = None;
         loop {
             tokio::time::sleep(MINUTE).await;
             idle_state.every_minute();
-            if keep {
-                if kept_alive.is_none_or(|at| at.elapsed() >= KEEP_ALIVE_EVERY) {
-                    kept_alive = Some(std::time::Instant::now());
-                    idle_state.keep_alive_all().await;
-                }
-            } else {
-                idle_state.sign_out_idle(idle);
-            }
+            idle_state.look_after_sessions(stays, &mut kept_alive).await;
         }
     });
 
@@ -657,7 +649,7 @@ pub async fn run(mut config: Config, accounts: AccountStore) -> Result<(), Strin
         config.listen,
         config.hosts.join(", "),
         account_count,
-        if keep { "aan" } else { "uit" },
+        if config.keep_signed_in { "aan" } else { "uit" },
         if config.chat_approval { "aan" } else { "uit" },
         match config.client_approval {
             crate::state::ClientApproval::Off => "uit",

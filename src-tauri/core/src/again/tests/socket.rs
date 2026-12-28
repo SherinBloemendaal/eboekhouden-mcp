@@ -1174,6 +1174,7 @@ async fn a_right_goes_down_and_never_up() {
 #[tokio::test]
 async fn one_try_to_sign_in() {
     use crate::signin::{SigninEvent, Step};
+    use crate::state::Stays;
     let open = Open::new(Fake::new(Rights::ASK).await).await;
     let (path, id) = (format!("{}/sign-in", open.path()), open.fake.account.id);
     let state = open.fake.state.clone();
@@ -1198,6 +1199,26 @@ async fn one_try_to_sign_in() {
     // It is signed in: there is nothing to try.
     let said = open.call("POST", &path).await.json();
     assert_eq!(said["company"]["sign_in"]["state"], "signed_in");
+    // How long that holds: it is kept, or until a while after the last use. What e-Boekhouden does with it nobody knows.
+    let holds = |one: &Value| {
+        (
+            one["until"].is_string(),
+            one["kept"].clone(),
+            one["used_at"].is_string(),
+        )
+    };
+    assert_eq!(
+        holds(&is_now().await),
+        (false, json!(false), true),
+        "not said"
+    );
+    state.set_stays(Stays::Kept);
+    assert_eq!(holds(&is_now().await), (false, json!(true), true));
+    state.set_stays(Stays::Idle(Duration::from_secs(30 * 60)));
+    let until = is_now().await;
+    assert_eq!(holds(&until), (true, json!(false), true));
+    assert!(until["until"].as_str() > until["used_at"].as_str());
+    state.set_stays(Stays::Kept);
     assert_eq!(tries.load(Ordering::SeqCst), 0);
     let out = open.call("DELETE", &path).await.json();
     same_shape(
@@ -1207,6 +1228,10 @@ async fn one_try_to_sign_in() {
     );
     assert_eq!(out["company"]["sign_in"]["state"], "signed_out");
     assert!(out["company"]["sign_in"]["since"].is_string());
+    assert_eq!(
+        holds(&out["company"]["sign_in"]),
+        (false, json!(false), false)
+    );
 
     let said = open.call("POST", &path).await.json();
     assert_eq!(said["company"]["sign_in"]["state"], "busy");
@@ -1241,6 +1266,9 @@ async fn one_try_to_sign_in() {
     assert_eq!(tries.load(Ordering::SeqCst), 2);
     // This one works. When e-Boekhouden drops the session, EB MCP does not try by itself: the owner's try counts for that.
     state.add_session(id, "Studio Noord", "sessie");
+    let still = is_now().await;
+    assert_eq!(still["state"], "busy");
+    assert_eq!(holds(&still), (false, json!(false), false));
     state.signins.end_for_test(SigninEvent {
         account_id: id,
         step: Step::Done,
@@ -1256,6 +1284,7 @@ async fn one_try_to_sign_in() {
         .await;
     assert_eq!(read.status, 401);
     assert_eq!(is_now().await["state"], "expired");
+    assert_eq!(holds(&is_now().await), (false, json!(false), false));
     assert_ne!(is_now().await["since"], since, "since it expired");
     assert_eq!(tries.load(Ordering::SeqCst), 2);
 }

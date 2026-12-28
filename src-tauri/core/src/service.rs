@@ -21,17 +21,12 @@ use crate::reqlog;
 use crate::secrets;
 use crate::settings::{Settings, SettingsStore};
 use crate::signin::{self, By, SessionJar, SigninView};
-use crate::state::{self, AppEvent, AppState, SessionView};
+use crate::state::{self, AppEvent, AppState, SessionView, Stays};
 use crate::statement;
 use crate::tools;
 
 /// How often the request log is saved at most, when it changed.
 const LOG_SAVE_INTERVAL: Duration = Duration::from_secs(30);
-
-/// How often Blijf ingelogd asks e-Boekhouden whether each session still stands. How long e-Boekhouden keeps
-/// an unused session is not published; five minutes is well inside the half hour its sessions were seen to
-/// last, and costs one small request per account.
-const KEEP_ALIVE_EVERY: Duration = Duration::from_secs(5 * 60);
 
 const MINUTE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 60 });
 
@@ -330,16 +325,11 @@ impl Service {
                 tokio::time::sleep(MINUTE).await;
                 idle_state.every_minute();
                 let now = settings.get();
-                if now.keep_signed_in {
-                    // Right after it is turned on, then every KEEP_ALIVE_EVERY.
-                    if kept_alive.is_none_or(|at| at.elapsed() >= KEEP_ALIVE_EVERY) {
-                        kept_alive = Some(std::time::Instant::now());
-                        idle_state.keep_alive_all().await;
-                    }
-                } else {
-                    kept_alive = None;
-                    idle_state.sign_out_idle(Duration::from_secs(u64::from(now.idle_minutes) * 60));
-                }
+                let stays = match now.keep_signed_in {
+                    true => Stays::Kept,
+                    false => Stays::Idle(Duration::from_secs(u64::from(now.idle_minutes) * 60)),
+                };
+                idle_state.look_after_sessions(stays, &mut kept_alive).await;
             }
         });
     }

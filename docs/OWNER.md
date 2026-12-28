@@ -201,6 +201,13 @@ keeps the list to a period by itself nobody has seen, and a test does not ask it
 ## Step C: the companies
 
 - `GET /companies`, with `sign_in`: the state and since when. `AppState` keeps the moment of each change of state, also of a session that expired or was ended: those are no steps of a sign-in.
+- **How long a sign-in holds** (`AppState::holds`), in `sign_in` as well, and only when it is `signed_in`:
+  - `until`: EB MCP does not sign out here before it, also when nobody uses it. After it that comes within two minutes. Each use moves it: any call for e-Boekhouden in it, also a look and one that then got no turn, and not what is answered from memory. Null when it is `kept`.
+  - `kept`: EB MCP does not end it, and asks e-Boekhouden every five minutes whether it still stands (`EB_MCP_KEEP_SIGNED_IN`, on by default). Without that `EB_MCP_IDLE_MINUTES` counts, 30 by default.
+  - `used_at`: the last use, or when it began.
+  - **When e-Boekhouden itself ends one is not known.** It does not publish it, and it shows only at the next call or check: `expired`. So `until` is never a promise that it holds so long. Each time it happens the log of the server says how many minutes after the sign-in it was noticed.
+- **Several companies** need no call of their own: one `POST` for each. Each answers at once, four run beside each other and the rest wait their turn, all as `busy` (`signin::MAX_AT_ONCE`). One that failed holds up no other. One that is `failed` is not for "all of them": after a few wrong passwords e-Boekhouden blocks the account.
+  A sign-in in two steps EB MCP cannot do: it ends as `failed` and says so.
 - `PATCH /companies/{id}`: a level that goes down counts at once. The store first, then what waits of a kind that went off is refused. That part of `account_update` moves to one
   function that the app and the socket both call. A level that goes up: 403 `only_lowered`, and nothing of the call is done, also not the rest of it.
 - **The account list is one file with several writers:** the server after each sign-in, the socket, and the command line, which reads it before it asks for a password. Now the last one wins, and a right that went down is up again. So each

@@ -59,6 +59,10 @@ pub fn company(state: &AppState, account: &Account) -> Value {
             )
         })
         .collect();
+    // Not while one is being tried: that can have its session already, and is not signed in yet.
+    let holds = (is == "signed_in")
+        .then(|| state.holds(account.id))
+        .flatten();
     json!({
         "id": account.id,
         "name": readable::one_line(&account.label),
@@ -67,6 +71,9 @@ pub fn company(state: &AppState, account: &Account) -> Value {
             "state": is,
             "since": state.signins.since(account.id).map(moment),
             "said": said.filter(|said| !said.is_empty()),
+            "until": holds.and_then(|holds| holds.until).map(moment),
+            "kept": holds.is_some_and(|holds| holds.kept),
+            "used_at": holds.map(|holds| moment(holds.used_at)),
         },
         "rights": rights,
     })
