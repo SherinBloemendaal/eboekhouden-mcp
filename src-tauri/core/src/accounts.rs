@@ -16,8 +16,7 @@ use crate::lock::Lock;
 pub enum Store {
     /// Username and password come from a 1Password item through the `op` CLI.
     OnePassword,
-    /// The password sits in the system store (Keychain, Credential Manager),
-    /// read after Touch ID or Windows Hello.
+    /// The password sits in the system store (the Keychain), read after Touch ID.
     System,
 }
 
@@ -960,7 +959,6 @@ mod tests {
         assert!(store.set_rights(id, |_| Err("nee".into())).is_err());
         assert_eq!(store.list(), before);
         // The disk takes nothing.
-        #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             let closed =
@@ -985,7 +983,6 @@ mod tests {
             drop(held);
             assert_eq!(waits.join().unwrap().unwrap().rights, Rights::ASK);
         });
-        #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             let mode = fs::metadata(&path).unwrap().permissions().mode();

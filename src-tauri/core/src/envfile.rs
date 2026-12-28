@@ -46,31 +46,17 @@ pub fn read(path: &Path) -> Result<BTreeMap<String, String>, String> {
 }
 
 /// Whether others than the file's owner can read `path`. It holds the token, and perhaps passwords.
-#[cfg(unix)]
 pub fn readable_by_others(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(path).is_ok_and(|meta| meta.permissions().mode() & 0o077 != 0)
 }
 
 /// Whether root looks at a folder of somebody else.
-#[cfg(unix)]
 pub fn of_another(folder: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     // SAFETY: it has no conditions and cannot fail.
     let root = unsafe { libc::geteuid() } == 0;
     root && std::fs::metadata(folder).is_ok_and(|is| is.uid() != 0)
-}
-
-#[cfg(not(unix))]
-pub fn of_another(_folder: &Path) -> bool {
-    false
-}
-
-/// Whether others than the file's owner can read `path`. Not known on this system: the folder's own
-/// protection decides.
-#[cfg(not(unix))]
-pub fn readable_by_others(_path: &Path) -> bool {
-    false
 }
 
 fn is_name(name: &str) -> bool {
@@ -133,7 +119,6 @@ mod tests {
         assert!(error.contains(&missing.display().to_string()), "{error}");
     }
 
-    #[cfg(unix)]
     #[test]
     fn sees_a_file_others_can_read() {
         use std::os::unix::fs::PermissionsExt;

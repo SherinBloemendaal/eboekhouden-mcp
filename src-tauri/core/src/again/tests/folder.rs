@@ -574,7 +574,6 @@ async fn a_copy_that_is_put_back_waits_until_its_files_are_removed() {
 }
 
 /// A folder that was there already: a link is refused, and in a real one only the files of this program are touched.
-#[cfg(unix)]
 #[tokio::test]
 async fn only_its_own_files_are_touched() {
     use std::os::unix::fs::PermissionsExt;
@@ -797,7 +796,7 @@ async fn nothing_of_a_secret_is_in_the_folder() {
     fake.answer("GET relatie/3", relatie("4711", "hunter3"));
     let id = fake.talk().await.call("factuur_mailen", mail()).await.id();
     fake.answer("POST factuur/mail", json!({"__wait": true}));
-    // All but the lock, that holds nothing and that Windows lets nobody else read.
+    // All but the lock, that holds nothing.
     let all = |fake: &Fake| -> String {
         std::fs::read_dir(Folder::path(&fake.dir))
             .unwrap()

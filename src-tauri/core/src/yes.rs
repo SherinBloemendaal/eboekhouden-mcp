@@ -1265,7 +1265,6 @@ mod tests {
         std::fs::remove_dir(home.path().join(LOCK)).unwrap();
         assert_eq!(yeses.stop(), Ok(Some(at)));
         assert_eq!(stopped(home.path()), Stopped::At(at));
-        #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             let mode = std::fs::metadata(home.path().join(FILE)).unwrap();

@@ -347,7 +347,6 @@ mod tests {
     }
 
     /// The clock goes on six days and 23 hours in one step, two days after a yes, and is believed at once. The yes was two days ago, so it stays.
-    #[cfg(unix)]
     #[test]
     fn a_step_of_the_clock_that_is_believed_throws_no_try_away() {
         const HOUR: u64 = DAY / 24;

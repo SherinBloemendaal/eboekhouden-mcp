@@ -112,7 +112,7 @@ pub struct MenubarLook {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum CredentialStore {
     OnePassword,
-    /// The Keychain (Credential Manager on Windows), read after Touch ID or Windows Hello.
+    /// The Keychain, read after Touch ID.
     System,
 }
 

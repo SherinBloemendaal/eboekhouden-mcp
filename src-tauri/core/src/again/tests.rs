@@ -48,15 +48,12 @@ mod kept;
 /// The answers and the looks that come from Gideon.
 mod owner;
 /// What Gideon shows beside a proposal: where a warning leads to, how it can be approved, and what was booked before.
-#[cfg(unix)]
 mod past;
 /// The same over the socket for the owner.
-#[cfg(unix)]
 mod socket;
 /// The server and the app as they really start.
 mod starts;
 /// The yes of the owner over that socket, and the stop.
-#[cfg(unix)]
 mod yes;
 
 struct Fake {

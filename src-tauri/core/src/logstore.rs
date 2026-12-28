@@ -163,8 +163,8 @@ fn gzip_json<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, String> {
     encoder.finish().map_err(|e| e.to_string())
 }
 
-/// Writes `bytes` to a temp file next to `path`, private from the moment it exists (mode 0600 on
-/// unix; on Windows the user's folder ACL protects it), and renames it over `path`.
+/// Writes `bytes` to a temp file next to `path`, private from the moment it exists (mode 0600),
+/// and renames it over `path`.
 pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let dir = path
         .parent()
@@ -182,26 +182,17 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     }
     written?;
     // The new name is in the folder, and only a synced folder still has it after the power went.
-    #[cfg(unix)]
     File::open(dir)?.sync_all()?;
     Ok(())
 }
 
 fn create_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
+    options.write(true).create_new(true).mode(0o600);
     let mut file = options.open(path)?;
-    #[cfg(unix)]
-    {
-        // The mode above passes through the umask; make sure it is exact.
-        use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(fs::Permissions::from_mode(0o600))?;
-    }
+    // The mode above passes through the umask; make sure it is exact.
+    file.set_permissions(fs::Permissions::from_mode(0o600))?;
     file.write_all(bytes)?;
     file.sync_all()
 }
@@ -707,7 +698,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn the_saved_file_is_private_and_leaves_no_temp_files() {
         use std::os::unix::fs::PermissionsExt;
@@ -785,7 +775,6 @@ mod tests {
         assert!(name.starts_with("eb-mcp-debug-"));
         assert!(name.ends_with(".jsonl.gz"));
         assert!(is_export(&path));
-        #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(

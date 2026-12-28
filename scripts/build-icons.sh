@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Renders the icon files from src-tauri/icons/app.svg and app-small.svg: icon.icns of the Mac app, app-1024.png, and the 128x128.png the
-# MCP server gives of itself; and the pictures of the menu bar item from tray.svg and tray-*.svg, into the Mac app. Needs rsvg-convert (brew install librsvg) and iconutil (macOS).
+# MCP server gives of itself; and the pictures of the menu bar item from tray.svg and tray-*.svg, into the Mac app, beside its
+# app-icon.png. Needs rsvg-convert (brew install librsvg) and iconutil (macOS).
 set -euo pipefail
 cd "$(dirname "$0")/../src-tauri/icons"
 tmp="$(mktemp -d)"

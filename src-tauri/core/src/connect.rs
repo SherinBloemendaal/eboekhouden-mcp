@@ -80,8 +80,6 @@ pub struct Preview {
 
 pub struct Paths {
     pub home: PathBuf,
-    /// %APPDATA% on Windows.
-    pub app_data: Option<PathBuf>,
     /// $CODEX_HOME, when Codex keeps its config somewhere other than ~/.codex.
     pub codex_home: Option<PathBuf>,
 }
@@ -90,19 +88,12 @@ impl Paths {
     pub fn system() -> Self {
         Self {
             home: dirs_home(),
-            app_data: std::env::var_os("APPDATA").map(PathBuf::from),
             codex_home: std::env::var_os("CODEX_HOME").map(PathBuf::from),
         }
     }
 
     pub fn config(&self, client: Client) -> PathBuf {
         match client {
-            Client::Claude if cfg!(target_os = "windows") => self
-                .app_data
-                .clone()
-                .unwrap_or_else(|| self.home.join("AppData").join("Roaming"))
-                .join("Claude")
-                .join("claude_desktop_config.json"),
             Client::Claude => self
                 .home
                 .join("Library")
@@ -122,7 +113,6 @@ impl Paths {
 
 fn dirs_home() -> PathBuf {
     std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from)
         .unwrap_or_default()
 }
@@ -485,7 +475,6 @@ mod tests {
         fs::create_dir_all(&home).unwrap();
         Paths {
             home,
-            app_data: None,
             codex_home: None,
         }
     }
@@ -735,7 +724,6 @@ mod tests {
     fn codex_honours_codex_home() {
         let p = Paths {
             home: PathBuf::from("/h"),
-            app_data: None,
             codex_home: Some(PathBuf::from("/elders")),
         };
         assert_eq!(

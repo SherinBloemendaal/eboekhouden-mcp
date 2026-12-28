@@ -122,9 +122,7 @@ async fn both_programs_take_up_what_was_kept() {
                 .unwrap()
         };
         // The owner turned the socket on. The server opens it, and the app has windows.
-        #[cfg(unix)]
         let (at, door) = crate::owner::door::tests::a_door();
-        #[cfg(unix)]
         crate::owner::door::on(&dir, &door).unwrap();
         let running = Program(start());
         let url = format!("http://{address}{}", crate::mcp::PATH);
@@ -188,7 +186,6 @@ async fn both_programs_take_up_what_was_kept() {
             "{program}: {first}"
         );
         assert!(first["wacht_tot"].is_string());
-        #[cfg(unix)]
         {
             let server = program == "serves_as_the_server";
             for _ in 0..100 {

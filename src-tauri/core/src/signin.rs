@@ -99,8 +99,8 @@ pub const MAX_AT_ONCE: usize = 4;
 pub struct Signins {
     /// One permit per sign-in that is past the queue.
     slots: tokio::sync::Semaphore,
-    /// Held while one sign-in reads its password from the system store, which asks the user (Touch ID,
-    /// Windows Hello): one question at a time.
+    /// Held while one sign-in reads its password from the system store, which asks the user (Touch ID):
+    /// one question at a time.
     reading: tokio::sync::Mutex<()>,
     /// The 1Password reads of the sign-ins that run, taken together in one start of `op`.
     op: creds::OpReader,
@@ -317,7 +317,7 @@ impl Signins {
     }
 
     /// Begins one as the real one does.
-    #[cfg(all(test, unix))]
+    #[cfg(test)]
     pub(crate) fn begin_for_test(&self, id: Uuid) {
         let cancel = Arc::default();
         let code = None;
@@ -540,7 +540,7 @@ async fn run(
             crate::accounts::Store::OnePassword => {
                 unless_cancelled(cancel, creds::read(&account, cancel, &signins.op)).await
             }
-            // The system store asks with Touch ID or Windows Hello: one question at a time.
+            // The system store asks with Touch ID: one question at a time.
             crate::accounts::Store::System => {
                 let _one_at_a_time = unless_cancelled(cancel, signins.reading.lock()).await?;
                 Some(creds::read(&account, cancel, &signins.op).await)

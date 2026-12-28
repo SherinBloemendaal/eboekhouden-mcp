@@ -347,7 +347,6 @@ impl Folder {
             }
         }
         fs::create_dir_all(&dir).map_err(failed)?;
-        #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).map_err(failed)?;
@@ -452,7 +451,6 @@ impl Folder {
 
     /// Its own files are for their user only, also when they were put there another way (a copy, a backup).
     fn close_to_others(&self) {
-        #[cfg(unix)]
         for path in self
             .own()
             .into_iter()
