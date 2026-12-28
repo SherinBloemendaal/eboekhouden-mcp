@@ -11,7 +11,7 @@ Canvas "EB MCP" in Doop. "Held beside the app" and what is not the same on purpo
 |---|---|
 | Every main screen, such as "Akkoord, wachtrij: gewoon voorstel" | The MCP server runs; the count of what waits in the sidebar |
 | "Accounts: verlopen, mislukt, ..." and three others with "server uit" | The MCP server is off, with its reason |
-| "Alle balken boven een scherm en de meldingen van macOS" | Bar: EB MCP is quitting; bar: the server is off; bar: the list of accounts was damaged; bar: the first week of keeping; bar: something waits; bar: export saved; bar: export failed; bar: answers given or skipped; bar: an answer failed; bar: clearing failed; message at the top right; "en N meer" under the messages; notification of macOS for one change; notification of macOS for more |
+| "Alle balken boven een scherm en de meldingen van macOS" | Bar: EB MCP is quitting; bar: the server is off; bar: the list of accounts was damaged; bar: the first week of keeping; bar: an update signed the accounts out, all of them; the only one there is; some of them; bar: something waits; bar: export saved; bar: export failed; bar: answers given or skipped; bar: an answer failed; bar: clearing failed; message at the top right; "en N meer" under the messages; notification of macOS for one change; notification of macOS for more |
 | "Alle vragen van de Mac-app" | Quitting while something runs or waits; an update while a call runs; the restart for an update fails; EB MCP cannot start; clearing Geschiedenis; clearing Verzoeken; keeping shorter; a new token; unlinking; linking failed; a new token failed; unlinking failed |
 | "Vragen, meldingen en kleine standen die nergens anders staan" | Reading the token failed; copying the settings failed (both only in the demo now: the core always has the token); an update while nobody is signed in; bar: Toon in Finder failed; keeping Verzoeken shorter; linking failed after the file was written |
 | "De menu's van de Mac-app die van EB MCP zelf zijn" | The menus of EB MCP itself |
@@ -37,6 +37,7 @@ Canvas "EB MCP" in Doop. "Held beside the app" and what is not the same on purpo
 | "Accounts: verlopen, mislukt, bezig, in de rij en onbekend; server uit" | Session ended; sign-in failed; signing in; waiting for its turn; an account without an administration yet; a sign-in that did not start, as a bar |
 | "Accounts: leeg" | No accounts |
 | "Vragen, meldingen en kleine standen die nergens anders staan" | Verwijdert zelf; the diagnosis copied |
+| "Bijgewerkt: na een update zijn alle accounts uitgelogd" | The banner after an update, above accounts that are all signed out |
 | "Accounts in het kleinste venster" | The password below the administration, the right below the name |
 | "Accounts, de overige standen van de lijst en het formulier" | Never signed in; stays signed in; Boekt en verwijdert zelf; the card Sessies with Blijf ingelogd on; Alles inloggen runs; Alles inloggen off; the menu of a row; the password shown; a reference typed by hand; a reference that was typed by hand before; Vrij boeken chosen; the head with an ended session; the head before the first sign-in, with its explanation; saving; removing |
 | "Account verwijderen: vraag, en als het niet lukt" | The question; removing failed |
@@ -61,7 +62,7 @@ Canvas "EB MCP" in Doop. "Held beside the app" and what is not the same on purpo
 | "Akkoord, wachtrij: afschrift inlezen" | A statement |
 | "Akkoord, wachtrij: bestand gewijzigd sinds het voorstel" | A file with its preview; the file changed since; a chosen row while the list has the focus |
 | "Akkoord, bestand bij een voorstel: ..." | The preview loads; an image; no preview of this kind; the preview fails; the file is gone after Openen; the change waits no longer |
-| "Akkoord, wachtrij: terugsturen naar de AI-client" | The box Terug naar |
+| "Akkoord, wachtrij: terugsturen naar de AI-client" | The box Terug naar, Goedkeuren and Alles goedkeuren off |
 | "Akkoord, wachtrij: niets wacht" | Nothing waits |
 | "Akkoord in het kleinste venster: voorstel, en terugsturen" | The answers below each other; the box in a small window |
 | "Akkoord in het kleinste venster met drie meldingen" | The low box, its buttons in sight |
@@ -75,7 +76,7 @@ Canvas "EB MCP" in Doop. "Held beside the app" and what is not the same on purpo
 |---|---|
 | "Afschrift controleren: regels" | The lines, one left out by a rule of the AI client |
 | "Afschrift controleren in het kleinste venster" | The narrow sheet; the box Terug naar in it |
-| "voorstel: Afschrift controleren, Inlezen uit ..." (left half) | The box Terug naar in the wide sheet |
+| "Afschrift controleren: terugsturen naar de AI-client, ..." | The box Terug naar in the wide sheet, Inlezen off |
 | "Afschrift controleren, Regel toevoegen: ..." | A new rule, empty; with a text; by date; by column; by amount; pairs that cancel out |
 | "Vragen, meldingen en kleine standen die nergens anders staan" | A new rule that finds nothing; Bedrag bij and Bedrag af, with nothing to fill in |
 | "Alle lege schermen en filters zonder resultaat" | No line for this choice |

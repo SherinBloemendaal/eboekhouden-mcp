@@ -39,12 +39,16 @@ struct Banners: View {
     var narrow = false
 
     private var waiting: Bool { Self.waiting(app) }
+    private var updated: Bool { Self.updated(app) }
+
+    /// An update signed accounts out. Not while EB MCP stops: signing in is over then.
+    private static func updated(_ app: AppModel) -> Bool { !app.signedOutByUpdate.isEmpty && !app.isQuitting }
 
     private static func waiting(_ app: AppModel) -> Bool { !app.approvals.isEmpty && app.screen != .approvals }
 
     /// What decides whether a banner shows: the stack that holds the banners animates on it, so the screen below
     /// moves with the banner instead of jumping.
-    static func key(_ app: AppModel) -> String { "\(app.notice ?? "") \(waiting(app)) \(app.isQuitting) \(serverDown(app) ?? "")" }
+    static func key(_ app: AppModel) -> String { "\(app.notice ?? "") \(updated(app)) \(waiting(app)) \(app.isQuitting) \(serverDown(app) ?? "")" }
 
     /// Why no AI client can reach EB MCP now. Koppelen has the same in its own card.
     private static func serverDown(_ app: AppModel) -> String? {
@@ -72,6 +76,16 @@ struct Banners: View {
                 }
                 .transition(Motion.slide(.top))
             }
+            if updated {
+                let out = app.accountsOutByUpdate.map(\.account.label)
+                Note(text: AfterUpdate.text(version: coreVersion(), out: out, total: app.accounts.count), tone: .info, narrow: narrow) {
+                    HStack {
+                        Button(AfterUpdate.button(out: out.count, total: app.accounts.count)) { app.signInAfterUpdate() }
+                        Button("Sluiten") { app.closeUpdated() }
+                    }
+                }
+                .transition(Motion.slide(.top))
+            }
             if waiting {
                 Note(text: Words.waiting(app.approvals.count), tone: .info, narrow: narrow) {
                     Button("Bekijken") { app.screen = .approvals }
@@ -80,8 +94,9 @@ struct Banners: View {
             }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, app.notice != nil || waiting || app.isQuitting || Self.serverDown(app) != nil ? 8 : 0)
+        .padding(.vertical, app.notice != nil || updated || waiting || app.isQuitting || Self.serverDown(app) != nil ? 8 : 0)
         .animation(.easeOut(duration: 0.2), value: app.notice)
+        .animation(.easeOut(duration: 0.2), value: updated)
         .animation(.easeOut(duration: 0.2), value: waiting)
         .animation(.easeOut(duration: 0.2), value: app.isQuitting)
         .animation(.easeOut(duration: 0.2), value: Self.serverDown(app))

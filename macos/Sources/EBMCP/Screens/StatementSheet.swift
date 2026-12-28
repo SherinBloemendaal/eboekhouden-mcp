@@ -13,6 +13,9 @@ struct StatementSheet: View {
     let busy: QueuePane.Busy?
     /// A failed answer, shown here because the sheet covers the queue's own notice.
     let failure: String?
+    /// The box "Terug naar", with what is typed in it: the queue has the same one, so it is open in both or in neither.
+    @Binding var returning: Bool
+    @Binding var remark: String
     let decide: (Bool) -> Void
     let giveBack: (String) -> Void
     let close: () -> Void
@@ -25,7 +28,6 @@ struct StatementSheet: View {
     @State private var query = ""
     @State private var adding = false
     @State private var draft = StatementTexts.Draft()
-    @State private var returning = false
     @State private var start: Int = 1
     @FocusState private var startFocused: Bool
     /// The columns, the search field and the reasons beside the descriptions need this much; in less they stand below.
@@ -70,6 +72,7 @@ struct StatementSheet: View {
                 .hidden()
                 .accessibilityHidden(true)
         }
+        .onChange(of: adding) { _, open in if !open, returning { Task { await ReturnBox.cursorToEnd(of: remark) } } }
         .onChange(of: tab) { shown = StatementTexts.page }
         .onChange(of: query) { shown = StatementTexts.page }
         .task {
@@ -116,7 +119,7 @@ struct StatementSheet: View {
     private var footer: some View {
         VStack(alignment: .leading, spacing: 12) {
             if returning {
-                ReturnBox(client: client, busy: busy == .giveBack, statement: true, send: giveBack) {
+                ReturnBox(client: client, busy: busy == .giveBack, statement: true, remark: $remark, held: adding, send: giveBack) {
                     withAnimation(.easeOut(duration: 0.2)) { returning = false }
                 }
                 .transition(Motion.slide(.bottom))
@@ -144,7 +147,8 @@ struct StatementSheet: View {
                     BusyLabel(title: "Inlezen (\(view?.totals.included ?? 0))", busy: busy == .approve)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(busy != nil || saving || view == nil || view?.totals.included == 0)
+                // As Goedkeuren in the queue: who is writing what has to be done otherwise does not read it in as it is.
+                .disabled(busy != nil || saving || returning || view == nil || view?.totals.included == 0)
             }
             .controlSize(.large)
         }
@@ -217,8 +221,8 @@ struct StatementSheet: View {
                         .transition(Motion.slide(.top))
                     }
                     Button {
+                        // The box "Terug naar" stays as it is: what is typed in it is not lost, and nothing can be read in meanwhile.
                         draft = StatementTexts.Draft()
-                        returning = false
                         adding = true
                     } label: {
                         Label("Regel toevoegen", systemImage: "plus")

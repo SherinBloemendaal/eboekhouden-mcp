@@ -56,6 +56,7 @@ for look in light dark; do
     picture "approvals-statement-$look" "$look" "" --screen approvals --pane statement
     picture "requests-wait-$look" "$look" "" --screen requests --pane wait
     picture "requests-answer-$look" "$look" "" --screen requests --pane answer
+    picture "accounts-updated-$look" "$look" "" --screen accounts --updated
     picture "requests-first-week-$look" "$look" "" --screen requests --first-week
     picture "connect-toasts-$look" "$look" "" --screen connect --pane toasts
     picture "panel-$look" "$look" "Menubalk" --show-panel

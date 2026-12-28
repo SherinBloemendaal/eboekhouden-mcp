@@ -74,6 +74,7 @@ final class Updater {
     fileprivate func aborted() {
         relaunch = nil
         app?.updateWaiting = false
+        app?.isLeaving = false
     }
 
     private func askToRelaunch() {
@@ -98,10 +99,13 @@ final class Updater {
     private func restartNow() async {
         guard let app, let install = relaunch else { return }
         app.updateWaiting = false
+        app.isLeaving = true
         do {
             try await app.core.prepareUpdateRestart(ready: true)
         } catch {
             try? await app.core.prepareUpdateRestart(ready: false)
+            app.isLeaving = false
+            app.reload()
             let alert = NSAlert(error: error)
             alert.messageText = "EB MCP kon niet herstarten"
             alert.informativeText = message(of: error)

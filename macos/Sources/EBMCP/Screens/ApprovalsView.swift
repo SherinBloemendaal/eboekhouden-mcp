@@ -65,7 +65,9 @@ struct QueuePane: View {
     @State private var bulk: Busy?
     @State private var feedback: (tone: NoteTone, text: String)?
     @State private var confirming: Pending?
+    /// The proposal whose box "Terug naar" is open, here or in the statement sheet, and what is typed in it.
     @State private var returning: UInt64?
+    @State private var remark = ""
     /// The statement whose sheet "Afschrift controleren" is open.
     @State private var checking: UInt64?
 
@@ -113,7 +115,7 @@ struct QueuePane: View {
                         if let chosen {
                             ProposalDetail(
                                 app: app, proposal: chosen, position: (queue.firstIndex { $0.id == chosen.id } ?? 0) + 1,
-                                busy: busy[chosen.id], locked: bulk != nil, returning: $returning,
+                                busy: busy[chosen.id], locked: bulk != nil, covered: checking != nil, returning: $returning, remark: $remark,
                                 decide: { decide(chosen, approve: $0) }, giveBack: { giveBack(chosen, remark: $0) },
                                 checkLines: { checking = chosen.id }
                             )
@@ -139,8 +141,9 @@ struct QueuePane: View {
                 ToolbarItemGroup {
                     Button(role: .destructive) { refuseAll() } label: { BusyLabel(title: "Alles weigeren", busy: bulk == .refuse, inToolbar: true) }
                         .disabled(bulk != nil)
+                    // Its question approves on Return, the one that is being sent back as well: not while that is written.
                     Button { askApproveAll() } label: { BusyLabel(title: "Alles goedkeuren (\(queue.count))", busy: bulk == .approve, inToolbar: true) }
-                        .disabled(bulk != nil)
+                        .disabled(bulk != nil || returning != nil)
                 }
             }
         }
@@ -148,6 +151,7 @@ struct QueuePane: View {
             current = ApprovalTexts.follow(before: before, next: next, current: current)
             // Answered or sent back, from the sheet or elsewhere: the sheet has nothing left to check.
             if let checking, !next.contains(checking) { self.checking = nil }
+            if let returning, !next.contains(returning) { self.returning = nil }
         }
         .onAppear {
             // `--pane statement` opens the demo's statement on its sheet, for screenshots.
@@ -161,6 +165,7 @@ struct QueuePane: View {
                 StatementSheet(
                     app: app, proposal: proposal, busy: busy[proposal.id],
                     failure: feedback?.tone == .bad ? feedback?.text : nil,
+                    returning: Binding(get: { returning == proposal.id }, set: { returning = $0 ? proposal.id : nil }), remark: $remark,
                     decide: { decide(proposal, approve: $0) },
                     giveBack: { giveBack(proposal, remark: $0) },
                     close: { checking = nil }
@@ -168,10 +173,14 @@ struct QueuePane: View {
             }
         }
         .onChange(of: current) { returning = nil }
-        .onChange(of: app.openApproval, initial: true) { _, id in
-            guard let id, queue.contains(where: { $0.id == id }) else { return }
-            current = id
-            app.openApproval = nil
+        // Each box begins empty.
+        .onChange(of: returning) { _, now in if now != nil { remark = "" } }
+        .onChange(of: app.openApproval, initial: true) { openAsked() }
+        .onChange(of: checking) { _, sheet in
+            guard sheet == nil else { return }
+            // Answered elsewhere while the sheet was open: nothing to choose any more, now or later.
+            if let id = app.openApproval, !queue.contains(where: { $0.id == id }) { app.openApproval = nil }
+            openAsked()
         }
         // One row per change, so they are told apart at a
         // glance. It stays open while the batch runs, with Goedkeuren busy.
@@ -185,6 +194,15 @@ struct QueuePane: View {
                 approve: { approveAll(pending) }
             )
         }
+    }
+
+    /// Chooses the change that was asked for, from a notification for one. Not under the statement sheet: that stays about its own
+    /// change, with the box and the text in it, and this one is chosen when it closes. Not while a remark is being written either,
+    /// also not once that is done: the answers would then be about another change than the one just looked at. It is in the list.
+    private func openAsked() {
+        guard checking == nil, let id = app.openApproval, queue.contains(where: { $0.id == id }) else { return }
+        app.openApproval = nil
+        if returning == nil { current = id }
     }
 
     private var list: some View {
@@ -220,7 +238,8 @@ struct QueuePane: View {
         Task {
             do {
                 try await app.giveBack(proposal.id, remark: remark)
-                returning = nil
+                // Meanwhile the box of another change can have been opened.
+                if returning == proposal.id { returning = nil }
                 feedback = (.ok, "Voorstel \(proposal.id) is teruggestuurd naar \(proposal.client) met je opmerking. Er is niets gewijzigd in e-Boekhouden.")
             } catch {
                 feedback = (.bad, "\(proposal.title): \(message(of: error))")
@@ -230,7 +249,7 @@ struct QueuePane: View {
     }
 
     private func askApproveAll() {
-        guard !queue.isEmpty, bulk == nil else { return }
+        guard !queue.isEmpty, bulk == nil, returning == nil else { return }
         confirming = Pending(proposals: queue, signedOut: queue.filter { app.signedOut.contains($0.accountId) }.map(\.account))
     }
 
@@ -327,7 +346,10 @@ private struct ProposalDetail: View {
     let position: Int
     let busy: QueuePane.Busy?
     let locked: Bool
+    /// The statement sheet lies over it and shows the box; here only its buttons follow.
+    let covered: Bool
     @Binding var returning: UInt64?
+    @Binding var remark: String
     let decide: (Bool) -> Void
     let giveBack: (String) -> Void
     let checkLines: () -> Void
@@ -402,9 +424,9 @@ private struct ProposalDetail: View {
 
     private var footer: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if returning == proposal.id {
+            if showsBox {
                 ReturnBox(
-                    client: proposal.client, busy: busy == .giveBack, room: room, send: giveBack
+                    client: proposal.client, busy: busy == .giveBack, room: room, remark: $remark, send: giveBack
                 ) { returning = nil }
                 .padding(.horizontal, 16)
                 .padding(.top, low ? 8 : 16)
@@ -433,10 +455,12 @@ private struct ProposalDetail: View {
             // Always whole, and at the bottom: they stay where they are when the box opens.
             .fixedSize(horizontal: false, vertical: true)
             .onGeometryChange(for: CGFloat.self, of: \.size.height) { answersHeight = $0 }
-            .padding(.top, returning != proposal.id ? 16 : low ? 8 : 12)
+            .padding(.top, !showsBox ? 16 : low ? 8 : 12)
         }
-        .animation(.easeOut(duration: 0.2), value: returning)
+        .animation(.easeOut(duration: 0.2), value: showsBox)
     }
+
+    private var showsBox: Bool { returning == proposal.id && !covered }
 
     private var place: some View {
         Text("Voorstel #\(proposal.id), \(position) van \(app.approvals.count) in de wachtrij")
@@ -518,9 +542,11 @@ struct ReturnBox: View {
     /// The height there is for it, where that can be less than it needs. Its own buttons are always in sight: a low box stands
     /// closer together and its field starts with fewer lines, and only then what is above the buttons scrolls.
     var room: CGFloat = .infinity
+    @Binding var remark: String
+    /// Something lies over it that takes the keys: Cmd+Return is not for this one then.
+    var held = false
     let send: (String) -> Void
     let cancel: () -> Void
-    @State private var remark = ""
     @State private var askedHeight: CGFloat = 120
     @FocusState private var focused: Bool
 
@@ -559,7 +585,20 @@ struct ReturnBox: View {
         .background(.fill.quinary, in: .rect(cornerRadius: 10))
         // After the box stands there: in the statement sheet the search field would else keep the cursor, and the remark would
         // filter the lines.
-        .task { focused = true }
+        .task {
+            focused = true
+            await Self.cursorToEnd(of: remark)
+        }
+    }
+
+    /// A field that gets the cursor selects all it holds, and the next key would then replace a remark that was there already: one
+    /// that came along from the queue or the sheet, or from before a rule was made.
+    static func cursorToEnd(of remark: String) async {
+        guard !remark.isEmpty else { return }
+        try? await Task.sleep(for: .milliseconds(60))
+        let all = NSRange(location: 0, length: remark.utf16.count)
+        let editor = NSApp.windows.lazy.compactMap { $0.firstResponder as? NSTextView }.first { $0.string == remark && $0.selectedRange() == all }
+        editor?.setSelectedRange(NSRange(location: all.length, length: 0))
     }
 
     private var asked: some View {
@@ -584,6 +623,8 @@ struct ReturnBox: View {
                 .disabled(busy)
                 .onChange(of: remark) { _, text in if text.count > 2000 { remark = String(text.prefix(2000)) } }
                 .onKeyPress(.escape) { cancel(); return .handled }
+                // Return ends the typing in a field like this and selects all of it.
+                .onSubmit { Task { await Self.cursorToEnd(of: remark) } }
         }
     }
 
@@ -599,7 +640,7 @@ struct ReturnBox: View {
         }
         .buttonStyle(.borderedProminent)
         .keyboardShortcut(.return, modifiers: .command)
-        .disabled(busy || remark.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        .disabled(busy || held || remark.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     private var promise: some View {

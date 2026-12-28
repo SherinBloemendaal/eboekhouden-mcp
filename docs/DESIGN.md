@@ -26,6 +26,7 @@ Only invented data stands on the canvas, the same as in the demo: De Korenbloem,
 | `--pane history`, `statement`, `settings`, `toasts`, `signin`, `wait` or `answer` | A part of a screen: Geschiedenis, the statement sheet, Instellingen, the messages at the top right, a sign-in, a call that waits, an answer of e-Boekhouden |
 | `--show-panel` | The panel of the menu bar in a window |
 | `--first-week` | The banner of the first week |
+| `--updated` | As after an update: every account signed out, and the banner that says so. With a number behind it only that many are, from the first on |
 | `--scene empty` | Nothing yet: no accounts, calls or changes, no client linked |
 | `--scene quiet` | All is well: every account signed in, nothing waits, a week of traffic. 1Password is locked |
 | `--scene trouble` | What can go wrong does: the server is off, a session ended, sign-ins fail or wait, files of clients are broken, nothing can be saved, 1Password is missing |
@@ -70,7 +71,22 @@ The Windows app has stopped (28 December 2026). Its drawings stay on the canvas 
 | A table has no lines between its column heads and no empty striped rows | macOS draws both | They are of the system's table, and say nothing |
 | The times and ages stand still | They count on | A picture has one moment |
 
+## Decided
+
+| When | What | |
+|---|---|---|
+| 28 December 2026 | "Inlezen" is off while the box "Terug naar" is open, as "Goedkeuren" was | Yes, built |
+| 28 December 2026 | After an update a banner says that the accounts are signed out | Yes, built |
+| 28 December 2026 | The form of an account in two columns | No. Do not draw it again; the drawing stands on the page Vervallen |
+
 ## Rules the drawings do not show
+
+- While the box "Terug naar" is open nothing can be approved, with the mouse or with Return: not that change, in the queue or in the statement sheet, and not all of
+  them together. The queue and the statement sheet have one box: it is open in both or in neither, with the same text. Weigeren stays possible. A click on a notification for another change that still
+  waits does not take it away: under the statement sheet that change is chosen when the sheet closes, and while a remark is open it is not chosen at all, but stands in the list.
+- The banner after an update shows once: at the first start of a newer version, when accounts were signed in as the older one stopped. Not at a first start, not after
+  an ordinary one. It names the accounts the update signed out and that are not back yet, and its button signs in those and no other: "al je accounts" stands there
+  only when it is every one. The first version that has it cannot know this of the one before it, so it shows from the next update on.
 
 - Words of somebody else stand between « and ». Where there is no room the name is shortened between them, or the title stops before it (`docs/APPROVAL.md`).
 - What cannot be undone, what an AI client may do in an account, how long something waits: these are never cut. The name beside them gives way.

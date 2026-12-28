@@ -34,7 +34,7 @@ enum Screen: String, CaseIterable, Identifiable {
 final class AppModel {
     let core: EbMcp
     private(set) var server: ServerInfo
-    private(set) var accounts: [AccountView] = []
+    private(set) var accounts: [AccountView] = [] { didSet { accountsChanged() } }
     private(set) var approvals: [Proposal] = []
     /// Every change an AI client asked for, newest first.
     private(set) var history: [ApprovalRecord] = []
@@ -63,6 +63,8 @@ final class AppModel {
     private(set) var accountErrors: [String: String] = [:]
     /// Something the core noticed at startup (a damaged accounts.json it set aside), until it is closed.
     var notice: String?
+    /// The accounts an update signed out and that are not signed in again: a banner says so until it is closed.
+    private(set) var signedOutByUpdate: Set<String> = []
     /// Archief > Account toevoegen asks the Accounts screen to open its sheet.
     var addRequest = false
     /// Set while Afsluiten signs every session out.
@@ -71,8 +73,13 @@ final class AppModel {
     var updateWaiting = false { didSet { refreshLook() } }
     /// Set when Sparkle relaunches into an update: the sessions are signed out already, so quitting asks nothing.
     var isUpdating = false
+    /// Set while EB MCP signs everybody out to install an update: who was signed in before stays kept.
+    var isLeaving = false
     /// The clock the session ages count from; moves every 30 seconds.
     private(set) var now = nowMilliseconds()
+
+    /// What is kept of this run for the next one; nil in the demo, that keeps nothing.
+    @ObservationIgnored private var lastRun = Launch.isDemo ? nil : LastRunKeeper(version: coreVersion())
 
     @ObservationIgnored private var recheck: Task<Void, Never>?
     @ObservationIgnored private var logRead: Task<Void, Never>?
@@ -85,6 +92,11 @@ final class AppModel {
         settings = core.settingsGet()
         screen = Launch.firstScreen ?? .dashboard
         notice = Launch.showsFirstWeek ? core.forgettingNotice() : core.startupNotice()
+        if let count = Launch.updatedAccounts {
+            signedOutByUpdate = Set(core.accountsList().prefix(count).map(\.account.id))
+        } else if let lastRun {
+            signedOutByUpdate = AfterUpdate.signedOut(last: lastRun.before, version: coreVersion(), accounts: core.accountsList().map(\.account.id))
+        }
         reload()
         // The scenes begin with sign-ins that ended already; those of the demo failed at e-Boekhouden.
         if Launch.demoScene != nil {
@@ -101,7 +113,7 @@ final class AppModel {
                 self?.now = nowMilliseconds()
                 // When a session was last used, and so how long it still stands, moves with every call of an AI
                 // client: the accounts are read again too.
-                self?.accounts = self?.core.accountsList() ?? []
+                self?.accounts = self?.readAccounts() ?? []
             }
         }
     }
@@ -112,10 +124,41 @@ final class AppModel {
         accounts.filter { $0.session.map { !$0.expired } ?? false }
     }
 
+    private func readAccounts() -> [AccountView] {
+        let accounts = core.accountsList()
+        guard let count = Launch.updatedAccounts else { return accounts }
+        return accounts.enumerated().map { index, view in
+            var view = view
+            guard index < count else { return view }
+            view.session = nil
+            return view
+        }
+    }
+
+    /// Keeps who is signed in for the next run, and lets an account go from the banner once it is signed in again or removed.
+    private func accountsChanged() {
+        if !signedOutByUpdate.isEmpty { signedOutByUpdate.formIntersection(signedOut) }
+        lastRun?.note(signedIn: activeSessions.map(\.account.id), leaving: isQuitting || isLeaving)
+    }
+
+    /// The accounts the banner after an update is about, as the list has them.
+    var accountsOutByUpdate: [AccountView] { accounts.filter { signedOutByUpdate.contains($0.account.id) } }
+
+    func closeUpdated() { signedOutByUpdate = [] }
+
+    /// From the banner after an update: signs in the accounts it is about, and not one the user had signed out. Accounts shows how
+    /// each goes, and asks for a code there. The core runs a few at a time.
+    func signInAfterUpdate() {
+        let out = accountsOutByUpdate.filter { !$0.signingIn }.map(\.account.id)
+        signedOutByUpdate = []
+        screen = .accounts
+        for id in out { signIn(id) }
+    }
+
     /// Reads everything again. Cheap: the core answers from memory.
     func reload() {
         server = core.serverInfo()
-        accounts = core.accountsList()
+        accounts = readAccounts()
         for view in accounts {
             let step = view.signin?.step
             if step == .code { codeAsked.insert(view.account.id) } else if !AccountTexts.isRunning(step) { codeAsked.remove(view.account.id) }
