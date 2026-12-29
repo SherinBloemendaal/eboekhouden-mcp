@@ -215,11 +215,12 @@ pub fn list(
             }
         };
         out.push_str(&format!(
-            "{}\n  gebruikersnaam  {}\n  administratie   {}\n  rechten         {}\n  inloggegevens   {}\n  id              {}\n",
+            "{}\n  gebruikersnaam  {}\n  administratie   {}\n  rechten         {}\n  akkoord         {}\n  inloggegevens   {}\n  id              {}\n",
             account.label,
             if username.is_empty() { "(geen)" } else { &username },
             account.administration.as_deref().unwrap_or("(nog niet ingelogd)"),
             rights_line(account.rights),
+            card_line(account.card_first),
             credentials,
             account.id,
         ));
@@ -307,6 +308,21 @@ pub fn set_password(
         "Het wachtwoord van {} staat in {kept_in}. Het telt bij de volgende keer inloggen.",
         account.label
     ))
+}
+
+/// Whether a change that asks is first shown as a card in the chat for this account (`Account::card_first`).
+pub fn set_card(accounts: &AccountStore, name: &str, on: bool) -> Result<String, String> {
+    let account = accounts.set_card_first(find(accounts, name)?.id, on)?;
+    Ok(format!("{}: {}.", account.label, card_line(on)))
+}
+
+fn card_line(on: bool) -> &'static str {
+    match on {
+        true => {
+            "eerst de kaart in de chat, en de vraag na een druk op de knop (in een app die geen kaarten toont komt de vraag meteen)"
+        }
+        false => "de vraag om akkoord komt meteen",
+    }
 }
 
 /// Sets the levels in `changes` for the account and leaves its other rights as they were.
@@ -529,6 +545,26 @@ mod tests {
         assert_eq!(level("Vragen"), Ok(Level::Ask));
         assert_eq!(level("off"), Ok(Level::Off));
         assert!(level("ja").is_err());
+    }
+
+    #[test]
+    fn the_card_can_come_before_the_question() {
+        let (accounts, passwords) = (store(), MemoryStore::default());
+        added(&accounts, &passwords, "Test");
+        let first = |accounts: &AccountStore| find(accounts, "Test").unwrap().card_first;
+        assert!(!first(&accounts));
+        let said = set_card(&accounts, "test", true).unwrap();
+        assert!(said.starts_with("Test: eerst de kaart"), "{said}");
+        assert!(first(&accounts));
+        let listed = list(&accounts, &passwords, &HashMap::new(), KEPT);
+        assert!(listed.contains("eerst de kaart"), "{listed}");
+        // The levels leave it as it is, and it gives no right.
+        set_rights(&accounts, "Test", &[(Kind::Change, Level::Ask)]).unwrap();
+        assert!(first(&accounts));
+        set_card(&accounts, "Test", false).unwrap();
+        assert!(!first(&accounts));
+        assert_eq!(find(&accounts, "Test").unwrap().rights.change, Level::Ask);
+        assert!(set_card(&accounts, "Weg", true).is_err());
     }
 
     /// An account the app made for 1Password gets a username and a password of the server's own.

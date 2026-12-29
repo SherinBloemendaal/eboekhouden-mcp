@@ -83,6 +83,9 @@ pub struct Again {
     pub tried: bool,
     pub blocked: bool,
     pub by_question: bool,
+    /// Its question waits for a press on its card (`Approvals::leave_for_press`).
+    #[serde(default)]
+    pub for_press: bool,
     /// Whose sign-in it was asked for (`identity`), without naming it.
     pub identity: String,
     /// Which others went out before without a clear answer, and are the same or do a part of it.

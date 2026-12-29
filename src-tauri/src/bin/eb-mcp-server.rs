@@ -41,6 +41,9 @@ const USAGE: &str = "Gebruik:
                                    [--send <niveau>] [--heavy <niveau>]
   eb-mcp-server account password <naam> [--username <gebruikersnaam>]
   eb-mcp-server account rights <naam> [--change <niveau>] [--delete <niveau>] [--send <niveau>] [--heavy <niveau>]
+  eb-mcp-server account card <naam> on|off         bij een wijziging die akkoord vraagt eerst de kaart in de chat laten
+                                                   zien, en de vraag pas na een druk op de knop; alleen met
+                                                   EB_MCP_CLIENT_APPROVAL, en in een app die kaarten toont
   eb-mcp-server account remove <naam>
   eb-mcp-server account import                     inloggegevens uit de instellingen overnemen in de opslag
   eb-mcp-server history open                       wijzigingen waarvan de uitkomst nog moet worden nagekeken
@@ -132,6 +135,10 @@ enum Action {
     Rights {
         label: String,
         levels: Vec<(Kind, Level)>,
+    },
+    Card {
+        label: String,
+        on: bool,
     },
     Remove {
         label: String,
@@ -289,13 +296,21 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Command, String> {
                     label: label.to_owned(),
                     levels: options.levels()?,
                 },
+                ["card", label, "on"] => Action::Card {
+                    label: label.to_owned(),
+                    on: true,
+                },
+                ["card", label, "off"] => Action::Card {
+                    label: label.to_owned(),
+                    on: false,
+                },
                 ["remove", label] => Action::Remove {
                     label: label.to_owned(),
                 },
                 ["import"] => Action::Import,
                 _ => {
                     return Err(
-                        "Kies account list, add <naam>, password <naam>, rights <naam>, remove <naam> of import. Een naam met spaties staat tussen aanhalingstekens."
+                        "Kies account list, add <naam>, password <naam>, rights <naam>, card <naam> on of off, remove <naam> of import. Een naam met spaties staat tussen aanhalingstekens."
                             .into(),
                     );
                 }
@@ -816,6 +831,10 @@ fn account(env_file: Option<PathBuf>, action: Action) -> Result<i32, String> {
             list_changed = !levels.is_empty();
             admin::set_rights(&accounts, &label, &levels)?
         }
+        Action::Card { label, on } => {
+            list_changed = true;
+            admin::set_card(&accounts, &label, on)?
+        }
         Action::Remove { label } => admin::remove(&accounts, passwords.as_ref(), &label)?,
         Action::Import => admin::import(&accounts, passwords.as_ref(), &environment, kept_in)?,
     };
@@ -1076,6 +1095,18 @@ mod tests {
                 }
             })
         );
+        assert_eq!(
+            of(&["account", "card", "Test", "on"]),
+            Ok(Command::Account {
+                env_file: None,
+                action: Action::Card {
+                    label: "Test".into(),
+                    on: true
+                }
+            })
+        );
+        assert!(of(&["account", "card", "Test"]).is_err());
+        assert!(of(&["account", "card", "Test", "aan"]).is_err());
         assert!(of(&["account", "remove", "Test", "--username", "a"]).is_err());
         assert!(of(&["account", "remove", "Twee", "Woorden"]).is_err());
         assert!(of(&["account"]).is_err());

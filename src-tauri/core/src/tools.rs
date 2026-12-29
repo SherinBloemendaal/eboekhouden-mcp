@@ -1467,6 +1467,30 @@ fn repeated(first: &approvals::Record, again: bool, place: &str, now: u64) -> St
     )
 }
 
+/// Whether the client can put a question to the user.
+fn can_ask(context: &RequestContext<RoleServer>) -> bool {
+    context
+        .peer
+        .supported_elicitation_modes()
+        .contains(&rmcp::service::ElicitationMode::Form)
+}
+
+/// The answer when the card goes before the question (`Account::card_first`). Nobody asked the user anything yet, so the client has to know that it
+/// is its turn. `shown`: the card was given already.
+fn card_goes_first(id: u64, shown: bool) -> String {
+    let first = match shown {
+        true => format!(
+            "De kaart van dit voorstel is al gegeven, en de gebruiker drukte nog niet op de knop: er is nog niets gevraagd en niets gewijzigd. Laat de kaart alleen opnieuw zien als de gebruiker daarom vraagt (voorstel_tonen, voorstel_id {id})."
+        ),
+        false => format!(
+            "DE GEBRUIKER HEEFT DIT NOG NIET GEZIEN, voor zover EB MCP weet: er is nog niets gevraagd en niets gewijzigd. Laat het nu zien met voorstel_tonen (voorstel_id {id}; een paar die bij elkaar horen in één keer, met voorstel_ids)."
+        ),
+    };
+    format!(
+        "{first} Wacht dan op de gebruiker. Drukt die op de knop van de kaart, vraagt die in gewone woorden om verder te gaan, of is er geen kaart te zien: roep dan akkoord_opnieuw_vragen aan (voorstel_id {id}), en EB MCP stelt de vraag. Alleen het antwoord daarop is het akkoord. Doe deze aanroep niet opnieuw."
+    )
+}
+
 /// The answer when the question of a proposal was put a moment ago.
 fn rests(id: u64, rest: Duration) -> String {
     format!(
@@ -1825,10 +1849,7 @@ impl EbMcp {
         Ok(Run {
             id,
             client,
-            can_ask: context
-                .peer
-                .supported_elicitation_modes()
-                .contains(&rmcp::service::ElicitationMode::Form),
+            can_ask: can_ask(context),
             conversation: conversation(context),
             account,
             write: None,
@@ -2430,6 +2451,10 @@ impl EbMcp {
         // Akkoord via de client: the AI client puts the change to the user itself, and the call stays open
         // until it answered.
         if self.asks_client(run.can_ask, id) {
+            if self.card_first(context, run.can_ask, id) {
+                self.state.approvals.leave_for_press(id);
+                return Ok(self.waiting(id, None, Some(card_goes_first(id, false))));
+            }
             let conversation = run.conversation.as_deref();
             return Ok(match self.state.approvals.put_question(id, conversation) {
                 Ok(put) => self.ask_client(context, &run.client, id, put, told).await,
@@ -2466,6 +2491,14 @@ impl EbMcp {
         let waits = detail
             .as_ref()
             .is_some_and(|d| d.record.status == approvals::Status::Waiting);
+        // Not asked yet, since the card goes first. Asking twice is no press on it, in whatever conversation.
+        if let Some(shown) = self.state.approvals.for_press(first)
+            && self.card_first(context, run.can_ask, first)
+        {
+            self.state.log.link_proposal(run.id, first);
+            end(Outcome::Ok, None);
+            return self.waiting(first, None, Some(card_goes_first(first, shown)));
+        }
         if waits
             && self
                 .state
@@ -2637,6 +2670,19 @@ impl EbMcp {
             .get(id)
             .is_none_or(|detail| detail.record.proposal.danger);
         self.state.asks_client(danger, can_ask)
+    }
+
+    /// Whether the card of this proposal goes before its question (`Account::card_first`): the client shows cards, and on this one is the button that
+    /// has the question put. Else that comes at once.
+    fn card_first(&self, context: &RequestContext<RoleServer>, can_ask: bool, id: u64) -> bool {
+        let Some(whole) = self.state.approvals.whole(id) else {
+            return false;
+        };
+        let account = self.state.accounts.get(whole.record.proposal.account_id);
+        account.is_some_and(|account| account.card_first)
+            && can_ask
+            && Self::shows_cards(context)
+            && crate::owner::shapes::Ways::of(&self.state).by_client(&whole)
     }
 
     /// Puts the question of a proposal that waits again: first a look whether it is still what it says, then
@@ -3021,6 +3067,28 @@ impl EbMcp {
     fn status_of(&self, detail: &approvals::Detail, full: bool) -> Value {
         let mut value = proposal_status(detail, full);
         self.say_until_when(detail, &mut value);
+        value
+    }
+
+    /// `status_of` for this client, with whether the user has seen it: a card that the agent forgot leaves a change that nobody was asked about.
+    fn status_for(
+        &self,
+        context: &RequestContext<RoleServer>,
+        detail: &approvals::Detail,
+        full: bool,
+    ) -> Value {
+        let mut value = self.status_of(detail, full);
+        let id = detail.record.proposal.id;
+        let can_ask = can_ask(context);
+        if self.state.approvals.for_press(id) == Some(false) && self.asks_client(can_ask, id) {
+            value["nog_niet_gezien"] = match full {
+                false => json!(true),
+                true if self.card_first(context, can_ask, id) => json!(card_goes_first(id, false)),
+                true => json!(format!(
+                    "De gebruiker heeft dit nog niet gezien, voor zover EB MCP weet: er is nog niets gevraagd. Leg het voor met akkoord_opnieuw_vragen (voorstel_id {id}), of trek het in met akkoord_intrekken."
+                )),
+            };
+        }
         value
     }
 
@@ -5716,6 +5784,7 @@ impl EbMcp {
                     "account": a.label,
                     "administratie": a.administration,
                     "rechten": rights_value(a.rights),
+                    "kaart_eerst": a.card_first,
                     "ingelogd": session.is_some_and(|s| !s.expired),
                     "verlopen": session.is_some_and(|s| s.expired),
                 })
@@ -5742,7 +5811,7 @@ impl EbMcp {
             "akkoord": if self.state.asks_owner() {
                 "in Gideon, de app van de gebruiker, die daar zelf akkoord geeft, en nergens anders. Een wijziging die akkoord vraagt geeft status wacht en een voorstel_id"
             } else if self.state.client_approval() != crate::state::ClientApproval::Off {
-                "via een vraag die je AI-client de gebruiker toont zodra een tool een wijziging wil uitvoeren die akkoord vraagt: de aanroep blijft open tot er een antwoord is. akkoord_opnieuw_vragen legt een voorstel dat nog wacht opnieuw voor. Een client die zo'n vraag niet kan tonen, wordt geweigerd"
+                "via een vraag die je AI-client de gebruiker toont zodra een tool een wijziging wil uitvoeren die akkoord vraagt: de aanroep blijft open tot er een antwoord is. Staat bij een account kaart_eerst aan en toont je client kaarten, dan komt eerst de kaart (voorstel_tonen) en de vraag pas na een druk op de knop. akkoord_opnieuw_vragen legt een voorstel dat nog wacht opnieuw voor. Een client die zo'n vraag niet kan tonen, wordt geweigerd"
             } else if self.state.chat_approval() {
                 "in de chat, alleen voor boeken en wijzigen: laat de gebruiker het voorstel zien en roep akkoord_geven pas aan na een uitdrukkelijk ja van de gebruiker. Verwijderen, versturen en ingrijpend die akkoord vragen, weigert deze server"
             } else if self.state.headless() {
@@ -5781,11 +5850,12 @@ impl EbMcp {
     async fn akkoord_status(
         &self,
         Parameters(args): Parameters<AkkoordStatusArgs>,
+        context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, McpError> {
         let value = match args.voorstel_id {
             Some(id) => match self.state.approvals.get(id) {
                 Some(detail) => {
-                    let mut value = self.status_of(&detail, true);
+                    let mut value = self.status_for(&context, &detail, true);
                     value["uitleg_status"] = json!(STATUS_WORDS);
                     value
                 }
@@ -5803,7 +5873,7 @@ impl EbMcp {
                     .approvals
                     .open_or_since(since)
                     .iter()
-                    .map(|detail| self.status_of(detail, false))
+                    .map(|detail| self.status_for(&context, detail, false))
                     .collect();
                 json!({
                     "voorstellen": list,
@@ -5875,7 +5945,7 @@ impl EbMcp {
     }
 
     #[tool(
-        description = "De vraag om akkoord van een voorstel dat nog wacht opnieuw aan de gebruiker voorleggen, op voorstel_id. Gebruik dit als een voorstel is blijven wachten: niemand antwoordde, of na het akkoord bleek het in e-Boekhouden intussen anders te zijn (akkoord_status zegt dan wat). EB MCP kijkt eerst in e-Boekhouden of het voorstel nog klopt en stelt de vraag daarna zelf, met alles wat erin staat zoals het nu is; het antwoord komt van de gebruiker, niet van jou. Kan alleen voor een soort wijziging die het account toestaat. Er komt geen tweede voorstel bij. Het antwoord is de uitkomst van de wijziging, een weigering, of status wacht.",
+        description = "De vraag om akkoord van een voorstel dat nog wacht opnieuw aan de gebruiker voorleggen, op voorstel_id. Gebruik dit als de gebruiker op de knop van de kaart drukte, of als een voorstel is blijven wachten: niemand antwoordde, of na het akkoord bleek het in e-Boekhouden intussen anders te zijn (akkoord_status zegt dan wat). EB MCP kijkt eerst in e-Boekhouden of het voorstel nog klopt en stelt de vraag daarna zelf, met alles wat erin staat zoals het nu is; het antwoord komt van de gebruiker, niet van jou. Kan alleen voor een soort wijziging die het account toestaat. Er komt geen tweede voorstel bij. Het antwoord is de uitkomst van de wijziging, een weigering, of status wacht.",
         annotations(
             title = "Akkoord opnieuw vragen",
             read_only_hint = false,
@@ -5889,10 +5959,7 @@ impl EbMcp {
         Parameters(args): Parameters<AkkoordOpnieuwVragenArgs>,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, McpError> {
-        let can_ask = context
-            .peer
-            .supported_elicitation_modes()
-            .contains(&rmcp::service::ElicitationMode::Form);
+        let can_ask = can_ask(&context);
         let client = client_name(&context);
         Ok(self
             .ask_again(&context, can_ask, &client, args.voorstel_id)
@@ -5956,7 +6023,7 @@ impl EbMcp {
         // Its question went to the user himself: only his answer there counts, not what a client says he said.
         if self.state.approvals.by_question(id) {
             return refused(format!(
-                "Voorstel {id} is de gebruiker voorgelegd in een vraag van je client, en alleen het antwoord daarop telt. Er is niets goedgekeurd. Leg de vraag opnieuw voor met akkoord_opnieuw_vragen (voorstel_id {id})."
+                "Voorstel {id} keurt de gebruiker goed in een vraag die je client toont, en alleen het antwoord daarop telt. Er is niets goedgekeurd. Leg de vraag voor met akkoord_opnieuw_vragen (voorstel_id {id})."
             ));
         }
         let now = crate::state::now_ms();
@@ -8991,7 +9058,8 @@ const GROUPS: &str = "Elke tool die iets wijzigt kent label en batch, die niet m
 /// The server with Akkoord via de client: the AI client puts a change that needs approval to the user itself.
 const SERVER_APPROVAL_IN_CLIENT: &str = "AKKOORD GEEFT DE GEBRUIKER IN EEN VRAAG DIE JE CLIENT TOONT. \
      Een tool die iets wijzigt en akkoord vraagt, laat je client de gebruiker een vraag tonen met wat er gaat gebeuren, en blijft open tot er een antwoord is. \
-     Zegt de gebruiker ja, dan voert EB MCP de wijziging uit en geeft de tool de uitkomst. Is het antwoord nee, dan is er niets gewijzigd: probeer het dan niet opnieuw of op een andere manier, maar vraag de gebruiker wat er wel moet gebeuren. Antwoordt niemand of wordt de vraag gesloten, dan komt er status wacht met een voorstel_id: de wijziging blijft een week wachten, akkoord_status geeft later de uitkomst en akkoord_opnieuw_vragen legt de vraag opnieuw voor. \
+     Zegt de gebruiker ja, dan voert EB MCP de wijziging uit en geeft de tool de uitkomst. Is het antwoord nee, dan is er niets gewijzigd: probeer het dan niet opnieuw of op een andere manier, maar vraag de gebruiker wat er wel moet gebeuren. Staat bij een bedrijf de kaart eerst (kaart_eerst in status) en toont je client kaarten, dan komt de vraag niet meteen: de tool antwoordt status wacht en zegt dat de gebruiker het nog niet zag. Laat het voorstel dan meteen zien met voorstel_tonen, en roep akkoord_opnieuw_vragen aan na de druk op de knop. \
+     Antwoordt niemand of wordt de vraag gesloten, dan komt er status wacht met een voorstel_id: de wijziging blijft een week wachten, akkoord_status geeft later de uitkomst en akkoord_opnieuw_vragen legt de vraag opnieuw voor. \
      Na het ja kijkt EB MCP eerst na of alles in e-Boekhouden nog is zoals de gebruiker het zag. Is het anders, dan gaat er niets uit en komt er status wacht met een nieuwe versie van het voorstel: vertel de gebruiker wat er anders is (voor_de_gebruiker in het antwoord zegt het in één zin), en leg het met akkoord_opnieuw_vragen (voorstel_id) opnieuw voor of trek het in met akkoord_intrekken. \
      Jij kunt dat akkoord niet geven en er is geen tool voor. Kan je client zo'n vraag niet tonen, dan weigert de tool. \
      Zegt een tool dat de uitkomst onbekend is (een mail of bestand dat mogelijk al weg is), probeer het dan niet opnieuw maar laat de gebruiker eerst kijken.";
@@ -9397,6 +9465,7 @@ mod tests {
             administration: None,
             rights: crate::accounts::Rights::OFF,
             less: None,
+            card_first: false,
         }
     }
 

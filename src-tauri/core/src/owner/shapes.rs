@@ -140,6 +140,11 @@ impl Ways {
         Self::named(client, chat, self.gideon)
     }
 
+    /// Whether the AI client can put this one to the user, which is when its card has the button for that.
+    pub fn by_client(self, whole: &Whole) -> bool {
+        self.for_one(whole).contains(&"client")
+    }
+
     fn named(client: bool, chat: bool, gideon: bool) -> Vec<&'static str> {
         let ways = [("client", client), ("chat", chat), ("gideon", gideon)];
         ways.iter()

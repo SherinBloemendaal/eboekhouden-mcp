@@ -582,3 +582,212 @@ async fn one_that_ended_reads_nothing() {
         .await;
     assert_eq!(lists(), before + 1);
 }
+
+/// The gateway's word with a call: whether the app behind it shows cards.
+const WORD: &str = "io.github.sherinbloemendaal.hando/shows-cards";
+const NOT_SEEN: &str = "NOG NIET GEZIEN";
+
+fn on(fake: &Fake, on: bool) {
+    let accounts = &fake.state.accounts;
+    accounts.set_card_first(fake.account.id, on).unwrap();
+}
+
+/// A company where the card goes first.
+async fn card_first() -> Fake {
+    let fake = Fake::new(Rights::ASK).await.serve(true).await;
+    on(&fake, true);
+    fake
+}
+
+/// The card comes before the question: the call asks nothing and says that the user has not seen it, and after the press the question is put once.
+#[tokio::test]
+async fn the_card_can_go_before_the_question() {
+    let fake = card_first().await;
+    let talk = fake.talk_of(shows()).await;
+    let ask = || talk.asked("mutatie_toevoegen", booking(), "accept", || {});
+    let said = ask().await;
+    assert!(said.questions.is_empty(), "{:?}", said.questions);
+    assert!(
+        !said.error && said.text.contains(NOT_SEEN) && said.text.contains("voorstel_tonen"),
+        "{}",
+        said.text
+    );
+    let id = said.id();
+    // The agent forgot the card: whoever asks how it stands hears that as well, and so does the same call again. Neither puts the question.
+    let status = |id: u64| talk.call("akkoord_status", json!({"voorstel_id": id}));
+    assert!(status(id).await.text.contains(NOT_SEEN));
+    let all = talk.call("akkoord_status", json!({})).await;
+    assert!(
+        all.text.contains("\"nog_niet_gezien\":true"),
+        "{}",
+        all.text
+    );
+    let again = ask().await;
+    assert!(again.questions.is_empty() && again.text.contains(NOT_SEEN));
+    assert_eq!(again.id(), id, "no second one");
+    // Also in another conversation.
+    let other = fake.talk_of(shows()).await;
+    let there = other
+        .asked("mutatie_toevoegen", booking(), "accept", || {})
+        .await;
+    assert!(there.questions.is_empty() && there.text.contains(NOT_SEEN));
+    assert_eq!(there.id(), id);
+    // It waits, so Gideon has it under Wachtend.
+    assert_eq!(fake.state.approvals.list().len(), 1);
+
+    let (card, _) = talk
+        .card("voorstel_tonen", json!({"voorstel_id": id}))
+        .await;
+    assert_eq!(card["knop"]["tekst"], "Boeken in de chat");
+    assert!(!status(id).await.text.contains("nog_niet_gezien"));
+    let shown = ask().await;
+    assert!(shown.questions.is_empty() && !shown.text.contains(NOT_SEEN));
+    assert!(shown.text.contains("is al gegeven"), "{}", shown.text);
+    assert!(fake.sent().is_empty());
+
+    let call = json!({"voorstel_id": id});
+    let done = talk
+        .asked("akkoord_opnieuw_vragen", call, "accept", || {})
+        .await;
+    assert_eq!(done.questions.len(), 1);
+    assert!(
+        !done.questions[0].contains("Gesteld:"),
+        "the first time: {}",
+        done.questions[0]
+    );
+    assert!(done.text.contains("\"gedaan\""), "{}", done.text);
+    assert_eq!(fake.sent().len(), 1);
+}
+
+/// Whether this call for the booking puts its question at once.
+async fn at_once(fake: &Fake, can: Value) -> bool {
+    let talk = fake.talk_of(can).await;
+    let said = talk
+        .asked("mutatie_toevoegen", booking(), "cancel", || {})
+        .await;
+    assert_ne!(said.questions.is_empty(), !said.text.contains(NOT_SEEN));
+    !said.questions.is_empty()
+}
+
+/// An app that shows no cards, and a company without the setting, get the question at once.
+#[tokio::test]
+async fn without_cards_the_question_comes_at_once() {
+    assert!(at_once(&card_first().await, json!({"elicitation": {}})).await);
+    let without = Fake::new(Rights::ASK).await.serve(true).await;
+    assert!(at_once(&without, shows()).await);
+    assert!(!at_once(&card_first().await, shows()).await);
+}
+
+/// A gateway says at the start that cards are shown, for all its apps: its word with the call is the one that counts, also for what the
+/// answer of a card says.
+#[tokio::test]
+async fn the_word_of_the_gateway_with_a_call_goes_first() {
+    let fake = card_first().await;
+    for (start, word, cards) in [
+        (shows(), Some(false), false),
+        (json!({"elicitation": {}}), Some(true), true),
+        (shows(), None, true),
+    ] {
+        let talk = fake.talk_of(start).await;
+        let mut call = json!({"name": "voorstel_tonen", "arguments": {}});
+        if let Some(word) = word {
+            call["_meta"] = json!({WORD: word});
+        }
+        let said = talk.whole("tools/call", call).await["result"].clone();
+        let text = said["content"][0]["text"].as_str().unwrap();
+        assert_eq!(text.contains("ziet de kaart"), cards, "{text}");
+        assert!(said["_meta"][kaart::META].is_object(), "always there");
+    }
+}
+
+/// The setting goes off while one waits for its press: then the same call puts the question, as it does without.
+#[tokio::test]
+async fn off_again_the_question_comes_at_once() {
+    let fake = card_first().await;
+    let talk = fake.talk_of(shows()).await;
+    let id = talk.call("mutatie_toevoegen", booking()).await.id();
+    on(&fake, false);
+    let status = json!({"voorstel_id": id});
+    let how = talk.call("akkoord_status", status).await.text;
+    assert!(
+        how.contains("nog niet gezien") && !how.contains("knop"),
+        "{how}"
+    );
+    let said = talk
+        .asked("mutatie_toevoegen", booking(), "accept", || {})
+        .await;
+    assert_eq!(said.questions.len(), 1);
+    assert_eq!(fake.sent().len(), 1);
+}
+
+/// One that was taken back and is asked anew while its question rests is none that waits for a press, with the setting or without.
+#[tokio::test]
+async fn a_question_that_rests_is_no_card_that_waits() {
+    let fake = Fake::new(Rights::ASK).await.serve(true).await;
+    fake.state.approvals.set_rest(Duration::from_secs(60));
+    let talk = fake.talk_of(shows()).await;
+    let ask = || talk.asked("mutatie_toevoegen", booking(), "cancel", || {});
+    let id = ask().await.id();
+    talk.call("akkoord_intrekken", json!({"voorstel_id": id}))
+        .await;
+    let said = ask().await;
+    assert!(said.questions.is_empty() && said.text.contains("net nog"));
+    assert_eq!(fake.state.approvals.for_press(said.id()), None);
+    let status = json!({"voorstel_id": said.id()});
+    let how = talk.call("akkoord_status", status).await.text;
+    assert!(!how.contains("nog_niet_gezien"), "{how}");
+}
+
+/// One that is too long for a question has no button on its card, so it goes the old way: refused at once, with what can be done.
+#[tokio::test]
+async fn one_without_a_button_does_not_wait_for_it() {
+    let fake = card_first().await;
+    let talk = fake.talk_of(shows()).await;
+    let mut long = booking();
+    long["omschrijving"] = json!("o".repeat(60_000));
+    let said = talk.asked("mutatie_toevoegen", long, "accept", || {}).await;
+    let why = crate::question::too_long("mutatie_toevoegen");
+    assert!(said.error && said.text.contains(&why), "{}", said.text);
+    assert!(fake.state.approvals.list().is_empty() && fake.sent().is_empty());
+}
+
+/// What waits for a press is for the answer to a question only: the word of an agent in the chat is none, also after a restart.
+#[tokio::test]
+async fn before_the_press_no_word_in_the_chat_counts() {
+    let mut fake = Fake::new(Rights::ASK).await;
+    fake.state.set_chat_approval(true);
+    fake = fake.serve(true).await;
+    on(&fake, true);
+    let talk = fake.talk_of(shows()).await;
+    let id = talk.call("mutatie_toevoegen", booking()).await.id();
+    let yes = json!({"voorstel_id": id, "antwoord_van_de_gebruiker": "ja, doe maar"});
+    let said = talk.call("akkoord_geven", yes.clone()).await;
+    assert!(said.error, "{}", said.text);
+
+    let chat = |state: &AppState| state.set_chat_approval(true);
+    let other = fake
+        .started_as(super::disk::copied(&fake.dir), true, chat)
+        .await;
+    assert_eq!(other.state.approvals.for_press(id), Some(false));
+    let talk = other.talk_of(shows()).await;
+    let said = talk.call("akkoord_geven", yes).await;
+    assert!(said.error, "{}", said.text);
+    // The same call says that the card goes first, since nobody was asked.
+    let said = talk
+        .asked("mutatie_toevoegen", booking(), "accept", || {})
+        .await;
+    assert!(said.questions.is_empty() && said.text.contains(NOT_SEEN));
+    assert_eq!(said.id(), id);
+    assert!(fake.sent().is_empty() && other.sent().is_empty());
+}
+
+/// A kind that goes without approval goes as it did: nothing is shown first.
+#[tokio::test]
+async fn what_needs_no_yes_has_no_card_first() {
+    let fake = Fake::new(Rights::AUTO).await.serve(true).await;
+    on(&fake, true);
+    let talk = fake.talk_of(shows()).await;
+    let said = talk.call("mutatie_toevoegen", booking()).await;
+    assert!(!said.text.contains(NOT_SEEN), "{}", said.text);
+    assert_eq!(fake.sent().len(), 1);
+}
