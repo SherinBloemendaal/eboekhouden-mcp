@@ -873,6 +873,9 @@ fn puts_hours_on_the_invoice_its_number_names() {
             .unwrap_err()
             .contains("Geen bestaande factuur")
     );
+    let invoice = crate::facts::invoice(
+        &json!({"factuur": {"nummer": "F00012", "totaal": 121.0}, "regels": []}),
+    );
     let lijst = vec![rij(7, Some(10), "Website", "Ontwerp", 2.0)];
     let built = uren_bij_factuur(
         &factuur,
@@ -880,7 +883,7 @@ fn puts_hours_on_the_invoice_its_number_names() {
         &[(7, uur_nu())],
         &lijst,
         &projecten_rel(),
-        &namen(),
+        &invoice,
     )
     .unwrap();
     assert_eq!(built.body, json!({"uren": [7], "factuurId": 555}));
@@ -890,9 +893,14 @@ fn puts_hours_on_the_invoice_its_number_names() {
     assert_eq!(find(&built, "Factuurdatum"), "01-11-2026");
     assert_eq!(
         find(&built, "Urenregel 7"),
-        "2 uur, 0 km op 10-11-2026: «Website», «Ontwerp»"
+        "2 uur à 80,00, 10 km à 0,23, onbekend, «Website», «Ontwerp»"
     );
-    assert!(uren_bij_factuur(&factuur, 5, &[], &lijst, &projecten_rel(), &namen()).is_err());
+    assert_eq!(
+        find(&built, "Totaal volgens tarief"),
+        "162,30, zonder btw: 2 uur en 10 km"
+    );
+    assert_eq!(find(&built, "Nu op de factuur"), "121,00 incl. btw");
+    assert!(uren_bij_factuur(&factuur, 5, &[], &lijst, &projecten_rel(), &invoice).is_err());
     // An hour that is not on the list of hours not invoiced yet: already invoiced, or unknown.
     let err = uren_bij_factuur(
         &factuur,
@@ -900,7 +908,7 @@ fn puts_hours_on_the_invoice_its_number_names() {
         &[(7, uur_nu())],
         &[],
         &projecten_rel(),
-        &namen(),
+        &invoice,
     )
     .unwrap_err();
     assert!(
@@ -914,7 +922,7 @@ fn puts_hours_on_the_invoice_its_number_names() {
         &[(7, uur_nu())],
         &lijst,
         &projecten_rel(),
-        &namen(),
+        &invoice,
     )
     .unwrap_err();
     assert!(
@@ -931,7 +939,7 @@ fn puts_hours_on_the_invoice_its_number_names() {
             &[(7, zonder)],
             &lijst,
             &projecten_rel(),
-            &namen()
+            &invoice
         )
         .unwrap_err()
         .contains("geen project met een relatie")
@@ -1010,6 +1018,9 @@ fn read_answer(path: &str) -> Option<Value> {
             json!({"project": {"id": 13, "naam": "Logo", "relatieId": 6, "actief": false}, "users": [3]})
         }
         "relatie/6" => json!({"id": 6, "bedrijf": "Slagerij Smit"}),
+        "factuuritem/griditems" => {
+            json!([{"id": 1, "omschrijving": "Advies", "aantal": 1, "prijsExcl": 100.0}])
+        }
         "factuur/555" => json!({"id": 555, "nummer": "F00012", "relatieId": 5}),
         "factuur/556" => json!({"id": 556, "nummer": "F00013", "relatieId": 6}),
         "kostenplaats/GetByActiviteitId/20" => json!(null),

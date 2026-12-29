@@ -51,6 +51,8 @@ mod cards;
 /// A discount on what is sent.
 mod discount;
 mod kept;
+/// Where money moves, or an invoice gets another amount.
+mod money;
 /// The answers and the looks that come from Gideon.
 mod owner;
 /// What Gideon shows beside a proposal: where a warning leads to, how it can be approved, and what was booked before.
@@ -263,6 +265,10 @@ impl Fake {
                     };
                     if let Some(status) = answer["__status"].as_u64() {
                         return StatusCode::from_u16(status as u16).unwrap().into_response();
+                    }
+                    // A file and no JSON.
+                    if let Some(raw) = answer["__raw"].as_str() {
+                        return raw.to_owned().into_response();
                     }
                     if answer["__cut"] == true {
                         // The request is in; the answer breaks off before it said anything.
@@ -1581,6 +1587,8 @@ async fn what_a_tool_depends_on_beside_its_words_is_part_of_the_yes() {
                 json!({"id": 3, "bedrijf": "De Eik", "email": "info@deeik.example", "kvkNummer": "12345678", "obNummer": "NL1", "peppolId": "0106:12345678"}),
             ),
             ("GET peppol/getpeppolaccount", json!({"id": 1})),
+            ("GET abonnement/1", json!({"id": 1, "relatieId": 3})),
+            ("GET abonnement/2", json!({"id": 2, "relatieId": 3})),
             ("GET factuur/haspeppolverzending/12", json!(false)),
             (
                 "GET offerte/7",
@@ -1958,7 +1966,7 @@ fn counts(call: &str) -> bool {
 /// with why the user still reads each of them; another one falls until it names them as well.
 #[test]
 fn no_proposal_says_only_how_many() {
-    const NAMED: [(&str, &str); 24] = [
+    const NAMED: [(&str, &str); 23] = [
         // Beside a line for each of them.
         ("write.rs", r#"line( "Abonnementen""#),
         ("importregels.rs", r#"line("Niet verwerkte bankregels nu""#),
@@ -1986,7 +1994,6 @@ fn no_proposal_says_only_how_many() {
         ("bodies.rs", r#"ours!("Regel {}", n + 1)"#),
         // The hours and kilometres of one line.
         ("factureren.rs", r#"line( "Bedragen""#),
-        ("factureren.rs", r#"ours!("Urenregel {}", id)"#),
         ("bouw.rs", r#"line("Uren""#),
         ("bouw.rs", r#"line("Kilometers""#),
     ];

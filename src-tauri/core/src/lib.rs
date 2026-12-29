@@ -39,6 +39,7 @@ pub mod question;
 pub mod readable;
 pub mod reqlog;
 pub mod secrets;
+pub mod sepa;
 pub mod server;
 pub mod service;
 pub mod settings;

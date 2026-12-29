@@ -233,7 +233,7 @@ fn invoicing_a_quote_copies_its_lines_as_the_web_app_does() {
     // An amount on a quote excl. btw is excl.: 1000 becomes 1210 incl. 21% btw, and the summary says so.
     let ex = json!({"id": 8, "nummer": "OF-00008", "relatieId": 3, "inEx": "EX", "totaalExcl": 1800.0, "totaalIncl": 2178.0});
     let enkel = json!([{"id": 81, "aantal": 1, "omschrijving": "Ontwerp", "prijsExcl": 2000.0, "prijsIncl": 2420.0, "btwCode": "HOOG_VERK_21",
-                         "grootboekId": 80, "kostenplaatsId": 0, "kortingIsPerc": true, "korting": 10, "regelMetKortingExcl": 1800.0}]);
+                         "grootboekId": 80, "kostenplaatsId": 0, "kortingIsPerc": true, "korting": 10, "regelMetKortingExcl": 1800.0, "regelMetKortingIncl": 2178.0}]);
     let bron_ex = OfferteBron {
         offerte: &ex,
         regels: &enkel,
@@ -652,9 +652,55 @@ fn agenda_moments_are_wall_clock_times_as_the_form_writes_them() {
     );
 }
 
+/// A part of a quote takes what is left of each line after its discount. Where e-Boekhouden does not say that, nothing is made.
+#[test]
+fn a_part_of_a_quote_leaves_no_discount_out() {
+    let line = |more: Value| {
+        let mut line = json!({"id": 1, "btwCode": "HOOG_VERK_21", "aantal": 2, "prijsExcl": 1000.0, "prijsIncl": 1210.0});
+        line.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        line
+    };
+    let of = |line: Value| sum(&[&line], "regelMetKortingExcl", "prijsExcl");
+    assert_eq!(of(line(json!({}))), Ok(2000.0));
+    assert_eq!(of(line(json!({"korting": 0}))), Ok(2000.0));
+    assert_eq!(
+        of(line(json!({"korting": 10, "regelMetKortingExcl": 1800.0}))),
+        Ok(1800.0)
+    );
+    for korting in [json!(10), json!("10"), json!("op verzoek")] {
+        assert!(
+            of(line(json!({"korting": korting})))
+                .unwrap_err()
+                .contains("met korting")
+        );
+    }
+}
+
 fn incasso_admin() -> Value {
     json!({"iban": "nl91 abna 0417 1643 00", "incassoContractId": "NL00ZZZ123456780000"})
 }
+
+/// The account of each invoice.
+fn rekeningen() -> std::collections::HashMap<String, String> {
+    [
+        ("F00010", "NL02ABNA0123456789"),
+        ("F00011", "NL39RABO0300065264"),
+        ("F00013", "NL20INGB0001234567"),
+    ]
+    .map(|(nummer, iban)| (nummer.to_owned(), iban.to_owned()))
+    .into()
+}
+
+/// The file e-Boekhouden makes of the two that are ready.
+const DEBITS: &str = concat!(
+    "<Document xmlns=\"urn:iso:std:iso:20022:tech:xsd:pain.008.001.02\"><CstmrDrctDbtInitn><PmtInf><CdtrAcct><Id><IBAN>NL91ABNA0417164300</IBAN></Id></CdtrAcct>",
+    "<CdtrSchmeId><Id><PrvtId><Othr><Id>NL00ZZZ123456780000</Id></Othr></PrvtId></Id></CdtrSchmeId>",
+    "<DrctDbtTxInf><InstdAmt Ccy=\"EUR\">121.00</InstdAmt><DbtrAcct><Id><IBAN>NL02ABNA0123456789</IBAN></Id></DbtrAcct></DrctDbtTxInf>",
+    "<DrctDbtTxInf><InstdAmt Ccy=\"EUR\">60.50</InstdAmt><DbtrAcct><Id><IBAN>NL39RABO0300065264</IBAN></Id></DbtrAcct></DrctDbtTxInf>",
+    "</PmtInf></CstmrDrctDbtInitn></Document>"
+);
 
 fn incasso_grid() -> Value {
     json!({"data": [{"nummer": "F00010", "bedrijf": "Studio Noord", "bedrag": 121.0, "machtigingMessage": ""},
@@ -670,6 +716,7 @@ fn an_incasso_file_lists_every_invoice_and_uses_the_settings_as_they_are() {
         &incasso_admin(),
         &info,
         &incasso_grid(),
+        &rekeningen(),
     )
     .unwrap();
     assert_eq!(
@@ -684,12 +731,8 @@ fn an_incasso_file_lists_every_invoice_and_uses_the_settings_as_they_are() {
         ]
     );
     assert_eq!(built.title, "Incassobestand maken: 2 facturen, 181,50");
-    assert!(
-        built
-            .lines
-            .iter()
-            .any(|l| l.label == "Factuur «F00011»" && l.value == "60,50 van «Bakkerij Oost»")
-    );
+    assert!(built.lines.iter().any(|l| l.label == "Factuur «F00011»"
+        && l.value == "60,50 van «Bakkerij Oost», van rekening «NL39RABO0300065264»"));
     assert!(
         built
             .lines
@@ -704,7 +747,8 @@ fn an_incasso_file_lists_every_invoice_and_uses_the_settings_as_they_are() {
             today,
             &incasso_admin(),
             &json!({"aantal": 0}),
-            &json!({"data": []})
+            &json!({"data": []}),
+            &rekeningen(),
         )
         .unwrap_err()
         .contains("geen facturen")
@@ -716,7 +760,8 @@ fn an_incasso_file_lists_every_invoice_and_uses_the_settings_as_they_are() {
             today,
             &incasso_admin(),
             &json!({"aantal": 1, "bedrag": 121.0}),
-            &problem
+            &problem,
+            &rekeningen(),
         )
         .unwrap_err()
         .contains("«F00010»: «Machtiging ontbreekt»")
@@ -727,7 +772,8 @@ fn an_incasso_file_lists_every_invoice_and_uses_the_settings_as_they_are() {
             today,
             &incasso_admin(),
             &json!({"aantal": 3, "bedrag": 181.5}),
-            &incasso_grid()
+            &incasso_grid(),
+            &rekeningen(),
         )
         .unwrap_err()
         .contains("ziet er 2")
@@ -738,7 +784,8 @@ fn an_incasso_file_lists_every_invoice_and_uses_the_settings_as_they_are() {
             today,
             &incasso_admin(),
             &info,
-            &incasso_grid()
+            &incasso_grid(),
+            &rekeningen(),
         )
         .unwrap_err()
         .contains("verleden")
@@ -749,7 +796,8 @@ fn an_incasso_file_lists_every_invoice_and_uses_the_settings_as_they_are() {
             today,
             &json!({"iban": "", "incassoContractId": "X"}),
             &info,
-            &incasso_grid()
+            &incasso_grid(),
+            &rekeningen(),
         )
         .unwrap_err()
         .contains("IBAN")
@@ -760,7 +808,8 @@ fn an_incasso_file_lists_every_invoice_and_uses_the_settings_as_they_are() {
             today,
             &json!({"iban": "NL91", "incassoContractId": "NL-1"}),
             &info,
-            &incasso_grid()
+            &incasso_grid(),
+            &rekeningen(),
         )
         .unwrap_err()
         .contains("letters en cijfers")
@@ -1297,6 +1346,16 @@ fn answer(
         ("GET", "folder/5/koppel") => json(links()),
         ("DELETE", p) if p.starts_with("folderkoppel/") => json(json!(true)),
         ("GET", "administratie/incassoinfo") => json(incasso_admin()),
+        ("GET", "factuur/normaal/gridtable") => json(grid(
+            &["id", "nummer"],
+            json!([[110, "F00010"], [111, "F00011"], [113, "F00013"]]),
+        )),
+        ("GET", "factuur/110") => json(json!({"id": 110, "nummer": "F00010", "relatieId": 110})),
+        ("GET", "factuur/111") => json(json!({"id": 111, "nummer": "F00011", "relatieId": 111})),
+        ("GET", "factuur/113") => json(json!({"id": 113, "nummer": "F00013", "relatieId": 113})),
+        ("GET", "relatie/110") => json(json!({"id": 110, "iban": "NL02 ABNA 0123 4567 89"})),
+        ("GET", "relatie/111") => json(json!({"id": 111, "iban": "nl39rabo0300065264"})),
+        ("GET", "relatie/113") => json(json!({"id": 113, "iban": "NL20INGB0001234567"})),
         ("GET", "factuur/incassoinfo") if incasso_extra => {
             json(json!({"aantal": 3, "bedrag": 250.0}))
         }
@@ -1324,7 +1383,7 @@ fn answer(
                     axum::http::header::CONTENT_DISPOSITION,
                     "attachment; filename=EBOEK_DD_proef.xml",
                 )],
-                "<Document>pain.008</Document>",
+                DEBITS,
             )
                 .into_response(),
         ),
@@ -2036,7 +2095,7 @@ async fn peppol_and_incasso_ask_always_and_check_again_after_approval() {
     );
     assert_eq!(
         std::fs::read_to_string(dir.join("EBOEK_DD_proef.xml")).unwrap(),
-        "<Document>pain.008</Document>"
+        DEBITS
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }

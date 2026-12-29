@@ -1403,26 +1403,6 @@ impl EbMcp {
                         .await?;
                     uren.push((*id, uur));
                 }
-                let collect = |key: &str| -> Vec<u64> {
-                    let mut all: Vec<u64> = uren
-                        .iter()
-                        .filter_map(|(_, u)| u.get(key).and_then(Value::as_u64))
-                        .filter(|id| *id != 0)
-                        .collect();
-                    all.sort_unstable();
-                    all.dedup();
-                    all
-                };
-                let namen = this
-                    .uren_namen(
-                        &run,
-                        &collect("projectId"),
-                        &collect("activiteitId"),
-                        (None, None),
-                        false,
-                    )
-                    .await
-                    .unwrap_or_default();
                 // The invoice's relatie, and the hours that are not invoiced yet over the days of these hours
                 // (facturabel or not), read as uren_factureren reads them.
                 let factuur_id = factuur
@@ -1464,18 +1444,32 @@ impl EbMcp {
                     ZoekenIn::NogNietGefactureerd,
                     true,
                 )?;
-                let lijst = this.uren_alle_rijen(&run, &filters).await?;
                 let records: Vec<Value> = uren.iter().map(|(_, u)| u.clone()).collect();
                 let projecten = this.uren_project_relaties(&run, &records).await?;
+                // Last what decides the amounts: the price of each hour stands in this list alone, and the invoice gets more on it.
+                run.deciding();
+                let lijst = this.uren_alle_rijen(&run, &filters).await?;
+                let (nu, regels) = this.with_items(&run, "factuur", factuur_id).await?;
                 let built = factureren::uren_bij_factuur(
                     &factuur,
                     factuur_relatie,
                     &uren,
                     &lijst,
                     &projecten,
-                    &namen,
+                    &crate::facts::invoice(&json!({"factuur": nu, "regels": regels})),
                 )?;
-                run.also("de factuur", &factuur);
+                run.also("de gevonden factuur", &factuur);
+                run.also("de factuur", &nu);
+                run.also("de factuurregels", &regels);
+                for (id, _) in &uren {
+                    let row = lijst
+                        .iter()
+                        .find(|row| row.get("id").and_then(Value::as_u64) == Some(*id));
+                    run.also(
+                        &format!("het tarief van urenregel {id}"),
+                        row.unwrap_or(&Value::Null),
+                    );
+                }
                 run.also("de urenregels", &json!(uren));
                 this.approve(&run, TOOL, &built, true).await?;
                 this.change_done(&run, "POST", "uur/bestaand/factureren", Some(&built.body))

@@ -63,6 +63,108 @@
      }
     ]
    }
+  },
+  {
+   "answers": {
+    "GET aanmaansjabloon/5": {
+     "id": 5,
+     "naam": "Eerste",
+     "onderwerp": "Herinnering",
+     "tekstEmail": "<p>Beste klant</p>"
+    },
+    "GET aanmaansjabloon/soort/E": [
+     {
+      "id": 5,
+      "naam": "Eerste",
+      "soort": "E"
+     }
+    ],
+    "GET openpost/gridtable/openpost?offset=0&limit=200&orderBy=&sortDirection=&soort=Debiteur&zoeken=true&relatieId=7": {
+     "colMetadata": [
+      {
+       "name": "mutFactuur"
+      },
+      {
+       "name": "relatieId"
+      },
+      {
+       "name": "bedrijf"
+      },
+      {
+       "name": "sBedrag"
+      },
+      {
+       "name": "teOntvangen"
+      },
+      {
+       "name": "sVervaldatum"
+      }
+     ],
+     "data": [
+      [
+       "F001",
+       7,
+       "Bakkerij Jansen",
+       121.0,
+       10.0,
+       "01-10-2026"
+      ]
+     ],
+     "rowCount": 1
+    },
+    "GET relatie/7": {
+     "bedrijf": "Bakkerij Jansen",
+     "email": "info@jansen.example",
+     "id": 7
+    },
+    "GET factuur/normaal/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "nummer"
+      }
+     ],
+     "data": [
+      [
+       21,
+       "F001"
+      ]
+     ],
+     "rowCount": 1
+    },
+    "GET factuur/21": {
+     "id": 21,
+     "nummer": "F001",
+     "relatieId": 7,
+     "totaal": 121.0,
+     "datum": {
+      "day": 1,
+      "month": 9,
+      "year": 2026
+     }
+    },
+    "GET factuuritem/griditems?factid=21": [
+     {
+      "id": 1,
+      "omschrijving": "Brood",
+      "aantal": 1,
+      "prijsExcl": 100.0,
+      "btw": "HOOG_VERK_21",
+      "korting": "op verzoek"
+     }
+    ]
+   },
+   "args": {
+    "posten": [
+     {
+      "factuur": "F001",
+      "relatie_id": 7
+     }
+    ],
+    "facturen_als_bijlage": true
+   }
   }
  ],
  "abonnement_toevoegen": [
@@ -806,7 +908,7 @@
        1.04,
        0,
        0,
-       0,
+       1,
        0
       ],
       [
@@ -876,6 +978,48 @@
       ]
      ],
      "rowCount": 2
+    },
+    "GET abonnement/1": {
+     "id": 1,
+     "relatieId": 3,
+     "nummer": "Hosting",
+     "inEx": "EX"
+    },
+    "GET factuuritem/griditems?factid=1": [
+     {
+      "id": 1,
+      "omschrijving": "Hosting van de website",
+      "aantal": 1,
+      "prijsExcl": 12.5,
+      "btw": "HOOG_VERK_21",
+      "korting": "op verzoek"
+     }
+    ],
+    "GET relatie/3": {
+     "id": 3,
+     "bedrijf": "De Eik",
+     "iban": "NL91ABNA0417164300"
+    },
+    "GET abonnement/2": {
+     "id": 2,
+     "relatieId": 4,
+     "nummer": "Onderhoud",
+     "inEx": "EX"
+    },
+    "GET factuuritem/griditems?factid=2": [
+     {
+      "id": 2,
+      "omschrijving": "Hosting van de website",
+      "aantal": 1,
+      "prijsExcl": 12.5,
+      "btw": "HOOG_VERK_21",
+      "korting": "op verzoek"
+     }
+    ],
+    "GET relatie/4": {
+     "id": 4,
+     "bedrijf": "Oost",
+     "iban": "NL91ABNA0417164300"
     }
    },
    "args": {}
@@ -6610,6 +6754,47 @@
        ""
       ]
      ]
+    },
+    "GET factuur/normaal/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "nummer"
+      }
+     ],
+     "data": [
+      [
+       110,
+       "F00010"
+      ],
+      [
+       111,
+       "F00011"
+      ]
+     ],
+     "rowCount": 2
+    },
+    "GET factuur/110": {
+     "id": 110,
+     "nummer": "F00010",
+     "relatieId": 110
+    },
+    "GET relatie/110": {
+     "id": 110,
+     "bedrijf": "Studio Noord",
+     "iban": "NL02ABNA0123456789"
+    },
+    "GET factuur/111": {
+     "id": 111,
+     "nummer": "F00011",
+     "relatieId": 111
+    },
+    "GET relatie/111": {
+     "id": 111,
+     "bedrijf": "Bakkerij Oost",
+     "iban": "NL39RABO0300065264"
     }
    },
    "args": {
@@ -9434,18 +9619,6 @@
  "uren_bij_factuur": [
   {
    "answers": {
-    "GET activiteit/20": {
-     "actief": true,
-     "btwCode": "HOOG_VERK_21",
-     "facturabel": true,
-     "factuurOmschrijving": "Ontwerpwerk",
-     "grootboekRekeningId": 800,
-     "id": 20,
-     "kilometertarief": null,
-     "naam": "Ontwerp",
-     "omschrijving": null,
-     "uurtarief": 80
-    },
     "GET factuur/555": {
      "id": 555,
      "nummer": "F00012",
@@ -9465,19 +9638,6 @@
       "relatieBedrijf": "Slagerij Smit"
      }
     ],
-    "GET project/10": {
-     "project": {
-      "actief": true,
-      "facturabel": true,
-      "id": 10,
-      "naam": "Website",
-      "omschrijving": "",
-      "relatieId": 5
-     },
-     "users": [
-      3
-     ]
-    },
     "GET project/rel?byUser=false&active=true": [
      {
       "id": 10,
@@ -9555,7 +9715,16 @@
        "Overleg"
       ]
      ]
-    }
+    },
+    "GET factuuritem/griditems?factid=555": [
+     {
+      "id": 1,
+      "omschrijving": "Advies",
+      "aantal": 1,
+      "prijsExcl": 100.0,
+      "btw": "HOOG_VERK_21"
+     }
+    ]
    },
    "args": {
     "factuurnummer": "F00012",

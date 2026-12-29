@@ -6,6 +6,8 @@
 //! web app (the public bundle) and the live capture, as written at each builder.
 
 use super::*;
+use crate::sepa::{Debited, debited};
+use std::collections::HashMap;
 
 pub(super) mod bodies;
 #[cfg(test)]
@@ -88,6 +90,68 @@ impl EbMcp {
         Err(format!(
             "Regel {id} hoort niet bij offerte {offerte_id}; kijk met offerte_voortgang of offerte_agenda welke er zijn"
         ))
+    }
+}
+
+impl EbMcp {
+    /// The account each invoice that is ready is collected from, by the number of the invoice (`sepa::debited`). The list has no relatie, so it
+    /// goes by the invoice.
+    async fn incasso_rekeningen(
+        &self,
+        run: &Run,
+        facturen: &Value,
+    ) -> Result<HashMap<String, String>, String> {
+        let nummers: Vec<String> = rows(facturen).iter().map(|f| s(f, "nummer")).collect();
+        if nummers.len() > MAX_INCASSO {
+            return Err(format!(
+                "Er staan {} facturen klaar voor incasso. EB MCP leest van elke factuur van welke rekening er wordt geïncasseerd, en kan dat van hoogstens {MAX_INCASSO}. Kleinere delen kunnen niet: e-Boekhouden neemt altijd alles wat klaarstaat. Maak het bestand in e-Boekhouden zelf.",
+                nummers.len()
+            ));
+        }
+        let ids = self
+            .factuur_ids_of(run, &nummers.iter().map(String::as_str).collect::<Vec<_>>())
+            .await?;
+        let mut relaties: HashMap<u64, Value> = HashMap::new();
+        let mut found = HashMap::new();
+        for (nummer, ids) in nummers.into_iter().zip(ids) {
+            let which = ids.into_iter().collect::<Vec<_>>();
+            let [id] = which[..] else {
+                return Err(format!(
+                    "Bij factuur {} vindt EB MCP {} verkoopfacturen in e-Boekhouden, dus van wie er wordt geïncasseerd is niet te laten zien. Er is geen incassobestand gemaakt.",
+                    theirs(&nummer),
+                    which.len()
+                ));
+            };
+            let factuur = self
+                .fetch(run, &format!("factuur/{id}"), Vec::new())
+                .await?;
+            let relatie_id = id_of(&factuur, "relatieId").unwrap_or(0);
+            if let std::collections::hash_map::Entry::Vacant(slot) = relaties.entry(relatie_id) {
+                slot.insert(
+                    self.fetch(run, &format!("relatie/{relatie_id}"), Vec::new())
+                        .await?,
+                );
+            }
+            let iban = match debited(&factuur, &relaties[&relatie_id]) {
+                Debited::From(iban) => iban,
+                Debited::Either { own, relatie } => {
+                    return Err(format!(
+                        "Bij factuur {} staat rekening {} en bij de relatie {}. Van welke van de twee e-Boekhouden incasseert is niet te laten zien, dus er is geen incassobestand gemaakt. Zet ze gelijk, of maak het bestand in e-Boekhouden zelf.",
+                        theirs(&nummer),
+                        theirs(own),
+                        theirs(relatie)
+                    ));
+                }
+                Debited::Unknown => {
+                    return Err(format!(
+                        "Bij factuur {} en de relatie ervan staat geen IBAN in e-Boekhouden, dus van welke rekening er wordt geïncasseerd is niet te laten zien. Er is geen incassobestand gemaakt.",
+                        theirs(&nummer)
+                    ));
+                }
+            };
+            found.insert(nummer, iban);
+        }
+        Ok(found)
     }
 }
 
@@ -561,7 +625,7 @@ impl EbMcp {
     }
 
     #[tool(
-        description = "Het SEPA-incassobestand maken voor alle facturen die in e-Boekhouden klaarstaan voor automatische incasso, zoals Facturen > Incassobestand. Gebruikt de IBAN en het incassocontract-ID die in e-Boekhouden zijn ingesteld (EB MCP wijzigt die niet). Het bestand wordt op deze computer opgeslagen, standaard in de map Downloads; het geld wordt pas geïncasseerd als iemand het bestand bij de bank aanbiedt. De facturen staan daarna niet meer klaar voor incasso. Dit is een betaalopdracht: de gebruiker moet dit altijd goedkeuren in EB MCP en ziet daar elke factuur en het totaal. Vraagt de wijziging akkoord, dan komt er status wacht met een voorstel_id terug: de wijziging gaat door zodra de gebruiker in EB MCP goedkeurt, akkoord_status geeft later de uitkomst, en je kunt intussen verder met ander werk. Doe de aanroep dan niet opnieuw. Heeft de gebruiker wachten in de aanroep aangezet, dan blijft de aanroep eerst hooguit een paar minuten open en geeft hij de uitkomst zelf als de gebruiker in die tijd beslist.",
+        description = "Het SEPA-incassobestand maken voor alle facturen die in e-Boekhouden klaarstaan voor automatische incasso, zoals Facturen > Incassobestand. De gebruiker ziet per factuur van welke rekening er wordt geïncasseerd, en EB MCP houdt het gemaakte bestand daartegen; dat kan van hoogstens 20 facturen tegelijk. Gebruikt de IBAN en het incassocontract-ID die in e-Boekhouden zijn ingesteld (EB MCP wijzigt die niet). Het bestand wordt op deze computer opgeslagen, standaard in de map Downloads; het geld wordt pas geïncasseerd als iemand het bestand bij de bank aanbiedt. De facturen staan daarna niet meer klaar voor incasso. Dit is een betaalopdracht: de gebruiker moet dit altijd goedkeuren in EB MCP en ziet daar elke factuur en het totaal. Vraagt de wijziging akkoord, dan komt er status wacht met een voorstel_id terug: de wijziging gaat door zodra de gebruiker in EB MCP goedkeurt, akkoord_status geeft later de uitkomst, en je kunt intussen verder met ander werk. Doe de aanroep dan niet opnieuw. Heeft de gebruiker wachten in de aanroep aangezet, dan blijft de aanroep eerst hooguit een paar minuten open en geeft hij de uitkomst zelf als de gebruiker in die tijd beslist.",
         annotations(
             title = "Incassobestand maken",
             read_only_hint = false,
@@ -586,9 +650,19 @@ impl EbMcp {
                 None => next_day(vandaag),
             };
             let admin = this.fetch(&run, "administratie/incassoinfo", Vec::new()).await?;
+            let first = named_rows(this.fetch(&run, "factuur/machtiginggrid", grid(Some(MAX_ROWS), None)?).await?);
+            // What stops the file anyway is said before anything else is read.
+            incasso_lijst(&this.fetch(&run, "factuur/incassoinfo", Vec::new()).await?, &first)?;
+            let rekeningen = this.incasso_rekeningen(&run, &first).await?;
+            // The list was read before every one of the relaties, so once more at the end.
+            run.deciding();
             let info = this.fetch(&run, "factuur/incassoinfo", Vec::new()).await?;
             let facturen = named_rows(this.fetch(&run, "factuur/machtiginggrid", grid(Some(MAX_ROWS), None)?).await?);
-            let (built, query, lijst) = incasso_plan(uitvoer, vandaag, &admin, &info, &facturen)?;
+            if facturen != first {
+                return Err(Halt::Error("De facturen die klaarstaan voor incasso veranderden terwijl EB MCP ze las. Er is geen incassobestand gemaakt; doe de aanroep opnieuw".into()));
+            }
+            let (built, query, lijst) = incasso_plan(uitvoer, vandaag, &admin, &info, &facturen, &rekeningen)?;
+            let debits = incasso_debits(&lijst, &rekeningen)?;
             run.also("de facturen die klaarstaan", &facturen);
             this.approve(&run, TOOL, &built, true).await?;
             // The file takes every invoice ready at the moment it is made, and the approval may have waited for
@@ -617,12 +691,29 @@ impl EbMcp {
                 .api_download(run.account.id, &format!("incassobestand/download/{safe}"), Some(run.id), &run.client)
                 .await;
             match file {
-                Some((bytes, _)) if call.ok() => match write_new(&dir, safe, &bytes) {
-                    Ok(target) => Ok(json!({"gemaakt": true, "bestand": safe, "pad": target.to_string_lossy(), "bytes": bytes.len()})),
-                    Err(e) => Ok(json!({"gemaakt": true, "bestand": safe, "let_op": format!("Het bestand is niet op te slaan in {}: {e}. {manual}", dir.display())})),
+                // e-Boekhouden got no list, so what is in the file is held against what was shown before anybody has it.
+                Some((bytes, _)) if call.ok() => match incasso_klopt(&bytes, &built.body, &debits).map(|()| write_new(&dir, safe, &bytes)) {
+                    Err(why) => Err(Halt::Error(format!(
+                        "EB MCP heeft incassobestand {} van e-Boekhouden nagekeken en niet opgeslagen: {why}. Het staat wel in e-Boekhouden, onder Facturen > Incassobestand > Oude incassobestanden: bied het niet bij de bank aan voor je het hebt nagekeken. De facturen staan nu niet meer klaar voor incasso, dus een nieuw bestand neemt ze niet vanzelf mee: tot er een goed bestand bij de bank ligt, wordt er niets geïncasseerd.",
+                        theirs(safe)
+                    ))),
+                    Ok(Ok(target)) => {
+                        let mut done = json!({"gemaakt": true, "bestand": safe, "pad": target.to_string_lossy(), "bytes": bytes.len()});
+                        // The bank collects on the day in the file. Whether e-Boekhouden may move it is not known, and the file waits for the user.
+                        let days = crate::sepa::other_days(&bytes, &dashed(uitvoer));
+                        if days.as_ref().is_none_or(|days| !days.is_empty()) {
+                            let is = days.map_or_else(|| "geen datum".to_owned(), |days| theirs(days.join(", ")).to_string());
+                            done["let_op"] = json!(format!(
+                                "In het bestand staat {is} als dag van incasso, en niet {}. Kijk dat na voor je het bij de bank aanbiedt.",
+                                dutch(uitvoer)
+                            ));
+                        }
+                        Ok(done)
+                    }
+                    Ok(Err(e)) => Ok(json!({"gemaakt": true, "bestand": safe, "let_op": format!("Het bestand is niet op te slaan in {}: {e}. {manual}", dir.display())})),
                 },
                 _ => Ok(json!({"gemaakt": true, "bestand": safe, "let_op": format!(
-                    "e-Boekhouden maakte het bestand, maar EB MCP kon het niet ophalen ({}). {manual}",
+                    "e-Boekhouden maakte het bestand, maar EB MCP kon het niet ophalen ({}) en heeft het dus niet nagekeken: kijk zelf of de rekeningen en bedragen kloppen voor je het bij de bank aanbiedt. {manual}",
                     call.error.unwrap_or_else(|| format!("status {}", call.status))
                 )})),
             }

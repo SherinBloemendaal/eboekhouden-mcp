@@ -3,6 +3,7 @@
 
 use super::super::{email, message_lines};
 use crate::approvals::line;
+use crate::sepa::{Payment, iban_schoon};
 use crate::words::{Said, Words, figures, theirs, theirs_or};
 use crate::write::{Built, dutch, euro};
 use serde_json::{Value, json};
@@ -790,15 +791,6 @@ pub(super) fn verrekend(answer: &Value, posten: &[Post], open_na: Option<&[Post]
     })
 }
 
-/// An IBAN as e-Boekhouden's own form cleans it: no spaces or dots, capitals.
-pub(super) fn iban_schoon(value: &str) -> String {
-    value
-        .chars()
-        .filter(|c| !c.is_whitespace() && *c != '.')
-        .flat_map(char::to_uppercase)
-        .collect()
-}
-
 /// An IBAN by ISO 13616: country, check digits, letters and digits only, and 1 modulo 97.
 pub(super) fn iban_geldig(iban: &str) -> bool {
     let b = iban.as_bytes();
@@ -979,13 +971,6 @@ pub(super) fn betaalbestand(
     })
 }
 
-/// What goes to one IBAN by a payment file, in whole cents.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Payment {
-    pub iban: String,
-    pub cents: i64,
-}
-
 /// The payments the user sees in the proposal, one per open post.
 pub(super) fn payments(
     posten: &[Post],
@@ -1009,136 +994,9 @@ pub(super) fn payments(
         })
 }
 
-/// Whether a SEPA payment file (pain.001) pays what was shown: from the own IBAN, to each IBAN the same amount in
-/// all, in euro, and to no other. e-Boekhouden may take several invoices of one relatie together, so the
-/// amounts are compared per IBAN. A file that cannot be read is not one that is right.
-///
-/// The names in it are not compared: the bank pays to the IBAN, and e-Boekhouden writes a name its own way (shorter, without
-/// accents), so another spelling says nothing of where the money goes.
+/// Whether a payment file pays what was shown (`sepa::holds`).
 pub(super) fn file_pays(bytes: &[u8], eigen: &str, payments: &[Payment]) -> Result<(), String> {
-    use roxmltree::Node;
-    use std::collections::BTreeMap;
-    let onleesbaar = || "EB MCP kan het bestand niet lezen om het na te kijken".to_owned();
-    // An IBAN and an amount are plain ASCII in any encoding of a name beside them.
-    let text = String::from_utf8_lossy(bytes);
-    let xml = roxmltree::Document::parse(text.trim_start_matches('\u{feff}'))
-        .map_err(|_| onleesbaar())?;
-    // Every element with this name directly in another one, whatever its namespace is called.
-    fn within<'a, 'x>(node: Node<'a, 'x>, name: &'static str) -> Vec<Node<'a, 'x>> {
-        node.children()
-            .filter(|n| n.is_element() && n.tag_name().name() == name)
-            .collect()
-    }
-    // The only one, or none.
-    fn only<'a, 'x>(node: Node<'a, 'x>, name: &'static str) -> Option<Node<'a, 'x>> {
-        match within(node, name).as_slice() {
-            [one] => Some(*one),
-            _ => None,
-        }
-    }
-    // What an element says, when it holds nothing but text.
-    fn said(node: Node<'_, '_>) -> Option<String> {
-        node.children()
-            .all(|n| n.is_text())
-            .then(|| node.children().filter_map(|n| n.text()).collect())
-    }
-    // An account is one IBAN and nothing beside it.
-    let account = |node: Node<'_, '_>, name: &'static str| -> Option<String> {
-        let id = only(only(node, name)?, "Id")?;
-        let one = only(id, "IBAN")?;
-        (id.children().filter(Node::is_element).count() == 1)
-            .then(|| said(one).map(|iban| iban_schoon(&iban)))
-            .flatten()
-    };
-    let count = |name: &str| {
-        xml.descendants()
-            .filter(|n| n.is_element() && n.tag_name().name() == name)
-            .count()
-    };
-    // Holds one element and no other: no second amount beside the amount, no direct debit beside the payment order.
-    let alone = |node: &Node<'_, '_>| node.children().filter(Node::is_element).count() == 1;
-    let order = Some(xml.root_element())
-        .filter(alone)
-        .and_then(|root| only(root, "CstmrCdtTrfInitn"))
-        .ok_or_else(onleesbaar)?;
-    let batches = within(order, "PmtInf");
-    if batches.is_empty() {
-        return Err(onleesbaar());
-    }
-    let mut in_file: BTreeMap<String, i64> = BTreeMap::new();
-    let mut read = 0;
-    for batch in &batches {
-        let from = account(*batch, "DbtrAcct").ok_or_else(onleesbaar)?;
-        if from != eigen {
-            return Err(format!("er wordt betaald van {from}, en niet van {eigen}"));
-        }
-        for one in within(*batch, "CdtTrfTxInf") {
-            let to = account(one, "CdtrAcct").ok_or_else(onleesbaar)?;
-            let amount = only(one, "Amt")
-                .filter(alone)
-                .and_then(|amt| only(amt, "InstdAmt"))
-                .ok_or_else(onleesbaar)?;
-            if amount.attribute("Ccy") != Some("EUR") {
-                return Err("er staat een bedrag in dat niet in euro is".into());
-            }
-            let cents = said(amount)
-                .and_then(|text| crate::cents::of(&json!(text.trim())))
-                .ok_or_else(onleesbaar)?;
-            // It would take away from another payment to the same IBAN, and the sum would still be right.
-            if cents <= 0 {
-                return Err(format!(
-                    "er staat een bedrag van € {} naar {to} in",
-                    crate::statement::euro(cents)
-                ));
-            }
-            let sum = in_file.entry(to).or_default();
-            *sum = sum.checked_add(cents).ok_or_else(onleesbaar)?;
-            read += 1;
-        }
-    }
-    // Nothing outside those places is a payment, a batch or an account: no account for the costs either.
-    if read != count("CdtTrfTxInf")
-        || read != count("CdtrAcct")
-        || read != count("InstdAmt")
-        || batches.len() != count("PmtInf")
-        || batches.len() != count("DbtrAcct")
-        || batches.len() + read != count("IBAN")
-    {
-        return Err(onleesbaar());
-    }
-    let mut asked: BTreeMap<String, i64> = BTreeMap::new();
-    for one in payments {
-        *asked.entry(one.iban.clone()).or_default() += one.cents;
-    }
-    let euro = crate::statement::euro;
-    let mut wrong: Vec<String> = Vec::new();
-    for (iban, cents) in &asked {
-        match in_file.get(iban) {
-            Some(found) if found == cents => {}
-            Some(found) => wrong.push(format!(
-                "naar {iban} gaat € {} in plaats van € {}",
-                euro(*found),
-                euro(*cents)
-            )),
-            None => wrong.push(format!(
-                "de betaling van € {} naar {iban} staat er niet in",
-                euro(*cents)
-            )),
-        }
-    }
-    for (iban, cents) in &in_file {
-        if !asked.contains_key(iban) {
-            wrong.push(format!(
-                "er staat een betaling van € {} naar {iban} in, die er niet hoort",
-                euro(*cents)
-            ));
-        }
-    }
-    if wrong.is_empty() {
-        Ok(())
-    } else {
-        Err(wrong.join("; "))
-    }
+    crate::sepa::holds(bytes, crate::sepa::Order::Pay, eigen, None, payments)
 }
 
 /// What e-Boekhouden answered on the export: the id of the file to download and how many betaalopdrachten went
