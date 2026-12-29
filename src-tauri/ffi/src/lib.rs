@@ -504,9 +504,9 @@ impl EbMcp {
     }
 
     /// "Terug naar de AI-client": the proposal goes back with the user's remark; nothing changes.
-    pub fn approval_return(&self, id: u64, remark: String) -> Result<(), EbError> {
+    pub fn approval_return(&self, id: u64, revision: u64, remark: String) -> Result<(), EbError> {
         match &self.backend {
-            Backend::Live(live) => Ok(live.service.approval_return(id, &remark)?),
+            Backend::Live(live) => Ok(live.service.approval_return(id, revision, &remark)?),
             Backend::Demo(demo) => demo.scene.map_or(Ok(()), DemoScene::change),
         }
     }

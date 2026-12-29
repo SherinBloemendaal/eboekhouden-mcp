@@ -57,6 +57,7 @@ for look in light dark; do
     first=6 picture "approvals-statement-$look" "$look" "" --screen approvals --pane statement
     # It changes after two seconds, and the answers wait after that.
     first=6 picture "approvals-changed-$look" "$look" "" --screen approvals --pane statement --changes
+    first=6 picture "approvals-remark-$look" "$look" "" --screen approvals --pane remark --changes
     first=6 picture "approvals-changing-$look" "$look" "" --screen approvals --pane statement --changes often
     picture "requests-wait-$look" "$look" "" --screen requests --pane wait
     picture "requests-answer-$look" "$look" "" --screen requests --pane answer

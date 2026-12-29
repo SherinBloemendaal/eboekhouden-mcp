@@ -597,20 +597,21 @@ impl Service {
     /// Akkoord, "Terug naar de AI-client": the user sends a waiting proposal back with a remark instead of
     /// approving or refusing it. Nothing goes to e-Boekhouden. The AI client gets the remark as the answer to its
     /// call (or through `akkoord_status`), with the sheet as the user left it when the proposal is a statement,
-    /// so it can make a new proposal from there.
-    pub fn approval_return(&self, id: u64, remark: &str) -> Result<(), String> {
+    /// so it can make a new proposal from there. `revision`: the one that stood on the screen, for a remark is about that one.
+    pub fn approval_return(&self, id: u64, revision: u64, remark: &str) -> Result<(), String> {
         let remark = returned_remark(remark)?;
         let answered = self.state.approvals.give_back(
             id,
+            revision,
             &remark,
             |remark, statement| returned_message(Place::Window, remark, statement),
             state::now_ms(),
         );
         let _ = self.state.events.send(AppEvent::ApprovalsChanged);
-        match answered {
-            Some(true) => Ok(()),
-            _ => Err(NOT_WAITING.into()),
-        }
+        answered.map_err(|why| match why {
+            approvals::NotApproved::Gone => NOT_WAITING.into(),
+            approvals::NotApproved::Changed(_) => REMARK_TOO_LATE.into(),
+        })
     }
 
     /// Akkoord, the sheet "Afschrift controleren": the lines of the statement a waiting proposal reads in, with
@@ -992,6 +993,7 @@ impl Service {
 }
 
 const CHANGED_MEANWHILE: &str = "Dit voorstel is intussen veranderd; er is niets goedgekeurd. Bekijk wat er nu staat en keur het dan goed.";
+const REMARK_TOO_LATE: &str = "Dit voorstel is intussen veranderd; je opmerking is niet verstuurd. Kijk of zij nog klopt en stuur haar dan opnieuw.";
 const NOT_WAITING: &str = "Dit voorstel wacht niet meer: het is al beantwoord of vervallen";
 const NO_STATEMENT: &str = "Dit voorstel wacht niet meer of heeft geen afschrift.";
 const NO_FILE: &str = "Dit voorstel wacht niet meer of heeft geen bestand.";

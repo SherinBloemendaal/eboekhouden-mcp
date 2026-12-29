@@ -316,10 +316,10 @@ final class AppModel {
         return result
     }
 
-    /// Sends a proposal back to its AI client with a remark: nothing goes to e-Boekhouden.
-    func giveBack(_ id: UInt64, remark: String) async throws {
+    /// Sends a proposal back to its AI client with a remark, as it was `shown`: nothing goes to e-Boekhouden.
+    func giveBack(_ shown: AnswerGate.Shown, remark: String) async throws {
         let core = core
-        try await Task.detached { try core.approvalReturn(id: id, remark: remark) }.value
+        try await Task.detached { try core.approvalReturn(id: shown.id, revision: shown.revision, remark: remark) }.value
         reload()
     }
 

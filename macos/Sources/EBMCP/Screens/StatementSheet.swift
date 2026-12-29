@@ -19,9 +19,12 @@ struct StatementSheet: View {
     /// The box "Terug naar", with what is typed in it: the queue has the same one, so it is open in both or in neither.
     @Binding var returning: Bool
     @Binding var remark: String
+    /// The version the remark was begun at. A change made here goes along with it, and makes it no older.
+    @Binding var written: UInt64?
     /// The answer, and the version it is for.
     let decide: (Bool, AnswerGate.Shown) -> Void
-    let giveBack: (String) -> Void
+    /// The remark, and the version it is for.
+    let giveBack: (String, AnswerGate.Shown) -> Void
     let close: () -> Void
 
     @State private var view: StatementView?
@@ -198,7 +201,7 @@ struct StatementSheet: View {
     private var footer: some View {
         VStack(alignment: .leading, spacing: 12) {
             if returning {
-                ReturnBox(client: client, busy: busy == .giveBack, statement: true, remark: $remark, held: adding, send: sendBack) {
+                ReturnBox(client: client, busy: busy == .giveBack, statement: true, remark: $remark, held: adding, desk: desk, changed: ApprovalTexts.isOld(written: written, now: view?.revision ?? proposal.revision), send: sendBack) {
                     withAnimation(.easeOut(duration: 0.2)) { returning = false }
                 }
                 .transition(Motion.slide(.bottom))
@@ -218,6 +221,7 @@ struct StatementSheet: View {
                 Button {
                     guard let shown, desk.takes(shown) else { return }
                     adding = false
+                    written = shown.revision
                     withAnimation(.easeOut(duration: 0.2)) { returning = true }
                 } label: {
                     Label("Terug naar \(client)", systemImage: "arrowshape.turn.up.left")
@@ -236,8 +240,9 @@ struct StatementSheet: View {
     }
 
     private func sendBack(_ remark: String) {
+        guard let shown, desk.takes(shown) else { return }
         error = nil
-        giveBack(remark)
+        giveBack(remark, shown)
     }
 
     private func answer(_ approve: Bool) {
@@ -503,6 +508,7 @@ struct StatementSheet: View {
             do {
                 let next = try await app.editStatement(proposal.id, revision: view.revision, change)
                 own = next.revision
+                if written == view.revision { written = next.revision }
                 self.view = next
                 start = Int(next.mapping.start)
                 done?()
