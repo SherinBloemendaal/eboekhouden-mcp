@@ -215,6 +215,11 @@ struct QueuePane: View {
             // The sheet opened it itself, for it can be a step ahead.
             if let proposal = queue.first(where: { $0.id == now }) { age.open(at: proposal.revision) }
         }
+        // Wiped, it is about nothing any more: what comes next is about what stands there now.
+        .onChange(of: remark.isEmpty) { _, wiped in
+            guard wiped, let proposal = queue.first(where: { $0.id == returning }) else { return }
+            age.another(proposal.revision, typed: false)
+        }
         .onChange(of: app.openApproval, initial: true) { openAsked() }
         .onChange(of: checking) { _, sheet in
             guard sheet == nil else { return }

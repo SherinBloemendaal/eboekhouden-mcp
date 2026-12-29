@@ -58,8 +58,8 @@ for look in light dark; do
     # It changes after two seconds, and the answers wait after that.
     first=6 picture "approvals-changed-$look" "$look" "" --screen approvals --pane statement --changes
     first=6 picture "approvals-remark-$look" "$look" "" --screen approvals --pane statement-remark --changes
-    # The smallest window there is.
-    EB_MCP_PICTURE_SIZE="{860, 560}" first=6 picture "approvals-remark-low-$look" "$look" "" --screen approvals --pane remark --changes
+    # The smallest window there is, with its title bar.
+    EB_MCP_PICTURE_SIZE="{860, 612}" first=8 picture "approvals-remark-low-$look" "$look" "" --screen approvals --pane remark --changes
     first=6 picture "approvals-changing-$look" "$look" "" --screen approvals --pane statement --changes often
     picture "requests-wait-$look" "$look" "" --screen requests --pane wait
     picture "requests-answer-$look" "$look" "" --screen requests --pane answer
