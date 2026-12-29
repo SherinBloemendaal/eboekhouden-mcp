@@ -4581,7 +4581,8 @@ fn relatie_naam(relatie: &Value) -> Option<String> {
         .find(|naam| !naam.is_empty())
 }
 
-/// The facts of a mail with an invoice. `letter`: the lines of its message (`message_lines`), its text as the last.
+/// The facts of a mail with an invoice. `letter`: what is told beside its text, and the lines of its message (`message_lines`), the text as
+/// the last.
 fn mail_facts(
     mail: &FactuurMail,
     whole: &Value,
@@ -7549,7 +7550,8 @@ impl EbMcp {
             lines.extend(bcc.as_ref().map(|bcc| line("Bcc", theirs(bcc))));
             lines.push(line("Van", ours!("{} <{}>", theirs(&van_naam), theirs(&van_email))));
             lines.push(line("Onderwerp", theirs(&subject)));
-            lines.push(line("Bijlage", ours!("factuur {} als pdf{}; {}", theirs(&nummer), if ubl { " en als UBL" } else { "" }, PDF_LATER)));
+            let files = line("Bijlage", ours!("factuur {} als pdf{}; {}", theirs(&nummer), if ubl { " en als UBL" } else { "" }, PDF_LATER));
+            lines.push(files.clone());
             lines.push(line("Gevolg", "dit verstuurt echte e-mail en is niet terug te draaien"));
             let letter = message_lines("Bericht", &body)?;
             // The mail names only the id of the invoice, and e-Boekhouden makes the pdf while it sends. So the
@@ -7561,14 +7563,17 @@ impl EbMcp {
                 "Totaal van de factuur",
                 invoice.total.map_or("onbekend: e-Boekhouden geeft geen bedrag".words(), |total| crate::statement::euro(total.0)),
             ));
-            lines.extend(crate::listed::discounts(&whole["regels"], &Words::default()));
+            let discounts = crate::listed::discounts(&whole["regels"], &Words::default());
+            lines.extend(discounts.iter().cloned());
             lines.extend(letter.iter().cloned());
+            // What the facts have no field for, in sight beside the letter: an app that draws them has the words behind a tap.
+            let beside: Vec<Line> = ubl.then_some(files).into_iter().chain(discounts).chain(letter).collect();
             let built = Built {
                 body: factuur_mail_body(&mail, ubl, args.id),
                 title: ours!("Factuur {} mailen naar {}", theirs(&nummer), theirs(&aan)),
                 lines,
             };
-            run.facts(mail_facts(&mail, &whole, invoice, letter));
+            run.facts(mail_facts(&mail, &whole, invoice, beside));
             run.concerns(MAILS_INVOICE, args.id, &format!("factuur {nummer}"));
             this.approve(&run, TOOL, &built, true).await?;
             let sent = this.change(&run, "POST", "factuur/mail", Some(&built.body)).await?;

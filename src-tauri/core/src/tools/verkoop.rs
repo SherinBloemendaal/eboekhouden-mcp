@@ -137,7 +137,10 @@ impl EbMcp {
             run.also("de offerte", &offerte);
             run.also("de offerteregels", &regels);
             run.also("de relatie", &relatie);
-            built.lines.extend(crate::listed::discounts(&regels, &Words::default()));
+            // Only of what goes along.
+            if pdf {
+                built.lines.extend(crate::listed::discounts(&regels, &Words::default()));
+            }
             this.approve(&run, TOOL, &built, true).await?;
             let sent = this
                 .change(&run, "POST", &format!("offerte/verstuur/{}/{pdf}", args.id), Some(&built.body))

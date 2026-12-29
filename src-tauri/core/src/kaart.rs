@@ -703,8 +703,10 @@ fn mail(mail: &Value, one: &Value, card: &mut Card) {
     card.head.push(subject);
     card.sheet
         .push(json!({"soort": "brief", "tekst": mail["text"]}));
+    // The file has its own place, below.
     let notes: Vec<Value> = list(&mail["notes"])
         .iter()
+        .filter(|one| one["label"] != FILE)
         .map(|one| {
             fact(
                 one["label"].as_str().unwrap_or_default(),

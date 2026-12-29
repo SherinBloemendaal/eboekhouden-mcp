@@ -187,17 +187,30 @@ pub fn korting(item: &Value) -> Words {
     }
 }
 
-/// The lines of an invoice that have a discount, for a proposal that sends it: its own lines are in no words there, and without this they
-/// do not come to the total and nothing says why. `of`: which invoice, when there are more.
+/// The discounts on the lines of an invoice, for a proposal that sends it: its own lines are in no words there, and without this they do not
+/// come to the total and nothing says why. Lines with the same one are said together. `of`: which invoice, when there are more.
 pub fn discounts(regels: &Value, of: &Words) -> Vec<Line> {
     let rows = regels.as_array().map_or(&[][..], Vec::as_slice);
-    let said = |(at, item): (usize, &Value)| {
-        Some(line(
-            ours!("Korting op regel {}{}", at + 1, of),
-            discount(item)?,
-        ))
+    let mut same: Vec<(Words, Vec<usize>)> = Vec::new();
+    for (at, item) in rows.iter().enumerate() {
+        let Some(much) = discount(item) else { continue };
+        match same.iter_mut().find(|(other, _)| **other == *much) {
+            Some((_, places)) => places.push(at + 1),
+            None => same.push((much, vec![at + 1])),
+        }
+    }
+    let said = |(much, mut places): (Words, Vec<usize>)| {
+        let last = places.pop().unwrap_or_default();
+        let at = match places.is_empty() {
+            true => ours!("regel {}", last),
+            false => {
+                let first: Vec<Words> = places.iter().map(|at| ours!("{}", *at)).collect();
+                ours!("regels {} en {}", Words::join(first, ", "), last)
+            }
+        };
+        line(ours!("Korting op {}{}", at, of), much)
     };
-    rows.iter().enumerate().filter_map(said).collect()
+    same.into_iter().map(said).collect()
 }
 
 /// "10%" or "15,00". `None` when there is none. What is no number is said as e-Boekhouden has it.
@@ -206,13 +219,14 @@ fn discount(item: &Value) -> Option<Words> {
         Value::Null => return None,
         Value::Number(much) => much.as_f64(),
         Value::String(text) if text.trim().is_empty() => return None,
-        Value::String(text) => text.trim().parse().ok(),
+        Value::String(text) => text.trim().replace(',', ".").parse().ok(),
         _ => None,
     };
     match much {
         Some(0.0) => None,
         Some(much) if in_percent(item) => Some(ours!("{}%", crate::write::quantity(much))),
-        Some(much) => Some(crate::write::euro(much)),
+        // With every decimal it has: never rounded in silence.
+        Some(much) => Some(crate::write::price(much)),
         None => Some(match &item["korting"] {
             Value::String(text) => theirs(text),
             other => theirs(other.to_string()),
@@ -272,22 +286,25 @@ mod tests {
         let regels = json!([
             {"korting": 10}, {"korting": 0}, {"korting": 15, "kortingIsPerc": false}, {}, {"korting": "  "}, {"korting": "2.5", "kortingIsPerc": 1},
             {"korting": "op verzoek"}, {"korting": null}, {"korting": "0"}, {"korting": -5, "kortingIsPerc": "false"}, {"korting": true},
+            {"korting": 10.0}, {"korting": "7,5"}, {"korting": 0.125, "kortingIsPerc": false}, {"korting": "10"},
         ]);
         let said: Vec<(String, String)> = discounts(&regels, &Words::default())
             .into_iter()
             .map(|line| (line.label.to_string(), line.value.to_string()))
             .collect();
         let is = [
-            (1, "10%"),
-            (3, "15,00"),
-            (6, "2,5%"),
-            (7, "«op verzoek»"),
-            (10, "-5,00"),
-            (11, "«true»"),
+            ("regels 1, 12 en 15", "10%"),
+            ("regel 3", "15,00"),
+            ("regel 6", "2,5%"),
+            ("regel 7", "«op verzoek»"),
+            ("regel 10", "-5,00"),
+            ("regel 11", "«true»"),
+            ("regel 13", "7,5%"),
+            ("regel 14", "0,125"),
         ];
         assert_eq!(
             said,
-            is.map(|(at, much)| (format!("Korting op regel {at}"), much.to_owned()))
+            is.map(|(at, much)| (format!("Korting op {at}"), much.to_owned()))
         );
         for none in [json!([]), json!(null), json!({"korting": 10})] {
             assert!(discounts(&none, &Words::default()).is_empty());

@@ -49,7 +49,7 @@ not take is refused. An edit says right below each thing what it was, and names 
 ### Facts beside the words
 
 A booking, a mail with an invoice, and the tools for one invoice also hand in facts (`core/src/facts.rs`): whole cents as text, the relatie with its number and name, the lines, the letter. They are for an app of the
-owner that draws them, and are part of what was shown: after a yes they are held against what the tool makes then. The words stay the whole of it, but for the lines of an invoice that is mailed.
+owner that draws them, and are part of what was shown: after a yes they are held against what the tool makes then. The words stay the whole of it, but for the lines of an invoice that is mailed; of those they say the discounts.
 
 - **Those of a booking are made from its request**, with the names of ledgers, btw codes and relaties looked up beside it. An amount with parts of a cent gives no facts, and only words.
 - **The btw is said when it is sure**: amounts without btw, codes that are known here with the percentage of their name, and leftovers of rounding that stay under half a cent together, so every way to round gives the same (`facts::vat_on`, and `facts::vat_in` for amounts with btw in them:

@@ -75,9 +75,41 @@ async fn one_mail_says_its_discount() {
     let fake = Fake::new(Rights::ASK).await.serve(true).await;
     fake.answer("GET factuuritem/griditems", regels());
     everywhere(&asked(fake, "factuur_mailen", mail()).await, &BOTH);
+    // Gideon draws what stands beside the letter, and has the words behind a tap: so it is there as well, and the UBL with it.
+    let fake = Fake::new(Rights::ASK).await.serve(true).await;
+    fake.answer("GET factuuritem/griditems", regels());
+    let mut call = mail();
+    call["ubl"] = json!(true);
+    let with_ubl = asked(fake, "factuur_mailen", call).await;
+    everywhere(&with_ubl, &BOTH);
+    let notes = with_ubl.1["mail"]["notes"].as_array().unwrap();
+    let labels: Vec<&str> = notes
+        .iter()
+        .map(|note| note["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(labels, ["Bijlage", BOTH[0].0, BOTH[1].0]);
+    assert!(
+        notes[0]["value"]
+            .as_str()
+            .unwrap()
+            .contains("als pdf en als UBL")
+    );
+    for note in notes {
+        assert!(
+            with_ubl.1["words"].as_array().unwrap().contains(note),
+            "the same as in the words: {note}"
+        );
+    }
+    assert_eq!(
+        with_ubl.2.as_str().unwrap().matches("en als UBL").count(),
+        1,
+        "once on the card"
+    );
     // And without one nothing is said of it.
     let fake = Fake::new(Rights::ASK).await.serve(true).await;
-    everywhere(&asked(fake, "factuur_mailen", mail()).await, &[]);
+    let plain = asked(fake, "factuur_mailen", mail()).await;
+    everywhere(&plain, &[]);
+    assert_eq!(plain.1["mail"]["notes"], json!([]));
 }
 
 /// With several, which invoice it is of.
@@ -115,6 +147,38 @@ async fn peppol_and_a_quote_say_it_too() {
         json!({"id": 7, "nummer": "O-7", "relatieId": 3}),
     );
     fake.answer("GET offerteregel/getbyofferteid/7", regels());
-    let call = json!({"id": 7, "onderwerp": "Offerte", "bericht": "Hierbij"});
-    everywhere(&asked(fake, "offerte_mailen", call).await, &BOTH);
+    let mut call = json!({"id": 7, "onderwerp": "Offerte", "bericht": "Hierbij"});
+    everywhere(&asked(fake, "offerte_mailen", call.clone()).await, &BOTH);
+    // The quote does not go along: then nothing is said of its lines.
+    let fake = Fake::new(Rights::ASK).await.serve(true).await;
+    fake.answer(
+        "GET offerte/7",
+        json!({"id": 7, "nummer": "O-7", "relatieId": 3}),
+    );
+    fake.answer("GET offerteregel/getbyofferteid/7", regels());
+    call["pdf"] = json!(false);
+    everywhere(&asked(fake, "offerte_mailen", call).await, &[]);
+}
+
+/// One yes is enough when nothing changed, and another discount asks again and says which it was.
+#[tokio::test]
+async fn a_yes_is_for_the_discount_that_was_shown() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    fake.answer("GET factuuritem/griditems", regels());
+    let id = fake.talk().await.call("factuur_mailen", mail()).await.id();
+    assert!(fake.state.approvals.decide(id, true, now_ms()));
+    assert_eq!(fake.ended(id).await.status, Status::Done);
+    assert_eq!(fake.sent().len(), 1);
+
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    fake.answer("GET factuuritem/griditems", regels());
+    let id = fake.talk().await.call("factuur_mailen", mail()).await.id();
+    let mut other = regels();
+    other[0]["korting"] = json!(50);
+    fake.answer("GET factuuritem/griditems", other);
+    assert!(fake.state.approvals.decide(id, true, now_ms()));
+    let now = waits_again(&fake.state, id).await;
+    assert!(fake.sent().is_empty(), "{:?}", fake.sent());
+    let words = format!("{:?}", now.lines);
+    assert!(words.contains("was 10%, is nu 50%"), "{words}");
 }
