@@ -33,7 +33,7 @@ public struct AnswerGate: Equatable, Sendable {
     public private(set) var shown: Shown?
     /// From when a press counts. Nothing as long as it is not in sight.
     public private(set) var opens: TimeInterval?
-    /// From when a press counted for the version an own change was made on.
+    /// From when a press counted for the version an own change was made on, or for this one before it went out of sight.
     private var earlier: TimeInterval?
 
     public init() {}
@@ -57,12 +57,18 @@ public struct AnswerGate: Equatable, Sendable {
     /// The same is there, and was covered: closed again, until it is in sight.
     public mutating func cover() { (opens, earlier) = (nil, nil) }
 
-    /// It went out of sight. What was open stays so, for it was seen; what was not begins again when it is back.
+    /// It went out of sight. What was open was seen, so that is open again as soon as it is back, but not for a press that began before:
+    /// a double click can bring the window back with its first half. What was not open yet waits again.
     public mutating func hide(at now: TimeInterval) {
-        if !isOpen(at: now) { cover() }
+        if isOpen(at: now) {
+            (opens, earlier) = (nil, now)
+        } else if opens != nil || earlier.map({ $0 > now }) ?? false {
+            cover()
+        }
     }
 
-    /// It is drawn, since `now`. `wait`: how long from then no press counts, but for an own change.
+    /// It is drawn, since `now`. `wait`: how long from then no press counts, but for an own change and for what was seen
+    /// before.
     public mutating func seen(_ what: Shown, at now: TimeInterval, wait: TimeInterval) {
         guard what == shown, opens == nil else { return }
         opens = earlier.map { max($0, now) } ?? now + wait

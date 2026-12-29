@@ -25,6 +25,8 @@ import Testing
         var log = PressLog()
         for (click, at) in [(1, 10.0), (2, 10.4), (3, 10.8)] { log.heard(.pointerDown(at: at, clicks: click)) }
         #expect(log.press(last: .pointerUp(at: 10.9), at: 10.9) == .pointer(down: 10))
+        log.heard(.pointerDown(at: 10.8, clicks: 1))
+        #expect(log.press(last: .pointerUp(at: 10.9), at: 10.9) == .pointer(down: 10), "the same one once more, as when it brings a window back")
         log.heard(.pointerDown(at: 12, clicks: 1))
         #expect(log.press(last: .pointerUp(at: 12.1), at: 12.1) == .pointer(down: 12))
     }

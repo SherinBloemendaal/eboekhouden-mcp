@@ -51,9 +51,10 @@ struct StatementSheet: View {
     @State private var drawn = StatementTexts.page
 
     private var client: String { proposal.client }
-    /// What the answers are for: nothing as long as the sheet shows another version than the one that waits.
+    /// What the answers are for: nothing as long as a later version waits than the one the sheet shows. The sheet itself can be a step
+    /// ahead of the queue, after a change made here.
     private var shown: AnswerGate.Shown? {
-        view.flatMap { $0.revision == proposal.revision ? AnswerGate.Shown(id: proposal.id, revision: $0.revision) : nil }
+        view.flatMap { $0.revision >= proposal.revision ? AnswerGate.Shown(id: proposal.id, revision: $0.revision) : nil }
     }
     /// The version that has to be read: the first, or one that came under the sheet. Nothing while a change made here is on its way,
     /// for that makes a version as well.
@@ -84,8 +85,21 @@ struct StatementSheet: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .animation(.easeOut(duration: 0.2), value: view == nil)
             Divider()
-            // Above the answers, so nothing in the list moves under a click when it comes.
-            if unread != nil || changed || !ApprovalTexts.warnings(proposal).isEmpty {
+            // Above the answers, so nothing in the list moves under a click when one comes or goes.
+            if let wrong = unread.map({ "Het afschrift is niet gelezen. \($0)" }) ?? error ?? failure {
+                Note(text: wrong, tone: .bad) {
+                    if unread != nil {
+                        Button("Opnieuw proberen") {
+                            unread = nil
+                            tries += 1
+                        }
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 10)
+                Divider()
+            }
+            if changed || !ApprovalTexts.warnings(proposal).isEmpty {
                 warnings
                 Divider()
             }
@@ -135,16 +149,7 @@ struct StatementSheet: View {
     private var warnings: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
-                if let unread {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text("Het afschrift is niet gelezen. \(unread)").fontWeight(.semibold).fixedSize(horizontal: false, vertical: true)
-                        Spacer()
-                        Button("Opnieuw proberen") {
-                            self.unread = nil
-                            tries += 1
-                        }
-                    }
-                } else if changed {
+                if changed {
                     Text("Dit voorstel is veranderd terwijl je het bekeek. Hierboven staat hoe het nu is.").fontWeight(.semibold)
                 }
                 WarningLines(proposal: proposal)
@@ -388,11 +393,6 @@ struct StatementSheet: View {
                     .frame(width: narrow ? nil : 220)
             }
             .padding(12)
-            if let shown = error ?? failure {
-                Note(text: shown, tone: .bad)
-                    .padding([.horizontal, .bottom], 12)
-                    .transition(Motion.slide(.top))
-            }
             if rows.isEmpty {
                 ContentUnavailableView("Geen regels voor deze keuze", systemImage: "line.3.horizontal.decrease")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -461,7 +461,6 @@ struct StatementSheet: View {
                 .transition(.opacity)
             }
         }
-        .animation(.easeOut(duration: 0.2), value: error ?? failure)
         .animation(.easeOut(duration: 0.2), value: rows.isEmpty)
     }
 

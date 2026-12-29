@@ -18,7 +18,8 @@ import SwiftUI
         let was = gate.shown
         guard gate.show(next, own: own) else { return }
         if let says, was != nil, next != nil, !own { AccessibilityNotification.Announcement(says).post() }
-        open(own: own)
+        // Nothing new to read after an own change.
+        open(quietly: own)
     }
 
     /// What stood there was behind a sheet.
@@ -33,7 +34,8 @@ import SwiftUI
     /// The window came in sight, or went out of it.
     fileprivate func look() {
         if !isSeen { gate.hide(at: Presses.now) }
-        if gate.opens == nil { open() }
+        // What was open does not blink, and the gate says no until it is drawn again.
+        if gate.opens == nil { open(quietly: isOpen) }
     }
 
     /// In front, on the screen, and not wholly under something else.
@@ -42,10 +44,10 @@ import SwiftUI
         return NSApp.isActive && window.isVisible && window.occlusionState.contains(.visible)
     }
 
-    private func open(own: Bool = false) {
+    private func open(quietly: Bool = false) {
         opening?.cancel()
-        // After an own change the buttons do not blink, and the gate still says no until it is drawn.
-        if !own { isOpen = false }
+        // The buttons do not blink then, and the gate still says no until it is drawn.
+        if !quietly { isOpen = false }
         guard let what = gate.shown, isSeen else { return }
         opening = Task {
             // It counts from when it is on the screen, however busy the app is: after the next turn of the main loop, with all that waits
@@ -142,7 +144,7 @@ extension View {
     /// Dim, and not to be pressed, until the desk is open. VoiceOver says why.
     func answers(_ desk: AnswerDesk, unless other: Bool = false) -> some View {
         disabled(other || !desk.isOpen)
-            .accessibilityHint(desk.isOpen ? "" : "Dit staat hier nog maar net. Even later kun je antwoorden.")
+            .accessibilityHint(desk.isOpen ? "" : "Je kunt antwoorden zodra dit even in beeld is geweest.")
     }
 
     /// What these desks answer to stands in this view.

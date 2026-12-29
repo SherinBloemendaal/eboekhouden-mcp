@@ -93,10 +93,20 @@ import Testing
         early.hide(at: 10.5)
         #expect(!early.isOpen(at: 99), "it was there too short")
         late.hide(at: 12)
-        #expect(late.isOpen(at: 12), "it was read")
-        late.show(two)
         late.hide(at: 13)
-        #expect(!late.isOpen(at: 99), "this one came while it was hidden")
+        var changed = late
+        late.seen(one, at: 20, wait: 1)
+        #expect(!late.takes(one, .pointer(down: 19.9)), "the first half of the double click that brought it back")
+        #expect(late.takes(one, .pointer(down: 20)), "it was read before")
+        changed.show(two)
+        changed.seen(two, at: 20, wait: 1)
+        #expect(!changed.isOpen(at: 20.9) && changed.isOpen(at: 21), "this one came while it was hidden")
+        // A tick on what stood there only just, and gone before that was drawn.
+        var ticked = gate
+        ticked.show(.init(id: 1, revision: 2), own: true)
+        ticked.hide(at: 10.5)
+        ticked.seen(.init(id: 1, revision: 2), at: 20, wait: 1)
+        #expect(!ticked.isOpen(at: 20.9))
     }
 
     @Test func itWaitsLongerThanADoubleClick() {

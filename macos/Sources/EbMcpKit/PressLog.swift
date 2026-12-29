@@ -15,7 +15,9 @@ public struct PressLog: Sendable {
         case other(at: TimeInterval)
     }
 
+    /// Of the first click in a row, and of the last one.
     private var pointer: TimeInterval?
+    private var last: TimeInterval?
     private var keys: [UInt16: (down: TimeInterval, held: Bool)] = [:]
     /// The event that was dealt with last, and since when.
     private var done: (event: Event, at: TimeInterval)?
@@ -29,11 +31,12 @@ public struct PressLog: Sendable {
     /// Before the app does something with it.
     public mutating func heard(_ event: Event) {
         switch event {
-        // All clicks of a double click, or of three in a row, are one press, that began with the first.
-        case .pointerDown(let at, let clicks): pointer = clicks > 1 ? pointer ?? -.infinity : at
+        // All clicks of a double click, or of three in a row, are one press, that began with the first. A click that brings a window to
+        // the front can come twice, the second time as one of its own.
+        case .pointerDown(let at, let clicks) where at != last: (pointer, last) = (clicks > 1 ? pointer ?? -.infinity : at, at)
         case .keyDown(let key, _, again: true): keys[key] = (keys[key]?.down ?? -.infinity, true)
         case .keyDown(let key, let at, again: false): keys[key] = (at, false)
-        case .pointerUp, .keyUp, .other: break
+        case .pointerDown, .pointerUp, .keyUp, .other: break
         }
     }
 

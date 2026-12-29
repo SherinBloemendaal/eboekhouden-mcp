@@ -106,6 +106,8 @@ final class Order {
         case opensSheet, closesSheet, edits, asksAll, cancels, chooses
         /// The window goes out of sight, and comes back.
         case hides, returns
+        /// A click on something else, that brings it back: in this app or outside it.
+        case clicksElsewhere(heard: Bool)
     }
     /// Return answers only the question of Alles goedkeuren, when it goes down. Space presses the button that has the focus, when it comes up.
     enum Key { case enter, space, letter }
@@ -155,7 +157,9 @@ final class Order {
                 acts.append((at, .hides))
                 if dice.one([true, false]) { acts.append((at + dice.time(0...0.3), .changes)) }
                 at += dice.time(0.3...1.5)
-                acts.append((at, .returns))
+                let byClick = dice.one([true, false])
+                if byClick { acts.append((at, .clicksElsewhere(heard: dice.one([true, false])))) }
+                acts.append((at + (byClick ? dice.time(0...0.1) : 0), .returns))
                 at += dice.time(0.05...0.5)
                 clicks(dice.one([1, 2]), &at)
             default: acts.append((at, .chooses))
@@ -269,7 +273,7 @@ final class Order {
                 tell("the main loop hangs for \(long) s")
                 busyUntil = now + long
             }
-        case .hides, .returns:
+        case .hides, .returns, .clicksElsewhere:
             // The app does it, so not while its main loop hangs. (Another program can come over it then: that is not in here.)
             events.append((now, act))
             later(0...0.002, main: true) { [unowned self] in handle() }
@@ -335,7 +339,7 @@ final class Order {
     private var madeHere: [Shown: (base: Shown, opened: Bool)] = [:]
 
     private var proposal: Shown? { copy.first { $0.id == chosen } }
-    private var onSheet: Shown? { view.flatMap { view in copy.contains(view) ? view : nil } }
+    private var onSheet: Shown? { view.flatMap { view in copy.contains { $0.id == view.id && $0.revision <= view.revision } ? view : nil } }
 
     private func reload() {
         let before = copy.map(\.id)
@@ -422,12 +426,7 @@ final class Order {
     private var lit = 0.0
 
     private func draw() {
-        defer { wasHidden = isOut }
-        if isOut, !wasHidden, glue.fault != .hiddenIsSeen {
-            pageGate.hide(at: now)
-            sheetGate.hide(at: now)
-            questionGate.hide(at: now)
-        }
+        defer { if !isOut { wasHidden = false } }
         // The page is there under a sheet as well, and its gate follows it.
         if pageGate.show(proposal) { see(.page, proposal) }
         let covers = checking != nil || asked != nil
@@ -505,6 +504,8 @@ final class Order {
         defer { if case .voiceOver = act {} else { lastMade = made } }
         if let event = event(act, at: made) {
             log.heard(event)
+            // Now and then AppKit gives a click that brings a window to the front twice.
+            if case .pointerDown(let at, 2) = event, dice.one([true, false]) { log.heard(.pointerDown(at: at, clicks: 1)) }
             lastEvent = event
             later(0...0.01, main: true) { [unowned self] in log.idle(last: lastEvent, at: now) }
         }
@@ -519,8 +520,18 @@ final class Order {
         case .key(.space, down: false, _):
             if top != .question { press(with: .space, made: made) }
         case .voiceOver: answer(made: made, truly: now, byEvent: false)
+        case .clicksElsewhere(let heard):
+            lastClick = (made, 1)
+            pointer = (made, top)
+            if heard { log.heard(.pointerDown(at: made, clicks: 1)) }
         case .hides, .returns:
             if case .hides = act { isOut = true } else { isOut = false }
+            if isOut, glue.fault != .hiddenIsSeen {
+                wasHidden = true
+                pageGate.hide(at: now)
+                sheetGate.hide(at: now)
+                questionGate.hide(at: now)
+            }
             // Back again it shows at once what was drawn last.
             let next = isOut ? Picture(place: .page, what: []) : drawn
             pictures.append((now, next))
@@ -565,8 +576,8 @@ final class Order {
         case .question: (questionGate, Shown(id: 0, revision: 0))
         }
         outcome.presses += 1
-        // Soon after an event VoiceOver can be taken for that one.
-        let isSure = !held && (top == .page || pictures.last { $0.at <= truly }?.what.turn == turn) && (byEvent || now - lastMade > 0.5 && busyUntil < lastMade) && gate.shown == what && stood(state, top, at: truly).map { since in
+        // Nothing came over it in between. And soon after an event VoiceOver can be taken for that one.
+        let isSure = !held && pictures.last.map { $0.at <= truly } ?? false && (top == .page || pictures.last { $0.at <= truly }?.what.turn == turn) && (byEvent || now - lastMade > 0.5 && busyUntil < lastMade) && gate.shown == what && stood(state, top, at: truly).map { since in
             truly - since > AnswerGate.wait(doubleClick: Self.doubleClick) + 0.3 && busyUntil < since
         } ?? false
         if isSure { outcome.sure += 1 }
