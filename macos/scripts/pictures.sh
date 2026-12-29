@@ -54,6 +54,8 @@ for look in light dark; do
     picture "approvals-files-$look" "$look" "" --screen approvals --scene files
     picture "approvals-history-$look" "$look" "" --screen approvals --pane history
     picture "approvals-statement-$look" "$look" "" --screen approvals --pane statement
+    picture "approvals-changed-$look" "$look" "" --screen approvals --pane statement --changes
+    picture "approvals-changing-$look" "$look" "" --screen approvals --pane statement --changes often
     picture "requests-wait-$look" "$look" "" --screen requests --pane wait
     picture "requests-answer-$look" "$look" "" --screen requests --pane answer
     picture "accounts-updated-$look" "$look" "" --screen accounts --updated

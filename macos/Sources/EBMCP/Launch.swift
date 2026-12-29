@@ -51,6 +51,15 @@ enum Launch {
         return arguments.indices.contains(index + 1) ? Int(arguments[index + 1]) ?? .max : .max
     }
 
+    /// Demo only: `--changes` makes the proposal of the statement another version a second after the start, as an AI client can while its
+    /// sheet is open. `--changes often` does it again and again, so its answers stay dim.
+    static var changes: Changes? {
+        guard isDemo, let index = arguments.firstIndex(of: "--changes") else { return nil }
+        return arguments.indices.contains(index + 1) && arguments[index + 1] == "often" ? .often : .once
+    }
+
+    enum Changes { case once, often }
+
     /// Demo only: the menu bar panel also opens in an ordinary window, so it can be captured like the main window.
     static var showsPanelWindow: Bool { isDemo && arguments.contains("--show-panel") }
 

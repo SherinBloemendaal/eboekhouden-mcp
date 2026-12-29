@@ -27,6 +27,7 @@ Only invented data stands on the canvas, the same as in the demo: De Korenbloem,
 | `--show-panel` | The panel of the menu bar in a window |
 | `--first-week` | The banner of the first week |
 | `--updated` | As after an update: every account signed out, and the banner that says so. With a number behind it only that many are, from the first on |
+| `--changes` | With `--pane statement`: the proposal becomes another version while its sheet is open. With `often` behind it that goes on, so the answers stay dim |
 | `--scene empty` | Nothing yet: no accounts, calls or changes, no client linked |
 | `--scene quiet` | All is well: every account signed in, nothing waits, a week of traffic. 1Password is locked |
 | `--scene trouble` | What can go wrong does: the server is off, a session ended, sign-ins fail or wait, files of clients are broken, nothing can be saved, 1Password is missing |

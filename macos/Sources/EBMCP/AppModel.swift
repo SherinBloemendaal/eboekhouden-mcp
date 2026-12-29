@@ -107,6 +107,7 @@ final class AppModel {
             panelSignins.insert(groenrijk.account.id)
             signIn(groenrijk.account.id)
         }
+        if let changes = Launch.changes { Task { [weak self] in await self?.changeStatement(changes) } }
         clock = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(30))
@@ -119,6 +120,19 @@ final class AppModel {
     }
 
     var isDemo: Bool { core.isDemo() }
+
+    /// `--demo --changes`: not by the sheet, so it comes under it as a change of a client does.
+    private func changeStatement(_ changes: Launch.Changes) async {
+        var included = false
+        try? await Task.sleep(for: .seconds(1))
+        while let statement = approvals.first(where: { $0.statement != nil }) {
+            _ = try? core.approvalStatementEdit(id: statement.id, revision: statement.revision, edit: .tick(lines: [2], included: included))
+            reload()
+            guard changes == .often else { return }
+            included.toggle()
+            try? await Task.sleep(for: .seconds(0.4))
+        }
+    }
 
     var activeSessions: [AccountView] {
         accounts.filter { $0.session.map { !$0.expired } ?? false }
