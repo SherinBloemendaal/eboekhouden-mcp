@@ -5085,8 +5085,8 @@ fn geen_relatie(id: u64) -> String {
 
 /// What changes of a relatie, for a list: the first thing by its name, and how many more. Where money goes comes first, then who it is and
 /// where. `changed`: the API's key of each field that is another one, and its new value. Of an IBAN no more than its end, and that only
-/// when it is one: anybody can have written it.
-fn what_changes(changed: &[(&'static str, String)]) -> Option<String> {
+/// when it is one: anybody can have written it. `relatie` is how it will be: an address is gone once nothing of it is left there.
+fn what_changes(changed: &[(&'static str, String)], relatie: &Value) -> Option<String> {
     const PLACE: [&str; 3] = ["adres", "postcode", "plaats"];
     let is_place = |key: &str| PLACE.contains(&key);
     let mut all: Vec<(u8, String)> = Vec::new();
@@ -5133,9 +5133,10 @@ fn what_changes(changed: &[(&'static str, String)]) -> Option<String> {
         ));
     }
     // The street, the postcode and the town are one address.
-    let mut place = changed.iter().filter(|(key, _)| is_place(key)).peekable();
-    if place.peek().is_some() {
-        let is_gone = place.all(|(_, value)| value.is_empty());
+    if changed.iter().any(|(key, _)| is_place(key)) {
+        let is_gone = PLACE
+            .iter()
+            .all(|key| relatie[*key].as_str().unwrap_or_default().trim().is_empty());
         let says = if is_gone {
             "Adres weggehaald"
         } else {
@@ -9278,7 +9279,7 @@ impl EbMcp {
                 };
                 run.facts(Some(Facts {
                     about,
-                    what: what_changes(&changed),
+                    what: what_changes(&changed, &built.body["relatie"]),
                     ..Facts::default()
                 }));
                 this.approve(&run, TOOL, &built, sensitive).await?;
@@ -9600,9 +9601,28 @@ mod tests {
                 .into_iter()
                 .map(|(key, value)| (key, value.to_owned()))
                 .collect();
-            assert_eq!(what_changes(&changed).as_deref(), Some(says));
+            let relatie: Value = changed
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), json!(value)))
+                .collect::<serde_json::Map<_, _>>()
+                .into();
+            assert_eq!(what_changes(&changed, &relatie).as_deref(), Some(says));
         }
-        assert_eq!(what_changes(&[]), None);
+        assert_eq!(what_changes(&[], &json!({})), None);
+        // Of an address that loses one of its parts the rest is there.
+        for (left, says) in [
+            (
+                json!({"adres": "Zaagweg 1", "postcode": "9700 AA", "plaats": ""}),
+                "Nieuw adres",
+            ),
+            (
+                json!({"adres": "", "postcode": null, "plaats": " "}),
+                "Adres weggehaald",
+            ),
+        ] {
+            let changed = [("plaats", String::new())];
+            assert_eq!(what_changes(&changed, &left).as_deref(), Some(says));
+        }
     }
 
     /// Every field has words of its own.
@@ -9635,7 +9655,7 @@ mod tests {
             }
         };
         for (key, _, value, _) in all("x").given().unwrap() {
-            let says = what_changes(&[(key, value)]).unwrap();
+            let says = what_changes(&[(key, value)], &json!({})).unwrap();
             assert!(!says.contains("Iets"), "{key}: {says}");
         }
     }
