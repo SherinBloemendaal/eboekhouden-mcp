@@ -53,7 +53,8 @@ for look in light dark; do
     done
     picture "approvals-files-$look" "$look" "" --screen approvals --scene files
     picture "approvals-history-$look" "$look" "" --screen approvals --pane history
-    picture "approvals-statement-$look" "$look" "" --screen approvals --pane statement
+    # The answers wait until the sheet has been in sight for a while.
+    first=6 picture "approvals-statement-$look" "$look" "" --screen approvals --pane statement
     # It changes after two seconds, and the answers wait after that.
     first=6 picture "approvals-changed-$look" "$look" "" --screen approvals --pane statement --changes
     first=6 picture "approvals-changing-$look" "$look" "" --screen approvals --pane statement --changes often
