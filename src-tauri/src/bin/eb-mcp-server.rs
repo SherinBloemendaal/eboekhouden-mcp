@@ -46,7 +46,7 @@ const USAGE: &str = "Gebruik:
   eb-mcp-server history clear                      de geschiedenis van akkoorden leegmaken; dit kan niet terug
   eb-mcp-server requests clear                     de verzoeken leegmaken; dit kan niet terug
   eb-mcp-server resume                             weer verdergaan nadat EB MCP in Gideon is gestopt
-  eb-mcp-server manage on                          in Gideon met je wachtwoord een bedrijf kunnen weghalen, en niets anders
+  eb-mcp-server manage on                          in Gideon met het wachtwoord een bedrijf kunnen weghalen, en niets anders
   eb-mcp-server manage off
   eb-mcp-server manage status
   eb-mcp-server --version
@@ -648,7 +648,7 @@ fn manage(env_file: Option<PathBuf>, action: ManageAction) -> Result<i32, String
         ManageAction::On => {
             manage::on(&data)?;
             println!(
-                "Aan: in Gideon kan de eigenaar met zijn wachtwoord een bedrijf weghalen uit EB MCP. Boekingen en meer rechten gaan hier niet mee open."
+                "Aan: in Gideon kan de eigenaar met het wachtwoord van Gideon een bedrijf weghalen uit EB MCP. Boekingen en meer rechten gaan hier niet mee open."
             );
         }
         ManageAction::Off => {
