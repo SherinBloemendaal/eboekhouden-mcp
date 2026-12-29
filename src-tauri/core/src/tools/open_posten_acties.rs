@@ -9,13 +9,14 @@
 //! instead of calling the API, so there is no request shape to follow.
 
 use super::*;
+use crate::sepa::Payment;
 
 mod built;
 #[cfg(test)]
 mod tests;
 
 use built::{
-    Aanmaansjabloon, Begunstigde, BerichtActie, Kant, MAX_MET_BIJLAGE, Ontvanger, Payment, Post,
+    Aanmaansjabloon, Begunstigde, BerichtActie, Kant, MAX_MET_BIJLAGE, Ontvanger, Post,
     TWEE_POSTEN, Tegenrekening, aanmaning, accountant, afboeken, afgeboekt, antwoord_onderwerp,
     berichten_actie, betaalbestand, betaalbestand_gemaakt, check_wanted, controle_aanvraag,
     controle_beoordeling, field, file_pays, find_posten, ing_verzending, is_accountant, moment,

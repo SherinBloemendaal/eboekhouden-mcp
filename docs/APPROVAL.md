@@ -161,9 +161,15 @@ The 10 seconds count from the first of the reads that decide (the invoice of a m
 
 Of `facturen_mailen` the mails go one by one, and each invoice, the first one too, is read once more right before its own mail.
 Of `betaalbestand_maken` and `aanmaning_versturen` the open amounts are read once more after the last relatie; with many relaties the first IBANs and addresses are as old
-as it takes to read them all. A reminder that takes the invoices along reads each of them after that, and the 10 seconds count from the open amounts on. So at most five go at once. Everything else that takes several requests is looked at once, before the first.
+as it takes to read them all. A reminder that takes the invoices along reads each of them after that, and the 10 seconds count from the open amounts on. So at most five go at once. `incassobestand_maken` reads of each invoice whose IBAN it is before it looks at the list once more, for 20 at most, and
+`abonnementen_factureren` the lines and the relatie of each subscription, for 20 at most: of more its card says that the lines are not part of the yes.
+`uren_bij_factuur` reads the prices of the hours and the invoice last. Everything else that takes several requests is looked at once, before the first.
 
 The 10 seconds hold for each mail of `facturen_mailen`, not only for the first.
+
+**So is the direct debit file** (`incassobestand_maken`), and e-Boekhouden puts in it what is ready at that moment. EB MCP holds it against the IBAN of
+each relatie, the amounts, the own account and the contract id that were shown (`core/src/sepa.rs`), and keeps no file that says something else. That
+e-Boekhouden takes the IBAN from the relatie is not seen: when it does not, no file is kept, and the user hears which IBAN stands in it.
 
 **The payment file itself is made by e-Boekhouden.** EB MCP fetches it and compares what goes to each IBAN, in whole cents, and the
 account it is paid from, with what was shown. When it is something else, or the file cannot be read, it is not

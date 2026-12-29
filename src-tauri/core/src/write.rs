@@ -4114,7 +4114,7 @@ pub struct AbonnementenFacturerenArgs {
     pub account: Option<String>,
 }
 
-/// The subscriptions e-Boekhouden will take, each in words. It tells only how many there are, and which ones is for the
+/// The subscriptions e-Boekhouden will take, as they are in the list. It tells only how many there are, and which ones is for the
 /// dates to say: so only when that number is both the ones that surely fall in the period and the ones that may. Otherwise
 /// nothing is proposed, and the refusal names the ones it is about.
 fn abonnementen_in(
@@ -4122,7 +4122,7 @@ fn abonnementen_in(
     aantal: u64,
     vandaag: Date,
     abonnementen: &Value,
-) -> Result<Vec<Line>, String> {
+) -> Result<Vec<Value>, String> {
     use crate::listed::{column, date, day, subscription};
     let unknown = || {
         "e-Boekhouden gaf de lijst met abonnementen in een onbekende vorm terug, dus EB MCP kan niet laten zien voor wie en voor welk bedrag er facturen komen. Er is niets gemaakt; doe dit in e-Boekhouden zelf.".to_owned()
@@ -4150,11 +4150,7 @@ fn abonnementen_in(
         .map(|(_, row)| *row)
         .collect();
     if edge.is_empty() && aantal == sure.len() as u64 {
-        return Ok(sure
-            .iter()
-            .enumerate()
-            .map(|(at, row)| line(ours!("Abonnement {}", at + 1), subscription(row)))
-            .collect());
+        return Ok(sure.into_iter().cloned().collect());
     }
     let stopped: Vec<&Value> = sure
         .iter()
@@ -4208,15 +4204,42 @@ fn abonnement_gestopt(row: &Value, vandaag: Date) -> bool {
     })
 }
 
-/// The argument of the hub's `create` (ebapi.rs, `hub_invoke`), as the "Facturen maken" form sends it.
-pub fn abonnementen_factureren(
+/// What a subscription has that the list does not say: its lines, and its relatie, who is mailed or collected from.
+pub struct WholeAbonnement {
+    pub items: Value,
+    pub relatie: Value,
+}
+
+/// The most subscriptions that are read whole: two reads for each and one for each relatie, of the sixty a minute.
+pub const MOST_WHOLE: usize = 20;
+
+/// The subscriptions a call would take now, or why that cannot be said.
+pub fn abonnementen_van(
     args: &AbonnementenFacturerenArgs,
     aantal: u64,
     abonnementen: &Value,
     vandaag: Date,
+) -> Result<Vec<Value>, String> {
+    let venster = args.venster.unwrap_or(Venster::Verlopen);
+    if aantal == 0 {
+        return Err(format!("Er zijn geen abonnementen met {}", venster.naam()));
+    }
+    abonnementen_in(venster, aantal, vandaag, abonnementen)
+}
+
+/// The argument of the hub's `create` (ebapi.rs, `hub_invoke`), as the "Facturen maken" form sends it.
+///
+/// `taken`: what `abonnementen_van` says will be taken. `whole`: of each of them what the list does not have, or nothing when there are too many
+/// to read.
+pub fn abonnementen_factureren(
+    args: &AbonnementenFacturerenArgs,
+    taken: &[Value],
+    whole: &[WholeAbonnement],
+    vandaag: Date,
     books: &Books,
 ) -> Result<Built, String> {
     let venster = args.venster.unwrap_or(Venster::Verlopen);
+    let aantal = taken.len();
     let datum = args
         .factuurdatum
         .as_deref()
@@ -4224,9 +4247,6 @@ pub fn abonnementen_factureren(
         .transpose()?
         .unwrap_or(vandaag);
     let boeken = args.direct_boeken.unwrap_or(false);
-    if aantal == 0 {
-        return Err(format!("Er zijn geen abonnementen met {}", venster.naam()));
-    }
     let body = json!({
         "factuurdatum": dashed(datum),
         "directVerwerken": boeken,
@@ -4238,7 +4258,43 @@ pub fn abonnementen_factureren(
         "Abonnementen",
         ours!("alle {} met {}", aantal, venster.naam()),
     )];
-    lines.extend(abonnementen_in(venster, aantal, vandaag, abonnementen)?);
+    for (at, row) in taken.iter().enumerate() {
+        lines.push(line(
+            ours!("Abonnement {}", at + 1),
+            crate::listed::subscription(row),
+        ));
+        if let Some(whole) = whole.get(at) {
+            let items: Vec<Words> = whole
+                .items
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(crate::listed::item)
+                .collect();
+            let items = if items.is_empty() {
+                "geen".words()
+            } else {
+                Words::join(items, "; ")
+            };
+            lines.push(line(ours!("Regels van abonnement {}", at + 1), items));
+            let on = |key: &str| {
+                row[key].as_bool() == Some(true) || row[key].as_f64().is_some_and(|is| is != 0.0)
+            };
+            if on("incasso") {
+                let iban = whole.relatie["iban"].as_str().unwrap_or_default().trim();
+                lines.push(line(
+                    ours!("Incasso van abonnement {}", at + 1),
+                    theirs_or(iban, "geen IBAN bij de relatie"),
+                ));
+            }
+        }
+    }
+    if whole.is_empty() {
+        lines.push(line(
+            "Niet gelezen",
+            ours!("de regels van de abonnementen en de rekening voor incasso: dat kan van hoogstens {}. Je akkoord geldt voor de bedragen, datums en namen hierboven; wat er op een regel staat kan intussen anders zijn", MOST_WHOLE),
+        ));
+    }
     lines.extend([
         line("Factuurdatum", dutch(datum)),
         line(
@@ -4251,7 +4307,7 @@ pub fn abonnementen_factureren(
         ),
         line(
             "Gevolg",
-            "per abonnement een factuur, en de prolongatiedatum schuift een periode op",
+            "per abonnement een factuur, en de prolongatiedatum schuift een periode op. Waar e-mailen, printen of incasso aan staat, zet e-Boekhouden de factuur daar ook voor klaar; of zij meteen weggaat weet EB MCP niet",
         ),
     ]);
     Ok(Built {
@@ -6203,7 +6259,45 @@ mod tests {
         };
         let vandaag = (2026, 11, 12);
         let dates = ["2026-12-01", "2026-11-01", "2026-11-11", "2026-10-01"];
-        let built = abonnementen_factureren(&args, 3, &list(&dates), vandaag, &books()).unwrap();
+        let taken = abonnementen_van(&args, 3, &list(&dates), vandaag).unwrap();
+        let regel = |n: u64| json!([{"omschrijving": format!("Hosting van site {n}"), "aantal": 1, "prijsExcl": 13.5, "korting": 10}, {"omschrijving": "Domein", "aantal": 2, "prijsExcl": 1}]);
+        let whole: Vec<WholeAbonnement> = (1..=3)
+            .map(|n| WholeAbonnement {
+                items: regel(n),
+                relatie: json!({"iban": if n == 1 { "NL91ABNA0417164300" } else { "" }}),
+            })
+            .collect();
+        let mut collects = taken.clone();
+        collects[1]["incasso"] = json!(1);
+        collects[2]["incasso"] = json!(true);
+        let with_debits =
+            abonnementen_factureren(&args, &collects, &whole, vandaag, &books()).unwrap();
+        let said = |label: &str| {
+            let line = with_debits.lines.iter().find(|line| line.label == label);
+            line.map(|line| line.value.to_string())
+        };
+        assert_eq!(
+            said("Regels van abonnement 1").unwrap(),
+            "1 x voor 13,50 per stuk excl. btw, korting 10%: «Hosting van site 1»; 2 x voor 1,00 per stuk excl. btw: «Domein»"
+        );
+        assert_eq!(
+            said("Incasso van abonnement 1"),
+            None,
+            "it does not collect"
+        );
+        assert_eq!(
+            said("Incasso van abonnement 2").unwrap(),
+            "geen IBAN bij de relatie"
+        );
+        assert_eq!(said("Niet gelezen"), None);
+        // Too many to read: then the card says what the yes is not for.
+        let built = abonnementen_factureren(&args, &taken, &[], vandaag, &books()).unwrap();
+        assert!(
+            built
+                .lines
+                .iter()
+                .any(|line| line.label == "Niet gelezen" && line.value.contains("hoogstens 20"))
+        );
         // Each of them by name, and not the one whose time has not come.
         for n in [1, 2, 3] {
             assert!(
@@ -6230,7 +6324,7 @@ mod tests {
                 direct_boeken: None,
                 account: None,
             };
-            abonnementen_factureren(&args, aantal, &list, vandaag, &books()).unwrap_err()
+            abonnementen_van(&args, aantal, &list, vandaag).unwrap_err()
         };
         for why in [
             // Fewer than have certainly run out, and more than there are.
@@ -6299,7 +6393,7 @@ mod tests {
         );
         assert_eq!(built.title, "Facturen maken voor 3 abonnementen");
         assert!(
-            abonnementen_factureren(&args, 0, &json!([]), vandaag, &books())
+            abonnementen_van(&args, 0, &json!([]), vandaag)
                 .unwrap_err()
                 .contains("geen abonnementen")
         );

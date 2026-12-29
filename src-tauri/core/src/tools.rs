@@ -6,6 +6,7 @@
 //! Query parameter names come from e-Boekhouden's own Angular app (the public
 //! bundle): grids take offset, limit, orderBy and sortDirection plus filters.
 
+use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
@@ -4312,21 +4313,8 @@ impl EbMcp {
     /// does. The list knows no relatie by its id, so where more have the number the invoice itself says whose it is. One that is not there, or
     /// that two have, is an error: what goes out cannot be said then.
     async fn factuur_ids(&self, run: &Run, wanted: &[(String, u64)]) -> Result<Vec<u64>, String> {
-        let mut found: Vec<std::collections::BTreeSet<u64>> =
-            vec![Default::default(); wanted.len()];
-        self.factuur_pages(run, |page| {
-            for row in page["data"].as_array().map_or(&[][..], Vec::as_slice) {
-                let number = row["nummer"].as_str().unwrap_or_default().trim();
-                for ((nummer, _), ids) in wanted.iter().zip(&mut found) {
-                    // As the open posten are looked up here, and it is not known how e-Boekhouden does: two that differ only in case are two.
-                    if number.eq_ignore_ascii_case(nummer.trim()) {
-                        ids.extend(row["id"].as_u64());
-                    }
-                }
-            }
-            false
-        })
-        .await?;
+        let numbers: Vec<&str> = wanted.iter().map(|(nummer, _)| nummer.as_str()).collect();
+        let found = self.factuur_ids_of(run, &numbers).await?;
         let named = |which: &dyn Fn(usize) -> bool| -> String {
             let some = wanted
                 .iter()
@@ -4369,6 +4357,30 @@ impl EbMcp {
             }
         }
         Ok(ids)
+    }
+
+    /// The ids of the invoices with each of these numbers.
+    async fn factuur_ids_of(
+        &self,
+        run: &Run,
+        numbers: &[&str],
+    ) -> Result<Vec<std::collections::BTreeSet<u64>>, String> {
+        let mut found: Vec<std::collections::BTreeSet<u64>> =
+            vec![Default::default(); numbers.len()];
+        self.factuur_pages(run, |page| {
+            for row in page["data"].as_array().map_or(&[][..], Vec::as_slice) {
+                let number = row["nummer"].as_str().unwrap_or_default().trim();
+                for (nummer, ids) in numbers.iter().zip(&mut found) {
+                    // As the open posten are looked up here, and it is not known how e-Boekhouden does: two that differ only in case are two.
+                    if number.eq_ignore_ascii_case(nummer.trim()) {
+                        ids.extend(row["id"].as_u64());
+                    }
+                }
+            }
+            false
+        })
+        .await?;
+        Ok(found)
     }
 
     /// Walks the list of invoices until `seen` has what it looks for. The grid takes no filter on id or number, so it goes page by page, at the
@@ -7342,19 +7354,42 @@ impl EbMcp {
         const TOOL: &str = "abonnementen_factureren";
         let account = args.account.clone();
         self.write_tool(&context, TOOL, account.as_deref(), args, "Facturen gemaakt; data.createdIds zijn de ids van de nieuwe facturen en data.errorMessages wat niet lukte", move |this, run, args| async move {
-            let counts = this
-                .fetch(&run, "factuur/expiredabonnementencount", Vec::new())
-                .await?;
             let venster = args.venster.unwrap_or(write::Venster::Verlopen);
-            let aantal = counts
-                .get(venster.count_key())
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
+            let list = async || -> Result<(u64, Value), String> {
+                let counts = this.fetch(&run, "factuur/expiredabonnementencount", Vec::new()).await?;
+                let aantal = counts.get(venster.count_key()).and_then(Value::as_u64).unwrap_or(0);
+                Ok((aantal, this.all_rows_of(&run, "abonnement/gridtable").await?))
+            };
             let books = this.books(&run).await?;
-            let abonnementen = this.all_rows_of(&run, "abonnement/gridtable").await?;
-            let built = write::abonnementen_factureren(&args, aantal, &abonnementen, today(), &books)?;
+            let first = list().await?;
+            let taken = write::abonnementen_van(&args, first.0, &first.1, today())?;
+            // The list has the amounts and the dates. What the invoices say, and who is mailed or collected from, is with each of them.
+            let mut whole = Vec::new();
+            if taken.len() <= write::MOST_WHOLE {
+                let mut relaties: HashMap<u64, Value> = HashMap::new();
+                for row in &taken {
+                    let id = row["id"].as_u64().ok_or_else(|| Halt::Error("e-Boekhouden gaf een abonnement zonder id terug. Er is niets gemaakt".into()))?;
+                    let (abonnement, items) = this.with_items(&run, "abonnement", id).await?;
+                    let relatie_id = abonnement["relatieId"].as_u64().unwrap_or(0);
+                    if let std::collections::hash_map::Entry::Vacant(slot) = relaties.entry(relatie_id) {
+                        let relatie = this.fetch(&run, &format!("relatie/{relatie_id}"), Vec::new()).await?;
+                        run.also(&format!("de relatie {relatie_id}"), &relatie);
+                        slot.insert(relatie);
+                    }
+                    run.also(&format!("het abonnement {id}"), &abonnement);
+                    run.also(&format!("de regels van abonnement {id}"), &items);
+                    whole.push(write::WholeAbonnement { items, relatie: relaties[&relatie_id].clone() });
+                }
+            }
+            // Which ones it takes and for how much was read before every one of them, so once more at the end.
+            run.deciding();
+            let now = list().await?;
+            if now != first {
+                return Err(Halt::Error("De abonnementen veranderden terwijl EB MCP ze las. Er is niets gemaakt; doe de aanroep opnieuw".into()));
+            }
+            let built = write::abonnementen_factureren(&args, &taken, &whole, today(), &books)?;
             // e-Boekhouden picks the subscriptions itself at that moment; the request has only how many there are.
-            run.also("de abonnementen", &abonnementen);
+            run.also("de abonnementen", &now.1);
             this.approve(&run, TOOL, &built, true).await?;
             let call = this
                 .sending(

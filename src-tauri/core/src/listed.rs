@@ -220,6 +220,10 @@ pub fn discounts(regels: &Value, of: &Words) -> Vec<Line> {
     same.into_iter().map(said).collect()
 }
 
+pub fn has_discount(item: &Value) -> bool {
+    discount(item).is_some()
+}
+
 /// "10%" or "15,00". `None` when there is none. What is no number is said as e-Boekhouden has it.
 fn discount(item: &Value) -> Option<Words> {
     let much = match &item["korting"] {

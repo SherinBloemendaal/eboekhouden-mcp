@@ -1,4 +1,5 @@
 use super::built::*;
+use crate::sepa::Payment;
 use serde_json::{Value, json};
 
 fn post(factuur: &str, relatie_id: u64, open: f64) -> Post {

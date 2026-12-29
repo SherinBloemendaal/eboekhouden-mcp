@@ -345,7 +345,7 @@ pub(super) fn uren_bij_factuur(
     uren: &[(u64, Value)],
     lijst: &[Value],
     projecten: &HashMap<u64, ProjectRelatie>,
-    namen: &Namen,
+    invoice: &crate::facts::Invoice,
 ) -> Result<Built, String> {
     let factuur_id = id_of(factuur, "factuurId").ok_or("De factuur heeft geen id")?;
     if uren.is_empty() {
@@ -397,28 +397,41 @@ pub(super) fn uren_bij_factuur(
         line("Factuurdatum", datum),
         line("Relatie van de uren", Words::join(relaties, ", ")),
     ];
-    let (mut totaal_uren, mut totaal_km) = (0.0, 0.0);
-    for (id, uur) in uren {
-        let number = |key: &str| uur.get(key).and_then(Value::as_f64).unwrap_or(0.0);
+    let mine: Vec<&Value> = uren
+        .iter()
+        .filter_map(|(id, _)| lijst.iter().find(|row| id_of(row, "id") == Some(*id)))
+        .collect();
+    let (mut totaal_uren, mut totaal_km, mut bedrag) = (0.0, 0.0, 0.0);
+    for row in &mine {
+        let number = |key: &str| row.get(key).and_then(Value::as_f64).unwrap_or(0.0);
         totaal_uren += number("aantalUren");
         totaal_km += number("aantalKilometers");
+        bedrag += number("aantalUren") * number("uurtarief")
+            + number("aantalKilometers") * number("kilometertarief");
         lines.push(line(
-            ours!("Urenregel {}", id),
-            ours!(
-                "{} uur, {} km op {}: {}, {}",
-                getal(number("aantalUren")),
-                getal(number("aantalKilometers")),
-                uur.get("datum")
-                    .and_then(datum_of)
-                    .map_or("onbekend".words(), nl_datum),
-                namen.project(id_of(uur, "projectId")),
-                namen.activiteit(id_of(uur, "activiteitId"))
-            ),
+            ours!("Urenregel {}", id_of(row, "id").unwrap_or_default()),
+            urenregel(row),
         ));
     }
     lines.push(line(
-        "Samen",
-        ours!("{} uur en {} km", getal(totaal_uren), getal(totaal_km)),
+        "Totaal volgens tarief",
+        ours!(
+            "{}, zonder btw: {} uur en {} km",
+            write::euro(bedrag),
+            getal(totaal_uren),
+            getal(totaal_km)
+        ),
+    ));
+    lines.push(line(
+        "Nu op de factuur",
+        invoice.total.map_or(
+            "onbekend: e-Boekhouden geeft geen bedrag".words(),
+            |total| crate::statement::euro(total.0),
+        ),
+    ));
+    lines.push(line(
+        "Bedragen",
+        "aantal maal het uur- of kilometertarief uit de lijst, zonder btw; e-Boekhouden rekent de factuur zelf uit",
     ));
     lines.push(line(
         "Gevolg",

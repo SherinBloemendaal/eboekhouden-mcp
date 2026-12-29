@@ -356,6 +356,14 @@ async fn a_change_that_goes_as_a_get_is_sent_once() {
                 json!([["F00012", "Houthandel De Eik", 121.0, ""]]),
             ),
         ),
+        (
+            "GET factuur/normaal/gridtable",
+            grid(&["id", "nummer"], json!([[12, "F00012"]])),
+        ),
+        (
+            "GET relatie/3",
+            json!({"id": 3, "bedrijf": "Houthandel De Eik", "iban": "NL91ABNA0417164300"}),
+        ),
         ("GET incassobestand/create", json!({"__status": 401})),
     ] {
         fake.answer(key, value);

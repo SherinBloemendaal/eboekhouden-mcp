@@ -8,8 +8,10 @@
 use super::*;
 use crate::approvals::Line;
 use crate::facts::Cents;
+use crate::sepa::Payment;
 use crate::write::{InEx, LineSum};
 use serde_json::Map;
+use std::collections::HashMap;
 
 pub(super) type Date = (i32, u32, u32);
 /// Query parameters of a request.
@@ -418,16 +420,19 @@ fn per_btw(regels: &[Value]) -> Vec<(String, Vec<&Value>)> {
     groups
 }
 
-/// The total of a group of lines with their discount, as the web app adds them up.
-fn sum(regels: &[&Value], with_discount: &str, price: &str) -> f64 {
-    regels
-        .iter()
-        .map(|r| {
-            amount_of(r, with_discount).unwrap_or_else(|| {
-                amount_of(r, "aantal").unwrap_or(0.0) * amount_of(r, price).unwrap_or(0.0)
-            })
-        })
-        .sum()
+/// The total of a group of lines with their discount, as the web app adds them up. This is the price on the new invoice: a line with a
+/// discount of which e-Boekhouden does not say what is left stops it, or the discount would be gone without a word.
+pub(super) fn sum(regels: &[&Value], with_discount: &str, price: &str) -> Result<f64, String> {
+    let one = |regel: &&Value| {
+        match amount_of(regel, with_discount) {
+        Some(left) => Ok(left),
+        None if crate::listed::has_discount(regel) => Err(
+            "e-Boekhouden zegt van een regel van de offerte met korting niet wat er na de korting overblijft. Er is geen factuur gemaakt. Neem de hele offerte of losse regels (regel_ids), of doe dit in e-Boekhouden zelf.".to_owned(),
+        ),
+        None => Ok(amount_of(regel, "aantal").unwrap_or(0.0) * amount_of(regel, price).unwrap_or(0.0)),
+    }
+    };
+    regels.iter().map(one).sum()
 }
 
 fn factuur_regels(deel: &Deel, bron: &OfferteBron) -> Result<Vec<FactuurRegel>, String> {
@@ -527,8 +532,8 @@ fn factuur_regels(deel: &Deel, bron: &OfferteBron) -> Result<Vec<FactuurRegel>, 
                     }
                     for (btw, members) in per_btw(&regels) {
                         let (excl, incl) = (
-                            sum(&members, "regelMetKortingExcl", "prijsExcl"),
-                            sum(&members, "regelMetKortingIncl", "prijsIncl"),
+                            sum(&members, "regelMetKortingExcl", "prijsExcl")?,
+                            sum(&members, "regelMetKortingIncl", "prijsIncl")?,
                         );
                         let (excl, incl) = match deel {
                             Deel::Percentage(_) => {
@@ -1258,6 +1263,36 @@ pub(super) fn incasso_lijst(info: &Value, facturen: &Value) -> Result<IncassoLij
     })
 }
 
+/// The most invoices in one file: three reads for each, twice with the look after the yes, of the sixty a minute.
+pub(super) const MAX_INCASSO: usize = 20;
+
+/// What the file has to collect: of each invoice its amount, from the account that is shown.
+pub(super) fn incasso_debits(
+    lijst: &IncassoLijst,
+    rekeningen: &HashMap<String, String>,
+) -> Result<Vec<Payment>, String> {
+    let one = |factuur: &Value| {
+        let cents = crate::cents::of(&factuur["bedrag"]).filter(|cents| *cents > 0)?;
+        let iban = rekeningen.get(&s(factuur, "nummer"))?.clone();
+        Some(Payment { iban, cents })
+    };
+    lijst.facturen.iter().map(one).collect::<Option<_>>().ok_or_else(|| {
+        "Een bedrag of IBAN van deze facturen is niet exact te lezen. Er is geen incassobestand gemaakt".into()
+    })
+}
+
+/// Whether the file collects that and nothing else, to the own account and by the own contract (`body`: of `incasso_plan`).
+pub(super) fn incasso_klopt(bytes: &[u8], body: &Value, debits: &[Payment]) -> Result<(), String> {
+    let own = |name: &str| body[name].as_str().unwrap_or_default();
+    crate::sepa::holds(
+        bytes,
+        crate::sepa::Order::Collect,
+        own("iban"),
+        Some(own("incassoidrekhouder")),
+        debits,
+    )
+}
+
 /// `GET incassobestand/create` takes no list: e-Boekhouden puts in every invoice ready at that moment. So right
 /// before it is called, the list is read again and must be the one the user approved.
 pub(super) fn incasso_zelfde(
@@ -1313,6 +1348,7 @@ pub(super) fn incasso_plan(
     admin: &Value,
     info: &Value,
     facturen: &Value,
+    rekeningen: &HashMap<String, String>,
 ) -> Result<(Built, Query, IncassoLijst), String> {
     let iban: String = s(admin, "iban")
         .chars()
@@ -1348,9 +1384,12 @@ pub(super) fn incasso_plan(
         lines.push(line(
             ours!("Factuur {}", theirs(s(factuur, "nummer"))),
             ours!(
-                "{} van {}",
+                "{} van {}, van rekening {}",
                 amount_of(factuur, "bedrag").map_or("bedrag onbekend".words(), write::euro),
-                known(s(factuur, "bedrijf"))
+                known(s(factuur, "bedrijf")),
+                rekeningen
+                    .get(&s(factuur, "nummer"))
+                    .map_or("onbekend".words(), theirs)
             ),
         ));
     }

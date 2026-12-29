@@ -253,6 +253,8 @@ async fn a_relation_is_not_new_any_more_after_the_first_booking() {
         "GET factuur/expiredabonnementencount",
         json!({"expired": 1}),
     );
+    open.fake
+        .answer("GET abonnement/1", json!({"id": 1, "relatieId": 3}));
     let all = talk.call("abonnementen_factureren", json!({})).await;
     assert!(!all.error, "{}", all.text);
     assert_eq!(open.looked(second).await["before"]["new"], true);
