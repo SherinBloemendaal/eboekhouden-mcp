@@ -240,7 +240,8 @@ async fn a_yes_that_is_over_says_so_once() {
         let id = fake.talk().await.call("factuur_mailen", mail()).await.id();
         let checker = checker(&fake, otherwise);
         let life = Duration::from_secs(life);
-        fake.state.open_yeses_for(&fake.dir, Some(checker), life);
+        fake.state
+            .open_yeses_for(&fake.dir, Some(checker), None, life);
         let open = Open::new(fake).await;
         let statement = open.ask(&[id]).await;
         tokio::time::sleep(Duration::from_millis(pause)).await;
@@ -554,7 +555,7 @@ async fn a_yes_that_is_over_does_not_leave() {
     let checker = checker(&fake, NO);
     let line = json!([[7, "2026-11-06T00:00:00", -2.0, "Parkeergarage", 11]]);
     fake.state
-        .open_yeses_for(&fake.dir, Some(checker), Duration::from_secs(2));
+        .open_yeses_for(&fake.dir, Some(checker), None, Duration::from_secs(2));
     let open = Open::new(fake).await;
     let statement = open.ask(&[first]).await;
     open.fake.answer(
@@ -889,7 +890,8 @@ async fn at_its_turn_it_is_looked_at_once_more() {
         let (first, _) = two(&fake).await;
         let checker = checker(&fake, NO);
         let life = Duration::from_secs(if stops { 60 } else { 2 });
-        fake.state.open_yeses_for(&fake.dir, Some(checker), life);
+        fake.state
+            .open_yeses_for(&fake.dir, Some(checker), None, life);
         let open = Open::new(fake).await;
         let statement = open.ask(&[first]).await;
         let state = Arc::downgrade(&open.fake.state);

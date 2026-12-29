@@ -50,6 +50,18 @@ pub fn check(ground: &Ground) -> Result<(), String> {
     rule.check(ground)
 }
 
+/// Whether nobody but root can change this program, nor the way to it.
+pub fn of_root(program: &Path) -> Result<(), String> {
+    // SAFETY: it has no conditions and cannot fail.
+    let me = unsafe { libc::geteuid() };
+    let rule = Rule {
+        root: 0,
+        me,
+        top: "/".into(),
+    };
+    rule.of_root("Het programma dat een akkoord nakijkt", program, false)
+}
+
 impl Rule {
     fn check(&self, ground: &Ground) -> Result<(), String> {
         if self.me == self.root {

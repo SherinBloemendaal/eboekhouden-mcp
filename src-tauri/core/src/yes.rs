@@ -100,6 +100,13 @@ pub const RESUME: Form = Form {
     form: 1,
 };
 
+/// What the management of this server is asked for: taking a company away, and nothing else (`contract/manage`). It has a check and a
+/// switch of its own ([`Apart`]).
+pub const MANAGE: Form = Form {
+    action: "manage_books",
+    form: 1,
+};
+
 impl Form {
     /// As an app names what it can draw: `books/booking/1`.
     fn name(self) -> String {
@@ -302,6 +309,14 @@ pub struct Checker {
     pub program: PathBuf,
     /// How long it may take.
     pub wait: Duration,
+}
+
+/// What a yes to [`MANAGE`] is checked with. It is apart from the check of every other action, so that the one being on lets nothing
+/// through of the other.
+pub struct Apart {
+    pub checker: Checker,
+    /// Whether it is on. Looked at for each call, so who switches it off is heard at once.
+    pub on: Box<dyn Fn() -> bool + Send + Sync>,
 }
 
 /// The words it has for a no.
@@ -512,7 +527,10 @@ struct Held {
 /// What looks at the disk here blocks, so it is not called on a thread that serves calls.
 pub struct Yeses {
     home: PathBuf,
+    /// For every action but [`MANAGE`].
     checker: Option<Checker>,
+    /// For [`MANAGE`] alone.
+    apart: Option<Apart>,
     /// The checks that run.
     running: Semaphore,
     life: Duration,
@@ -527,10 +545,29 @@ impl Yeses {
         Yeses {
             home,
             checker,
+            apart: None,
             running: Semaphore::new(CHECKS),
             life: life.min(LIFE),
             held: Mutex::default(),
         }
+    }
+
+    /// The same, that takes a yes to [`MANAGE`] as well when that is on.
+    pub fn with_apart(self, apart: Option<Apart>) -> Yeses {
+        Yeses { apart, ..self }
+    }
+
+    /// What a yes to this action is checked with, when it is taken at all. The one place that chooses.
+    fn checker_of(&self, action: &str) -> Option<&Checker> {
+        let checker = match action == MANAGE.action {
+            true => self
+                .apart
+                .as_ref()
+                .filter(|apart| (apart.on)())
+                .map(|apart| &apart.checker),
+            false => self.checker.as_ref(),
+        };
+        checker.filter(|checker| checker.program.is_file())
     }
 
     fn held(&self) -> MutexGuard<'_, Held> {
@@ -542,11 +579,9 @@ impl Yeses {
         self.checker.is_some()
     }
 
-    /// Whether there is something to check a yes with.
+    /// Whether there is something to check a yes with, for every action but [`MANAGE`].
     pub fn on(&self) -> bool {
-        self.checker
-            .as_ref()
-            .is_some_and(|checker| checker.program.is_file())
+        self.checker_of(TEST.action).is_some()
     }
 
     fn stopped_as(&self, held: &Held) -> Stopped {
@@ -603,7 +638,7 @@ impl Yeses {
     /// that was given. Without the program there is nothing to check one with, as the status
     /// says as well.
     pub fn takes(&self, form: Form) -> Result<(), No> {
-        if !self.on() {
+        if self.checker_of(form.action).is_none() {
             return Err(No::Off);
         }
         self.goes(form)
@@ -680,7 +715,7 @@ impl Yeses {
     ///
     /// The caller asked [`Yeses::takes`] first.
     pub async fn take(&self, action: &str, thing: &str, given: Given) -> Result<Taken, No> {
-        let checker = self.checker.as_ref().ok_or(No::Off)?;
+        let checker = self.checker_of(action).ok_or(No::Off)?;
         let statement = self.kept(action, thing, &given.ticket, Now::here())?;
         let checked = checker
             .check(&self.running, action, &given, &statement)
@@ -1152,6 +1187,80 @@ mod tests {
         drop(all);
         let taken = yeses.take(TEST.action, "x", given).await;
         assert_eq!(taken.map(|_| ()), Err(No::Refused(None)), "looked at now");
+    }
+
+    /// The management has a check of its own: with the one nothing is taken that is of the other, whichever of the two is on.
+    #[tokio::test]
+    async fn the_management_is_checked_apart_from_everything_else() {
+        let home = Home::new();
+        // `cat` gives no word of a checker: what gets that far was looked at, and is refused.
+        let checker = || Checker {
+            program: "/bin/cat".into(),
+            wait: Duration::from_secs(5),
+        };
+        let on = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let given = |statement: &str| -> Given {
+            let ticket = serde_json::from_str::<Value>(statement).unwrap()["ticket"].clone();
+            serde_json::from_value(json!({"ticket": ticket, "device": "d", "signature": "s"}))
+                .unwrap()
+        };
+        let others = [
+            TEST,
+            RESUME,
+            crate::owner::right::RIGHT,
+            crate::owner::booking::BOOKING,
+        ];
+        for (all, management) in [(false, true), (true, false), (true, true), (false, false)] {
+            let switch = on.clone();
+            let apart = Apart {
+                checker: checker(),
+                on: Box::new(move || switch.load(std::sync::atomic::Ordering::SeqCst)),
+            };
+            let yeses = Yeses::new(home.path().into(), all.then(checker), LIFE)
+                .with_apart(management.then_some(apart));
+            assert_eq!((yeses.on(), yeses.alone()), (all, all));
+            for (form, taken) in others
+                .map(|form| (form, all))
+                .into_iter()
+                .chain([(MANAGE, management)])
+            {
+                let expect = if taken { Ok(()) } else { Err(No::Off) };
+                assert_eq!(yeses.takes(form), expect, "{form:?} {all} {management}");
+                let says = Says {
+                    form,
+                    ..test_says()
+                };
+                let statement = yeses.keep("x", says).unwrap();
+                let came = yeses.take(form.action, "x", given(&statement)).await;
+                let looked_at = if taken { No::Refused(None) } else { No::Off };
+                assert_eq!(
+                    came.map(|_| ()),
+                    Err(looked_at),
+                    "{form:?} {all} {management}"
+                );
+                // Nor is a ticket of the one good for the other.
+                for other in others
+                    .into_iter()
+                    .chain([MANAGE])
+                    .filter(|other| *other != form)
+                {
+                    let came = yeses.take(other.action, "x", given(&statement)).await;
+                    assert!(
+                        matches!(came, Err(No::Off | No::NoApproval)),
+                        "{form:?} as {other:?}"
+                    );
+                }
+            }
+            if management {
+                on.store(false, std::sync::atomic::Ordering::SeqCst);
+                assert_eq!(
+                    yeses.takes(MANAGE),
+                    Err(No::Off),
+                    "switched off while it runs"
+                );
+                on.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
     }
 
     /// The program and its time are fixed.

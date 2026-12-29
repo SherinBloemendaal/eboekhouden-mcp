@@ -347,9 +347,10 @@ impl AppState {
     }
 
     /// From here on a stop holds for everything that leaves, and yeses of the owner are kept. Once, before anything is taken up. Without
-    /// a `checker` no such yes is ever taken.
+    /// a `checker` no such yes is ever taken, but for the one to the management: that has its own switch (`owner::manage`).
     pub fn open_yeses(&self, data: &std::path::Path, checker: Option<crate::yes::Checker>) {
-        self.open_yeses_for(data, checker, crate::yes::LIFE);
+        let apart = crate::owner::manage::apart(data);
+        self.open_yeses_for(data, checker, Some(apart), crate::yes::LIFE);
     }
 
     /// The same with statements that are good for this long.
@@ -357,9 +358,10 @@ impl AppState {
         &self,
         data: &std::path::Path,
         checker: Option<crate::yes::Checker>,
+        apart: Option<crate::yes::Apart>,
         life: Duration,
     ) {
-        let yeses = crate::yes::Yeses::new(data.to_path_buf(), checker, life);
+        let yeses = crate::yes::Yeses::new(data.to_path_buf(), checker, life).with_apart(apart);
         let yeses = self.yeses.get_or_init(|| Arc::new(yeses)).clone();
         self.approvals.stop_by(move || yeses.mark());
         self.tries
