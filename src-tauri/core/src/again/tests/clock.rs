@@ -150,7 +150,7 @@ async fn after_a_yes_a_read_waits_out_the_minute() {
     let said = fake.talk().await.call("abonnement_verwijderen", call).await;
     let id = said.id();
     fake.state.approvals.forget_calls(id);
-    let minute = Duration::from_secs(2);
+    let minute = Duration::from_secs(6);
     fake.state.client.minute_is(minute);
     fake.state.client.at_most(6);
     let account = fake.state.accounts.list()[0].id;

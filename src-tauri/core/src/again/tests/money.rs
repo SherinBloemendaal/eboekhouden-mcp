@@ -651,7 +651,8 @@ async fn the_most() -> Fake {
 }
 
 /// How long a minute is in these two: what waits for a turn is as patient for its part.
-const MINUTE: Duration = Duration::from_secs(4);
+/// Long enough to tell three quarters of it from all of it on a slow machine.
+const MINUTE: Duration = Duration::from_secs(12);
 
 /// A yes at once. The look reads all of it again in the same minute: it waits until there is room for all of that, and then goes at its first try.
 #[tokio::test]
@@ -692,21 +693,19 @@ async fn the_most_and_the_question_at_once() {
     let fake = the_most().await.serve(true).await;
     fake.state.client.minute_is(MINUTE);
     let talk = fake.talk_of(json!({"elicitation": {}})).await;
+    let start = std::time::Instant::now();
     let id = talk
         .asked(SUBSCRIPTIONS, json!({}), "cancel", || {})
         .await
         .id();
-    let start = std::time::Instant::now();
     let again = json!({"voorstel_id": id});
     let said = talk
         .asked("akkoord_opnieuw_vragen", again, "cancel", || {})
         .await;
     assert_eq!(said.questions.len(), 1, "{}", said.text);
+    // From the first call on: a patient one waits until all of a minute is over since then.
     let waited = start.elapsed();
-    assert!(
-        waited > MINUTE / 2 && waited < MINUTE * 9 / 10,
-        "{waited:?}"
-    );
+    assert!(waited > MINUTE / 2 && waited < MINUTE, "{waited:?}");
 }
 
 /// The most there can be, each of another relatie: it fits in what a minute has.

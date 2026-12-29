@@ -555,7 +555,7 @@ async fn a_group_without_a_clear_answer_stops_it_there() {
 async fn many_groups_go_over_more_than_a_minute() {
     let (fake, call) = twelve().await;
     fake.state.client.at_most(crate::ebapi::PER_MINUTE);
-    let minute = Duration::from_millis(1_500);
+    let minute = Duration::from_secs(4);
     fake.state.client.minute_is(minute);
     fake.state.set_fresh(minute / 2);
     let id = fake.talk().await.call(REMINDER, call).await.id();

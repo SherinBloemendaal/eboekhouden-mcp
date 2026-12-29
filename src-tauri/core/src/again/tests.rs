@@ -29,6 +29,13 @@ struct Meanwhile {
     then: String,
     value: Value,
 }
+
+/// From the nth request that is `key` on, its answer is `value`. The stand-in counts as it answers, so whatever order two requests arrive in, this one has it.
+struct From {
+    key: String,
+    nth: usize,
+    value: Value,
+}
 /// What waits is kept on the disk: the same stand-in, stopped at the worst moments and started again.
 mod disk;
 /// The folder of what waits when something else than this program wrote in it, and what it says after that.
@@ -91,6 +98,7 @@ struct Fake {
     sent: Arc<Mutex<Vec<(String, Value)>>>,
     go_on: Arc<tokio::sync::Semaphore>,
     meanwhile: Arc<Mutex<Vec<Meanwhile>>>,
+    from: Arc<Mutex<Vec<From>>>,
     url: String,
     http: reqwest::Client,
 }
@@ -225,21 +233,24 @@ impl Fake {
         let sent: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
         let go_on = Arc::new(tokio::sync::Semaphore::new(0));
         let meanwhile: Arc<Mutex<Vec<Meanwhile>>> = Arc::default();
+        let from: Arc<Mutex<Vec<From>>> = Arc::default();
         let app = axum::Router::new().fallback({
-            let (answers, asked, sent, go_on, meanwhile) = (
+            let (answers, asked, sent, go_on, meanwhile, from) = (
                 answers.clone(),
                 asked.clone(),
                 sent.clone(),
                 go_on.clone(),
                 meanwhile.clone(),
+                from.clone(),
             );
             move |method: Method, uri: Uri, body: axum::body::Bytes| {
-                let (answers, asked, sent, go_on, meanwhile) = (
+                let (answers, asked, sent, go_on, meanwhile, from) = (
                     answers.clone(),
                     asked.clone(),
                     sent.clone(),
                     go_on.clone(),
                     meanwhile.clone(),
+                    from.clone(),
                 );
                 async move {
                     let path = uri.path().trim_start_matches("/v1/api/").to_owned();
@@ -264,13 +275,24 @@ impl Fake {
                             }
                         }
                     };
-                    asked.lock().unwrap().push(key.clone());
+                    // Which one this is, is settled at once with its coming in: two go at a time.
+                    let count = {
+                        let mut asked = asked.lock().unwrap();
+                        asked.push(key.clone());
+                        asked.iter().filter(|a| **a == key).count()
+                    };
                     if method != Method::GET {
                         let body = serde_json::from_slice(&body).unwrap_or(Value::Null);
                         sent.lock().unwrap().push((key.clone(), body));
                     }
-                    let answer = answers.lock().unwrap().get(&key).cloned();
-                    let count = asked.lock().unwrap().iter().filter(|a| **a == key).count();
+                    let from_now = |one: &&From| one.key == key && count >= one.nth;
+                    let from_now = from
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .find(from_now)
+                        .map(|one| one.value.clone());
+                    let answer = from_now.or_else(|| answers.lock().unwrap().get(&key).cloned());
                     for one in meanwhile.lock().unwrap().iter() {
                         if one.key == key && one.nth == count {
                             answers
@@ -326,6 +348,7 @@ impl Fake {
             sent,
             go_on,
             meanwhile,
+            from,
             url: String::new(),
             http: reqwest::Client::new(),
         }
@@ -355,6 +378,17 @@ impl Fake {
 
     fn answer(&self, key: &str, value: Value) {
         self.answers.lock().unwrap().insert(key.into(), value);
+    }
+
+    /// The nth request from now that is `key` gets this answer, and each after it.
+    fn from(&self, key: &str, nth: usize, value: Value) {
+        let asked = self.asked.lock().unwrap();
+        let so_far = asked.iter().filter(|a| *a == key).count();
+        self.from.lock().unwrap().push(From {
+            key: key.into(),
+            nth: so_far + nth,
+            value,
+        });
     }
 
     /// After the nth request from now that is `key`, `then` has another answer.
@@ -431,7 +465,8 @@ impl Fake {
 
     /// Waits until a change ended, and gives its record.
     async fn ended(&self, id: u64) -> Record {
-        for _ in 0..500 {
+        // Long, for a slow machine and for what waits for a minute.
+        for _ in 0..6_000 {
             let record = self.state.approvals.get(id).unwrap().record;
             if !matches!(record.status, Status::Waiting | Status::Running) {
                 return record;

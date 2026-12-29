@@ -236,6 +236,11 @@ fn left(tool: &str, asked: &[String]) -> usize {
 
 /// What e-Boekhouden answers to a change that goes in more than one request, for without that it ends at the first.
 const TAKEN: &[(&str, &str, &str)] = &[
+    (
+        "aanmaning_versturen",
+        "POST OpenPost/aanmaning",
+        r#"{"noEmail": 0, "sendEmails": 5}"#,
+    ),
     ("offerte_toevoegen", "POST offerte", r#"{"id": 9}"#),
     ("offerte_toevoegen", "POST offerteregel", "true"),
     (
@@ -281,23 +286,21 @@ const SEVERAL: &[(&str, usize, Status)] = &[
 /// How often something was another, in all.
 const TRIED: usize = 417;
 
-/// When an answer becomes another: before the yes, or after the nth time that this is asked.
-enum When<'a> {
-    Before,
-    After(&'a str, usize),
-}
-
 /// There is nothing in it that can be another.
 #[derive(Debug)]
 struct Empty;
 
-/// Says yes to this example, with the answer to `key` another one from then on. What was asked after the yes.
+/// Says yes to this example, with another answer to the nth time after it that `key` is asked, and to each after that. The stand-in itself counts them, so it
+/// is not by chance. What was asked after the yes.
 async fn yes(
     tool: &str,
     nth: usize,
-    change: Option<(When<'_>, &str)>,
+    change: Option<(&str, usize)>,
 ) -> Option<Result<(Vec<String>, Status), Empty>> {
     let (fake, mut call) = example(tool, nth).await;
+    // This is about what is read, and not about how long that takes (`clock`): on a slow machine a look that took more than ten seconds is made once more,
+    // and then the last time that something is read is another one.
+    fake.state.set_fresh(Duration::from_secs(60 * 60));
     // To the BANK it goes by the old site, that this stand-in has not.
     call.as_object_mut().unwrap().remove("naar_bank");
     for (_, key, answer) in TAKEN.iter().filter(|(of, ..)| *of == tool) {
@@ -308,20 +311,17 @@ async fn yes(
         return None;
     }
     let id = said.id();
-    if let Some((when, key)) = change {
+    if let Some((key, from)) = change {
         let was = fake.answers.lock().unwrap().get(key).cloned()?;
         let now = another(&was, key == "GET factuursetting");
         if now == was {
             return Some(Err(Empty));
         }
-        match when {
-            When::Before => fake.answer(key, now),
-            When::After(before, times) => fake.meanwhile(before, times, key, now),
-        }
+        fake.from(key, from, now);
     }
     let so_far = fake.asked.lock().unwrap().len();
     assert!(fake.state.approvals.decide(id, true, now_ms()));
-    for _ in 0..2_000 {
+    for _ in 0..12_000 {
         let status = fake.state.approvals.get(id).unwrap().record.status;
         if status != Status::Running {
             break;
@@ -342,6 +342,7 @@ async fn what_is_another_at_the_last_read_goes_nowhere() {
             let tool = tool.clone();
             tries.spawn(async move {
                 let (mut tried, mut went, mut empty) = (0, Vec::new(), Vec::new());
+                let mut held: Vec<String> = Vec::new();
                 let out = |why: &str| {
                     (
                         0,
@@ -349,6 +350,7 @@ async fn what_is_another_at_the_last_read_goes_nowhere() {
                         Vec::new(),
                         Some(format!("{tool} {nth}: {why}")),
                         None,
+                        Vec::new(),
                     )
                 };
                 let Some(Ok((asked, status))) = yes(&tool, nth, None).await else {
@@ -369,47 +371,43 @@ async fn what_is_another_at_the_last_read_goes_nowhere() {
                         if reads[at + 1..].contains(key) {
                             continue;
                         }
-                        // Two go at a time, and arrive in any order: so not after the two right before it, but after the one before those, or
-                        // the request before all of these.
-                        let trigger = match (at.checked_sub(3), sent) {
-                            (Some(before), _) => Some(from + before),
-                            (None, 0) => None,
-                            (None, _) => Some(from - 1),
-                        };
-                        let when = trigger.map_or(When::Before, |trigger| {
-                            let before = &asked[trigger];
-                            let times = asked[..=trigger]
-                                .iter()
-                                .filter(|one| *one == before)
-                                .count();
-                            When::After(before, times)
-                        });
+                        // Which time that is, of all after the yes. Two go at a time, and in what order those come in does not matter to it.
+                        let last = asked[..=from + at].iter().filter(|one| *one == key).count();
                         let is = match sent {
                             0 => format!("{tool} {nth}: {key}"),
                             _ => format!("{tool} {nth} after {sent}: {key}"),
                         };
-                        match yes(&tool, nth, Some((when, key))).await {
+                        match yes(&tool, nth, Some((key, last))).await {
                             Some(Ok((asked, _))) => {
                                 tried += 1;
-                                went.extend((left(&tool, &asked) > sent).then_some(is));
+                                went.extend((left(&tool, &asked) > sent).then_some(is.clone()));
                             }
-                            Some(Err(Empty)) => empty.push(is),
-                            // A page further on, that this stand-in answers from the first.
-                            None => empty.push(is),
+                            // Or a page further on, that this stand-in answers from the first.
+                            _ => {
+                                empty.push(is);
+                                continue;
+                            }
+                        }
+                        // And the other way: what becomes another only after that answer stops nothing of this request. So it is by that answer that it stops.
+                        if let Some(Ok((asked, _))) = yes(&tool, nth, Some((key, last + 1))).await
+                            && left(&tool, &asked) <= sent
+                        {
+                            held.push(is);
                         }
                     }
                     from = until + 1;
                 }
                 let several = left(&tool, &asked);
                 let several = (several > 1).then(|| (format!("{tool} {nth}"), several, status));
-                (tried, went, empty, None, several)
+                (tried, went, empty, None, several, held)
             });
         }
     }
     let (mut tried, mut went, mut empty, mut out) = (0, Vec::new(), Vec::new(), Vec::new());
-    let mut several = Vec::new();
+    let (mut several, mut held) = (Vec::new(), Vec::new());
     while let Some(one) = tries.join_next().await {
-        let (many, these, nothing, left_out, more) = one.unwrap();
+        let (many, these, nothing, left_out, more, stopped) = one.unwrap();
+        held.extend(stopped);
         several.extend(more);
         tried += many;
         went.extend(these);
@@ -442,6 +440,11 @@ async fn what_is_another_at_the_last_read_goes_nowhere() {
         .iter()
         .map(|(one, many, ends)| ((*one).to_owned(), *many, *ends));
     assert_eq!(several, listed.collect::<Vec<_>>());
+    assert_eq!(
+        held,
+        Vec::<String>::new(),
+        "it was held by what became another after its last read"
+    );
     assert_eq!(tried, TRIED);
 }
 
