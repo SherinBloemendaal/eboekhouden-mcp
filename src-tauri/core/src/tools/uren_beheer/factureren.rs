@@ -44,8 +44,8 @@ pub(super) struct Groep {
     pub factuurregels: usize,
     pub uren: f64,
     pub kilometers: f64,
-    /// Hours times the hour tariff plus kilometres times the km tariff, as the list shows them.
-    pub bedrag: f64,
+    /// Hours times the hour tariff plus kilometres times the km tariff, as the list shows them. `None`: one of them has no tariff.
+    pub bedrag: Option<f64>,
 }
 
 /// The rows of `uur/factureren/gridtable` per relatie, the way the screen groups them before it invoices
@@ -74,7 +74,7 @@ pub(super) fn per_relatie(
                     factuurregels: 0,
                     uren: 0.0,
                     kilometers: 0.0,
-                    bedrag: 0.0,
+                    bedrag: Some(0.0),
                 },
                 Vec::new(),
             )
@@ -88,8 +88,7 @@ pub(super) fn per_relatie(
         groep.factuurregels = paren.len();
         groep.uren += number("aantalUren");
         groep.kilometers += number("aantalKilometers");
-        groep.bedrag += number("aantalUren") * number("uurtarief")
-            + number("aantalKilometers") * number("kilometertarief");
+        groep.bedrag = groep.bedrag.zip(volgens_tarief(row)).map(|(a, b)| a + b);
     }
     (groepen.into_values().map(|(g, _)| g).collect(), los)
 }
@@ -106,7 +105,7 @@ pub(super) fn groepen_json(groepen: &[Groep]) -> Value {
                 "factuurregels": g.factuurregels,
                 "uren": (g.uren * 100.0).round() / 100.0,
                 "kilometers": (g.kilometers * 100.0).round() / 100.0,
-                "bedragVolgensTarief": (g.bedrag * 100.0).round() / 100.0,
+                "bedragVolgensTarief": g.bedrag.map(|bedrag| (bedrag * 100.0).round() / 100.0),
             }))
             .collect::<Vec<_>>()
     )
@@ -241,7 +240,7 @@ pub(super) fn uren_factureren(
             ours!("Factuur {}", at + 1),
             ours!(
                 "{} volgens tarief: {} uur en {} km op {} factuurregel{}, aan {}",
-                samen(mine.iter().copied()),
+                g.bedrag.map_or("onbekend".words(), write::euro),
                 getal(g.uren),
                 getal(g.kilometers),
                 g.factuurregels,
@@ -262,6 +261,10 @@ pub(super) fn uren_factureren(
         "aantal maal het uur- of kilometertarief uit de lijst, zonder btw; e-Boekhouden rekent de factuur zelf uit",
     ));
     lines.push(line("Factuursjabloon", known(sjabloon)));
+    lines.push(line(
+        "Opmaak factuurregel",
+        theirs_or(text_of(instellingen, "regelTekst"), "onbekend"),
+    ));
     lines.push(line(
         "Betalingstermijn",
         instellingen

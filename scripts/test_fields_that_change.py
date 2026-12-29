@@ -24,6 +24,10 @@ def books():
                     "regels": [{"prijs": 10.5, "volgorde": 1}, {"prijs": 20.5, "volgorde": 2}]},
         "relatie": {"id": 3, "bedrijf": "Houthandel De Eik", "laatstGezien": None},
         "sjabloon": {"sjabloon": {"id": 5, "naam": "Eerste", "keren": 1}},
+        "abonnement": {"abonnement": {"id": 71, "teller": 1}, "data": {"per": "M"}, "regels": []},
+        "offerte": {"offerte": {"id": 7, "teller": 1}, "regels": [], "statussen": [1]},
+        "emailsjablonen": [{"id": 4, "teller": 1}, {"id": 5, "teller": 1}],
+        "uren_factuurinstellingen": {"bestaat": True, "instellingen": {"teller": 1}, "eenheden": [1]},
         "bankregels": {"data": [{"id": 7, "mutBedrag": -2.0}, {"id": 8, "mutBedrag": 5.0}]},
     }
 
@@ -82,6 +86,26 @@ class FieldsThatChange(unittest.TestCase):
             self.assertEqual((status, "aanmaansjabloon.keren" in said), (int(is_there), is_there), said)
             asked = [arguments for name, arguments in fake.called if name == "sjabloon"]
             self.assertEqual(asked, [{"soort": "aanmaan", "id": 5, "account": "Studio Noord"}] * 2 * is_there)
+
+    def test_looks_at_what_else_a_yes_counts_for_when_asked(self):
+        def between():
+            fake.books["abonnement"]["abonnement"]["teller"] = 2
+            fake.books["offerte"]["offerte"]["teller"] = 2
+            fake.books["emailsjablonen"][1]["teller"] = 2
+            fake.books["uren_factuurinstellingen"]["instellingen"]["teller"] = 2
+
+        fake = FakeServer(books())
+        more = ["--subscription", "71", "--quote", "7", "--mail-template", "5", "--hours"]
+        status, said, _ = fake.run(between, more)
+        self.assertEqual((status, said.splitlines()[2:]), (1, [
+            "  abonnement.abonnement.teller", "  emailsjabloon.teller", "  factuurinstellingen.teller", "  offerte.offerte.teller"]))
+        self.assertEqual({name for name, _ in fake.called}, set(fields.READS) - {"sjabloon"})
+        # There is none: then nothing was compared.
+        for tool, empty, more, part in (("emailsjablonen", [], ["--mail-template", "9"], "emailsjabloon"),
+                                        ("uren_factuurinstellingen", {"bestaat": False, "instellingen": None}, ["--hours"], "factuurinstellingen")):
+            fake = FakeServer({**books(), tool: empty})
+            status, said, _ = fake.run(more=more)
+            self.assertEqual((status, said), (2, f"Niet vergeleken: {part}: niet gelezen\n"))
 
     def test_names_the_fields_and_never_a_value(self):
         fake = FakeServer(books())

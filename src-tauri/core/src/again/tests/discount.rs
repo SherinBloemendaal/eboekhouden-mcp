@@ -1,5 +1,5 @@
-//! A discount on a line of what is sent. The lines themselves are in no words of such a proposal, so without this they do not come to the
-//! total and nothing says why. Each way a yes is asked has it: the question of the client, what Gideon gets, and the card in the chat.
+//! A discount on a line of what is sent: without it the lines do not come to the total and nothing says why. Where the lines are in the words it
+//! stands with its line; one mail has them beside the words, so there it is said apart. Each way a yes is asked has it: the question of the client, what Gideon gets, and the card in the chat.
 
 use super::socket::Open;
 use super::*;
@@ -65,6 +65,34 @@ fn everywhere((question, gideon, card): &(String, Value, Value), is: &[(&str, &s
     }
 }
 
+/// The lines themselves are in the words, each with its discount, in the question, for Gideon and on the card.
+fn with_its_line((question, gideon, card): &(String, Value, Value), label: &str) {
+    let each = [
+        "1 x voor 100,00 per stuk excl. btw, korting 10%: «Regel 1»",
+        "1 x voor 100,00 per stuk excl. btw: «Regel 2»",
+        "1 x voor 100,00 per stuk excl. btw, korting 15,00: «Regel 3»",
+    ];
+    // Of one invoice each line on its own, of several those of one together.
+    let is: Vec<(String, String)> = match label {
+        "Regel" => (1..)
+            .zip(each)
+            .map(|(at, one)| (format!("Regel {at}"), one.to_owned()))
+            .collect(),
+        _ => vec![(label.to_owned(), each.join("; "))],
+    };
+    let words = gideon["words"].as_array().unwrap();
+    for (label, one) in is {
+        let line = words.iter().find(|line| line["label"] == label.as_str());
+        assert_eq!(line.unwrap()["value"], one.as_str());
+        for text in [question.as_str(), card.as_str().unwrap()] {
+            assert!(
+                text.contains(&label) && text.contains(&one),
+                "{label} in {text}"
+            );
+        }
+    }
+}
+
 const BOTH: [(&str, &str); 2] = [
     ("Korting op regel 1", "10%"),
     ("Korting op regel 3", "15,00"),
@@ -118,11 +146,8 @@ async fn many_mails_say_whose_discount_it_is() {
     let fake = Fake::new(Rights::ASK).await.serve(true).await;
     two_invoices(&fake);
     fake.answer("GET factuuritem/griditems 13", regels());
-    let is = [
-        ("Korting op regel 1 van factuur «F00013»", "10%"),
-        ("Korting op regel 3 van factuur «F00013»", "15,00"),
-    ];
-    everywhere(&asked(fake, "facturen_mailen", bulk()).await, &is);
+    let it = asked(fake, "facturen_mailen", bulk()).await;
+    with_its_line(&it, "Regels van factuur «F00013»");
 }
 
 /// The same for what goes another way: over Peppol, and a quote.
@@ -136,9 +161,9 @@ async fn peppol_and_a_quote_say_it_too() {
     );
     fake.answer("GET peppol/getpeppolaccount", json!({"id": 1}));
     fake.answer("GET factuur/haspeppolverzending/12", json!(false));
-    everywhere(
+    with_its_line(
         &asked(fake, "peppol_versturen", json!({"id": 12})).await,
-        &BOTH,
+        "Regel",
     );
 
     let fake = Fake::new(Rights::ASK).await.serve(true).await;
@@ -148,7 +173,7 @@ async fn peppol_and_a_quote_say_it_too() {
     );
     fake.answer("GET offerteregel/getbyofferteid/7", regels());
     let mut call = json!({"id": 7, "onderwerp": "Offerte", "bericht": "Hierbij"});
-    everywhere(&asked(fake, "offerte_mailen", call.clone()).await, &BOTH);
+    with_its_line(&asked(fake, "offerte_mailen", call.clone()).await, "Regel");
     // The quote does not go along: then nothing is said of its lines.
     let fake = Fake::new(Rights::ASK).await.serve(true).await;
     fake.answer(
@@ -157,7 +182,12 @@ async fn peppol_and_a_quote_say_it_too() {
     );
     fake.answer("GET offerteregel/getbyofferteid/7", regels());
     call["pdf"] = json!(false);
-    everywhere(&asked(fake, "offerte_mailen", call).await, &[]);
+    let without = asked(fake, "offerte_mailen", call).await;
+    let words = without.1["words"].to_string();
+    assert!(
+        !words.contains("Regel 1") && !words.contains("Totaal"),
+        "{words}"
+    );
 }
 
 /// One yes is enough when nothing changed, and another discount asks again and says which it was.

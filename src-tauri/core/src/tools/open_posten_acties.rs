@@ -1206,10 +1206,23 @@ impl EbMcp {
                 if !this.opa_is_accountant(&run).await? {
                     return Err(Halt::Error(GEEN_ACCOUNTANT.into()));
                 }
+                // Only to say whose it is, so a list that cannot be read stops nothing. All of the row stands in the words.
+                let row = this
+                    .row_of(&run, "controleopdracht/accountant/gridtable", args.id)
+                    .await
+                    .ok()
+                    .flatten();
+                run.deciding();
                 let opdracht = this
                     .fetch(&run, &format!("controleopdracht/{}", args.id), Vec::new())
                     .await?;
-                let built = controle_beoordeling(args.id, &opdracht, args.goedkeuren, &opmerking)?;
+                let built = controle_beoordeling(
+                    args.id,
+                    &opdracht,
+                    row.as_ref(),
+                    args.goedkeuren,
+                    &opmerking,
+                )?;
                 run.also("de controleopdracht", &opdracht);
                 this.approve(&run, TOOL, &built, true).await?;
                 this.change(

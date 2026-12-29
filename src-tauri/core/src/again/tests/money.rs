@@ -488,7 +488,7 @@ async fn a_debit_of_nobody_knows_whom_is_not_made() {
         (
             "GET factuur/13",
             json!({"id": 13, "nummer": "F00013", "relatieId": 4, "totaal": 60.5, "rekening": EIK}),
-            "Van welke van de twee",
+            "Zet de goede op beide plekken",
         ),
         (
             "GET factuur/machtiginggrid",

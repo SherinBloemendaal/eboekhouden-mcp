@@ -159,8 +159,8 @@ fn a_reminder_names_template_recipients_and_amounts() {
         Some("«Bakkerij Jansen», totaal onbekend: e-Boekhouden geeft geen bedrag")
     );
     assert_eq!(
-        label(&built, "Korting op regel 1 van factuur «F002»"),
-        Some("10%")
+        label(&built, "Regels van factuur «F002»"),
+        Some("onbekend x, korting 10%: (leeg)")
     );
     assert_eq!(
         label(&built, "Bijlage"),
@@ -922,7 +922,23 @@ fn a_check_request_names_its_period() {
 #[test]
 fn an_accountant_approves_or_rejects_a_period() {
     let opdracht = json!({"datum": "2026-11-01T10:00:00", "periode": "Oktober 2026", "opmerkingen": "Graag voor de 15e"});
-    let built = controle_beoordeling(12, &opdracht, false, "De bank sluit niet aan").unwrap();
+    let row = json!({"id": 12, "administratie": "Studio Noord B.V.", "periode": "Oktober 2026"});
+    let judged = |row: Option<&Value>, opmerking: &str| {
+        controle_beoordeling(12, &opdracht, row, false, opmerking)
+    };
+    let built = judged(Some(&row), "De bank sluit niet aan").unwrap();
+    assert_eq!(
+        label(&built, "In je lijst van klanten"),
+        Some("administratie «Studio Noord B.V.», periode «Oktober 2026»")
+    );
+    for nothing in [None, Some(&json!({"id": 12}))] {
+        let built = judged(nothing, "").unwrap();
+        assert!(
+            label(&built, "In je lijst van klanten")
+                .unwrap()
+                .starts_with("onbekend")
+        );
+    }
     assert_eq!(
         built.body,
         json!({"id": 12, "accept": false, "opmerking": "De bank sluit niet aan"})
@@ -932,7 +948,7 @@ fn an_accountant_approves_or_rejects_a_period() {
         label(&built, "Opmerkingen van de klant"),
         Some("«Graag voor de 15e»")
     );
-    assert!(controle_beoordeling(12, &opdracht, true, &"x".repeat(8001)).is_err());
+    assert!(judged(Some(&row), &"x".repeat(8001)).is_err());
 }
 
 // ---------------------------------------------------------------- end to end
@@ -1198,6 +1214,7 @@ mod end_to_end {
                         ("POST", "controleopdracht") => json!({"id": 12}),
                         ("POST", "auth") => json!({"valid": true, "isAccountant": false}),
                         ("GET", "controleopdracht/12") => json!({"id": 12, "datum": "2026-11-01T10:00:00", "periode": "Oktober 2026", "opmerkingen": "Graag"}),
+                        ("GET", "controleopdracht/accountant/gridtable") => json!({"colMetadata": [{"name": "id"}, {"name": "administratie"}], "data": [[12, "Bakkerij Jansen"]]}),
                         ("PUT", _) => json!(true),
                         ("POST", _) => Value::Null,
                         _ => return axum::http::StatusCode::NOT_FOUND.into_response(),

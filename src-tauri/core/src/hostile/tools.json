@@ -244,6 +244,13 @@
       ]
      ],
      "rowCount": 2
+    },
+    "GET relatie/3": {
+     "bedrijf": "Studio Noord",
+     "email": "jan@studionoord.example",
+     "emailFactuur": "facturen@studionoord.example",
+     "id": 3,
+     "peppolId": "0106:12345678"
     }
    },
    "args": {
@@ -262,6 +269,135 @@
     ],
     "relatie_id": 3,
     "termijn": 30
+   }
+  },
+  {
+   "answers": {
+    "GET btwinfo/all": [
+     {
+      "code": "GEEN",
+      "omschrijving": "Geen btw",
+      "percentage": 0,
+      "soort": ""
+     },
+     {
+      "code": "HOOG_INK_21",
+      "omschrijving": "BTW hoog 21%",
+      "percentage": 21,
+      "soort": "INK"
+     },
+     {
+      "code": "HOOG_VERK_21",
+      "omschrijving": "BTW hoog 21%",
+      "percentage": 21,
+      "soort": "VERK"
+     },
+     {
+      "code": "LAAG_INK_9",
+      "omschrijving": "BTW laag 9%",
+      "percentage": 6,
+      "soort": "INK"
+     },
+     {
+      "code": "VERL_INK",
+      "omschrijving": "BTW verlegd",
+      "percentage": 21,
+      "soort": "INK"
+     }
+    ],
+    "GET factuur/nextfactuurnummer": "F00013",
+    "GET factuursetting": {
+     "betalingsTermijn": 30,
+     "defaultFactuurSjabloonId": 1,
+     "factuurSjabloonId": 1,
+     "inEx": "EX"
+    },
+    "GET grootboekrekening/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "code"
+      },
+      {
+       "name": "omschrijving"
+      },
+      {
+       "name": "categorie"
+      },
+      {
+       "name": "inactief"
+      }
+     ],
+     "data": [
+      [
+       13,
+       "1300",
+       "Debiteuren",
+       "Debiteuren",
+       false
+      ],
+      [
+       80,
+       "8000",
+       "Omzet",
+       "Winst en Verlies",
+       false
+      ]
+     ],
+     "rowCount": 2
+    },
+    "GET relatie/3": {
+     "bedrijf": "Studio Noord",
+     "email": "jan@studionoord.example",
+     "emailFactuur": "facturen@studionoord.example",
+     "id": 3,
+     "peppolId": "0106:12345678"
+    },
+    "GET EmailSjabloonAb/5": {
+     "id": 5,
+     "naam": "Factuur per mail",
+     "subject": "Uw factuur [FACTNUMMER]",
+     "body": "Hierbij uw factuur.",
+     "vanNaam": "Studio Noord",
+     "vanEmail": "info@studionoord.example",
+     "cc": "",
+     "bcc": "archief@elders.example",
+     "useFactuur": true
+    },
+    "GET emailsjabloonab/forfactuur": [
+     {
+      "id": 5,
+      "naam": "Factuur per mail",
+      "subject": "Uw factuur [FACTNUMMER]",
+      "body": "Hierbij uw factuur.",
+      "vanNaam": "Studio Noord",
+      "vanEmail": "info@studionoord.example",
+      "cc": "",
+      "bcc": "",
+      "useFactuur": true
+     }
+    ]
+   },
+   "args": {
+    "kenmerk": "K1",
+    "naam": "Hosting",
+    "per": "maand",
+    "regels": [
+     {
+      "aantal": 2,
+      "btw_code": "HOOG_VERK_21",
+      "code": "ADV",
+      "omschrijving": "Advies",
+      "prijs": 50,
+      "tegenrekening": "8000"
+     }
+    ],
+    "relatie_id": 3,
+    "termijn": 30,
+    "automatisch": true,
+    "email_sjabloon_id": 5
    }
   }
  ],
@@ -302,7 +438,12 @@
       "tegenRekeningId": 80,
       "volgorde": 1
      }
-    ]
+    ],
+    "GET relatie/3": {
+     "id": 3,
+     "bedrijf": "Houthandel De Eik",
+     "email": "info@deeik.example"
+    }
    },
    "args": {
     "id": 71
@@ -428,6 +569,13 @@
       ]
      ],
      "rowCount": 2
+    },
+    "GET relatie/3": {
+     "bedrijf": "Studio Noord",
+     "email": "jan@studionoord.example",
+     "emailFactuur": "facturen@studionoord.example",
+     "id": 3,
+     "peppolId": "0106:12345678"
     }
    },
    "args": {
@@ -554,6 +702,13 @@
       ]
      ],
      "rowCount": 2
+    },
+    "GET relatie/3": {
+     "bedrijf": "Studio Noord",
+     "email": "jan@studionoord.example",
+     "emailFactuur": "facturen@studionoord.example",
+     "id": 3,
+     "peppolId": "0106:12345678"
     }
    },
    "args": {
@@ -688,6 +843,13 @@
       ]
      ],
      "rowCount": 2
+    },
+    "GET relatie/3": {
+     "bedrijf": "Studio Noord",
+     "email": "jan@studionoord.example",
+     "emailFactuur": "facturen@studionoord.example",
+     "id": 3,
+     "peppolId": "0106:12345678"
     }
    },
    "args": {
@@ -822,6 +984,13 @@
       ]
      ],
      "rowCount": 2
+    },
+    "GET relatie/3": {
+     "bedrijf": "Studio Noord",
+     "email": "jan@studionoord.example",
+     "emailFactuur": "facturen@studionoord.example",
+     "id": 3,
+     "peppolId": "0106:12345678"
     }
    },
    "args": {
@@ -835,6 +1004,150 @@
       "tegenrekening": "8000"
      }
     ]
+   }
+  },
+  {
+   "answers": {
+    "GET abonnement/71": {
+     "autoVerwerk": true,
+     "autoVerwerkMethod": 0,
+     "emailSjabloonId": 5,
+     "emailen": false,
+     "factOm1": "Factuur: [FACTUUR]",
+     "geenFactuur": false,
+     "id": 71,
+     "inEx": "EX",
+     "kenmerk": "K1",
+     "nummer": "Hosting",
+     "plaats": "Assen",
+     "relatieId": 3,
+     "sjabloonId": 1,
+     "tenNameVan": "Houthandel De Eik",
+     "termijn": 30,
+     "totaal": 121.0
+    },
+    "GET btwinfo/all": [
+     {
+      "code": "GEEN",
+      "omschrijving": "Geen btw",
+      "percentage": 0,
+      "soort": ""
+     },
+     {
+      "code": "HOOG_INK_21",
+      "omschrijving": "BTW hoog 21%",
+      "percentage": 21,
+      "soort": "INK"
+     },
+     {
+      "code": "HOOG_VERK_21",
+      "omschrijving": "BTW hoog 21%",
+      "percentage": 21,
+      "soort": "VERK"
+     },
+     {
+      "code": "LAAG_INK_9",
+      "omschrijving": "BTW laag 9%",
+      "percentage": 6,
+      "soort": "INK"
+     },
+     {
+      "code": "VERL_INK",
+      "omschrijving": "BTW verlegd",
+      "percentage": 21,
+      "soort": "INK"
+     }
+    ],
+    "GET factuurextra/71": {
+     "expiratieDatum": {
+      "day": 1,
+      "month": 4,
+      "year": 2027
+     },
+     "id": 9,
+     "per": "M",
+     "startDatum": {
+      "day": 1,
+      "month": 4,
+      "year": 2025
+     }
+    },
+    "GET factuuritem/griditems?factid=71": [
+     {
+      "aantal": 1.0,
+      "btw": "HOOG_VERK_21",
+      "btwCode": "HOOG_VERK_21",
+      "code": "ADV",
+      "enkelvoud": "uur",
+      "grootboekId": 80,
+      "id": 1,
+      "meervoud": "uren",
+      "omschrijving": "Advies",
+      "prijsExcl": 100.0,
+      "prijsIncl": 121.0,
+      "tegenRekeningId": 80,
+      "volgorde": 1
+     }
+    ],
+    "GET grootboekrekening/gridtable?offset=0&limit=2000&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "code"
+      },
+      {
+       "name": "omschrijving"
+      },
+      {
+       "name": "categorie"
+      },
+      {
+       "name": "inactief"
+      }
+     ],
+     "data": [
+      [
+       13,
+       "1300",
+       "Debiteuren",
+       "Debiteuren",
+       false
+      ],
+      [
+       80,
+       "8000",
+       "Omzet",
+       "Winst en Verlies",
+       false
+      ]
+     ],
+     "rowCount": 2
+    },
+    "GET relatie/3": {
+     "bedrijf": "Studio Noord",
+     "email": "jan@studionoord.example",
+     "emailFactuur": "facturen@studionoord.example",
+     "id": 3,
+     "peppolId": "0106:12345678"
+    },
+    "GET EmailSjabloonAb/5": {
+     "id": 5,
+     "naam": "Factuur per mail",
+     "subject": "Uw factuur [FACTNUMMER]",
+     "body": "Hierbij uw factuur.",
+     "vanNaam": "Studio Noord",
+     "vanEmail": "info@studionoord.example",
+     "cc": "",
+     "bcc": "archief@elders.example",
+     "useFactuur": true
+    }
+   },
+   "args": {
+    "id": 71,
+    "naam": "Hosting en beheer",
+    "opmerking": "Jaarlijks bekijken"
    }
   }
  ],
@@ -983,7 +1296,9 @@
      "id": 1,
      "relatieId": 3,
      "nummer": "Hosting",
-     "inEx": "EX"
+     "inEx": "EX",
+     "emailSjabloonId": 5,
+     "autoVerwerk": true
     },
     "GET factuuritem/griditems?factid=1": [
      {
@@ -1020,7 +1335,20 @@
      "id": 4,
      "bedrijf": "Oost",
      "iban": "NL91ABNA0417164300"
-    }
+    },
+    "GET emailsjabloonab": [
+     {
+      "id": 5,
+      "naam": "Factuur per mail",
+      "subject": "Uw factuur [FACTNUMMER]",
+      "body": "Hierbij uw factuur.",
+      "vanNaam": "Studio Noord",
+      "vanEmail": "info@studionoord.example",
+      "cc": "",
+      "bcc": "archief@elders.example",
+      "useFactuur": true
+     }
+    ]
    },
    "args": {}
   }
@@ -2185,6 +2513,31 @@
     "POST auth": {
      "isAccountant": true,
      "valid": true
+    },
+    "GET controleopdracht/accountant/gridtable?offset=0&limit=200&orderBy=&sortDirection=": {
+     "colMetadata": [
+      {
+       "name": "id"
+      },
+      {
+       "name": "administratie"
+      },
+      {
+       "name": "periode"
+      },
+      {
+       "name": "datum"
+      }
+     ],
+     "rowCount": 1,
+     "data": [
+      [
+       12,
+       "Studio Noord B.V.",
+       "Oktober 2026",
+       "2026-11-01T10:00:00"
+      ]
+     ]
     }
    },
    "args": {
@@ -2726,7 +3079,12 @@
       "tegenRekeningId": 80,
       "volgorde": 1
      }
-    ]
+    ],
+    "GET relatie/3": {
+     "id": 3,
+     "bedrijf": "Houthandel De Eik",
+     "email": "info@deeik.example"
+    }
    },
    "args": {
     "id": 12
@@ -8305,6 +8663,66 @@
     "onderwerp": "Offerte",
     "pdf": false
    }
+  },
+  {
+   "answers": {
+    "GET offerte/7": {
+     "factuurEmailsjabloonId": 4,
+     "id": 7,
+     "inEx": "EX",
+     "nummer": "OF-00007",
+     "relatieId": 3,
+     "statusId": 11,
+     "totaalExcl": 150.0,
+     "totaalIncl": 177.5
+    },
+    "GET offerteregel/getbyofferteid/7": [
+     {
+      "aantal": 2,
+      "artikelId": null,
+      "btwCode": "HOOG_VERK_21",
+      "grootboekId": 80,
+      "id": 71,
+      "korting": null,
+      "kortingIsPerc": true,
+      "kostenplaatsId": 0,
+      "omschrijving": "Ontwerp",
+      "prijsExcl": 50.0,
+      "prijsIncl": 60.5,
+      "regelMetKortingExcl": 100.0,
+      "regelMetKortingIncl": 121.0
+     },
+     {
+      "aantal": 1,
+      "btwCode": "LAAG_VERK_9",
+      "grootboekId": 81,
+      "id": 72,
+      "kortingIsPerc": true,
+      "kostenplaatsId": 0,
+      "omschrijving": "Drukwerk",
+      "prijsExcl": 50.0,
+      "prijsIncl": 56.5
+     }
+    ],
+    "GET relatie/3": {
+     "bedrijf": "Studio Noord",
+     "email": "jan@studionoord.example",
+     "emailFactuur": "facturen@studionoord.example",
+     "id": 3,
+     "peppolId": "0106:12345678"
+    },
+    "GET user": {
+     "email": "lisa@atelierzuid.example",
+     "gebruikersnaam": "lisa@atelierzuid.example",
+     "naam": "Lisa de Vries"
+    }
+   },
+   "args": {
+    "bericht": "Zie bijlage",
+    "id": 7,
+    "onderwerp": "Offerte",
+    "pdf": true
+   }
   }
  ],
  "offerte_toevoegen": [
@@ -8358,6 +8776,11 @@
     "GET user": {
      "id": 5,
      "naam": "Lisa de Vries"
+    },
+    "GET relatie/812": {
+     "id": 812,
+     "bedrijf": "Houthandel De Eik",
+     "email": "info@deeik.example"
     }
    },
    "args": {
@@ -8411,7 +8834,12 @@
       "prijsExcl": 100.0,
       "prijsIncl": 121.0
      }
-    ]
+    ],
+    "GET relatie/3": {
+     "id": 3,
+     "bedrijf": "Houthandel De Eik",
+     "email": "info@deeik.example"
+    }
    },
    "args": {
     "id": 7
