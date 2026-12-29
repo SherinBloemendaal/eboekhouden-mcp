@@ -201,7 +201,7 @@ async fn both_programs_take_up_what_was_kept() {
             // The settings of the server count for what it took up: here the user is asked himself.
             let yes = json!({"voorstel_id": waits, "antwoord_van_de_gebruiker": "ja"});
             let said = call("akkoord_geven", yes).await;
-            assert!(said.contains("alleen zijn antwoord daarop telt"), "{said}");
+            assert!(said.contains("alleen het antwoord daarop telt"), "{said}");
         }
         // Put there while it runs, so it is not the start that removes it.
         let old = Folder::path(&dir).join("proposal-900.json.damaged");
