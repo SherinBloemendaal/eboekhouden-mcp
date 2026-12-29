@@ -606,6 +606,14 @@ async fn an_amount_that_changes_while_the_relaties_are_read_sends_no_reminder() 
     assert_eq!(fake.ended(id).await.status, Status::Unknown);
     let mut other = reminder;
     other["facturen_als_bijlage"] = json!(true);
+    fake.answer(
+        "GET factuur/normaal/gridtable",
+        grid(&["id", "nummer"], json!([[21, "F001"]])),
+    );
+    fake.answer(
+        "GET factuur/21",
+        json!({"id": 21, "nummer": "F001", "relatieId": 7, "totaal": 121.0}),
+    );
     let id = talk.call("aanmaning_versturen", other).await.id();
     let waits = fake.state.approvals.get(id).unwrap().record.proposal;
     assert!(

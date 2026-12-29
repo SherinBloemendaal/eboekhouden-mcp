@@ -278,13 +278,14 @@ impl Ontvanger {
     }
 }
 
-/// `POST OpenPost/aanmaning`, as e-Boekhouden's aanmaning form sends it for reminders by e-mail.
+/// `POST OpenPost/aanmaning`, as e-Boekhouden's aanmaning form sends it for reminders by e-mail. `bijlage`: the invoices that go along as pdf
+/// (`EbMcp::whole_invoice`), one for each of the posten.
 pub(super) fn aanmaning(
     posten: &[Post],
     ontvangers: &[Ontvanger],
     sjabloon: &Aanmaansjabloon,
     kopie: Option<&str>,
-    bijlage: bool,
+    bijlage: Option<&[Value]>,
 ) -> Result<Built, String> {
     let kopie = match kopie.map(str::trim).filter(|k| !k.is_empty()) {
         Some(kopie) if kopie.chars().count() > 200 => {
@@ -341,12 +342,30 @@ pub(super) fn aanmaning(
     lines.push(line("Totaal openstaand", money(totaal)));
     lines.push(line(
         "Bijlage",
-        if bijlage {
+        if bijlage.is_some() {
             "de facturen als pdf; e-Boekhouden maakt die pas op het moment van versturen"
         } else {
             "geen"
         },
     ));
+    // The amount of the pdf, which can be another than what is open, and the discounts on it.
+    for whole in bijlage.unwrap_or_default() {
+        let invoice = crate::facts::invoice(whole);
+        let on = crate::write::date_of(&whole["factuur"]["datum"])
+            .map(|day| ours!(", van {}", crate::write::dutch(day)));
+        let total = invoice.total.map_or(
+            "totaal onbekend: e-Boekhouden geeft geen bedrag".words(),
+            |total| ours!("totaal {}", crate::statement::euro(total.0)),
+        );
+        lines.push(line(
+            ours!("Pdf van factuur {}", theirs(&invoice.number)),
+            ours!("{}{}", total, on.unwrap_or_default()),
+        ));
+        lines.extend(crate::listed::discounts(
+            &whole["regels"],
+            &ours!(" van factuur {}", theirs(&invoice.number)),
+        ));
+    }
     if let Some(kopie) = &kopie {
         lines.push(line("Kopie naar", theirs(kopie)));
     }
@@ -368,7 +387,7 @@ pub(super) fn aanmaning(
             "DatumTot": Value::Null,
             "OpenPosten": posten.iter().map(|p| json!({"factuur": p.factuur, "relatieId": p.relatie_id})).collect::<Vec<_>>(),
             "SjabloonId": sjabloon.id,
-            "FactuurAlsBijlage": bijlage,
+            "FactuurAlsBijlage": bijlage.is_some(),
             "KopieSturenNaar": kopie,
             // The form takes this from the page's query string, so it goes out as text.
             "ProefAanmaning": "false",

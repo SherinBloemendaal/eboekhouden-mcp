@@ -438,7 +438,21 @@ impl EbMcp {
             let mut ontvangers = Vec::with_capacity(relaties.len());
             for relatie_id in relaties {
                 let relatie = this.fetch(&run, &format!("relatie/{relatie_id}"), Vec::new()).await?;
+                // e-Boekhouden fills the codes of the text with what stands there.
+                run.also(&format!("de relatie {relatie_id}"), &relatie);
                 ontvangers.push(Ontvanger::from_relatie(relatie_id, &relatie));
+            }
+            run.also("het sjabloon", &found);
+            // The request names only the numbers, and e-Boekhouden makes each pdf while it sends: so the invoices themselves are part of what
+            // is approved, as for factuur_mailen.
+            let bijlage = args.facturen_als_bijlage.unwrap_or(false);
+            let mut facturen = Vec::new();
+            if bijlage {
+                let wanted: Vec<(String, u64)> = posten.iter().map(|p| (p.factuur.clone(), p.relatie_id)).collect();
+                facturen = this.whole_invoices(&run, &wanted).await?;
+                for (post, factuur) in posten.iter().zip(&facturen) {
+                    run.also_factuur(&format!(" van {}", post.factuur), factuur);
+                }
             }
             // What is open was read before every one of the relaties, so once more at the end.
             run.deciding();
@@ -452,7 +466,7 @@ impl EbMcp {
                 &ontvangers,
                 &sjabloon,
                 args.kopie_naar.as_deref(),
-                args.facturen_als_bijlage.unwrap_or(false),
+                bijlage.then_some(&facturen[..]),
             )?;
             for post in &posten {
                 run.concerns("herinneren", format!("{} {}", post.relatie_id, post.factuur), &format!("factuur {} van {}", post.factuur, post.relatie));

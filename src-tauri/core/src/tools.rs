@@ -4323,6 +4323,68 @@ impl EbMcp {
         Ok(json!({"factuur": factuur, "regels": regels, "relatie": relatie}))
     }
 
+    /// The invoices with these numbers, each of its own relatie, with everything on them (`whole_invoice`). For a request that names an invoice
+    /// by its number, as an open post does, and lets e-Boekhouden look it up. The grid knows no relatie by its id, so that is held against
+    /// the invoice itself. One that is not there, or that more have, is an error: what goes out cannot be said then.
+    async fn whole_invoices(
+        &self,
+        run: &Run,
+        wanted: &[(String, u64)],
+    ) -> Result<Vec<Value>, String> {
+        const PAGE: u64 = 2000;
+        let mut ids: Vec<Vec<u64>> = vec![Vec::new(); wanted.len()];
+        let mut offset = 0;
+        loop {
+            let query = vec![
+                ("offset".to_owned(), offset.to_string()),
+                ("limit".to_owned(), PAGE.to_string()),
+                ("orderBy".to_owned(), String::new()),
+                ("sortDirection".to_owned(), String::new()),
+            ];
+            let page = named_rows(self.fetch(run, "factuur/normaal/gridtable", query).await?);
+            let rows = page["data"].as_array().map_or(&[][..], Vec::as_slice);
+            for row in rows {
+                let number = row["nummer"].as_str().unwrap_or_default().trim();
+                for (at, (nummer, _)) in wanted.iter().enumerate() {
+                    if number == nummer
+                        && let Some(id) = row["id"].as_u64()
+                    {
+                        ids[at].push(id);
+                    }
+                }
+            }
+            offset += rows.len() as u64;
+            if rows.is_empty() || offset >= page["rowCount"].as_u64().unwrap_or(0) {
+                break;
+            }
+        }
+        let mut found = Vec::with_capacity(wanted.len());
+        for ((nummer, relatie_id), ids) in wanted.iter().zip(ids) {
+            let mut mine = Vec::new();
+            for id in ids {
+                let whole = self.whole_invoice(run, id).await?;
+                if whole["factuur"]["relatieId"].as_u64() == Some(*relatie_id) {
+                    mine.push(whole);
+                }
+            }
+            match <[Value; 1]>::try_from(mine) {
+                Ok([one]) => found.push(one),
+                Err(many) => {
+                    let why = if many.is_empty() {
+                        "geen"
+                    } else {
+                        "meer dan een"
+                    };
+                    return Err(format!(
+                        "Bij factuur {} van relatie {relatie_id} vindt EB MCP {why} verkoopfactuur in e-Boekhouden, dus welke pdf er meegaat is niet te laten zien. Er is niets verstuurd. Laat facturen_als_bijlage weg voor deze factuur.",
+                        theirs(nummer)
+                    ));
+                }
+            }
+        }
+        Ok(found)
+    }
+
     /// Every row of a list, page by page, as named rows.
     async fn all_rows_of(&self, run: &Run, path: &str) -> Result<Value, String> {
         /// Far more than an administration has of anything this is used for.
