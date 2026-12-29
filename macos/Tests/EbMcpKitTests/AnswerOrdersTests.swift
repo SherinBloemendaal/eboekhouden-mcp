@@ -339,7 +339,7 @@ final class Order {
     private var madeHere: [Shown: (base: Shown, opened: Bool)] = [:]
 
     private var proposal: Shown? { copy.first { $0.id == chosen } }
-    private var onSheet: Shown? { view.flatMap { view in copy.contains { $0.id == view.id && $0.revision <= view.revision } ? view : nil } }
+    private var onSheet: Shown? { view.flatMap { view in copy.contains { $0.id == view.id && AnswerGate.isWhole(sheet: view.revision, queue: $0.revision, own: own?.revision) } ? view : nil } }
 
     private func reload() {
         let before = copy.map(\.id)

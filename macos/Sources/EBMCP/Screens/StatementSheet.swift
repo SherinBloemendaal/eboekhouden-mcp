@@ -136,6 +136,8 @@ struct StatementSheet: View {
                 AccessibilityNotification.Announcement(ApprovalTexts.cameToStand(proposal, before: proposal.shown)).post()
             }
             view = loaded
+            // The queue has not heard of this version yet, and what it warns of comes from there.
+            if loaded.revision > proposal.revision { app.reload() }
             // What he is typing stays, here and in a rule being made: it only counts once he is done with it.
             if !startFocused { start = Int(loaded.mapping.start) }
             unread = nil
@@ -196,7 +198,7 @@ struct StatementSheet: View {
     private var footer: some View {
         VStack(alignment: .leading, spacing: 12) {
             if returning {
-                ReturnBox(client: client, busy: busy == .giveBack, statement: true, remark: $remark, held: adding, send: giveBack) {
+                ReturnBox(client: client, busy: busy == .giveBack, statement: true, remark: $remark, held: adding, send: sendBack) {
                     withAnimation(.easeOut(duration: 0.2)) { returning = false }
                 }
                 .transition(Motion.slide(.bottom))
@@ -231,6 +233,11 @@ struct StatementSheet: View {
             .controlSize(.large)
         }
         .padding(16)
+    }
+
+    private func sendBack(_ remark: String) {
+        error = nil
+        giveBack(remark)
     }
 
     private func answer(_ approve: Bool) {
@@ -484,7 +491,7 @@ struct StatementSheet: View {
     private func edit(_ change: StatementEdit, then done: (() -> Void)? = nil) {
         guard !saving, let view else { return }
         guard shown != nil else {
-            // Another version waits already, and the sheet is reading it.
+            // Another version waits already, and the sheet is reading it. In the words of the core (SHEET_CHANGED).
             error = "Dit voorstel is intussen veranderd; je wijziging is niet gedaan. Kijk wat er nu staat en doe haar dan opnieuw."
             start = Int(view.mapping.start)
             return
