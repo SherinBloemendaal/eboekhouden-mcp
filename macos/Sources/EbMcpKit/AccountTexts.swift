@@ -28,7 +28,7 @@ public enum AccountTexts {
 
     public static let kinds: [RightKind] = [
         RightKind(id: \.change, label: "Boeken en wijzigen",
-                  explanation: "Mutaties, facturen, relaties en al het andere toevoegen of wijzigen. Is terug te draaien.",
+                  explanation: "Mutaties, facturen, relaties en al het andere toevoegen of wijzigen. Is terug te draaien. Een abonnement dat zichzelf mailt en de tekst van een mailsjabloon vragen altijd akkoord.",
                   levels: [.off, .ask, .auto]),
         RightKind(id: \.delete, label: "Verwijderen", explanation: "Wat weg is, komt niet terug.", levels: [.off, .ask, .auto]),
         RightKind(id: \.send, label: "Versturen",
@@ -46,7 +46,7 @@ public enum AccountTexts {
         RightsPreset(id: "ask", label: "Alles met akkoord",
                      description: "Elke wijziging komt eerst bij jou in EB MCP; pas na Goedkeuren gaat hij naar e-Boekhouden.", rights: all(.ask)),
         RightsPreset(id: "auto", label: "Vrij boeken",
-                     description: "AI-clients boeken en wijzigen direct. Verwijderen, versturen en wat ingrijpend is vragen nog wel je akkoord.",
+                     description: "AI-clients boeken en wijzigen direct. Verwijderen, versturen en wat ingrijpend is vragen nog wel je akkoord, en ook een abonnement dat zichzelf mailt en de tekst van een mailsjabloon.",
                      rights: Rights(change: .auto, delete: .ask, send: .ask, heavy: .ask)),
     ]
 

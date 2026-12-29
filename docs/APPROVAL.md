@@ -205,6 +205,12 @@ without accents), so another spelling says nothing of where the money goes.
 A company's rights are looked at when a change is built, at the gate, and once more when its turn under the rate limit has come, right before its first request (`ebapi::leaving_if`). A change without a
 yes needs `auto` each time, so one that began before the user chose "vragen" does not go. After its first request a change goes on to its end: half of it is worse.
 
+**Two things always ask** (`Run::always_asks`), also when boeken en wijzigen goes without approval, since customers get them later with nobody asked: every change of a subscription that sends its own
+invoices, also one on hold or one that is taken off it, and the text and the name of the sender of a mail template (e-mail and reminder), a new one too. A subscription that sends itself says the whole text of a template it is given, and so does one that starts to send itself.
+Other words that reach such an invoice go by the level of boeken en wijzigen: the name, the salutation, the contact person and the address of a relatie, and the name of a unit.
+What asks this way stays an ordinary change: with
+ingrijpend off it asks and is not refused. The address of the sender and the copies are ingrijpend, as they were.
+
 The layout of an invoice (`sjabloon_wijzigen` with `opmaak`) always asks: the bank account an invoice is paid to stands in it, and a mail of an invoice does not show it.
 
 ### An answer from Gideon

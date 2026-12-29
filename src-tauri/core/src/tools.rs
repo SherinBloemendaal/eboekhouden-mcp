@@ -1071,6 +1071,8 @@ struct Progress {
     unclear: bool,
     /// The bank line this change would book is not among the unprocessed ones.
     line_gone: bool,
+    /// It asks, whatever the account allows (`Run::always_asks`).
+    asks: bool,
     /// When the reading of what decides the next request began (`Run::deciding`).
     deciding: Option<Now>,
 }
@@ -1112,6 +1114,14 @@ impl Run {
                     &which.to_string(),
                     name,
                 ));
+        }
+    }
+
+    /// For a change that decides what goes to customers later, with nobody asked then: it asks now, also where the account lets this kind go
+    /// without. It stays of its kind, so it is no matter for the right to send or to reach far.
+    fn always_asks(&self) {
+        if let Some(write) = &self.write {
+            write.progress().asks = true;
         }
     }
 
@@ -3286,7 +3296,8 @@ impl EbMcp {
     /// invoicing in bulk, where mail goes), which the account never lets through without approval. The account
     /// is read again here: the kind may have been turned off since the call began.
     ///
-    /// - A kind set to "zonder akkoord" goes on at once, with a record in the history.
+    /// - A kind set to "zonder akkoord" goes on at once, with a record in the history. What later leaves by itself does not
+    ///   (`Run::always_asks`).
     /// - With approval, the change is put up for the user, and this run ends here (`Progress::told`).
     /// - In a look at a proposal (again.rs) it goes on only after a yes, and only when what was built now is
     ///   the very same as what was shown: words, request, kind, and what the tool named with `Run::also`.
@@ -3389,7 +3400,7 @@ impl EbMcp {
             Err(Halt::Refused(WENT_UP.into()))
         };
         let now = now_ms();
-        if rights.level(kind) == Level::Auto {
+        if rights.level(kind) == Level::Auto && !write.progress().asks {
             match self
                 .state
                 .approvals
@@ -4235,10 +4246,13 @@ impl EbMcp {
         &self,
         run: &Run,
         books: &mut Books,
-        relatie_id: u64,
-        nieuw: bool,
-        sjabloon: Option<u64>,
-        stil: bool,
+        Mailt {
+            relatie_id,
+            nieuw,
+            sjabloon,
+            stil,
+            toon_bericht,
+        }: Mailt,
     ) -> Result<Vec<Line>, String> {
         let relatie = self.gezien(run, &format!("relatie/{relatie_id}")).await?;
         if nieuw && matches!(relatie, Gezien::Weg) {
@@ -4257,7 +4271,15 @@ impl EbMcp {
                 run.also(name, record);
             }
         }
-        Ok(write::abonnement_mailt_zelf(&relatie, &sjabloon, stil))
+        let mut lines = write::abonnement_mailt_zelf(&relatie, &sjabloon, stil);
+        if let Some(one) = sjabloon.daar().filter(|_| toon_bericht) {
+            const LABEL: &str = "Bericht volgens het e-mailsjabloon";
+            match one["body"].as_str() {
+                Some(body) => lines.extend(message_lines(LABEL, body)?),
+                None => lines.push(line(LABEL, "onbekend: e-Boekhouden geeft de tekst niet")),
+            }
+        }
+        Ok(lines)
     }
 
     /// What a new invoice takes from the administration: its next number, its sjabloon and whether it books at once.
@@ -4761,6 +4783,19 @@ fn wrong_iban(key: &str, value: &str) -> Option<Line> {
             "dit IBAN klopt niet: de controlecijfers passen niet bij de rest van het nummer",
         )
     })
+}
+
+/// What `EbMcp::abonnement_mailt` has to know of a subscription.
+struct Mailt {
+    relatie_id: u64,
+    /// It is not there yet, so its relatie has to be.
+    nieuw: bool,
+    /// The template it mails with once the change is through (`write::abonnement_mailt_met`).
+    sjabloon: Option<u64>,
+    /// It is on "Tijdelijk niet factureren" then.
+    stil: bool,
+    /// This change picks the template or has it send, so what customers get is in the words as well.
+    toon_bericht: bool,
 }
 
 fn geen_relatie(id: u64) -> String {
@@ -5721,7 +5756,7 @@ impl EbMcp {
             } else if self.state.session_count() == 0 {
                 "Nog niemand ingelogd. Log een account in met de tool inloggen, of vraag de gebruiker in te loggen via EB MCP in de menubalk."
             } else if can_write {
-                "Per account staat bij rechten wat er mag, per soort wijziging: boeken_en_wijzigen (toevoegen en wijzigen), verwijderen, versturen (mail, Peppol, het incassobestand, een betaalbestand, een bericht of opdracht aan de accountant) en ingrijpend (crediteren, in bulk factureren of boeken, afboeken, open posten verrekenen, de beginbalans, bedrijfsgegevens, een btw-aangifte verwerken). Elk staat op uit (de tool weigert), met akkoord (de gebruiker keurt elke wijziging goed in EB MCP) of zonder akkoord; versturen en ingrijpend gaan nooit zonder akkoord. Een wijziging die op akkoord wacht geeft status wacht en een voorstel_id terug, en akkoord_status geeft later de uitkomst; heeft de gebruiker wachten in de aanroep aangezet, dan blijft de aanroep eerst open tot de gebruiker beslist (hooguit een paar minuten). wacht_op_akkoord zegt hoe het nu staat."
+                "Per account staat bij rechten wat er mag, per soort wijziging: boeken_en_wijzigen (toevoegen en wijzigen), verwijderen, versturen (mail, Peppol, het incassobestand, een betaalbestand, een bericht of opdracht aan de accountant) en ingrijpend (crediteren, in bulk factureren of boeken, afboeken, open posten verrekenen, de beginbalans, bedrijfsgegevens, een btw-aangifte verwerken). Elk staat op uit (de tool weigert), met akkoord (de gebruiker keurt elke wijziging goed in EB MCP) of zonder akkoord; versturen en ingrijpend gaan nooit zonder akkoord, en een abonnement dat zichzelf mailt en de tekst van een mailsjabloon ook niet. Een wijziging die op akkoord wacht geeft status wacht en een voorstel_id terug, en akkoord_status geeft later de uitkomst; heeft de gebruiker wachten in de aanroep aangezet, dan blijft de aanroep eerst open tot de gebruiker beslist (hooguit een paar minuten). wacht_op_akkoord zegt hoe het nu staat."
             } else if self.state.asks_owner() {
                 "Alleen lezen: schrijven staat voor elk account uit. De gebruiker kan het per bedrijf aanzetten in Gideon."
             } else if self.state.headless() {
@@ -7329,10 +7364,13 @@ impl EbMcp {
                     .abonnement_mailt(
                         &run,
                         &mut books,
-                        args.relatie_id,
-                        true,
-                        met,
-                        args.niet_factureren == Some(true),
+                        Mailt {
+                            relatie_id: args.relatie_id,
+                            nieuw: true,
+                            sjabloon: met,
+                            stil: args.niet_factureren == Some(true),
+                            toon_bericht: true,
+                        },
                     )
                     .await?;
                 let mut built = write::abonnement_nieuw(
@@ -7353,7 +7391,7 @@ impl EbMcp {
     }
 
     #[tool(
-        description = "Een abonnement wijzigen, op id. Wat je niet noemt blijft zoals het is. Ook het e-mailsjabloon (email_sjabloon_id, 0 haalt het weg), automatisch factureren, verwerken en versturen (automatisch, alleen met een e-mailsjabloon; aanzetten vraagt altijd akkoord) en de opmerking (een lege tekst haalt hem weg). Eén of enkele regels: regels_toevoegen (komt achteraan), regels_wijzigen (op het id van de regel uit abonnement) en regels_verwijderen; de andere regels worden dan niet aangeraakt en houden hun artikel, eenheid en volgorde. Met regels vervang je alle regels in één keer, wat de koppeling met artikel en eenheid van de oude regels weghaalt: gebruik dat alleen als alles opnieuw moet. Een regel mag aantal 0 hebben. Werkt alleen als de gebruiker schrijven voor het account heeft aangezet; de gebruiker keurt de wijziging eerst goed in EB MCP. Vraagt de wijziging akkoord, dan komt er status wacht met een voorstel_id terug: de wijziging gaat door zodra de gebruiker in EB MCP goedkeurt, akkoord_status geeft later de uitkomst, en je kunt intussen verder met ander werk. Doe de aanroep dan niet opnieuw. Heeft de gebruiker wachten in de aanroep aangezet, dan blijft de aanroep eerst hooguit een paar minuten open en geeft hij de uitkomst zelf als de gebruiker in die tijd beslist.",
+        description = "Een abonnement wijzigen, op id. Wat je niet noemt blijft zoals het is. Ook het e-mailsjabloon (email_sjabloon_id, 0 haalt het weg), automatisch factureren, verwerken en versturen (automatisch, alleen met een e-mailsjabloon; aanzetten, en elke wijziging van een abonnement dat zo staat, vraagt altijd akkoord) en de opmerking (een lege tekst haalt hem weg). Eén of enkele regels: regels_toevoegen (komt achteraan), regels_wijzigen (op het id van de regel uit abonnement) en regels_verwijderen; de andere regels worden dan niet aangeraakt en houden hun artikel, eenheid en volgorde. Met regels vervang je alle regels in één keer, wat de koppeling met artikel en eenheid van de oude regels weghaalt: gebruik dat alleen als alles opnieuw moet. Een regel mag aantal 0 hebben. Werkt alleen als de gebruiker schrijven voor het account heeft aangezet; de gebruiker keurt de wijziging eerst goed in EB MCP. Vraagt de wijziging akkoord, dan komt er status wacht met een voorstel_id terug: de wijziging gaat door zodra de gebruiker in EB MCP goedkeurt, akkoord_status geeft later de uitkomst, en je kunt intussen verder met ander werk. Doe de aanroep dan niet opnieuw. Heeft de gebruiker wachten in de aanroep aangezet, dan blijft de aanroep eerst hooguit een paar minuten open en geeft hij de uitkomst zelf als de gebruiker in die tijd beslist.",
         annotations(
             title = "Abonnement wijzigen",
             read_only_hint = false,
@@ -7391,7 +7429,20 @@ impl EbMcp {
                 let relatie = first["relatieId"].as_u64().unwrap_or(0);
                 run.deciding();
                 let mailt = this
-                    .abonnement_mailt(&run, &mut books, relatie, false, met, args.niet_factureren.unwrap_or(first["geenFactuur"] == true))
+                    .abonnement_mailt(
+                        &run,
+                        &mut books,
+                        Mailt {
+                            relatie_id: relatie,
+                            nieuw: false,
+                            sjabloon: met,
+                            stil: args
+                                .niet_factureren
+                                .unwrap_or_else(|| write::aan(&first["geenFactuur"])),
+                            toon_bericht: args.email_sjabloon_id.is_some()
+                                || args.automatisch == Some(true),
+                        },
+                    )
                     .await?;
                 // All of it goes back with the change, so it is read last.
                 let extra = this
@@ -7411,6 +7462,9 @@ impl EbMcp {
                 )?;
                 built.lines.extend(mailt);
                 let mails = write::abonnement_gaat_zelf_mailen(args.automatisch, Some(&now));
+                if met.is_some() || write::abonnement_is_automatisch(&now) {
+                    run.always_asks();
+                }
                 run.also("het abonnement", &now);
                 run.also("de regels van het abonnement", &items);
                 this.approve(&run, TOOL, &built, mails).await?;
@@ -7876,7 +7930,7 @@ impl EbMcp {
     }
 
     #[tool(
-        description = "Een e-mailsjabloon maken voor het mailen van facturen of offertes. Gebruik in onderwerp en bericht de codes van e-Boekhouden, zoals [FACTNUMMER], [RELBEDRIJF] en [ABBEDRIJF] (zie emailsjablonen voor voorbeelden). Het bericht is HTML. Werkt alleen als de gebruiker schrijven voor het account heeft aangezet; de gebruiker keurt het eerst goed in EB MCP. Vraagt de wijziging akkoord, dan komt er status wacht met een voorstel_id terug: de wijziging gaat door zodra de gebruiker in EB MCP goedkeurt, akkoord_status geeft later de uitkomst, en je kunt intussen verder met ander werk. Doe de aanroep dan niet opnieuw. Heeft de gebruiker wachten in de aanroep aangezet, dan blijft de aanroep eerst hooguit een paar minuten open en geeft hij de uitkomst zelf als de gebruiker in die tijd beslist.",
+        description = "Een e-mailsjabloon maken voor het mailen van facturen of offertes. Vraagt altijd akkoord. Gebruik in onderwerp en bericht de codes van e-Boekhouden, zoals [FACTNUMMER], [RELBEDRIJF] en [ABBEDRIJF] (zie emailsjablonen voor voorbeelden). Het bericht is HTML. Werkt alleen als de gebruiker schrijven voor het account heeft aangezet; de gebruiker keurt het eerst goed in EB MCP. Vraagt de wijziging akkoord, dan komt er status wacht met een voorstel_id terug: de wijziging gaat door zodra de gebruiker in EB MCP goedkeurt, akkoord_status geeft later de uitkomst, en je kunt intussen verder met ander werk. Doe de aanroep dan niet opnieuw. Heeft de gebruiker wachten in de aanroep aangezet, dan blijft de aanroep eerst hooguit een paar minuten open en geeft hij de uitkomst zelf als de gebruiker in die tijd beslist.",
         annotations(
             title = "E-mailsjabloon toevoegen",
             read_only_hint = false,
@@ -7923,6 +7977,8 @@ impl EbMcp {
                     line("Onderwerp", theirs(&subject)),
                 ], message_lines("Bericht", &body)?].concat(),
             };
+            // A new one can be picked for what goes out later, and its whole text is here.
+            run.always_asks();
             this.approve(&run, TOOL, &built, false).await?;
             this.change(&run, "POST", "emailsjabloonab", Some(&built.body)).await
         })
@@ -7930,7 +7986,7 @@ impl EbMcp {
     }
 
     #[tool(
-        description = "Een e-mailsjabloon wijzigen, op id (uit emailsjablonen). Wat je niet noemt blijft zoals het is. Werkt alleen als de gebruiker schrijven voor het account heeft aangezet; de gebruiker keurt de wijziging eerst goed in EB MCP. Vraagt de wijziging akkoord, dan komt er status wacht met een voorstel_id terug: de wijziging gaat door zodra de gebruiker in EB MCP goedkeurt, akkoord_status geeft later de uitkomst, en je kunt intussen verder met ander werk. Doe de aanroep dan niet opnieuw. Heeft de gebruiker wachten in de aanroep aangezet, dan blijft de aanroep eerst hooguit een paar minuten open en geeft hij de uitkomst zelf als de gebruiker in die tijd beslist.",
+        description = "Een e-mailsjabloon wijzigen, op id (uit emailsjablonen). Wat je niet noemt blijft zoals het is. Onderwerp, bericht, afzender, cc en bcc wijzigen vraagt altijd akkoord. Werkt alleen als de gebruiker schrijven voor het account heeft aangezet; de gebruiker keurt de wijziging eerst goed in EB MCP. Vraagt de wijziging akkoord, dan komt er status wacht met een voorstel_id terug: de wijziging gaat door zodra de gebruiker in EB MCP goedkeurt, akkoord_status geeft later de uitkomst, en je kunt intussen verder met ander werk. Doe de aanroep dan niet opnieuw. Heeft de gebruiker wachten in de aanroep aangezet, dan blijft de aanroep eerst hooguit een paar minuten open en geeft hij de uitkomst zelf als de gebruiker in die tijd beslist.",
         annotations(
             title = "E-mailsjabloon wijzigen",
             read_only_hint = false,
@@ -8018,6 +8074,10 @@ impl EbMcp {
                 };
                 // Where the mail comes from and who gets a copy decides where customers' invoices go: always asked.
                 let redirects = args.cc.is_some() || args.bcc.is_some() || args.van_email.is_some();
+                // And what customers read in it goes out later with nobody looking.
+                if args.onderwerp.is_some() || args.bericht.is_some() || args.van_naam.is_some() {
+                    run.always_asks();
+                }
                 this.approve(&run, TOOL, &built, redirects).await?;
                 this.change_done(&run, "PUT", "emailsjabloonab", Some(&built.body))
                     .await
@@ -8392,7 +8452,7 @@ impl EbMcp {
     }
 
     #[tool(
-        description = "Een sjabloon maken. Factuur en offerte: een kopie van een bestaand sjabloon (kopie_van, standaard het eerste actieve); pas de opmaak daarna aan met sjabloon_wijzigen. Aanmaan: een e-mailtekst met onderwerp en bericht. Werkt alleen als de gebruiker schrijven voor het account heeft aangezet; de gebruiker keurt het eerst goed in EB MCP. Vraagt de wijziging akkoord, dan komt er status wacht met een voorstel_id terug: de wijziging gaat door zodra de gebruiker in EB MCP goedkeurt, akkoord_status geeft later de uitkomst, en je kunt intussen verder met ander werk. Doe de aanroep dan niet opnieuw. Heeft de gebruiker wachten in de aanroep aangezet, dan blijft de aanroep eerst hooguit een paar minuten open en geeft hij de uitkomst zelf als de gebruiker in die tijd beslist.",
+        description = "Een sjabloon maken. Een nieuw aanmaansjabloon vraagt altijd akkoord. Factuur en offerte: een kopie van een bestaand sjabloon (kopie_van, standaard het eerste actieve); pas de opmaak daarna aan met sjabloon_wijzigen. Aanmaan: een e-mailtekst met onderwerp en bericht. Werkt alleen als de gebruiker schrijven voor het account heeft aangezet; de gebruiker keurt het eerst goed in EB MCP. Vraagt de wijziging akkoord, dan komt er status wacht met een voorstel_id terug: de wijziging gaat door zodra de gebruiker in EB MCP goedkeurt, akkoord_status geeft later de uitkomst, en je kunt intussen verder met ander werk. Doe de aanroep dan niet opnieuw. Heeft de gebruiker wachten in de aanroep aangezet, dan blijft de aanroep eerst hooguit een paar minuten open en geeft hij de uitkomst zelf als de gebruiker in die tijd beslist.",
         annotations(
             title = "Sjabloon toevoegen",
             read_only_hint = false,
@@ -8423,6 +8483,7 @@ impl EbMcp {
                         .ok_or_else(|| Halt::Error(format!("Een aanmaansjabloon heeft {what} nodig")))
                 };
                 let (onderwerp, bericht) = (given(&args.onderwerp, "een onderwerp")?, given(&args.bericht, "een bericht")?);
+                run.always_asks();
                 Built {
                     body: json!({"naam": naam, "soort": "E", "onderwerp": onderwerp, "tekstEmail": bericht}),
                     title: ours!("Aanmaansjabloon toevoegen: {}", theirs(&naam)),
@@ -8458,7 +8519,7 @@ impl EbMcp {
     }
 
     #[tool(
-        description = "Een sjabloon wijzigen, op soort en id. Aanmaan: naam, onderwerp of bericht. Factuur en offerte: naam, actief of inactief, en de opmaak: geef dan het hele document `opmaak` uit de tool sjabloon terug met je wijzigingen (tekst in content, plaats in x en y, grootte in width en height; nieuwe elementen krijgen een nieuw id). De opmaak wijzigen is een ingrijpende wijziging, want het rekeningnummer op je facturen staat erin: zij vraagt altijd akkoord. De gebruiker ziet per element wat er verandert. Werkt alleen als de gebruiker schrijven voor het account heeft aangezet; de gebruiker keurt de wijziging eerst goed in EB MCP. Vraagt de wijziging akkoord, dan komt er status wacht met een voorstel_id terug: de wijziging gaat door zodra de gebruiker in EB MCP goedkeurt, akkoord_status geeft later de uitkomst, en je kunt intussen verder met ander werk. Doe de aanroep dan niet opnieuw. Heeft de gebruiker wachten in de aanroep aangezet, dan blijft de aanroep eerst hooguit een paar minuten open en geeft hij de uitkomst zelf als de gebruiker in die tijd beslist.",
+        description = "Een sjabloon wijzigen, op soort en id. Aanmaan: naam, onderwerp of bericht (onderwerp en bericht vragen altijd akkoord). Factuur en offerte: naam, actief of inactief, en de opmaak: geef dan het hele document `opmaak` uit de tool sjabloon terug met je wijzigingen (tekst in content, plaats in x en y, grootte in width en height; nieuwe elementen krijgen een nieuw id). De opmaak wijzigen is een ingrijpende wijziging, want het rekeningnummer op je facturen staat erin: zij vraagt altijd akkoord. De gebruiker ziet per element wat er verandert. Werkt alleen als de gebruiker schrijven voor het account heeft aangezet; de gebruiker keurt de wijziging eerst goed in EB MCP. Vraagt de wijziging akkoord, dan komt er status wacht met een voorstel_id terug: de wijziging gaat door zodra de gebruiker in EB MCP goedkeurt, akkoord_status geeft later de uitkomst, en je kunt intussen verder met ander werk. Doe de aanroep dan niet opnieuw. Heeft de gebruiker wachten in de aanroep aangezet, dan blijft de aanroep eerst hooguit een paar minuten open en geeft hij de uitkomst zelf als de gebruiker in die tijd beslist.",
         annotations(
             title = "Sjabloon wijzigen",
             read_only_hint = false,
@@ -8548,6 +8609,10 @@ impl EbMcp {
             }
             let built = Built { body: sjabloon, title: ours!("{} wijzigen: {}", args.soort.naam(), theirs(&old_name)), lines };
             run.also("de opmaak", &json!(layout));
+            // As the text of an e-mail template.
+            if args.onderwerp.is_some() || args.bericht.is_some() {
+                run.always_asks();
+            }
             // The bank account an invoice is paid to stands in its layout, and a mail of an invoice does not show it.
             this.approve(&run, TOOL, &built, layout.is_some()).await?;
             if meta_changed {
@@ -8947,7 +9012,7 @@ const SERVER_START: &str = "Leest de boekhouding in e-Boekhouden van de accounts
 /// The server without Akkoord in de chat: nobody can approve, so only what an account allows without approval runs.
 const SERVER_NO_APPROVAL: &str = "OP DEZE SERVER KAN NIEMAND AKKOORD GEVEN: er is geen venster en akkoord in de chat staat uit. \
      Een wijziging van een soort die op zonder akkoord staat, voert EB MCP meteen uit. Een wijziging die akkoord vraagt, weigert de tool, en er is dan niets gewijzigd: probeer het niet opnieuw en zeg de gebruiker dit in e-Boekhouden zelf te doen of met de EB MCP-app. \
-     Versturen en ingrijpende wijzigingen vragen altijd akkoord en kunnen op deze server dus niet. \
+     Versturen en ingrijpende wijzigingen vragen altijd akkoord, en ook bij zonder akkoord een abonnement dat zichzelf mailt en de tekst van een mailsjabloon: die kunnen op deze server dus niet. \
      Zegt een tool dat de uitkomst onbekend is (een mail of bestand dat mogelijk al weg is), probeer het dan niet opnieuw maar laat de gebruiker eerst kijken.";
 
 const SERVER_APPROVAL_IN_CHAT: &str = "AKKOORD GAAT VIA DE CHAT, EN ALLEEN MET HET JA VAN DE GEBRUIKER. Dat geldt alleen voor boeken en wijzigen: \
@@ -9074,7 +9139,7 @@ impl ServerHandler for EbMcp {
                 "Leest de boekhouding in e-Boekhouden van de accounts die in EB MCP zijn ingelogd. \
                  Wijzigen (relaties, mutaties, bestanden, facturen, offertes, abonnementen, sjablonen, uren en projecten, producten, grootboekrekeningen en kostenplaatsen, importregels, vaste activa, de beginbalans, bedrijfsgegevens) en alles wat e-Boekhouden verlaat (facturen, offertes en aanmaningen mailen, Peppol, het incassobestand) kan alleen voor accounts waar de gebruiker dat heeft aangezet, per soort wijziging: boeken en wijzigen, verwijderen, versturen en ingrijpend; \
                  status zegt per account en per soort of die uit staat, met akkoord of zonder akkoord. Staat een soort uit, dan weigert de tool en zegt hij welke. Met akkoord toont EB MCP elke wijziging eerst aan de gebruiker; \
-                 alles wat mail of een bestand de deur uit doet, crediteren, in bulk factureren of boeken, afboeken, open posten verrekenen, bedrijfsgegevens, automatisch factureren van een abonnement aanzetten en het verwerken van een btw-aangifte vragen altijd akkoord, en verwijderen ook tenzij de gebruiker dat anders heeft gezet. Zo'n tool antwoordt \
+                 alles wat mail of een bestand de deur uit doet, crediteren, in bulk factureren of boeken, afboeken, open posten verrekenen, bedrijfsgegevens, automatisch factureren van een abonnement aanzetten, een abonnement wijzigen dat zichzelf mailt, de tekst van een mailsjabloon en het verwerken van een btw-aangifte vragen altijd akkoord, en verwijderen ook tenzij de gebruiker dat anders heeft gezet. Zo'n tool antwoordt \
                  met status wacht en een voorstel_id, en EB MCP voert de wijziging zelf uit zodra de gebruiker goedkeurt. \
                  Heeft de gebruiker wachten in de aanroep aangezet (status zegt het bij wacht_op_akkoord), dan blijft de aanroep eerst open tot de gebruiker in EB MCP beslist (hooguit een paar minuten) en geeft hij dan de uitkomst zelf: uitgevoerd met het resultaat, of geweigerd; pas als de gebruiker in die tijd niet beslist, komt status wacht. \
                  Doe de aanroep dan niet opnieuw, en ook niet als je client hem afbrak: de wijziging wacht al. \

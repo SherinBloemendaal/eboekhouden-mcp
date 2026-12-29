@@ -3108,9 +3108,6 @@ pub fn factuur_verwerk(id: u64, row: &Value, books: &Books) -> Result<Built, Str
 
 /// What is on for an invoice, besides booking it: how it goes to the customer, and that it is collected. `None`: nothing.
 pub fn factuur_klaar(factuur: &Value) -> Option<Line> {
-    let on = |key: &str| {
-        factuur[key].as_bool() == Some(true) || factuur[key].as_f64().is_some_and(|is| is != 0.0)
-    };
     let marks = [
         ("emailen", "e-mailen"),
         ("printen", "printen"),
@@ -3119,7 +3116,7 @@ pub fn factuur_klaar(factuur: &Value) -> Option<Line> {
     ];
     let on: Vec<Words> = marks
         .into_iter()
-        .filter(|(key, _)| on(key))
+        .filter(|(key, _)| aan(&factuur[*key]))
         .map(|(_, what)| what.words())
         .collect();
     (!on.is_empty()).then(|| line("Staat aan op de factuur", Words::join(on, ", ")))
@@ -3845,7 +3842,7 @@ pub struct AbonnementWijzigenArgs {
     pub niet_factureren: Option<bool>,
     /// E-mailsjabloon voor facturen (id uit emailsjablonen), waarmee e-Boekhouden de facturen van dit abonnement mailt. 0 haalt het weg.
     pub email_sjabloon_id: Option<u64>,
-    /// Automatisch factureren, verwerken en versturen: e-Boekhouden maakt op de prolongatiedatum zelf de factuur, verwerkt hem en mailt hem met het e-mailsjabloon. Aan kan alleen met een e-mailsjabloon. Aanzetten vraagt altijd akkoord, omdat e-Boekhouden daarna zelf facturen mailt.
+    /// Automatisch factureren, verwerken en versturen: e-Boekhouden maakt op de prolongatiedatum zelf de factuur, verwerkt hem en mailt hem met het e-mailsjabloon. Aan kan alleen met een e-mailsjabloon. Aanzetten vraagt altijd akkoord, en zolang het aan staat elke wijziging van het abonnement, omdat e-Boekhouden daarna zelf facturen mailt.
     pub automatisch: Option<bool>,
     /// Opmerking bij het abonnement (alleen intern, komt niet op de factuur). Een lege tekst haalt hem weg; weglaten laat hem staan.
     pub opmerking: Option<String>,
@@ -3863,11 +3860,20 @@ pub struct AbonnementWijzigenArgs {
     pub account: Option<String>,
 }
 
+/// Whether a switch is on in what e-Boekhouden gives: `true` or a number that is not 0. One in another form counts as on, and is asked about.
+pub fn aan(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(on) => *on,
+        Value::Number(on) => on.as_f64() != Some(0.0),
+        Value::String(on) => !matches!(on.trim(), "" | "0" | "false"),
+        Value::Array(_) | Value::Object(_) => true,
+    }
+}
+
 /// Whether e-Boekhouden makes, books and mails the invoices of this subscription by itself.
-fn abonnement_is_automatisch(now: &Value) -> bool {
-    now.get("autoVerwerk")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
+pub fn abonnement_is_automatisch(now: &Value) -> bool {
+    aan(&now["autoVerwerk"])
 }
 
 /// The e-mail template of a subscription that sends its own invoices once this call is through; `None` when it does not. `now` is `None` for
@@ -3972,7 +3978,7 @@ fn kopie_volgens(sjabloon: Option<&Value>) -> Words {
 /// Whether a call turns "Automatisch factureren, verwerken en versturen" on, for a new subscription (`now` is
 /// `None`) or one that did not have it. From then on e-Boekhouden mails invoices by itself, so this always asks
 /// for approval (`Kind::Heavy`), also on an account that books without it. Turning it off, or leaving it on,
-/// sends nothing new out and stays an ordinary change.
+/// stays an ordinary change, that asks as well (`Run::always_asks`).
 pub fn abonnement_gaat_zelf_mailen(automatisch: Option<bool>, now: Option<&Value>) -> bool {
     automatisch == Some(true) && !now.is_some_and(abonnement_is_automatisch)
 }
@@ -4447,9 +4453,7 @@ pub fn abonnementen_factureren(
                 ours!("Regels van abonnement {}", at + 1),
                 crate::listed::items(&whole.items),
             ));
-            let on = |key: &str| {
-                row[key].as_bool() == Some(true) || row[key].as_f64().is_some_and(|is| is != 0.0)
-            };
+            let on = |key: &str| aan(&row[key]);
             // The list has no word of this one, and its own `emailen` can be off beside it.
             let zelf = abonnement_is_automatisch(&whole.abonnement);
             if on("emailen") || zelf {

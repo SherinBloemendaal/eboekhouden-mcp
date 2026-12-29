@@ -44,6 +44,8 @@ mod sign_in;
 /// The same thing in two proposals.
 mod twice;
 
+/// What asks whatever the account allows.
+mod always;
 /// Taking a company away in Gideon.
 mod away;
 /// The cards in the chat, as an app gets them.
