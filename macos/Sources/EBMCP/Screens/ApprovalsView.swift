@@ -173,7 +173,7 @@ struct QueuePane: View {
             if let proposal = queue.first(where: { $0.id == checking }) {
                 StatementSheet(
                     app: app, proposal: proposal, busy: busy[proposal.id],
-                    failure: feedback?.tone == .bad ? feedback?.text : nil,
+                    failure: Binding(get: { feedback?.tone == .bad ? feedback?.text : nil }, set: { if $0 == nil, feedback?.tone == .bad { feedback = nil } }),
                     returning: Binding(get: { returning == proposal.id }, set: { returning = $0 ? proposal.id : nil }), remark: $remark,
                     decide: { decide(proposal, $1, approve: $0) },
                     giveBack: { giveBack(proposal, remark: $0) },

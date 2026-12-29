@@ -109,6 +109,15 @@ import Testing
         #expect(!ticked.isOpen(at: 20.9))
     }
 
+    @Test func theSheetAndTheQueueSpeakOfOneVersion() {
+        #expect(AnswerGate.isWhole(sheet: 2, queue: 2, own: nil))
+        #expect(!AnswerGate.isWhole(sheet: 1, queue: 2, own: nil), "the sheet is behind")
+        #expect(!AnswerGate.isWhole(sheet: 1, queue: 2, own: 1), "also when it was his own")
+        #expect(!AnswerGate.isWhole(sheet: 3, queue: 2, own: nil), "what the third one warns of is not there yet")
+        #expect(!AnswerGate.isWhole(sheet: 3, queue: 1, own: 2), "somebody else made it")
+        #expect(AnswerGate.isWhole(sheet: 3, queue: 2, own: 3))
+    }
+
     /// An answered proposal is gone for a moment before the next one stands there.
     @Test func whatCameInThePlaceOfAnotherIsNews() {
         var gate = AnswerGate()

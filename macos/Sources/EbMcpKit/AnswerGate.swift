@@ -80,6 +80,12 @@ public struct AnswerGate: Equatable, Sendable {
         opens = earlier.map { max($0, now) } ?? now + wait
     }
 
+    /// Whether the sheet of a statement shows one version: its lines come from the core, and what the proposal warns of from the queue,
+    /// that can be a step behind. Only after a change made on the sheet itself (`own`) there is nothing in the queue to wait for.
+    public static func isWhole(sheet: UInt64, queue: UInt64, own: UInt64?) -> Bool {
+        sheet == queue || sheet > queue && sheet == own
+    }
+
     public func isOpen(at now: TimeInterval) -> Bool { opens.map { now >= $0 } ?? false }
 
     /// Whether this press is an answer to `what`.

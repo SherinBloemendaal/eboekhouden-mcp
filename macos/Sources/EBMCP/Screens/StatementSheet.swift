@@ -15,7 +15,7 @@ struct StatementSheet: View {
     let proposal: Proposal
     let busy: QueuePane.Busy?
     /// A failed answer, shown here because the sheet covers the queue's own notice.
-    let failure: String?
+    @Binding var failure: String?
     /// The box "Terug naar", with what is typed in it: the queue has the same one, so it is open in both or in neither.
     @Binding var returning: Bool
     @Binding var remark: String
@@ -51,10 +51,10 @@ struct StatementSheet: View {
     @State private var drawn = StatementTexts.page
 
     private var client: String { proposal.client }
-    /// What the answers are for: nothing as long as a later version waits than the one the sheet shows. The sheet itself can be a step
-    /// ahead of the queue, after a change made here.
+    /// What the answers are for: nothing as long as the lines of the sheet and the warnings of the queue are not of one version.
     private var shown: AnswerGate.Shown? {
-        view.flatMap { $0.revision >= proposal.revision ? AnswerGate.Shown(id: proposal.id, revision: $0.revision) : nil }
+        guard let view, AnswerGate.isWhole(sheet: view.revision, queue: proposal.revision, own: own) else { return nil }
+        return AnswerGate.Shown(id: proposal.id, revision: view.revision)
     }
     /// The version that has to be read: the first, or one that came under the sheet. Nothing while a change made here is on its way,
     /// for that makes a version as well.
@@ -234,7 +234,9 @@ struct StatementSheet: View {
     }
 
     private func answer(_ approve: Bool) {
-        if let shown, desk.takes(shown) { decide(approve, shown) }
+        guard let shown, desk.takes(shown) else { return }
+        error = nil
+        decide(approve, shown)
     }
 
     // MARK: The left side
@@ -489,6 +491,7 @@ struct StatementSheet: View {
         }
         saving = true
         error = nil
+        failure = nil
         Task {
             do {
                 let next = try await app.editStatement(proposal.id, revision: view.revision, change)
