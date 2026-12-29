@@ -172,6 +172,8 @@ pub struct AppState {
     /// Akkoord in de chat (`eb-mcp-server`): there is no window to approve in, so the AI client approves a
     /// waiting change with `akkoord_geven`, and only after the user said yes in the chat. Off in the app.
     chat_approval: AtomicBool,
+    /// What stands before the names of the tools where an app sees them, when something in between renames them.
+    tool_prefix: OnceLock<String>,
     /// `eb-mcp-server`: there is no window, so nobody can approve there. A change that needs approval is then
     /// refused, unless it is one the chat may approve (`chat_approval`, adding and changing only) or one the
     /// AI client asks the user about itself (`client_approval`).
@@ -267,6 +269,7 @@ impl AppState {
             unsure_how_long: AtomicBool::new(false),
             clock: Default::default(),
             chat_approval: AtomicBool::new(false),
+            tool_prefix: OnceLock::new(),
             headless: AtomicBool::new(false),
             client_approval: std::sync::atomic::AtomicU8::new(ClientApproval::Off as u8),
             fresh: AtomicU64::new(crate::again::FRESH.as_millis() as u64),
@@ -342,6 +345,15 @@ impl AppState {
     /// Turns approval through the chat on; set once at the start, before the server takes calls.
     pub fn set_chat_approval(&self, on: bool) {
         self.chat_approval.store(on, Ordering::Relaxed);
+    }
+
+    pub fn tool_prefix(&self) -> &str {
+        self.tool_prefix.get().map_or("", String::as_str)
+    }
+
+    /// Set once at the start (`EB_MCP_TOOL_PREFIX`).
+    pub fn set_tool_prefix(&self, prefix: String) {
+        let _ = self.tool_prefix.set(prefix);
     }
 
     /// Whether EB MCP runs without a window (`eb-mcp-server`).

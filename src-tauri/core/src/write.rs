@@ -1451,6 +1451,25 @@ fn plain_btw(books: &Books, code: &str, soort: Soort) -> Option<i64> {
     (is && soort.btw_code(code) == code).then_some(percentage)
 }
 
+/// The facts of a mutatie that exists, and its lines in words, from the model e-Boekhouden gives. The two as of a proposal to book it.
+pub fn booked(model: &Value, books: &Books) -> Result<Option<(Facts, Vec<Line>)>, String> {
+    let kind = model["mutatie"]["soort"].as_u64();
+    if kind.and_then(Soort::from_nr).is_none() {
+        return Err("Deze soort mutatie (zoals een openingssaldo) kan deze kaart niet tonen. Lees haar met de tool mutatie.".into());
+    }
+    let mutatie = Mutatie::from_model(model)?;
+    let facts = booking_facts(&mutatie.body(None, None), books, None);
+    let mut lines = mutatie.lines(books, None, false);
+    // One that is there on a kind that takes none of us. Each payment names its own.
+    if let Some(relatie) = mutatie
+        .relatie_id
+        .filter(|_| !mutatie.soort.takes_relatie() && !mutatie.soort.is_betaling())
+    {
+        lines.push(line("Relatie", books.relatie_label(relatie)));
+    }
+    Ok(facts.map(|facts| (facts, lines)))
+}
+
 /// The facts of a booking, from its request and nothing else, with the names of what it names looked up. `None` when an amount in it
 /// is no whole number of cents, or it is no booking.
 pub fn booking_facts(body: &Value, books: &Books, bankregel: Option<&Bankregel>) -> Option<Facts> {

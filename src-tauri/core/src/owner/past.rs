@@ -1,8 +1,8 @@
 //! What was booked before for the relation of a booking, for the owner to hold a proposal against (`before` in `docs/BOOKS.md` of
 //! gideon-app). It decides nothing: it is no part of what is shown to be said yes to, and no yes says it.
 //!
-//! It takes up to four calls of the sixty a minute, so it is only read when the owner looks at a proposal, and kept in memory until that
-//! one ends. Whatever is not sure is not said: without it a screen says nothing, and with something wrong the owner would lean on that.
+//! It takes up to four calls of the sixty a minute, so it is only read when the owner looks at a proposal or its card in the chat is asked for
+//! (kaart.rs), and kept in memory until that one ends. Whatever is not sure is not said: without it a screen says nothing, and with something wrong the owner would lean on that.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -19,8 +19,8 @@ use crate::write::{Books, Soort};
 /// How many are given.
 const MOST: usize = 3;
 
-/// Whose name the calls stand under in the request log.
-const CLIENT: &str = "Gideon";
+/// Whose name the calls stand under in the request log, when the owner looks.
+pub const OWNER: &str = "Gideon";
 
 /// What it is asked for. Another version of a proposal that is about the same keeps what was found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,12 +93,12 @@ impl Pasts {
 }
 
 /// Reads it for a proposal that was just looked at, after what was there was forgotten. It does not sign in.
-pub async fn read(state: &AppState, id: u64) {
+pub async fn read(state: &AppState, id: u64, client: &str) {
     let Some(asked) = state.approvals.whole(id).as_ref().and_then(Asked::of) else {
         return;
     };
     let changes = state.pasts.changes.load(Ordering::SeqCst);
-    let found = crate::state::without_signing_in(last(state, asked)).await;
+    let found = crate::state::without_signing_in(last(state, asked, client)).await;
     if let Some((new, last)) = found {
         let past = json!({"new": new, "last": last});
         state.pasts.keep(state, id, (asked, past), changes);
@@ -116,9 +116,9 @@ struct Row {
 ///
 /// Without a period in the query e-Boekhouden gives those of all years, from the first one on, also of one relation: so it was in two
 /// administrations on 28 December 2026, over four years. So an empty list is one of a relation that is new.
-async fn last(state: &AppState, asked: Asked) -> Option<(bool, Vec<Value>)> {
+async fn last(state: &AppState, asked: Asked, client: &str) -> Option<(bool, Vec<Value>)> {
     let query = crate::tools::mutations_of(asked.relation);
-    let list = get(state, asked.account, "mutatie/gridtable", &query).await?;
+    let list = get(state, asked.account, "mutatie/gridtable", &query, client).await?;
     let list = crate::tools::named_rows(list);
     let none = list.get("rowCount").and_then(Value::as_u64) == Some(0);
     let list = list.get("data")?.as_array()?;
@@ -148,7 +148,7 @@ async fn last(state: &AppState, asked: Asked) -> Option<(bool, Vec<Value>)> {
     let books = state.books_of(asked.account)?;
     let each = rows
         .iter()
-        .map(|row| ledgers(state, asked.account, &books, row.number));
+        .map(|row| ledgers(state, asked.account, &books, row.number, client));
     let ledgers: Option<Vec<_>> = futures_util::future::join_all(each)
         .await
         .into_iter()
@@ -171,8 +171,16 @@ async fn ledgers(
     account: Uuid,
     books: &Books,
     number: u64,
+    client: &str,
 ) -> Option<Vec<Value>> {
-    let model = get(state, account, &format!("mutatie/nr/{number}/model"), &[]).await?;
+    let model = get(
+        state,
+        account,
+        &format!("mutatie/nr/{number}/model"),
+        &[],
+        client,
+    )
+    .await?;
     let mut ids = Vec::new();
     for line in model.get("mutatieRegels")?.as_array()? {
         let id = line.get("tegenRekening")?.as_u64()?;
@@ -192,7 +200,8 @@ async fn get(
     account: Uuid,
     path: &str,
     query: &[(String, String)],
+    client: &str,
 ) -> Option<Value> {
-    let call = state.api_get(account, path, query, None, CLIENT).await;
+    let call = state.api_get(account, path, query, None, client).await;
     call.ok().then_some(call.json).flatten()
 }
