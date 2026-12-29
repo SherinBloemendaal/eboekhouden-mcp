@@ -145,7 +145,7 @@ struct StatementSheet: View {
                         }
                     }
                 } else if changed {
-                    Text("Dit voorstel is veranderd terwijl je het bekeek. Hieronder staat hoe het nu is.").fontWeight(.semibold)
+                    Text("Dit voorstel is veranderd terwijl je het bekeek. Hierboven staat hoe het nu is.").fontWeight(.semibold)
                 }
                 WarningLines(proposal: proposal)
             }

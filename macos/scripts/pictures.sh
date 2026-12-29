@@ -34,7 +34,7 @@ picture() {
     rm -f "$out/$name.png"
     # A second try for a runner that is slow to show the first window.
     local after
-    for after in 3 8; do
+    for after in "${first:-3}" 8; do
         if env ${window:+"EB_MCP_PICTURE_WINDOW=$window"} EB_MCP_PICTURE="$out/$name.png" EB_MCP_PICTURE_LOOK="$look" \
             EB_MCP_PICTURE_AFTER="$after" DYLD_INSERT_LIBRARIES="$helper/pictures.dylib" \
             "$app" --demo -ApplePersistenceIgnoreState YES "$@" >/dev/null 2>&1 && [ -s "$out/$name.png" ]; then
@@ -54,8 +54,9 @@ for look in light dark; do
     picture "approvals-files-$look" "$look" "" --screen approvals --scene files
     picture "approvals-history-$look" "$look" "" --screen approvals --pane history
     picture "approvals-statement-$look" "$look" "" --screen approvals --pane statement
-    picture "approvals-changed-$look" "$look" "" --screen approvals --pane statement --changes
-    picture "approvals-changing-$look" "$look" "" --screen approvals --pane statement --changes often
+    # It changes after two seconds, and the answers wait after that.
+    first=6 picture "approvals-changed-$look" "$look" "" --screen approvals --pane statement --changes
+    first=6 picture "approvals-changing-$look" "$look" "" --screen approvals --pane statement --changes often
     picture "requests-wait-$look" "$look" "" --screen requests --pane wait
     picture "requests-answer-$look" "$look" "" --screen requests --pane answer
     picture "accounts-updated-$look" "$look" "" --screen accounts --updated

@@ -124,7 +124,8 @@ final class AppModel {
     /// `--demo --changes`: not by the sheet, so it comes under it as a change of a client does.
     private func changeStatement(_ changes: Launch.Changes) async {
         var included = false
-        try? await Task.sleep(for: .seconds(1))
+        // The sheet has to be open and read by then.
+        try? await Task.sleep(for: .seconds(2))
         while let statement = approvals.first(where: { $0.statement != nil }) {
             _ = try? core.approvalStatementEdit(id: statement.id, revision: statement.revision, edit: .tick(lines: [2], included: included))
             reload()
