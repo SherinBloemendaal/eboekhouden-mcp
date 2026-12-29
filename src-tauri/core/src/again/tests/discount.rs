@@ -182,3 +182,40 @@ async fn a_yes_is_for_the_discount_that_was_shown() {
     let words = format!("{:?}", now.lines);
     assert!(words.contains("was 10%, is nu 50%"), "{words}");
 }
+
+/// What an answer tells of it names the lines as the proposal does.
+#[tokio::test]
+async fn a_change_of_more_lines_is_told_as_it_was_shown() {
+    let all = |korting: u64| -> Value {
+        let mut regels = regels();
+        regels.as_array_mut().unwrap().iter_mut().for_each(|regel| {
+            regel["korting"] = json!(korting);
+            regel["kortingIsPerc"] = json!(true);
+        });
+        regels
+    };
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    fake.answer("GET factuuritem/griditems", all(10));
+    let talk = fake.talk().await;
+    let id = talk.call("factuur_mailen", mail()).await.id();
+    fake.answer("GET factuuritem/griditems", all(50));
+    assert!(fake.state.approvals.decide(id, true, now_ms()));
+    waits_again(&fake.state, id).await;
+    let status = talk
+        .call("akkoord_status", json!({"voorstel_id": id}))
+        .await;
+    assert!(
+        status.text.contains("Korting op regels 1 t/m 3"),
+        "{}",
+        status.text
+    );
+    assert!(!status.text.contains("van Korting"), "{}", status.text);
+    let open = Open::new(fake).await;
+    let one = open.proposal(id).await;
+    let differs = one["stopped"]["differs"].as_array().unwrap();
+    let discount = differs.iter().find(|one| one["was"] == "10%").unwrap();
+    assert_eq!(
+        (&discount["label"], &discount["now"]),
+        (&json!("Korting op regels 1 t/m 3"), &json!("50%"))
+    );
+}

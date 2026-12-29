@@ -109,7 +109,7 @@ pub struct InvoiceMail {
     pub bcc: Option<Address>,
     pub subject: String,
     pub text: String,
-    /// What stands beside the text: where its links go, and what a mail program may not show.
+    /// What stands beside the text: that an UBL goes along, the discounts on the invoice, where its links go, and what a mail program may not show.
     pub notes: Vec<crate::approvals::Line>,
 }
 

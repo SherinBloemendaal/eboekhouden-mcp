@@ -199,15 +199,22 @@ pub fn discounts(regels: &Value, of: &Words) -> Vec<Line> {
             None => same.push((much, vec![at + 1])),
         }
     }
-    let said = |(much, mut places): (Words, Vec<usize>)| {
-        let last = places.pop().unwrap_or_default();
-        let at = match places.is_empty() {
-            true => ours!("regel {}", last),
-            false => {
-                let first: Vec<Words> = places.iter().map(|at| ours!("{}", *at)).collect();
-                ours!("regels {} en {}", Words::join(first, ", "), last)
+    let said = |(much, places): (Words, Vec<usize>)| {
+        // Never with a comma: an answer turns a label around there (`Words::from_the_inside_out`).
+        let mut runs: Vec<(usize, usize)> = Vec::new();
+        for at in &places {
+            match runs.last_mut() {
+                Some((_, last)) if *last + 1 == *at => *last = *at,
+                _ => runs.push((*at, *at)),
             }
+        }
+        let run = |(first, last): (usize, usize)| match last - first {
+            0 => ours!("{}", first),
+            1 => ours!("{} en {}", first, last),
+            _ => ours!("{} t/m {}", first, last),
         };
+        let which = Words::join(runs.into_iter().map(run).collect::<Vec<_>>(), " en ");
+        let at = ours!("regel{} {}", if places.len() > 1 { "s" } else { "" }, which);
         line(ours!("Korting op {}{}", at, of), much)
     };
     same.into_iter().map(said).collect()
@@ -293,7 +300,7 @@ mod tests {
             .map(|line| (line.label.to_string(), line.value.to_string()))
             .collect();
         let is = [
-            ("regels 1, 12 en 15", "10%"),
+            ("regels 1 en 12 en 15", "10%"),
             ("regel 3", "15,00"),
             ("regel 6", "2,5%"),
             ("regel 7", "«op verzoek»"),
@@ -306,6 +313,22 @@ mod tests {
             said,
             is.map(|(at, much)| (format!("Korting op {at}"), much.to_owned()))
         );
+        let ten = |places: &[usize]| -> String {
+            let regels: Value = (1..=9)
+                .map(|at| json!({"korting": if places.contains(&at) { 10 } else { 0 }}))
+                .collect();
+            let said = discounts(&regels, &Words::default());
+            assert_eq!(said.len(), 1);
+            said[0].label.to_string()
+        };
+        for (places, is) in [
+            (&[1, 2][..], "regels 1 en 2"),
+            (&[1, 2, 3], "regels 1 t/m 3"),
+            (&[1, 2, 4], "regels 1 en 2 en 4"),
+            (&[1, 3, 4, 5, 9], "regels 1 en 3 t/m 5 en 9"),
+        ] {
+            assert_eq!(ten(places), format!("Korting op {is}"));
+        }
         for none in [json!([]), json!(null), json!({"korting": 10})] {
             assert!(discounts(&none, &Words::default()).is_empty());
         }
