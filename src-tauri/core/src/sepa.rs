@@ -1,7 +1,7 @@
 //! The files e-Boekhouden makes for the bank, held against what the user said yes to. The program that makes them gets no list and gives none
 //! back, so what is in the file is the only word of what will be moved.
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::words::theirs;
 
@@ -69,6 +69,47 @@ pub fn iban_schoon(value: &str) -> String {
         .filter(|c| !c.is_whitespace() && *c != '.')
         .flat_map(char::to_uppercase)
         .collect()
+}
+
+/// The account something is collected from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Debited {
+    From(String),
+    /// The invoice or the subscription has one of its own, that of its mandate, and its relatie another. Which one e-Boekhouden takes is not known.
+    Either {
+        own: String,
+        relatie: String,
+    },
+    Unknown,
+}
+
+/// `record`: the invoice or the subscription.
+pub fn debited(record: &Value, relatie: &Value) -> Debited {
+    let iban = |of: &Value, key: &str| iban_schoon(of[key].as_str().unwrap_or_default());
+    let (own, relatie) = (iban(record, "rekening"), iban(relatie, "iban"));
+    match (own.is_empty(), relatie.is_empty()) {
+        (true, true) => Debited::Unknown,
+        (true, false) => Debited::From(relatie),
+        (false, false) if own != relatie => Debited::Either { own, relatie },
+        (false, _) => Debited::From(own),
+    }
+}
+
+/// The days a direct debit file asks the bank to collect on that are not this one (`2026-12-30`). None when it cannot be read or names no day.
+pub fn other_days(bytes: &[u8], day: &str) -> Option<Vec<String>> {
+    let text = String::from_utf8_lossy(bytes);
+    let xml = roxmltree::Document::parse(text.trim_start_matches('\u{feff}')).ok()?;
+    let mut days: Vec<String> = xml
+        .descendants()
+        .filter(|n| n.tag_name().name() == "ReqdColltnDt")
+        .map(|n| n.text().unwrap_or_default().trim().to_owned())
+        .collect();
+    if days.is_empty() {
+        return None;
+    }
+    days.retain(|one| one != day);
+    days.dedup();
+    Some(days)
 }
 
 /// Whether a SEPA file moves what was shown: from or to the own IBAN, at each other IBAN the same amount in all, in euro, and at no other one.
@@ -172,13 +213,22 @@ pub fn holds(
             read += 1;
         }
     }
+    // What a mandate was before it changed is told beside a debit, with the account it was of. Nothing is collected from there.
+    let before = xml
+        .descendants()
+        .filter(|n| order == Order::Collect && n.tag_name().name() == "IBAN")
+        .filter(|n| {
+            n.ancestors()
+                .any(|over| over.tag_name().name() == "AmdmntInfDtls")
+        })
+        .count();
     // Nothing outside those places is a payment, a batch or an account: no account for the costs either.
     if read != count(as_is.one)
         || read != count(as_is.other)
         || read != count("InstdAmt")
         || batches.len() != count("PmtInf")
         || batches.len() != count(as_is.own)
-        || batches.len() + read != count("IBAN")
+        || batches.len() + read + before != count("IBAN")
     {
         return Err(onleesbaar());
     }
@@ -241,5 +291,121 @@ pub fn holds(
         Ok(())
     } else {
         Err(wrong.join("; "))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OWN: &str = "NL20INGB0001234567";
+    const EIK: &str = "NL91ABNA0417164300";
+    const OOST: &str = "NL02ABNA0123456789";
+    const CONTRACT: &str = "NL00ZZZ123456780000";
+
+    fn debit(iban: &str, amount: &str, more: &str) -> String {
+        format!(
+            "<DrctDbtTxInf><InstdAmt Ccy=\"EUR\">{amount}</InstdAmt><DrctDbtTx><MndtRltdInf><MndtId>M1</MndtId>{more}</MndtRltdInf></DrctDbtTx><DbtrAcct><Id><IBAN>{iban}</IBAN></Id></DbtrAcct></DrctDbtTxInf>"
+        )
+    }
+
+    fn batch(day: &str, debits: &str) -> String {
+        format!(
+            "<PmtInf><ReqdColltnDt>{day}</ReqdColltnDt><CdtrAcct><Id><IBAN>{OWN}</IBAN></Id></CdtrAcct><CdtrSchmeId><Id><PrvtId><Othr><Id>{CONTRACT}</Id></Othr></PrvtId></Id></CdtrSchmeId>{debits}</PmtInf>"
+        )
+    }
+
+    fn file(batches: &str) -> String {
+        format!("<Document><CstmrDrctDbtInitn><GrpHdr/>{batches}</CstmrDrctDbtInitn></Document>")
+    }
+
+    fn collects(file: &str, asked: &[(&str, i64)]) -> Result<(), String> {
+        let asked: Vec<Payment> = asked
+            .iter()
+            .map(|(iban, cents)| Payment {
+                iban: (*iban).to_owned(),
+                cents: *cents,
+            })
+            .collect();
+        holds(file.as_bytes(), Order::Collect, OWN, Some(CONTRACT), &asked)
+    }
+
+    #[test]
+    fn a_direct_debit_is_right_however_it_is_put_together() {
+        let day = "2026-12-30";
+        let asked = [(EIK, 12_100), (OOST, 6_050)];
+        // In two batches, as a first and a later debit are.
+        let two = batch(day, &debit(EIK, "121.00", "")) + &batch(day, &debit(OOST, "60.50", ""));
+        assert_eq!(collects(&file(&two), &asked), Ok(()));
+        // Two invoices of one relatie as one.
+        let one = batch(day, &(debit(EIK, "121.00", "") + &debit(OOST, "60.50", "")));
+        let apart = [(EIK, 10_000), (EIK, 2_100), (OOST, 6_050)];
+        assert_eq!(collects(&file(&one), &apart), Ok(()));
+        // The mandate was of another account before. That one is told, and nothing is collected from it.
+        let moved = "<AmdmntInd>true</AmdmntInd><AmdmntInfDtls><OrgnlDbtrAcct><Id><IBAN>NL39RABO0300065264</IBAN></Id></OrgnlDbtrAcct></AmdmntInfDtls>";
+        let changed = batch(day, &debit(EIK, "121.00", moved));
+        assert_eq!(collects(&file(&changed), &asked[..1]), Ok(()));
+        let from_there = changed.replace(EIK, "NL39RABO0300065264");
+        assert!(collects(&file(&from_there), &asked[..1]).is_err());
+    }
+
+    #[test]
+    fn a_direct_debit_of_anything_else_is_wrong() {
+        let day = "2026-12-30";
+        let right = debit(EIK, "121.00", "");
+        let asked = [(EIK, 12_100)];
+        for (debits, why) in [
+            (right.replace("EUR", "USD"), "niet in euro"),
+            // They come to the right sum together.
+            (
+                debit(EIK, "122.00", "") + &debit(EIK, "-1.00", ""),
+                "een bedrag van € -1,00",
+            ),
+            (
+                debit(EIK, "121.00", "<X><IBAN>NL1</IBAN></X>"),
+                "niet lezen",
+            ),
+            (right.clone() + &debit(OOST, "0.01", ""), OOST),
+        ] {
+            let said = collects(&file(&batch(day, &debits)), &asked).unwrap_err();
+            assert!(said.contains(why), "{why}: {said}");
+        }
+        assert_eq!(collects(&file(&batch(day, &right)), &asked), Ok(()));
+    }
+
+    #[test]
+    fn says_on_which_other_days_it_collects() {
+        let days = |batches: &str| other_days(file(batches).as_bytes(), "2026-12-30");
+        let right = batch("2026-12-30", "");
+        assert_eq!(days(&right), Some(vec![]));
+        assert_eq!(
+            days(&(right + &batch("2027-01-02", ""))),
+            Some(vec!["2027-01-02".to_owned()])
+        );
+        assert_eq!(days("<PmtInf/>"), None);
+        assert_eq!(other_days(b"no file", "2026-12-30"), None);
+    }
+
+    #[test]
+    fn the_account_of_a_debit_is_known_or_not() {
+        let of = |own: &str, relatie: &str| {
+            debited(&json!({"rekening": own}), &json!({"iban": relatie}))
+        };
+        assert_eq!(of("", EIK), Debited::From(EIK.into()));
+        assert_eq!(of(EIK, ""), Debited::From(EIK.into()));
+        assert_eq!(of("nl91 abna 0417 1643 00", EIK), Debited::From(EIK.into()));
+        assert_eq!(
+            of(OOST, EIK),
+            Debited::Either {
+                own: OOST.into(),
+                relatie: EIK.into()
+            }
+        );
+        assert_eq!(of(" ", ""), Debited::Unknown);
+        // Of a mutatie it is the number of a ledger.
+        assert_eq!(
+            debited(&json!({"rekening": 1300}), &json!({"iban": EIK})),
+            Debited::From(EIK.into())
+        );
     }
 }

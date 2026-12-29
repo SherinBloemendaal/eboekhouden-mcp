@@ -161,20 +161,21 @@ The 10 seconds count from the first of the reads that decide (the invoice of a m
 
 Of `facturen_mailen` the mails go one by one, and each invoice, the first one too, is read once more right before its own mail.
 Of `betaalbestand_maken` and `aanmaning_versturen` the open amounts are read once more after the last relatie; with many relaties the first IBANs and addresses are as old
-as it takes to read them all. A reminder that takes the invoices along reads each of them after that, and the 10 seconds count from the open amounts on. So at most five go at once. `incassobestand_maken` reads of each invoice whose IBAN it is before it looks at the list once more, for 20 at most, and
-`abonnementen_factureren` the lines and the relatie of each subscription, for 20 at most: of more its card says that the lines are not part of the yes.
+as it takes to read them all. A reminder that takes the invoices along reads each of them after that, and the 10 seconds count from the open amounts on. So at most five go at once. `incassobestand_maken` reads of each invoice which IBAN it is collected from before it looks at the list once more, for 20 at most, and
+`abonnementen_factureren` each subscription with its lines and its relatie, for 15 at most (three reads each, of the sixty a minute): of more its card says that these are not part of the yes.
 `uren_bij_factuur` reads the prices of the hours and the invoice last. Everything else that takes several requests is looked at once, before the first.
 
 The 10 seconds hold for each mail of `facturen_mailen`, not only for the first.
-
-**So is the direct debit file** (`incassobestand_maken`), and e-Boekhouden puts in it what is ready at that moment. EB MCP holds it against the IBAN of
-each relatie, the amounts, the own account and the contract id that were shown (`core/src/sepa.rs`), and keeps no file that says something else. That
-e-Boekhouden takes the IBAN from the relatie is not seen: when it does not, no file is kept, and the user hears which IBAN stands in it.
 
 **The payment file itself is made by e-Boekhouden.** EB MCP fetches it and compares what goes to each IBAN, in whole cents, and the
 account it is paid from, with what was shown. When it is something else, or the file cannot be read, it is not
 saved and does not go to ING, and the user hears which IBAN and amount, that the file and the note of the payment order do stand at e-Boekhouden, and where. Its manual names no way to take them away, so the sentence says to ask e-Boekhouden. A file that could not be fetched does not go to ING
 either.
+
+**So is the direct debit file** (`incassobestand_maken`), and e-Boekhouden puts in it what is ready at that moment. EB MCP holds it against the IBAN,
+the amounts, the own account and the contract id that were shown (`core/src/sepa.rs`), and keeps no file that says something else. The IBAN is that of the
+invoice or subscription itself (`rekening`) or of its relatie. Which one e-Boekhouden takes is not seen: when both are there and differ, no file is made, and
+the card of a subscription names both. A file with another day of collection is kept, and the answer says which day.
 
 The file is read by an XML parser. Each batch has exactly one account it is paid from and each payment exactly one it goes to, an IBAN
 and nothing beside it, and no other IBAN stands anywhere in the file; one amount and one payment order, with nothing beside them; the currency is what `Ccy` says; an amount of zero or less is refused, since it could take away from another payment

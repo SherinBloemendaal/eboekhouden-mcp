@@ -11,6 +11,7 @@ use serde_json::{Map, Value, json};
 
 use crate::approvals::{Line, line};
 use crate::facts::{self, Cents, Facts};
+use crate::sepa::{Debited, debited};
 use crate::tools::{dashed, parse_date};
 use crate::words::{Said, Words, figures, theirs, theirs_or};
 
@@ -4204,14 +4205,26 @@ fn abonnement_gestopt(row: &Value, vandaag: Date) -> bool {
     })
 }
 
-/// What a subscription has that the list does not say: its lines, and its relatie, who is mailed or collected from.
+/// The addresses e-Boekhouden has with a relatie, for what it mails by itself: that for invoices, and the general one.
+pub fn mailadressen(relatie: &Value) -> Words {
+    let address = |key: &str| relatie[key].as_str().unwrap_or_default().trim();
+    let (invoices, general) = (address("emailFactuur"), address("email"));
+    match (invoices.is_empty(), general.is_empty()) {
+        (true, true) => "geen e-mailadres bij de relatie".words(),
+        (true, false) => theirs(general),
+        (false, _) => ours!("{} (voor facturen)", theirs(invoices)),
+    }
+}
+
+/// What a subscription has that the list does not say: itself, its lines, and its relatie, who is mailed or collected from.
 pub struct WholeAbonnement {
+    pub abonnement: Value,
     pub items: Value,
     pub relatie: Value,
 }
 
-/// The most subscriptions that are read whole: two reads for each and one for each relatie, of the sixty a minute.
-pub const MOST_WHOLE: usize = 20;
+/// The most subscriptions that are read whole: with a relatie each three reads, and six for the lists, of the sixty a minute.
+pub const MOST_WHOLE: usize = 15;
 
 /// The subscriptions a call would take now, or why that cannot be said.
 pub fn abonnementen_van(
@@ -4258,6 +4271,7 @@ pub fn abonnementen_factureren(
         "Abonnementen",
         ours!("alle {} met {}", aantal, venster.naam()),
     )];
+    let mut automatisch = false;
     for (at, row) in taken.iter().enumerate() {
         lines.push(line(
             ours!("Abonnement {}", at + 1),
@@ -4280,29 +4294,48 @@ pub fn abonnementen_factureren(
             let on = |key: &str| {
                 row[key].as_bool() == Some(true) || row[key].as_f64().is_some_and(|is| is != 0.0)
             };
-            if on("incasso") {
-                let iban = whole.relatie["iban"].as_str().unwrap_or_default().trim();
+            // The list has no word of this one, and its own `emailen` can be off beside it.
+            let zelf = abonnement_is_automatisch(&whole.abonnement);
+            if on("emailen") || zelf {
+                let to = mailadressen(&whole.relatie);
                 lines.push(line(
-                    ours!("Incasso van abonnement {}", at + 1),
-                    theirs_or(iban, "geen IBAN bij de relatie"),
+                    ours!("Mail van abonnement {}", at + 1),
+                    if zelf {
+                        ours!("{}. LET OP: dit abonnement staat op automatisch factureren, verwerken en versturen", to)
+                    } else {
+                        to
+                    },
                 ));
+            }
+            automatisch |= zelf;
+            if on("incasso") {
+                let from = match debited(&whole.abonnement, &whole.relatie) {
+                    Debited::From(iban) => theirs(iban),
+                    Debited::Either { own, relatie } => ours!(
+                        "{} staat bij het abonnement en {} bij de relatie; welke van de twee e-Boekhouden neemt weet EB MCP niet",
+                        theirs(own),
+                        theirs(relatie)
+                    ),
+                    Debited::Unknown => "geen IBAN bij het abonnement of de relatie".words(),
+                };
+                lines.push(line(ours!("Incasso van abonnement {}", at + 1), from));
             }
         }
     }
     if whole.is_empty() {
         lines.push(line(
-            "Niet gelezen",
-            ours!("de regels van de abonnementen en de rekening voor incasso: dat kan van hoogstens {}. Je akkoord geldt voor de bedragen, datums en namen hierboven; wat er op een regel staat kan intussen anders zijn", MOST_WHOLE),
+            "Let op",
+            ours!("niet gelezen zijn de regels van de abonnementen, of ze zichzelf versturen, het mailadres en de rekening voor incasso: dat kan van hoogstens {}. Je akkoord geldt voor de bedragen, datums en namen hierboven; wat er op een regel staat kan intussen anders zijn", MOST_WHOLE),
         ));
     }
     lines.extend([
         line("Factuurdatum", dutch(datum)),
         line(
             "Boeken",
-            if boeken {
-                "meteen als mutatie"
-            } else {
-                "nog niet"
+            match (boeken, automatisch) {
+                (true, _) => "meteen als mutatie",
+                (false, false) => "nog niet",
+                (false, true) => "nog niet, maar van een abonnement dat op automatisch verwerken staat weet EB MCP niet of e-Boekhouden het toch doet",
             },
         ),
         line(
@@ -6263,13 +6296,15 @@ mod tests {
         let regel = |n: u64| json!([{"omschrijving": format!("Hosting van site {n}"), "aantal": 1, "prijsExcl": 13.5, "korting": 10}, {"omschrijving": "Domein", "aantal": 2, "prijsExcl": 1}]);
         let whole: Vec<WholeAbonnement> = (1..=3)
             .map(|n| WholeAbonnement {
+                abonnement: json!({"autoVerwerk": n == 1, "rekening": if n == 3 { "NL02 ABNA 0123 4567 89" } else { "" }}),
                 items: regel(n),
-                relatie: json!({"iban": if n == 1 { "NL91ABNA0417164300" } else { "" }}),
+                relatie: json!({"iban": if n == 2 { "" } else { "NL91ABNA0417164300" }, "email": "info@deeik.example", "emailFactuur": if n == 1 { "facturen@deeik.example" } else { "" }}),
             })
             .collect();
         let mut collects = taken.clone();
         collects[1]["incasso"] = json!(1);
         collects[2]["incasso"] = json!(true);
+        collects[2]["emailen"] = json!(1);
         let with_debits =
             abonnementen_factureren(&args, &collects, &whole, vandaag, &books()).unwrap();
         let said = |label: &str| {
@@ -6287,16 +6322,31 @@ mod tests {
         );
         assert_eq!(
             said("Incasso van abonnement 2").unwrap(),
-            "geen IBAN bij de relatie"
+            "geen IBAN bij het abonnement of de relatie"
         );
-        assert_eq!(said("Niet gelezen"), None);
+        assert_eq!(
+            said("Incasso van abonnement 3").unwrap(),
+            "«NL02ABNA0123456789» staat bij het abonnement en «NL91ABNA0417164300» bij de relatie; welke van de twee e-Boekhouden neemt weet EB MCP niet"
+        );
+        // The list says of the first that mail is off, and it sends itself all the same.
+        assert_eq!(
+            said("Mail van abonnement 1").unwrap(),
+            "«facturen@deeik.example» (voor facturen). LET OP: dit abonnement staat op automatisch factureren, verwerken en versturen"
+        );
+        assert_eq!(said("Mail van abonnement 2"), None);
+        assert_eq!(
+            said("Mail van abonnement 3").unwrap(),
+            "«info@deeik.example»"
+        );
+        assert!(said("Boeken").unwrap().starts_with("nog niet, maar"));
+        assert_eq!(said("Let op"), None);
         // Too many to read: then the card says what the yes is not for.
         let built = abonnementen_factureren(&args, &taken, &[], vandaag, &books()).unwrap();
         assert!(
             built
                 .lines
                 .iter()
-                .any(|line| line.label == "Niet gelezen" && line.value.contains("hoogstens 20"))
+                .any(|line| line.label == "Let op" && line.value.contains("hoogstens 15"))
         );
         // Each of them by name, and not the one whose time has not come.
         for n in [1, 2, 3] {

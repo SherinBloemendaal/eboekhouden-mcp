@@ -6,6 +6,7 @@
 //! web app (the public bundle) and the live capture, as written at each builder.
 
 use super::*;
+use crate::sepa::{Debited, debited};
 use std::collections::HashMap;
 
 pub(super) mod bodies;
@@ -93,8 +94,8 @@ impl EbMcp {
 }
 
 impl EbMcp {
-    /// The account each invoice that is ready is collected from, by the number of the invoice: the IBAN of its relatie. The list has no relatie,
-    /// so it goes by the invoice.
+    /// The account each invoice that is ready is collected from, by the number of the invoice (`sepa::debited`). The list has no relatie, so it
+    /// goes by the invoice.
     async fn incasso_rekeningen(
         &self,
         run: &Run,
@@ -110,7 +111,7 @@ impl EbMcp {
         let ids = self
             .factuur_ids_of(run, &nummers.iter().map(String::as_str).collect::<Vec<_>>())
             .await?;
-        let mut ibans: HashMap<u64, String> = HashMap::new();
+        let mut relaties: HashMap<u64, Value> = HashMap::new();
         let mut found = HashMap::new();
         for (nummer, ids) in nummers.into_iter().zip(ids) {
             let which = ids.into_iter().collect::<Vec<_>>();
@@ -121,26 +122,33 @@ impl EbMcp {
                     which.len()
                 ));
             };
-            let relatie_id = id_of(
-                &self
-                    .fetch(run, &format!("factuur/{id}"), Vec::new())
-                    .await?,
-                "relatieId",
-            )
-            .unwrap_or(0);
-            if let std::collections::hash_map::Entry::Vacant(slot) = ibans.entry(relatie_id) {
-                let relatie = self
-                    .fetch(run, &format!("relatie/{relatie_id}"), Vec::new())
-                    .await?;
-                slot.insert(crate::sepa::iban_schoon(&s(&relatie, "iban")));
+            let factuur = self
+                .fetch(run, &format!("factuur/{id}"), Vec::new())
+                .await?;
+            let relatie_id = id_of(&factuur, "relatieId").unwrap_or(0);
+            if let std::collections::hash_map::Entry::Vacant(slot) = relaties.entry(relatie_id) {
+                slot.insert(
+                    self.fetch(run, &format!("relatie/{relatie_id}"), Vec::new())
+                        .await?,
+                );
             }
-            let iban = ibans[&relatie_id].clone();
-            if iban.is_empty() {
-                return Err(format!(
-                    "Bij de relatie van factuur {} staat geen IBAN in e-Boekhouden, dus van welke rekening er wordt geïncasseerd is niet te laten zien. Er is geen incassobestand gemaakt.",
-                    theirs(&nummer)
-                ));
-            }
+            let iban = match debited(&factuur, &relaties[&relatie_id]) {
+                Debited::From(iban) => iban,
+                Debited::Either { own, relatie } => {
+                    return Err(format!(
+                        "Bij factuur {} staat rekening {} en bij de relatie {}. Van welke van de twee e-Boekhouden incasseert is niet te laten zien, dus er is geen incassobestand gemaakt. Zet ze gelijk, of maak het bestand in e-Boekhouden zelf.",
+                        theirs(&nummer),
+                        theirs(own),
+                        theirs(relatie)
+                    ));
+                }
+                Debited::Unknown => {
+                    return Err(format!(
+                        "Bij factuur {} en de relatie ervan staat geen IBAN in e-Boekhouden, dus van welke rekening er wordt geïncasseerd is niet te laten zien. Er is geen incassobestand gemaakt.",
+                        theirs(&nummer)
+                    ));
+                }
+            };
             found.insert(nummer, iban);
         }
         Ok(found)
@@ -686,9 +694,22 @@ impl EbMcp {
                 // e-Boekhouden got no list, so what is in the file is held against what was shown before anybody has it.
                 Some((bytes, _)) if call.ok() => match incasso_klopt(&bytes, &built.body, &debits).map(|()| write_new(&dir, safe, &bytes)) {
                     Err(why) => Err(Halt::Error(format!(
-                        "Het incassobestand dat e-Boekhouden maakte is niet wat er is goedgekeurd: {why}. EB MCP heeft het niet opgeslagen. Het staat wel in e-Boekhouden, onder Facturen > Incassobestand > Oude incassobestanden: bied het niet bij de bank aan voor je het hebt nagekeken."
+                        "EB MCP heeft incassobestand {} van e-Boekhouden nagekeken en niet opgeslagen: {why}. Het staat wel in e-Boekhouden, onder Facturen > Incassobestand > Oude incassobestanden: bied het niet bij de bank aan voor je het hebt nagekeken. De facturen staan nu niet meer klaar voor incasso, dus een nieuw bestand neemt ze niet vanzelf mee: tot er een goed bestand bij de bank ligt, wordt er niets geïncasseerd.",
+                        theirs(safe)
                     ))),
-                    Ok(Ok(target)) => Ok(json!({"gemaakt": true, "bestand": safe, "pad": target.to_string_lossy(), "bytes": bytes.len()})),
+                    Ok(Ok(target)) => {
+                        let mut done = json!({"gemaakt": true, "bestand": safe, "pad": target.to_string_lossy(), "bytes": bytes.len()});
+                        // The bank collects on the day in the file. Whether e-Boekhouden may move it is not known, and the file waits for the user.
+                        let days = crate::sepa::other_days(&bytes, &dashed(uitvoer));
+                        if days.as_ref().is_none_or(|days| !days.is_empty()) {
+                            let is = days.map_or_else(|| "geen datum".to_owned(), |days| theirs(days.join(", ")).to_string());
+                            done["let_op"] = json!(format!(
+                                "In het bestand staat {is} als dag van incasso, en niet {}. Kijk dat na voor je het bij de bank aanbiedt.",
+                                dutch(uitvoer)
+                            ));
+                        }
+                        Ok(done)
+                    }
                     Ok(Err(e)) => Ok(json!({"gemaakt": true, "bestand": safe, "let_op": format!("Het bestand is niet op te slaan in {}: {e}. {manual}", dir.display())})),
                 },
                 _ => Ok(json!({"gemaakt": true, "bestand": safe, "let_op": format!(

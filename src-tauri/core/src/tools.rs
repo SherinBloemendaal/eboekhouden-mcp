@@ -7378,7 +7378,7 @@ impl EbMcp {
                     }
                     run.also(&format!("het abonnement {id}"), &abonnement);
                     run.also(&format!("de regels van abonnement {id}"), &items);
-                    whole.push(write::WholeAbonnement { items, relatie: relaties[&relatie_id].clone() });
+                    whole.push(write::WholeAbonnement { abonnement, items, relatie: relaties[&relatie_id].clone() });
                 }
             }
             // Which ones it takes and for how much was read before every one of them, so once more at the end.

@@ -1263,7 +1263,7 @@ pub(super) fn incasso_lijst(info: &Value, facturen: &Value) -> Result<IncassoLij
     })
 }
 
-/// The most invoices in one file: three reads for each, twice with the look after the yes, of the sixty a minute.
+/// The most invoices in one file: two reads for each, with those for the lists about fifty of the sixty a minute.
 pub(super) const MAX_INCASSO: usize = 20;
 
 /// What the file has to collect: of each invoice its amount, from the account that is shown.
@@ -1272,13 +1272,28 @@ pub(super) fn incasso_debits(
     rekeningen: &HashMap<String, String>,
 ) -> Result<Vec<Payment>, String> {
     let one = |factuur: &Value| {
-        let cents = crate::cents::of(&factuur["bedrag"]).filter(|cents| *cents > 0)?;
-        let iban = rekeningen.get(&s(factuur, "nummer"))?.clone();
-        Some(Payment { iban, cents })
+        let nummer = s(factuur, "nummer");
+        let no = |why: &str| {
+            format!(
+                "Van factuur {} {why}. Er is geen incassobestand gemaakt.",
+                theirs(&nummer)
+            )
+        };
+        let cents = crate::cents::of(&factuur["bedrag"])
+            .ok_or_else(|| no("is het bedrag niet exact te lezen"))?;
+        if cents <= 0 {
+            return Err(no(&format!(
+                "is het bedrag {}, en dat is niet te incasseren",
+                crate::statement::euro(cents)
+            )));
+        }
+        let iban = rekeningen
+            .get(&nummer)
+            .ok_or_else(|| no("is de rekening niet bekend"))?
+            .clone();
+        Ok(Payment { iban, cents })
     };
-    lijst.facturen.iter().map(one).collect::<Option<_>>().ok_or_else(|| {
-        "Een bedrag of IBAN van deze facturen is niet exact te lezen. Er is geen incassobestand gemaakt".into()
-    })
+    lijst.facturen.iter().map(one).collect()
 }
 
 /// Whether the file collects that and nothing else, to the own account and by the own contract (`body`: of `incasso_plan`).
@@ -1350,11 +1365,7 @@ pub(super) fn incasso_plan(
     facturen: &Value,
     rekeningen: &HashMap<String, String>,
 ) -> Result<(Built, Query, IncassoLijst), String> {
-    let iban: String = s(admin, "iban")
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect::<String>()
-        .to_uppercase();
+    let iban = crate::sepa::iban_schoon(&s(admin, "iban"));
     if iban.is_empty() {
         return Err("Er is in e-Boekhouden geen IBAN voor incasso ingesteld. Stel die zelf in e-Boekhouden in; EB MCP wijzigt hem niet.".into());
     }

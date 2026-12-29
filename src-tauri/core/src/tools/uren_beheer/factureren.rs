@@ -137,17 +137,34 @@ pub(super) fn kies_rijen(rows: Vec<Value>, ids: Option<&[u64]>) -> Result<Vec<Va
         .collect())
 }
 
+/// What a row comes to by its tariffs. `None`: it has hours or kilometres and no tariff for them.
+fn volgens_tarief(row: &Value) -> Option<f64> {
+    let number = |key: &str| row.get(key).and_then(Value::as_f64);
+    let part = |many: &str, tariff: &str| match number(many) {
+        None | Some(0.0) => Some(0.0),
+        Some(many) => Some(many * number(tariff)?),
+    };
+    Some(part("aantalUren", "uurtarief")? + part("aantalKilometers", "kilometertarief")?)
+}
+
+/// What rows come to together, or that it is not known.
+fn samen<'a>(rows: impl IntoIterator<Item = &'a Value>) -> Words {
+    let sum: Option<f64> = rows.into_iter().map(volgens_tarief).sum();
+    sum.map_or("onbekend".words(), write::euro)
+}
+
 /// One row of the invoicing list as the user knows it: how much at which tariff, when, and then who and what.
 fn urenregel(row: &Value) -> Words {
-    let number = |key: &str| row.get(key).and_then(Value::as_f64).unwrap_or(0.0);
+    let number = |key: &str| row.get(key).and_then(Value::as_f64);
     let much = [
         ("aantalUren", "uurtarief", "uur"),
         ("aantalKilometers", "kilometertarief", "km"),
     ]
     .into_iter()
-    .filter(|(many, ..)| number(many) != 0.0)
+    .filter(|(many, ..)| number(many).unwrap_or(0.0) != 0.0)
     .map(|(many, tariff, unit)| {
-        let (many, tariff) = (getal(number(many)), write::euro(number(tariff)));
+        let many = getal(number(many).unwrap_or(0.0));
+        let tariff = number(tariff).map_or("onbekend tarief".words(), write::euro);
         ours!("{} {} à {}", many, unit, tariff)
     });
     let day = row.get("datum").and_then(datum_of);
@@ -215,13 +232,16 @@ pub(super) fn uren_factureren(
             ids.len()
         ),
     )];
-    let totaal: f64 = groepen.iter().map(|g| g.bedrag).sum();
     for (at, g) in groepen.iter().enumerate() {
+        let mine: Vec<&Value> = rows
+            .iter()
+            .filter(|r| id_of(r, "id").is_some_and(|id| g.uur_ids.contains(&id)))
+            .collect();
         lines.push(line(
             ours!("Factuur {}", at + 1),
             ours!(
                 "{} volgens tarief: {} uur en {} km op {} factuurregel{}, aan {}",
-                write::euro(g.bedrag),
+                samen(mine.iter().copied()),
                 getal(g.uren),
                 getal(g.kilometers),
                 g.factuurregels,
@@ -229,17 +249,14 @@ pub(super) fn uren_factureren(
                 known(g.relatie.clone())
             ),
         ));
-        for row in rows
-            .iter()
-            .filter(|r| id_of(r, "id").is_some_and(|id| g.uur_ids.contains(&id)))
-        {
+        for row in mine {
             lines.push(line(
                 ours!("Urenregel {}", id_of(row, "id").unwrap_or_default()),
                 urenregel(row),
             ));
         }
     }
-    lines.push(line("Totaal volgens tarief", write::euro(totaal)));
+    lines.push(line("Totaal volgens tarief", samen(rows)));
     lines.push(line(
         "Bedragen",
         "aantal maal het uur- of kilometertarief uit de lijst, zonder btw; e-Boekhouden rekent de factuur zelf uit",
@@ -401,13 +418,11 @@ pub(super) fn uren_bij_factuur(
         .iter()
         .filter_map(|(id, _)| lijst.iter().find(|row| id_of(row, "id") == Some(*id)))
         .collect();
-    let (mut totaal_uren, mut totaal_km, mut bedrag) = (0.0, 0.0, 0.0);
+    let (mut totaal_uren, mut totaal_km) = (0.0, 0.0);
     for row in &mine {
         let number = |key: &str| row.get(key).and_then(Value::as_f64).unwrap_or(0.0);
         totaal_uren += number("aantalUren");
         totaal_km += number("aantalKilometers");
-        bedrag += number("aantalUren") * number("uurtarief")
-            + number("aantalKilometers") * number("kilometertarief");
         lines.push(line(
             ours!("Urenregel {}", id_of(row, "id").unwrap_or_default()),
             urenregel(row),
@@ -417,7 +432,7 @@ pub(super) fn uren_bij_factuur(
         "Totaal volgens tarief",
         ours!(
             "{}, zonder btw: {} uur en {} km",
-            write::euro(bedrag),
+            samen(mine.iter().copied()),
             getal(totaal_uren),
             getal(totaal_km)
         ),
@@ -426,7 +441,7 @@ pub(super) fn uren_bij_factuur(
         "Nu op de factuur",
         invoice.total.map_or(
             "onbekend: e-Boekhouden geeft geen bedrag".words(),
-            |total| crate::statement::euro(total.0),
+            |total| ours!("{} incl. btw", crate::statement::euro(total.0)),
         ),
     ));
     lines.push(line(

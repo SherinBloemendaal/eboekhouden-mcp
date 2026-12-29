@@ -17,7 +17,7 @@ fn debits(own: &str, contract: &str, each: &[(&str, &str)]) -> String {
     };
     let each: String = each.iter().map(one).collect();
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Document xmlns=\"urn:iso:std:iso:20022:tech:xsd:pain.008.001.02\"><CstmrDrctDbtInitn><GrpHdr><MsgId>1</MsgId></GrpHdr><PmtInf><PmtInfId>1</PmtInfId><Cdtr><Nm>Studio Noord</Nm></Cdtr><CdtrAcct><Id><IBAN>{own}</IBAN></Id></CdtrAcct><CdtrSchmeId><Id><PrvtId><Othr><Id>{contract}</Id><SchmeNm><Prtry>SEPA</Prtry></SchmeNm></Othr></PrvtId></Id></CdtrSchmeId>{each}</PmtInf></CstmrDrctDbtInitn></Document>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Document xmlns=\"urn:iso:std:iso:20022:tech:xsd:pain.008.001.02\"><CstmrDrctDbtInitn><GrpHdr><MsgId>1</MsgId></GrpHdr><PmtInf><PmtInfId>1</PmtInfId><ReqdColltnDt>2099-12-30</ReqdColltnDt><Cdtr><Nm>Studio Noord</Nm></Cdtr><CdtrAcct><Id><IBAN>{own}</IBAN></Id></CdtrAcct><CdtrSchmeId><Id><PrvtId><Othr><Id>{contract}</Id><SchmeNm><Prtry>SEPA</Prtry></SchmeNm></Othr></PrvtId></Id></CdtrSchmeId>{each}</PmtInf></CstmrDrctDbtInitn></Document>"
     )
 }
 
@@ -135,7 +135,15 @@ async fn a_file_that_collects_something_else_is_not_kept() {
         assert!(fake.state.approvals.decide(id, true, 1));
         let ended = fake.ended(id).await;
         let said = format!("{:?} {:?}", ended.error, ended.note);
-        assert!(said.contains(why), "{why}: {said}");
+        for part in [
+            why,
+            "«incasso.xml»",
+            "niet opgeslagen",
+            "niet meer klaar voor incasso",
+        ] {
+            assert!(said.contains(part), "{part}: {said}");
+        }
+        assert_eq!(ended.status, Status::Failed);
         assert_eq!(files(&folder), 0, "{why}");
     }
 }
@@ -399,7 +407,7 @@ async fn the_words_say_what_decides_the_money() {
         &said,
         "Totaal volgens tarief: 162,30, zonder btw: 2 uur en 10 km",
     );
-    has(&said, "Nu op de factuur: 121,00");
+    has(&said, "Nu op de factuur: 121,00 incl. btw");
 
     let fake = with_subscriptions(2).await;
     let id = fake.talk().await.call(SUBSCRIPTIONS, json!({})).await.id();
@@ -440,14 +448,16 @@ async fn more_than_can_be_read_is_said() {
         said.text
     );
 
-    let fake = with_subscriptions(21).await;
+    let fake = with_subscriptions(16).await;
     let id = fake.talk().await.call(SUBSCRIPTIONS, json!({})).await.id();
     let lines = format!(
         "{:?}",
         fake.state.approvals.get(id).unwrap().record.proposal.lines
     );
     assert!(
-        lines.contains("Niet gelezen") && !lines.contains("Regels van abonnement"),
+        lines.contains("Let op")
+            && lines.contains("niet gelezen zijn")
+            && !lines.contains("Regels van abonnement"),
         "{lines}"
     );
     assert!(
@@ -468,6 +478,22 @@ async fn a_debit_of_nobody_knows_whom_is_not_made() {
             "GET relatie/4",
             json!({"id": 4, "bedrijf": "Bakkerij Oost"}),
             "geen IBAN",
+        ),
+        (
+            "GET factuur/13",
+            json!({"id": 13, "nummer": "F00013", "relatieId": 4, "totaal": 60.5, "rekening": EIK}),
+            "Van welke van de twee",
+        ),
+        (
+            "GET factuur/machtiginggrid",
+            grid(
+                &["nummer", "bedrijf", "bedrag", "machtigingMessage"],
+                json!([
+                    ["F00012", "De Eik", 200.0, ""],
+                    ["F00013", "Oost", -18.5, ""]
+                ]),
+            ),
+            "niet te incasseren",
         ),
         (
             "GET factuur/normaal/gridtable",
@@ -508,4 +534,108 @@ async fn a_debit_of_nobody_knows_whom_is_not_made() {
         );
         assert!(fake.state.approvals.list().is_empty());
     }
+}
+
+/// Another invoice is ready while the accounts are read: what is shown would not be what goes in the file.
+#[tokio::test]
+async fn a_list_that_changes_while_it_is_read_is_not_shown() {
+    let (fake, folder) = with_debits().await;
+    fake.meanwhile(
+        "GET relatie/4",
+        1,
+        "GET factuur/machtiginggrid",
+        grid(
+            &["nummer", "bedrijf", "bedrag", "machtigingMessage"],
+            json!([
+                ["F00012", "Houthandel De Eik", 121.0, ""],
+                ["F00014", "Bakkerij Oost", 60.5, ""]
+            ]),
+        ),
+    );
+    let said = fake
+        .talk()
+        .await
+        .call(COLLECT, json!({"map": folder}))
+        .await;
+    assert!(
+        said.error && said.text.contains("veranderden terwijl"),
+        "{}",
+        said.text
+    );
+    assert!(fake.state.approvals.list().is_empty());
+}
+
+/// The invoice has the account of its mandate, and its relatie none.
+#[tokio::test]
+async fn the_account_can_stand_with_the_invoice() {
+    let (fake, folder) = with_debits().await;
+    fake.answer(
+        "GET relatie/4",
+        json!({"id": 4, "bedrijf": "Bakkerij Oost"}),
+    );
+    fake.answer(
+        "GET factuur/13",
+        json!({"id": 13, "nummer": "F00013", "relatieId": 4, "totaal": 60.5, "rekening": "NL02 ABNA 0123 4567 89"}),
+    );
+    let call = json!({"map": folder, "uitvoerdatum": "2099-12-29"});
+    let id = fake.talk().await.call(COLLECT, call).await.id();
+    assert!(fake.state.approvals.decide(id, true, 1));
+    let ended = fake.ended(id).await;
+    assert_eq!(ended.status, Status::Done);
+    assert_eq!(files(&folder), 1);
+    // The file is of a day later than was shown.
+    let told = fake
+        .talk()
+        .await
+        .call("akkoord_status", json!({"voorstel_id": id}))
+        .await;
+    assert!(
+        told.text.contains("2099-12-30") && told.text.contains("en niet 29-12-2099"),
+        "{}",
+        told.text
+    );
+}
+
+/// The most there can be, each of another relatie: it fits in what a minute has.
+#[tokio::test]
+async fn the_most_subscriptions_fit_in_a_minute() {
+    let fake = with_subscriptions(15).await;
+    for id in 1..=15 {
+        let relatie = 100 + id;
+        fake.answer(&format!("GET abonnement/{id}"), json!({"id": id, "relatieId": relatie, "nummer": format!("Hosting {id}"), "inEx": "EX", "emailSjabloonId": 5}));
+        fake.answer(
+            &format!("GET relatie/{relatie}"),
+            json!({"id": relatie, "bedrijf": "De Eik", "email": "info@deeik.example", "iban": EIK}),
+        );
+    }
+    let id = fake.talk().await.call(SUBSCRIPTIONS, json!({})).await.id();
+    let lines = fake.state.approvals.get(id).unwrap().record.proposal.lines;
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.label == "Regels van abonnement 15")
+    );
+    let asked = fake.asked.lock().unwrap().len();
+    assert!(asked <= 55, "{asked}");
+}
+
+/// An hour without a price is not one that costs nothing.
+#[tokio::test]
+async fn hours_without_a_price_have_no_total() {
+    let fake = with_hours().await;
+    let mut list = hours(80.0);
+    list["data"][0][8] = json!(null);
+    fake.answer("GET uur/factureren/gridtable", list);
+    let call = json!({"factuurnummer": "F00012", "uur_ids": [7]});
+    let id = fake.talk().await.call(HOURS, call).await.id();
+    let lines = fake.state.approvals.get(id).unwrap().record.proposal.lines;
+    let said = |label: &str| {
+        let line = lines.iter().find(|line| line.label == label);
+        line.unwrap().value.to_string()
+    };
+    assert!(said("Urenregel 7").starts_with("2 uur à onbekend tarief, 10 km à 0,23"));
+    assert_eq!(
+        said("Totaal volgens tarief"),
+        "onbekend, zonder btw: 2 uur en 10 km"
+    );
 }

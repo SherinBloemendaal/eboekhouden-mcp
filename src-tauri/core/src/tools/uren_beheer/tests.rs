@@ -899,7 +899,7 @@ fn puts_hours_on_the_invoice_its_number_names() {
         find(&built, "Totaal volgens tarief"),
         "162,30, zonder btw: 2 uur en 10 km"
     );
-    assert_eq!(find(&built, "Nu op de factuur"), "121,00");
+    assert_eq!(find(&built, "Nu op de factuur"), "121,00 incl. btw");
     assert!(uren_bij_factuur(&factuur, 5, &[], &lijst, &projecten_rel(), &invoice).is_err());
     // An hour that is not on the list of hours not invoiced yet: already invoiced, or unknown.
     let err = uren_bij_factuur(
