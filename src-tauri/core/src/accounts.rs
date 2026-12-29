@@ -45,6 +45,10 @@ pub struct Account {
     /// to more is held against it, so taking something back ends every such yes that is on its way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub less: Option<String>,
+    /// A change that asks is first shown as a card in the chat, and its question comes after a press on that. It says only when the user is
+    /// asked, so it is no right.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub card_first: bool,
 }
 
 /// How far AI clients may go with one kind of change.
@@ -389,6 +393,7 @@ impl AccountStore {
             administration: None,
             rights: input.rights,
             less: None,
+            card_first: false,
         };
         self.change(|accounts| {
             accounts.push(account.clone());
@@ -456,6 +461,13 @@ impl AccountStore {
         set: impl FnOnce(Rights) -> Result<Rights, String>,
     ) -> Result<Account, String> {
         self.set_account_rights(id, |account| set(account.rights))
+    }
+
+    pub fn set_card_first(&self, id: Uuid, on: bool) -> Result<Account, String> {
+        self.change_one(id, |account| {
+            account.card_first = on;
+            Ok(())
+        })
     }
 
     /// The levels somebody named. One that does not go up says that agents get no more than that, also when it was so already, and ends

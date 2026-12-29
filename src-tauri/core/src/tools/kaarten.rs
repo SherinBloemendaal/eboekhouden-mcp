@@ -24,6 +24,9 @@ const MOST_ASKED: usize = 40;
 /// How long a card waits for the last bookings of the relatie. They go beside the proposal, and it is shown without them as well.
 const PAST_WAIT: Duration = Duration::from_secs(8);
 
+/// What hando says with each call to a server with pages: whether the client behind it shows them. No client can say it through hando.
+const SHOWS_CARDS: &str = "io.github.sherinbloemendaal.hando/shows-cards";
+
 #[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VoorstelTonenArgs {
@@ -35,8 +38,13 @@ pub struct VoorstelTonenArgs {
 }
 
 impl EbMcp {
-    /// Whether the app on the other side says that it shows MCP Apps.
-    fn shows_cards(context: &RequestContext<RoleServer>) -> bool {
+    /// Whether the app on the other side shows MCP Apps. A gateway has one connection for all its apps, so what it says at the start is not of the
+    /// one that calls: then its word with the call counts. It decides when a question comes and what the words say, and never whether something
+    /// is approved.
+    pub(super) fn shows_cards(context: &RequestContext<RoleServer>) -> bool {
+        if let Some(shows) = context.meta.get(SHOWS_CARDS).and_then(Value::as_bool) {
+            return shows;
+        }
         let Some(info) = context.peer.peer_info() else {
             return false;
         };
@@ -165,6 +173,9 @@ impl EbMcp {
                 Some(whole) => all.push(shapes::proposal(&self.state, &ways, &whole)),
                 None => return refused(self.no_such(*id)),
             }
+        }
+        if Self::shows_cards(&context) {
+            self.state.approvals.card_shown(&ids);
         }
         let place = self.place();
         const TOOL: &str = "voorstel_tonen";

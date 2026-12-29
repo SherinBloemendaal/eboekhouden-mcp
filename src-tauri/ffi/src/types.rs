@@ -230,6 +230,8 @@ impl From<accounts::Account> for Account {
             administration,
             rights,
             less: _,
+            // Of the server only: the app asks in its own window.
+            card_first: _,
         } = account;
         Self {
             id: id.to_string(),

@@ -1494,11 +1494,15 @@ struct Waiting {
     chat: Until,
     /// Its first request was let go under that yes, so nobody can stop it any more.
     left: bool,
-    /// Its question was put to the user by an AI client: only an answer to that question, or a window, may
-    /// approve it, and never the client's own word (`akkoord_geven`).
+    /// Its question was put to the user by an AI client, or is left for a press on its card: only an answer to that question, or a
+    /// window, may approve it, and never the client's own word (`akkoord_geven`).
     by_question: bool,
+    /// Its question was left for a press on its card, and not put since.
+    for_press: bool,
     /// How often its question was put to the user.
     asked: u32,
+    /// A card of it was given to an app that draws them. Not kept: after a restart it is not known any more.
+    shown: bool,
     identity: String,
     /// The SHA-256 of the file it takes along.
     file_hash: Option<String>,
@@ -1679,6 +1683,7 @@ impl Waiting {
             tried: self.tried.as_ref().is_some_and(|tried| tried.had_yes),
             blocked: self.blocked,
             by_question: self.by_question,
+            for_press: self.for_press,
             identity: self.identity.clone(),
             tried_before: self
                 .tried_before
@@ -1757,7 +1762,9 @@ impl Waiting {
             chat: Now::here().of_before(asked_at, CHAT_APPROVAL_MAX),
             left: false,
             by_question: saved.by_question,
+            for_press: saved.for_press,
             asked: saved.asked,
+            shown: false,
             identity: saved.identity,
             unkept: None,
         })
@@ -2450,7 +2457,9 @@ impl Approvals {
                 left: false,
                 file_hash: kept.source.as_ref().map(|s| hex(&s.bytes)),
                 by_question: false,
+                for_press: false,
                 asked: 0,
+                shown: false,
                 identity: again.identity,
                 kept,
                 file,
@@ -3324,6 +3333,7 @@ impl Approvals {
             .and_then(|q| self.rest(q.times).checked_sub(q.last.elapsed()))
             .filter(|rest| !rest.is_zero());
         if rest.is_none() {
+            waiting.for_press = false;
             waiting.asked = waiting.asked.max(before).saturating_add(1);
         }
         let put = Put {
@@ -3371,7 +3381,39 @@ impl Approvals {
         }
     }
 
-    /// Whether its question was ever put to the user by an AI client.
+    /// Its question waits for a press on its card. From now on only an answer to a question approves it, as if it was put.
+    pub fn leave_for_press(&self, id: u64) {
+        let mut inner = self.lock();
+        let inner = &mut *inner;
+        let Some(waiting) = inner.pending.get_mut(&id) else {
+            return;
+        };
+        waiting.by_question = true;
+        waiting.for_press = true;
+        if self.keep(inner, id, State::Waiting).is_err() {
+            // As in `put_question`.
+            self.forget(inner, id, Unkept::Disk);
+        }
+    }
+
+    /// A card of these was given to an app that draws them.
+    pub fn card_shown(&self, ids: &[u64]) {
+        let mut inner = self.lock();
+        for id in ids {
+            if let Some(waiting) = inner.pending.get_mut(id) {
+                waiting.shown = true;
+            }
+        }
+    }
+
+    /// Whether its question waits for a press on its card, and when it does whether a card was given, as far as is known.
+    pub fn for_press(&self, id: u64) -> Option<bool> {
+        let inner = self.lock();
+        let waiting = inner.pending.get(&id)?;
+        waiting.for_press.then_some(waiting.shown)
+    }
+
+    /// Whether only an answer to a question approves it: one was put by an AI client, or is left for a press on its card.
     pub fn by_question(&self, id: u64) -> bool {
         self.lock().pending.get(&id).is_some_and(|w| w.by_question)
     }

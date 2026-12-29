@@ -205,6 +205,11 @@ without accents), so another spelling says nothing of where the money goes.
 A company's rights are looked at when a change is built, at the gate, and once more when its turn under the rate limit has come, right before its first request (`ebapi::leaving_if`). A change without a
 yes needs `auto` each time, so one that began before the user chose "vragen" does not go. After its first request a change goes on to its end: half of it is worse.
 
+**The card can go before the question** (`Account::card_first`, for each company, off unless set). It does when the client shows cards and the card of this change has the button that has the question put (`EbMcp::card_first`); else the question comes at once, so nothing waits for a button that is not there. The
+question is then left for a press (`Approvals::leave_for_press`, kept in its file): from that moment only the answer to a question approves it, as if it was put, so no word of an agent in the chat does. The press puts a sentence of the user in the chat, the agent calls
+`akkoord_opnieuw_vragen`, and that looks at e-Boekhouden and puts the question as always. An agent that calls it without a press only makes the question come sooner: the yes is the answer to it either way. The same call again, from whatever conversation, puts no question then: it says that the
+card goes first, and whether one was given. Which apps draw cards is what the client says of itself (`io.modelcontextprotocol/ui`). A gateway has one connection for all its apps, so its word with each call goes before that (hando: `io.github.sherinbloemendaal.hando/shows-cards`).
+
 **Two things always ask** (`Run::always_asks`), also when boeken en wijzigen goes without approval, since customers get them later with nobody asked: every change of a subscription that sends its own
 invoices, also one on hold or one that is taken off it, and the text and the name of the sender of a mail template (e-mail and reminder), a new one too. A subscription that sends itself says the whole text of a template it is given, and so does one that starts to send itself.
 Other words that reach such an invoice go by the level of boeken en wijzigen: the name, the salutation, the contact person and the address of a relatie, and the name of a unit.
