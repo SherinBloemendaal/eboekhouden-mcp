@@ -831,6 +831,9 @@ async fn a_card_of_an_earlier_version_is_not_seen() {
         2
     );
     assert!(unseen().await);
+    // Nor when it became another while the card of the one before was made.
+    fake.state.approvals.card_shown(id, 1, Some(&talk.session));
+    assert!(unseen().await);
     talk.card("voorstel_tonen", one.clone()).await;
     assert!(!unseen().await);
 }

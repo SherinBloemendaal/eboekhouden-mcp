@@ -15,13 +15,22 @@ pub(super) async fn example_with(rights: Rights, tool: &str, nth: usize) -> (Fak
         let key = match path.split_once('?') {
             Some((path, query)) => match query.strip_prefix("factid=") {
                 Some(id) => format!("{path} {id}"),
-                None => path.to_owned(),
+                None => {
+                    // A page further on (`Fake`).
+                    let offset = query.split('&').find_map(|one| one.strip_prefix("offset="));
+                    match offset.filter(|offset| *offset != "0") {
+                        Some(offset) => format!("{path} +{offset}"),
+                        None => path.to_owned(),
+                    }
+                }
             },
             None => path.clone(),
         };
         fake.answer(&key, answer.clone());
     }
-    (fake, one["args"].clone())
+    let mut args = one["args"].clone();
+    crate::hostile::as_it_goes(&mut args);
+    (fake, args)
 }
 
 impl Fake {
@@ -215,6 +224,17 @@ async fn many_subscriptions_say_who_gets_a_copy() {
     for key in ["cc", "bcc"] {
         other[0].as_object_mut().unwrap().remove(key);
     }
+    // Of one of the two nothing is said: that one is not known.
+    let mut half = other.clone();
+    half[0]["cc"] = json!("archief@elders.example");
+    let (fake, call) = example(MANY, 0).await;
+    fake.answer(TEMPLATES, half);
+    let (_, said) = fake.says(MANY, call).await;
+    assert!(mail(&said).contains("archief@elders.example"), "{said:#?}");
+    assert!(
+        mail(&said).ends_with("wie er als bcc een kopie krijgt is niet te zien"),
+        "{said:#?}"
+    );
     for list in [other, json!([])] {
         let (fake, call) = example(MANY, 0).await;
         fake.answer(TEMPLATES, list);

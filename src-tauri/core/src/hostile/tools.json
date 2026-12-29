@@ -165,6 +165,657 @@
     ],
     "facturen_als_bijlage": true
    }
+  },
+  {
+   "answers": {
+    "GET aanmaansjabloon/5": {
+     "id": 5,
+     "naam": "Eerste",
+     "onderwerp": "Herinnering",
+     "tekstEmail": "<p>Beste klant</p>"
+    },
+    "GET aanmaansjabloon/soort/E": [
+     {
+      "id": 5,
+      "naam": "Eerste",
+      "soort": "E"
+     }
+    ],
+    "GET openpost/gridtable/openpost?offset=0&limit=200&orderBy=&sortDirection=&soort=Debiteur&zoeken=true&relatieId=101": {
+     "colMetadata": [
+      {
+       "name": "mutFactuur"
+      },
+      {
+       "name": "relatieId"
+      },
+      {
+       "name": "bedrijf"
+      },
+      {
+       "name": "sBedrag"
+      },
+      {
+       "name": "teOntvangen"
+      },
+      {
+       "name": "sVervaldatum"
+      }
+     ],
+     "data": [
+      [
+       "F001",
+       101,
+       "Klant 1",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F002",
+       102,
+       "Klant 2",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F003",
+       103,
+       "Klant 3",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F004",
+       104,
+       "Klant 4",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F005",
+       105,
+       "Klant 5",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F006",
+       106,
+       "Klant 6",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F007",
+       107,
+       "Klant 7",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ]
+     ],
+     "rowCount": 7
+    },
+    "GET openpost/gridtable/openpost?offset=0&limit=200&orderBy=&sortDirection=&soort=Debiteur&zoeken=true&relatieId=102": {
+     "colMetadata": [
+      {
+       "name": "mutFactuur"
+      },
+      {
+       "name": "relatieId"
+      },
+      {
+       "name": "bedrijf"
+      },
+      {
+       "name": "sBedrag"
+      },
+      {
+       "name": "teOntvangen"
+      },
+      {
+       "name": "sVervaldatum"
+      }
+     ],
+     "data": [
+      [
+       "F001",
+       101,
+       "Klant 1",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F002",
+       102,
+       "Klant 2",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F003",
+       103,
+       "Klant 3",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F004",
+       104,
+       "Klant 4",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F005",
+       105,
+       "Klant 5",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F006",
+       106,
+       "Klant 6",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F007",
+       107,
+       "Klant 7",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ]
+     ],
+     "rowCount": 7
+    },
+    "GET openpost/gridtable/openpost?offset=0&limit=200&orderBy=&sortDirection=&soort=Debiteur&zoeken=true&relatieId=103": {
+     "colMetadata": [
+      {
+       "name": "mutFactuur"
+      },
+      {
+       "name": "relatieId"
+      },
+      {
+       "name": "bedrijf"
+      },
+      {
+       "name": "sBedrag"
+      },
+      {
+       "name": "teOntvangen"
+      },
+      {
+       "name": "sVervaldatum"
+      }
+     ],
+     "data": [
+      [
+       "F001",
+       101,
+       "Klant 1",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F002",
+       102,
+       "Klant 2",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F003",
+       103,
+       "Klant 3",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F004",
+       104,
+       "Klant 4",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F005",
+       105,
+       "Klant 5",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F006",
+       106,
+       "Klant 6",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F007",
+       107,
+       "Klant 7",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ]
+     ],
+     "rowCount": 7
+    },
+    "GET openpost/gridtable/openpost?offset=0&limit=200&orderBy=&sortDirection=&soort=Debiteur&zoeken=true&relatieId=104": {
+     "colMetadata": [
+      {
+       "name": "mutFactuur"
+      },
+      {
+       "name": "relatieId"
+      },
+      {
+       "name": "bedrijf"
+      },
+      {
+       "name": "sBedrag"
+      },
+      {
+       "name": "teOntvangen"
+      },
+      {
+       "name": "sVervaldatum"
+      }
+     ],
+     "data": [
+      [
+       "F001",
+       101,
+       "Klant 1",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F002",
+       102,
+       "Klant 2",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F003",
+       103,
+       "Klant 3",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F004",
+       104,
+       "Klant 4",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F005",
+       105,
+       "Klant 5",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F006",
+       106,
+       "Klant 6",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F007",
+       107,
+       "Klant 7",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ]
+     ],
+     "rowCount": 7
+    },
+    "GET openpost/gridtable/openpost?offset=0&limit=200&orderBy=&sortDirection=&soort=Debiteur&zoeken=true&relatieId=105": {
+     "colMetadata": [
+      {
+       "name": "mutFactuur"
+      },
+      {
+       "name": "relatieId"
+      },
+      {
+       "name": "bedrijf"
+      },
+      {
+       "name": "sBedrag"
+      },
+      {
+       "name": "teOntvangen"
+      },
+      {
+       "name": "sVervaldatum"
+      }
+     ],
+     "data": [
+      [
+       "F001",
+       101,
+       "Klant 1",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F002",
+       102,
+       "Klant 2",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F003",
+       103,
+       "Klant 3",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F004",
+       104,
+       "Klant 4",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F005",
+       105,
+       "Klant 5",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F006",
+       106,
+       "Klant 6",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F007",
+       107,
+       "Klant 7",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ]
+     ],
+     "rowCount": 7
+    },
+    "GET openpost/gridtable/openpost?offset=0&limit=200&orderBy=&sortDirection=&soort=Debiteur&zoeken=true&relatieId=106": {
+     "colMetadata": [
+      {
+       "name": "mutFactuur"
+      },
+      {
+       "name": "relatieId"
+      },
+      {
+       "name": "bedrijf"
+      },
+      {
+       "name": "sBedrag"
+      },
+      {
+       "name": "teOntvangen"
+      },
+      {
+       "name": "sVervaldatum"
+      }
+     ],
+     "data": [
+      [
+       "F001",
+       101,
+       "Klant 1",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F002",
+       102,
+       "Klant 2",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F003",
+       103,
+       "Klant 3",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F004",
+       104,
+       "Klant 4",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F005",
+       105,
+       "Klant 5",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F006",
+       106,
+       "Klant 6",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F007",
+       107,
+       "Klant 7",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ]
+     ],
+     "rowCount": 7
+    },
+    "GET openpost/gridtable/openpost?offset=0&limit=200&orderBy=&sortDirection=&soort=Debiteur&zoeken=true&relatieId=107": {
+     "colMetadata": [
+      {
+       "name": "mutFactuur"
+      },
+      {
+       "name": "relatieId"
+      },
+      {
+       "name": "bedrijf"
+      },
+      {
+       "name": "sBedrag"
+      },
+      {
+       "name": "teOntvangen"
+      },
+      {
+       "name": "sVervaldatum"
+      }
+     ],
+     "data": [
+      [
+       "F001",
+       101,
+       "Klant 1",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F002",
+       102,
+       "Klant 2",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F003",
+       103,
+       "Klant 3",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F004",
+       104,
+       "Klant 4",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F005",
+       105,
+       "Klant 5",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F006",
+       106,
+       "Klant 6",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ],
+      [
+       "F007",
+       107,
+       "Klant 7",
+       121.0,
+       121.0,
+       "01-10-2026"
+      ]
+     ],
+     "rowCount": 7
+    },
+    "GET relatie/101": {
+     "bedrijf": "Klant 1",
+     "email": "klant1@voorbeeld.example",
+     "id": 101
+    },
+    "GET relatie/102": {
+     "bedrijf": "Klant 2",
+     "email": "klant2@voorbeeld.example",
+     "id": 102
+    },
+    "GET relatie/103": {
+     "bedrijf": "Klant 3",
+     "email": "klant3@voorbeeld.example",
+     "id": 103
+    },
+    "GET relatie/104": {
+     "bedrijf": "Klant 4",
+     "email": "klant4@voorbeeld.example",
+     "id": 104
+    },
+    "GET relatie/105": {
+     "bedrijf": "Klant 5",
+     "email": "klant5@voorbeeld.example",
+     "id": 105
+    },
+    "GET relatie/106": {
+     "bedrijf": "Klant 6",
+     "email": "klant6@voorbeeld.example",
+     "id": 106
+    },
+    "GET relatie/107": {
+     "bedrijf": "Klant 7",
+     "email": "klant7@voorbeeld.example",
+     "id": 107
+    }
+   },
+   "args": {
+    "posten": [
+     {
+      "factuur": "F001",
+      "relatie_id": 101
+     },
+     {
+      "factuur": "F002",
+      "relatie_id": 102
+     },
+     {
+      "factuur": "F003",
+      "relatie_id": 103
+     },
+     {
+      "factuur": "F004",
+      "relatie_id": 104
+     },
+     {
+      "factuur": "F005",
+      "relatie_id": 105
+     },
+     {
+      "factuur": "F006",
+      "relatie_id": 106
+     },
+     {
+      "factuur": "F007",
+      "relatie_id": 107
+     }
+    ]
+   }
   }
  ],
  "abonnement_toevoegen": [

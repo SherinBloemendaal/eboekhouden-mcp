@@ -2101,6 +2101,17 @@ pub(crate) fn allowed_now(
     }
 }
 
+/// The same of what comes after the first request: something of it went, so it does not say that nothing did.
+fn rest_not_allowed(state: &AppState, account: uuid::Uuid, kind: Kind) -> String {
+    match state.accounts.get(account).map(|account| account.rights.level(kind)) {
+        None => "het account is intussen uit EB MCP verwijderd, dus wat nog kwam is niet gedaan",
+        Some(Level::Off) => "dit soort wijziging mag voor dit account intussen niet meer, dus wat nog kwam is niet gedaan",
+        // It began without a yes.
+        Some(_) => "dit soort wijziging vraagt voor dit account intussen akkoord, dus wat nog kwam is niet gedaan",
+    }
+    .to_owned()
+}
+
 /// Why a change that began without approval did not go.
 const ASKS_BY_NOW: &str = "De gebruiker heeft intussen ingesteld dat dit akkoord vraagt. Er is niets gewijzigd. Doe de aanroep opnieuw, dan legt EB MCP haar voor.";
 
@@ -3875,15 +3886,17 @@ impl EbMcp {
                 if let Some((_, why)) = why {
                     return Err(why.to_owned());
                 }
-                match kind {
-                    // Once more when its turn has come. What goes on after its first request goes on to the end: half of it is worse.
-                    Some(kind) if first => {
-                        let allowed = allowed_now(&state, account, kind, had_yes);
-                        *held.lock().unwrap_or_else(|e| e.into_inner()) = allowed.clone().err();
-                        allowed
+                // The right as well, of every request: the one before it can have taken minutes.
+                let Some(kind) = kind else { return Ok(()) };
+                let allowed = allowed_now(&state, account, kind, had_yes).map_err(|why| {
+                    if first {
+                        why
+                    } else {
+                        rest_not_allowed(&state, account, kind)
                     }
-                    _ => Ok(()),
-                }
+                });
+                *held.lock().unwrap_or_else(|e| e.into_inner()) = allowed.clone().err();
+                allowed
             })
         };
         let call = crate::ebapi::leaving_if(still, call);
@@ -3893,8 +3906,12 @@ impl EbMcp {
         };
         self.went(run, first, &call);
         self.state.pasts.changed(run.account.id);
-        if let (true, Some(write)) = (first, &run.write) {
-            write.progress().held = held.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let held = held.lock().unwrap_or_else(|e| e.into_inner()).take();
+        match (held, first, &run.write) {
+            // What went before it stays, and this one never left.
+            (Some(why), false, _) => return Err(Halt::Held(why)),
+            (held, true, Some(write)) => write.progress().held = held,
+            _ => {}
         }
         #[cfg(test)]
         if let Some(meanwhile) = &*self.state.after_turn.lock().unwrap() {
@@ -4562,8 +4579,12 @@ impl EbMcp {
             && let Err(why) = self.still_allowed(run, kind)
         {
             // As at the gate: with nothing sent yet that is how the change ends.
-            if let Some(write) = &run.write {
-                write.progress().held = Some(why.clone());
+            let mut progress = run.write.as_ref().map(|write| write.progress());
+            if progress.as_ref().is_some_and(|progress| progress.sent) {
+                return Err(rest_not_allowed(&self.state, run.account.id, kind));
+            }
+            if let Some(progress) = &mut progress {
+                progress.held = Some(why.clone());
             }
             return Err(why);
         }
@@ -8891,12 +8912,16 @@ impl EbMcp {
                 let (hash, _) = this.editor_session(&run, args.soort, args.id).await.map_err(|e| {
                     Halt::Error(if meta_changed { format!("Naam of status is gewijzigd, maar de opmaak niet: {e}") } else { e })
                 })?;
-                this.editor_end(&run, &hash, document, true).await.map_err(|e| match e {
-                    halt if meta_changed => {
-                        Halt::Error(format!("Naam of status is gewijzigd, maar de opmaak niet: {}", halt.text()))
+                if let Err(halt) = this.editor_end(&run, &hash, document, true).await {
+                    // It was held back, so the session is still open there: closed without saving.
+                    if halt.nothing_happened() {
+                        let _ = this.editor_end(&run, &hash, Value::Null, false).await;
                     }
-                    other => other,
-                })?;
+                    return Err(match meta_changed {
+                        true => Halt::Error(format!("Naam of status is gewijzigd, maar de opmaak niet: {}", halt.text())),
+                        false => halt,
+                    });
+                }
             }
             Ok(json!(true))
         })

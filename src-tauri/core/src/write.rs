@@ -3974,10 +3974,21 @@ pub fn abonnement_mailt_zelf(relatie: &Gezien, sjabloon: &Gezien, stil: bool) ->
 
 /// Who gets a copy by this template, for a subscription among many: ", kopie naar «x»".
 fn kopie_volgens(sjabloon: Option<&Value>) -> Words {
-    // A list that leaves the fields out says nothing of a copy.
-    let has = |sjabloon: &&Value| sjabloon.get("cc").is_some() || sjabloon.get("bcc").is_some();
-    let Some(sjabloon) = sjabloon.filter(has) else {
+    // A list that leaves the fields out says nothing of a copy, and one that leaves out one of them says nothing of that one.
+    let left_out = |sjabloon: &Value| -> Vec<&'static str> {
+        let missing = |(key, _): &(&str, &str)| sjabloon.get(*key).is_none();
+        [("cc", "cc"), ("bcc", "bcc")]
+            .into_iter()
+            .filter(missing)
+            .map(|(_, name)| name)
+            .collect()
+    };
+    let Some(sjabloon) = sjabloon.filter(|one| left_out(one).len() < 2) else {
         return "; wie er een kopie krijgt is niet te zien".words();
+    };
+    let unknown = match left_out(sjabloon)[..] {
+        [one] => ours!("; wie er als {} een kopie krijgt is niet te zien", one),
+        _ => Words::default(),
     };
     let copies: Vec<Words> = ["cc", "bcc"]
         .iter()
@@ -3987,11 +3998,12 @@ fn kopie_volgens(sjabloon: Option<&Value>) -> Words {
         .map(theirs)
         .collect();
     if copies.is_empty() {
-        return Words::default();
+        return unknown;
     }
     ours!(
-        ", met een kopie naar {} volgens het e-mailsjabloon",
-        Words::join(copies, " en ")
+        ", met een kopie naar {} volgens het e-mailsjabloon{}",
+        Words::join(copies, " en "),
+        unknown
     )
 }
 
@@ -4497,9 +4509,14 @@ pub fn abonnementen_van(
     // without reading it that nothing goes out.
     if taken.len() > MOST_WHOLE {
         return Err(format!(
-            "Er zijn {} abonnementen met {}, en e-Boekhouden factureert die altijd allemaal tegelijk. EB MCP kan er hoogstens {MOST_WHOLE} vlak voor het factureren nakijken: wat er op de facturen komt, en naar wie ze gaan. Er is niets gemaakt. Kies een kortere periode (venster) als dat kan, of maak deze facturen in e-Boekhouden zelf.",
+            "Er zijn {} abonnementen met {}, en e-Boekhouden factureert die altijd allemaal tegelijk. EB MCP kan er hoogstens {MOST_WHOLE} vlak voor het factureren nakijken: wat er op de facturen komt, en naar wie ze gaan. Er is niets gemaakt. {}.",
             taken.len(),
-            venster.naam()
+            venster.naam(),
+            match venster {
+                Venster::Verlopen => "Maak deze facturen in e-Boekhouden zelf",
+                _ =>
+                    "Neem alleen wat al verlopen is (venster verlopen) als dat er minder zijn, of maak deze facturen in e-Boekhouden zelf",
+            }
         ));
     }
     Ok(taken)

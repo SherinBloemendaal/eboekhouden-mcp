@@ -193,10 +193,13 @@ impl EbMcp {
             }
         }
         let ways = shapes::Ways::of(&self.state);
-        let mut all = Vec::new();
+        let (mut all, mut version) = (Vec::new(), 0);
         for id in &ids {
             match self.state.approvals.whole(*id) {
-                Some(whole) => all.push(shapes::proposal(&self.state, &ways, &whole)),
+                Some(whole) => {
+                    version = whole.record.proposal.revision;
+                    all.push(shapes::proposal(&self.state, &ways, &whole));
+                }
                 None => return refused(self.no_such(*id)),
             }
         }
@@ -206,7 +209,9 @@ impl EbMcp {
             && Self::shows_cards(&context)
         {
             let here = conversation(&context);
-            self.state.approvals.card_shown(id, here.as_deref());
+            self.state
+                .approvals
+                .card_shown(id, version, here.as_deref());
         }
         let place = self.place();
         const TOOL: &str = "voorstel_tonen";

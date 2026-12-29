@@ -512,12 +512,12 @@ async fn a_group_that_changed_stops_it_there() {
         assert_eq!(went_to(&fake), [[101, 102, 103, 104, 105]], "{key}");
         let why = ended.error.clone().unwrap_or_default() + &ended.note.clone().unwrap_or_default();
         assert!(
-            why.contains("Verstuurd voor de facturen: «F001»"),
+            why.contains("Verstuurd voor de facturen: «F001» van «Klant 1»"),
             "{key}: {ended:?}"
         );
         assert!(why.contains("intussen veranderd"), "{key}: {why}");
         assert!(
-            why.contains("Niet geprobeerd: «F011», «F012»"),
+            why.contains("Niet geprobeerd: «F011» van «Klant 11», «F012» van «Klant 12»"),
             "{key}: {why}"
         );
         assert_ne!(ended.status, Status::Done);
@@ -584,7 +584,8 @@ async fn what_went_before_it_stopped_is_told_the_next_time() {
         let told = lines[0].value.to_string();
         assert!(told.contains("een deel hiervan is al uitgevoerd"), "{told}");
         assert!(
-            told.contains("Verstuurd voor de facturen: F001, F002") && !told.contains("[U+"),
+            told.contains("Verstuurd voor de facturen: F001 van Klant 1, F002 van Klant 2")
+                && !told.contains("[U+"),
             "{told}"
         );
         fake.state.approvals.decide(id, false, now_ms());
@@ -637,7 +638,9 @@ async fn a_right_that_goes_stops_the_next_group() {
     assert_eq!(went_to(&fake).len(), 1, "{ended:?}");
     let why = ended.error.unwrap();
     assert!(
-        why.contains("Niet geprobeerd: «F011»") && !why.contains("Er is niets verstuurd"),
+        why.contains("Niet geprobeerd: «F011» van «Klant 11»")
+            && why.contains("wat nog kwam is niet gedaan")
+            && !why.contains("Er is niets"),
         "{why}"
     );
 }
@@ -715,29 +718,131 @@ async fn a_right_that_goes_before_the_first_group_refuses_it() {
     assert!(went_to(&fake).is_empty());
 }
 
-/// One in the first group has no address: the outcome of what stopped after it does not say that something went there.
+/// What went is what e-Boekhouden said of it, not what EB MCP expects by the addresses it knows. It gives numbers and no names.
 #[tokio::test]
-async fn who_has_no_address_is_not_said_to_be_mailed() {
-    let (fake, call) = twelve().await;
-    fake.answer(
-        "GET relatie/103",
-        json!({"id": 103, "bedrijf": "Klant 3", "email": ""}),
-    );
-    fake.answer(
-        "POST OpenPost/aanmaning",
-        json!({"sendEmails": 4, "noEmail": 1}),
-    );
-    let id = fake.talk().await.call(REMINDER, call).await.id();
-    let other = json!({"id": 107, "bedrijf": "Klant 7", "email": "iemand@anders.example"});
-    fake.meanwhile("POST OpenPost/aanmaning", 1, "GET relatie/107", other);
-    assert!(fake.state.approvals.decide(id, true, now_ms()));
-    let why = fake.ended(id).await.error.unwrap();
-    assert!(
-        why.contains("Verstuurd voor de facturen: «F001», «F002», «F004», «F005»."),
-        "{why}"
-    );
-    assert!(
-        why.contains("Zonder e-mailadres, dus niet verstuurd: «F003»."),
-        "{why}"
-    );
+async fn what_went_is_what_e_boekhouden_said() {
+    let first = "«F001» van «Klant 1», «F002» van «Klant 2», «F003» van «Klant 3», «F004» van «Klant 4», «F005» van «Klant 5»";
+    for (sent, none, says) in [
+        (5, 0, format!("Verstuurd voor de facturen: {first}.")),
+        (
+            0,
+            5,
+            format!("volgens e-Boekhouden is er geen e-mailadres: {first}."),
+        ),
+        (
+            4,
+            1,
+            format!(
+                "Onbekend welke wel en welke niet: {first}. e-Boekhouden meldt daarvan 4 verstuurd en 1 zonder"
+            ),
+        ),
+        (
+            3,
+            0,
+            format!(
+                "Onbekend welke wel en welke niet: {first}. e-Boekhouden meldt daarvan 3 verstuurd en 0 zonder"
+            ),
+        ),
+    ] {
+        let (fake, call) = twelve().await;
+        fake.answer(
+            "POST OpenPost/aanmaning",
+            json!({"sendEmails": sent, "noEmail": none}),
+        );
+        let id = fake.talk().await.call(REMINDER, call).await.id();
+        let other = json!({"id": 107, "bedrijf": "Klant 7", "email": "iemand@anders.example"});
+        fake.meanwhile("POST OpenPost/aanmaning", 1, "GET relatie/107", other);
+        assert!(fake.state.approvals.decide(id, true, now_ms()));
+        let why = fake.ended(id).await.error.unwrap();
+        assert!(why.contains(&says), "{sent} {none}: {why}");
+        assert_eq!(
+            why.contains("Verstuurd voor de facturen: geen"),
+            sent == 0,
+            "{why}"
+        );
+        assert_eq!(fake.state.approvals.get(id).unwrap().some_done, sent > 0);
+    }
+}
+
+/// The right goes while the second group is read, or right before its request: it does not leave, and neither does the second of three mails. What is
+/// said does not say that nothing was changed.
+#[tokio::test]
+async fn a_right_that_goes_holds_every_request() {
+    fn off(state: &AppState) {
+        let account = state.accounts.list()[0].id;
+        let off = Rights {
+            send: Level::Off,
+            ..Rights::ASK
+        };
+        state.accounts.set_rights(account, |_| Ok(off)).unwrap();
+    }
+    for (tool, at_its_turn) in [
+        (REMINDER, false),
+        (REMINDER, true),
+        ("facturen_mailen", false),
+        ("facturen_mailen", true),
+    ] {
+        let (fake, call, last) = match tool {
+            REMINDER => {
+                let (fake, call) = twelve().await;
+                (fake, call, "GET relatie/110")
+            }
+            _ => {
+                let (fake, call) = super::goes_out::example(tool, 0).await;
+                fake.answer(
+                    "POST factuur/mail",
+                    json!({"sendCount": 1, "errorCount": 0}),
+                );
+                (fake, call, "GET factuur/15")
+            }
+        };
+        let id = fake.talk().await.call(tool, call).await.id();
+        let state = Arc::downgrade(&fake.state);
+        let turns = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        if at_its_turn {
+            *fake.state.at_turn.lock().unwrap() = Some(Box::new(move || {
+                // The first request goes, and the right with it.
+                if turns.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 1 {
+                    off(&state.upgrade().unwrap());
+                }
+            }));
+        }
+        let answer = fake.answers.lock().unwrap()[last].clone();
+        let reads = || {
+            fake.asked
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|one| *one == last)
+                .count()
+        };
+        assert!(fake.state.approvals.decide(id, true, now_ms()));
+        if !at_its_turn {
+            while fake.sent().is_empty() {
+                tokio::task::yield_now().await;
+            }
+            // While it is read for the second one. It can be there already: then it is the same as at its turn.
+            fake.answer(last, json!({"__wait": true, "then": answer}));
+            let so_far = reads();
+            for _ in 0..40 {
+                if reads() > so_far {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            off(&fake.state);
+            fake.go_on.add_permits(9);
+        }
+        let ended = fake.ended(id).await;
+        *fake.state.at_turn.lock().unwrap() = None;
+        let why = ended.error.clone().unwrap_or_default();
+        assert_eq!(fake.sent().len(), 1, "{tool} {at_its_turn}: {ended:?}");
+        assert_eq!(
+            ended.status,
+            Status::Failed,
+            "{tool} {at_its_turn}: {ended:?}"
+        );
+        assert!(why.contains("wat nog kwam is niet gedaan"), "{tool}: {why}");
+        assert!(!why.contains("Er is niets"), "{tool}: {why}");
+    }
 }

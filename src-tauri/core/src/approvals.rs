@@ -1103,24 +1103,6 @@ pub struct Detail {
     pub some_done: bool,
 }
 
-impl Record {
-    /// Without anything that looks like a secret. In memory the user reads what waits as it is.
-    fn for_disk(&self) -> Record {
-        let whole = serde_json::to_value(self).ok();
-        let Some(whole) = whole.filter(hidden::has) else {
-            return self.clone();
-        };
-        serde_json::from_value(hidden::hide(&whole, &|_| MASK.to_owned())).unwrap_or_else(|why| {
-            log::error!("a record with a secret could not be kept whole: {why}");
-            let mut bare = self.clone();
-            (bare.proposal.lines, bare.proposal.stopped) = (Vec::new(), None);
-            (bare.error, bare.note, bare.remark) = (None, None, None);
-            bare.proposal.title = MASK.words();
-            bare
-        })
-    }
-}
-
 impl Detail {
     /// By what its mutation is known: also when the history was cleared.
     fn mutation_key(&self) -> Option<String> {
@@ -1281,8 +1263,20 @@ impl Detail {
     /// memory the result keeps such a link, because `akkoord_status` is how the AI client gets the outcome of a
     /// change that waited, and for a payment link the link is that outcome. After a restart it is gone.
     fn for_disk(&self) -> Detail {
+        let whole = self.without_links();
+        match hidden::kept(&whole) {
+            Ok(None) => whole,
+            Ok(Some(masked)) => masked,
+            Err(why) => {
+                log::error!("a record with a secret was kept without its contents: {why}");
+                self.without_contents()
+            }
+        }
+    }
+
+    /// Without a link to pay something, and without what the history never has of an answer.
+    fn without_links(&self) -> Detail {
         Detail {
-            record: self.record.for_disk(),
             args: without_pay_links(&self.args),
             body: without_pay_links(&self.body),
             result: self
@@ -1295,16 +1289,11 @@ impl Detail {
 
     /// The same for a file in the folder of proposals, without anything that looks like a secret, in whatever text.
     fn for_folder(&self) -> Detail {
-        let whole = self.for_disk();
+        let whole = self.without_links();
         serde_json::to_value(&whole)
             .ok()
             .and_then(|value| serde_json::from_value(hidden::plain(&value)).ok())
-            .unwrap_or(Detail {
-                args: Value::Null,
-                body: Value::Null,
-                result: None,
-                ..whole
-            })
+            .unwrap_or_else(|| self.without_contents())
     }
 }
 
@@ -3490,10 +3479,9 @@ impl Approvals {
         }
     }
 
-    /// A card of this one alone was given in this conversation, to an app that draws them.
-    pub fn card_shown(&self, id: u64, conversation: Option<&str>) {
+    /// A card of this version of this one alone was given in this conversation, to an app that draws them.
+    pub fn card_shown(&self, id: u64, version: u64, conversation: Option<&str>) {
         let mut inner = self.lock();
-        let version = Self::revision_of(&inner, id);
         if let Some(waiting) = inner.pending.get_mut(&id) {
             waiting
                 .shown
@@ -5338,7 +5326,7 @@ impl Approvals {
 
     /// Takes over a saved history: how many records, and how many of them lapsed now.
     fn restore(&self, snapshot: Snapshot, kept: &BTreeSet<u64>, now: u64) -> (usize, usize) {
-        let mut lapsed = 0;
+        let (mut lapsed, mut masked) = (0, false);
         let mut inner = self.lock();
         inner.pending.clear();
         inner.running.clear();
@@ -5376,6 +5364,8 @@ impl Approvals {
                 | Status::Returned => {}
             }
             detail.know_what_it_booked();
+            // One from a version before this can have a secret in its words, and is written without it.
+            masked |= !matches!(hidden::kept(&detail), Ok(None));
             inner.push(detail);
         }
         let ids: Vec<u64> = inner.records.iter().map(|d| d.record.proposal.id).collect();
@@ -5385,8 +5375,8 @@ impl Approvals {
         inner.next = snapshot.next.clamp(1, proposals::HIGHEST).max(highest + 1);
         let count = inner.records.len();
         drop(inner);
-        if lapsed > 0 {
-            // The lapsed ones are final now: the file should say so too.
+        if masked || lapsed > 0 {
+            // The lapsed ones are final now, and what was masked has to go from the file: it should say so too.
             self.changed();
         }
         (count, lapsed)

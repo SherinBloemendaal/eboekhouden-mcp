@@ -1009,31 +1009,50 @@ async fn an_edit_counts_from_the_read_it_is_made_of() {
     assert_eq!(fake.ended(id).await.status, Status::Done);
 }
 
-/// All that is written: the history as it is on the disk, the folder of what waits, and an export.
+/// All that is written and all that goes out: every file in the data folder, the export of the history and the one of the requests.
 fn written(fake: &Fake) -> String {
     fake.state.approvals.save().unwrap();
-    let mut all = String::new();
-    let read = |path: &std::path::Path| {
-        let mut text = String::new();
-        let file = std::fs::File::open(path).unwrap();
-        std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(file), &mut text).unwrap();
-        text
-    };
-    all += &read(&crate::approvals::history_file(&fake.dir));
-    for file in std::fs::read_dir(fake.dir.join("proposals"))
-        .into_iter()
-        .flatten()
-        .flatten()
-    {
-        all += &std::fs::read_to_string(file.path()).unwrap_or_default();
+    let log = crate::logstore::log_file(&fake.dir);
+    if !log.exists() {
+        fake.state.log.open(log.clone());
     }
-    let lines = fake
+    fake.state.log.save().unwrap();
+    let mut all = String::new();
+    let (mut folders, mut files) = (vec![fake.dir.clone()], 0);
+    while let Some(folder) = folders.pop() {
+        for one in std::fs::read_dir(folder).unwrap().flatten() {
+            let path = one.path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            let bytes = std::fs::read(&path).unwrap();
+            let mut text = String::new();
+            let mut packed = flate2::read::GzDecoder::new(&bytes[..]);
+            match std::io::Read::read_to_string(&mut packed, &mut text) {
+                Ok(_) => files += 1,
+                Err(_) => text = String::from_utf8_lossy(&bytes).into_owned(),
+            }
+            all += &text;
+        }
+    }
+    assert!(files >= 1 && log.exists(), "the history and the requests");
+    let now = chrono::Local::now();
+    all += &fake
         .state
         .approvals
-        .export_lines(&[], &chrono::Local::now())
-        .unwrap();
-    all += &lines.concat();
-    all
+        .export_lines(&[], &now)
+        .unwrap()
+        .concat();
+    let input = crate::logstore::ExportInput {
+        traces: &[],
+        accounts: &[],
+        hidden: &[],
+        exported_at: now,
+    };
+    all + &crate::logstore::export_lines(&fake.state.log, &input)
+        .unwrap()
+        .concat()
 }
 
 /// What is another in a line stands on its own as a piece of it. That can begin after the word a secret is known by, and have the secret in it.
@@ -1082,5 +1101,57 @@ async fn a_secret_in_the_answer_stays_out_of_the_history() {
     assert!(
         lines.contains("3908") && !lines.contains("Zomer-2026"),
         "{lines}"
+    );
+}
+
+/// A history of a version before this has it in its words: it goes from the file at the first save.
+#[tokio::test]
+async fn a_secret_in_an_old_history_goes() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let id = fake.talk().await.call("factuur_mailen", mail()).await.id();
+    assert!(fake.state.approvals.decide(id, false, now_ms()));
+    fake.state.approvals.save().unwrap();
+    let file = crate::approvals::history_file(&fake.dir);
+    let read = || {
+        let bytes = std::fs::read(&file).unwrap();
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&bytes[..]), &mut text)
+            .unwrap();
+        text
+    };
+    let mut old: Value = serde_json::from_str(&read()).unwrap();
+    old["records"][0]["lines"][0]["value"] = json!("Beheer, wachtwoord: Zomer-2026!");
+    crate::logstore::write_gz(&file, &old).unwrap();
+    assert!(read().contains("Zomer-2026"));
+    let again = crate::approvals::Approvals::default();
+    again.open(file.clone());
+    assert!(again.get(id).is_some() && again.save().unwrap());
+    assert!(
+        read().contains("Beheer") && !read().contains("Zomer-2026"),
+        "{}",
+        read()
+    );
+}
+
+/// A number of an invoice is what somebody typed, and can hold anything. It is what a change is known by as well.
+#[tokio::test]
+async fn a_secret_in_a_number_stays_out_of_the_files() {
+    let (fake, mut call) = super::goes_out::example("aanmaning_versturen", 0).await;
+    const NUMBER: &str = "wachtwoord: Zomer-2026!";
+    let mut posts = fake.answers.lock().unwrap()["GET openpost/gridtable/openpost"].clone();
+    posts["data"][0][0] = json!(NUMBER);
+    fake.answer("GET openpost/gridtable/openpost", posts);
+    call["posten"][0]["factuur"] = json!(NUMBER);
+    let id = fake
+        .talk()
+        .await
+        .call("aanmaning_versturen", call)
+        .await
+        .id();
+    fake.state.approvals.decide(id, false, now_ms());
+    let all = written(&fake);
+    assert!(
+        all.contains("Bakkerij Jansen") && !all.contains("Zomer-2026"),
+        "{all}"
     );
 }

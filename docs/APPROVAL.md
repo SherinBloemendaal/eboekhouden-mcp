@@ -210,8 +210,8 @@ without accents), so another spelling says nothing of where the money goes.
 
 ### A right that goes down
 
-A company's rights are looked at when a change is built, at the gate, and once more when its turn under the rate limit has come, right before its first request (`ebapi::leaving_if`). A change without a
-yes needs `auto` each time, so one that began before the user chose "vragen" does not go. After its first request a change goes on to its end: half of it is worse. Mails that go one by one and reminders in groups each stand by themselves: there it is looked at before each, and the outcome says what went.
+A company's rights are looked at when a change is built, at the gate, and once more when its turn under the rate limit has come, right before every request it makes (`ebapi::leaving_if`), in the one place that all of them pass. A change without a
+yes needs `auto` each time, so one that began before the user chose "vragen" does not go. That holds for what comes after the first request as well: the second of twenty mails, the next group of reminders, the file that goes along with a booking. What went stays, and the outcome says what did and what did not.
 
 **The card can go before the question** (`Account::card_first`, for each company, off unless set). It does when the client shows cards and the card of this change has the button that has the question put (`EbMcp::card_first`); else the question comes at once, so nothing waits for a button that is not there. The
 question is then left for a press (`Approvals::leave_for_press`, kept in its file): from that moment only the answer to a question approves it, as if it was put, so no word of an agent in the chat does. The press puts a sentence of the user in the chat, the agent calls
@@ -397,7 +397,7 @@ What cannot be checked, since nothing else says it:
 Who can write in this folder can also write in the history and the account list.
 
 **What is in the files.** The arguments whole, since a masked one cannot be run again. So nothing of these files goes into a
-log, the history or an answer to an AI client; those have their masked and shortened copy. In the history and an export the words of the proposal are masked as well, what became another and what came of it too; the user reads them whole as long as it waits. The session at e-Boekhouden, the
+log, the history or an answer to an AI client; those have their masked and shortened copy. The history, the request log and every export go through one function (`hidden::kept`), a log of before it when it is read. There the words of the proposal are masked as well, what became another and what came of it too; the user reads them whole as long as it waits. The session at e-Boekhouden, the
 password of an account and the token of the server are never part of a proposal. A secret in what a client or e-Boekhouden wrote is
 known by its name (`core/src/hidden.rs`).
 
@@ -467,7 +467,7 @@ Two files hold what was in the books, and both forget (`forget_contents` in `app
 | | What is in it | How long | What is left |
 |---|---|---|---|
 | The history (`approvals.json.gz`) | The last 2000 changes, none of it with what is seen as a secret: the words of each proposal (names, addresses, IBANs, amounts, the text of a mail), the arguments and the request, what e-Boekhouden answered, the words of a yes in the chat | 90 days after it was over | The number, the dates, the company as it is called in EB MCP, the kind of change ("Factuur mailen"), the outcome, and how it was approved |
-| The request log (`request-log.json.gz`) | The last 1000 calls: what AI clients asked and what e-Boekhouden answered, also when they only looked something up | 14 days after it began | Nothing. The counts of the Dashboard go on |
+| The request log (`request-log.json.gz`) | The last 1000 calls, without what is seen as a secret: what AI clients asked and what e-Boekhouden answered, also when they only looked something up | 14 days after it began | Nothing. The counts of the Dashboard go on |
 
 - The days are set in the app at Instellingen, Bewaren: 30, 90, 180 or 365 and 7, 14, 30 or 90. On a server they are `EB_MCP_HISTORY_DAYS` (30 or more) and
   `EB_MCP_REQUEST_DAYS` (1 or more). Fewer is refused at the start and never counts.

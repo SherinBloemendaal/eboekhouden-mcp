@@ -463,7 +463,13 @@ impl EbMcp {
                     &run.client,
                 ),
             )
-            .await?;
+            .await
+            .map_err(|halt| match halt {
+                Halt::Held(why) => {
+                    Halt::Held(format!("{}. {nothing_in}", why.trim_end_matches('.')))
+                }
+                other => other,
+            })?;
         if !job.ok() {
             let why = job
                 .error

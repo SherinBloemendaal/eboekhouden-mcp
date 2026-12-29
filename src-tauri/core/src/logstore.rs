@@ -275,7 +275,8 @@ pub(crate) fn masked_lines(lines: &[Value], hidden: &[String]) -> Result<Vec<Str
     lines
         .iter()
         .map(|line| {
-            let mut text = serde_json::to_string(line).map_err(|e| e.to_string())?;
+            let line = crate::hidden::masked(line);
+            let mut text = serde_json::to_string(&line).map_err(|e| e.to_string())?;
             for value in &hidden {
                 text = text.replace(value.as_str(), MASK);
             }
@@ -447,6 +448,54 @@ mod tests {
             "request-log.json.gz"
         };
         assert_eq!(log_file(dir), dir.join(expected));
+    }
+
+    /// Every way a secret comes into the log: the call, what it searched for, what came back, why it failed. And one that stood in the file already.
+    #[test]
+    fn no_secret_is_in_the_log() {
+        const SECRET: &str = "Zomer-2026!";
+        let said = format!("Beheer, wachtwoord: {SECRET}");
+        let dir = TempDir::new();
+        let file = log_file(&dir.0);
+        let log = RequestLog::default();
+        log.open(file.clone());
+        let mcp = log.start_mcp("Claude", "facturen", json!({"zoek": said}), None);
+        let mut call = call("factuur/normaal/gridtable", 404);
+        call.query = vec![
+            ("zoeken".into(), said.clone()),
+            ("password".into(), SECRET.into()),
+        ];
+        call.json = Some(json!({"items": [said]}));
+        call.error = Some(format!("niet gevonden: {said}"));
+        log.add_eb(&call, Some(mcp), "Claude", None, true);
+        log.finish_mcp(
+            mcp,
+            Outcome::Error,
+            Some(&json!({"regel": said})),
+            Some(said.clone()),
+        );
+        log.save().unwrap();
+        let read = |log: &RequestLog| {
+            let entries = serde_json::to_string(&log.export_entries()).unwrap();
+            assert!(
+                entries.contains("Beheer") && entries.contains("niet gevonden"),
+                "{entries}"
+            );
+            entries
+        };
+        assert!(!read(&log).contains(SECRET));
+        // As a version before this wrote it.
+        let mut old = serde_json::to_value(super::read(&file).unwrap().unwrap()).unwrap();
+        old["entries"][0]["error"] = json!(said);
+        old["entries"][1]["query"] = json!([["zoeken", said]]);
+        write_gz(&file, &old).unwrap();
+        let again = RequestLog::default();
+        again.open(file.clone());
+        assert!(!read(&again).contains(SECRET));
+        // The file has it no longer than until the first save, whatever happens before that.
+        assert!(again.save().unwrap());
+        let on_disk = serde_json::to_string(&super::read(&file).unwrap().unwrap()).unwrap();
+        assert!(!on_disk.contains(SECRET));
     }
 
     #[test]

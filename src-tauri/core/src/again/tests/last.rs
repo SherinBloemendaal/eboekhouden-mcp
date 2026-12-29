@@ -48,7 +48,11 @@ fn another(value: &Value, ids: bool) -> Value {
 const DECIDES_NOTHING: &[(&str, &[&str])] = &[
     (
         "GET aanmaansjabloon/soort/E",
-        &["aanmaning_versturen 0", "aanmaning_versturen 1"],
+        &[
+            "aanmaning_versturen 0",
+            "aanmaning_versturen 1",
+            "aanmaning_versturen 2",
+        ],
     ),
     ("GET artikelgroep", &["artikel_wijzigen 0"]),
     (
@@ -73,6 +77,8 @@ const DECIDES_NOTHING: &[(&str, &[&str])] = &[
         "GET emailsjabloonab/forfactuur",
         &["standaardfactuur_wijzigen 0", "standaardfactuur_wijzigen 1"],
     ),
+    ("GET factuur/110", &["incassobestand_maken 0"]),
+    ("GET factuur/111", &["incassobestand_maken 0"]),
     (
         "GET factuur/nextfactuurnummer",
         &["abonnement_toevoegen 0", "abonnement_toevoegen 1"],
@@ -102,6 +108,7 @@ const DECIDES_NOTHING: &[(&str, &[&str])] = &[
             "artikel_wijzigen 0",
             "factuur_crediteren 0",
             "factuur_wijzigen 0",
+            "grootboekrekening_toevoegen 0",
             "rekeninggroep_wijzigen 0",
             "standaardfactuur_wijzigen 0",
         ],
@@ -122,6 +129,14 @@ const DECIDES_NOTHING: &[(&str, &[&str])] = &[
         "GET grootboekrekening/selectlist/actief/VWBAL",
         &["artikel_wijzigen 0"],
     ),
+    (
+        "GET icpopgave/regels/2026K3/1A/gridtable",
+        &["icp_regel_verwijderen 0", "icp_regel_wijzigen 0"],
+    ),
+    (
+        "GET icpopgave/regels/2026K3/1A/gridtable +200",
+        &["icp_regel_verwijderen 0", "icp_regel_wijzigen 0"],
+    ),
     ("GET mutatie/nr/16/model", &["archief_koppelen 0"]),
     (
         "GET offerteagenda/gridtable/7",
@@ -134,7 +149,15 @@ const DECIDES_NOTHING: &[(&str, &[&str])] = &[
             "offerte_voortgang_wijzigen 0",
         ],
     ),
-    ("GET rekeninggroep", &["grootboekrekening_wijzigen 0"]),
+    (
+        "GET rekeninggroep",
+        &[
+            "grootboekrekening_wijzigen 0",
+            "rekeninggroep_toevoegen 0",
+            "rekeninggroep_verwijderen 0",
+            "rekeninggroep_wijzigen 0",
+        ],
+    ),
     ("GET relatie/5", &["project_wijzigen 0"]),
     (
         "GET setting/administratie.niet-btw-plichtig",
@@ -154,7 +177,7 @@ const DECIDES_NOTHING: &[(&str, &[&str])] = &[
     ),
     (
         "GET setting/administratie.use-voorraad",
-        &["artikel_wijzigen 0"],
+        &["artikel_toevoegen 0", "artikel_wijzigen 0"],
     ),
     ("GET user", &["offerte_toevoegen 0"]),
     (
@@ -170,11 +193,13 @@ const DECIDES_NOTHING: &[(&str, &[&str])] = &[
 
 /// Of these examples there is nothing in the answer that can be another.
 const IS_EMPTY: &[(&str, &[&str])] = &[
+    ("GET factuur/normaal/gridtable", &["uren_bij_factuur 0"]),
     ("GET folder/1/koppel", &["archief_verwijderen 0"]),
     (
         "GET kostenplaats/GetByArtikelId/31",
         &["artikel_wijzigen 0"],
     ),
+    ("GET peppol/getpeppolaccount", &["peppol_versturen 0"]),
 ];
 
 fn all_of(list: &[(&str, &[&str])]) -> Vec<String> {
@@ -184,37 +209,65 @@ fn all_of(list: &[(&str, &[&str])]) -> Vec<String> {
     list.iter().flat_map(of).collect()
 }
 
-/// What was asked after the yes, until the first request that changes something.
-fn before_it_left(asked: &[String]) -> Option<&[String]> {
-    let leaves = |one: &String| {
-        !one.starts_with("GET ") && !one.contains("auth") || one == "GET incassobestand/create"
-    };
-    asked.iter().position(leaves).map(|at| &asked[..at])
+/// Of these nothing was tried. The layout of an invoice goes by the editor, a site of its own that this stand-in has not, and it gives one answer to the four
+/// searches of the beginbalans.
+const LEFT_OUT: &[&str] = &[
+    "beginbalans_wijzigen 0: no proposal comes of it here",
+    "sjabloon_wijzigen 0: no proposal comes of it here",
+];
+
+/// Whether this one changes something, or leaves for somebody. e-Boekhouden makes a debit file, an ICP-opgave and a link to pay on a GET; the second is
+/// what another tool only reads.
+fn leaves(tool: &str, one: &str) -> bool {
+    const OPENS: [&str; 3] = [
+        "icp_opgave_openen",
+        "icp_opgave_wijzigen",
+        "icp_regel_toevoegen",
+    ];
+    !one.starts_with("GET ") && !one.contains("auth")
+        || one == "GET incassobestand/create"
+        || one.starts_with("GET aangifte/pay/")
+        || OPENS.contains(&tool) && one.starts_with("GET icpopgave/20")
+}
+
+fn left(tool: &str, asked: &[String]) -> usize {
+    asked.iter().filter(|one| leaves(tool, one)).count()
+}
+
+/// When an answer becomes another: before the yes, or after the nth time that this is asked.
+enum When<'a> {
+    Before,
+    After(&'a str, usize),
 }
 
 /// There is nothing in it that can be another.
 #[derive(Debug)]
 struct Empty;
 
-/// Says yes to this example, with something of it changed right before the last read of `key`. What was asked after the yes.
+/// Says yes to this example, with the answer to `key` another one from then on. What was asked after the yes.
 async fn yes(
     tool: &str,
     nth: usize,
-    key: Option<(&str, usize, &str)>,
+    change: Option<(When<'_>, &str)>,
 ) -> Option<Result<Vec<String>, Empty>> {
-    let (fake, call) = example(tool, nth).await;
+    let (fake, mut call) = example(tool, nth).await;
+    // To the BANK it goes by the old site, that this stand-in has not.
+    call.as_object_mut().unwrap().remove("naar_bank");
     let said = fake.talk().await.call(tool, call).await;
     if said.error {
         return None;
     }
     let id = said.id();
-    if let Some((before, times, key)) = key {
+    if let Some((when, key)) = change {
         let was = fake.answers.lock().unwrap().get(key).cloned()?;
         let now = another(&was, key == "GET factuursetting");
         if now == was {
             return Some(Err(Empty));
         }
-        fake.meanwhile(before, times, key, now);
+        match when {
+            When::Before => fake.answer(key, now),
+            When::After(before, times) => fake.meanwhile(before, times, key, now),
+        }
     }
     let so_far = fake.asked.lock().unwrap().len();
     assert!(fake.state.approvals.decide(id, true, now_ms()));
@@ -238,41 +291,75 @@ async fn what_is_another_at_the_last_read_goes_nowhere() {
             let tool = tool.clone();
             tries.spawn(async move {
                 let (mut tried, mut went, mut empty) = (0, Vec::new(), Vec::new());
-                let Some(Ok(asked)) = yes(&tool, nth, None).await else {
-                    return (tried, went, empty);
+                let out = |why: &str| {
+                    (
+                        0,
+                        Vec::new(),
+                        Vec::new(),
+                        Some(format!("{tool} {nth}: {why}")),
+                    )
                 };
-                let reads = before_it_left(&asked).unwrap_or_default();
-                for (at, key) in reads.iter().enumerate().skip(1) {
-                    // The last time it is read, and what is read before that.
-                    if reads[at + 1..].contains(key) {
-                        continue;
-                    }
-                    // Two go at a time, so the one right before it can be answered after it.
-                    let earlier = reads[..at].iter().rposition(|one| one == key);
-                    let from = at.saturating_sub(3).max(earlier.unwrap_or(0));
-                    let before = &reads[from];
-                    let times = reads[..=from].iter().filter(|one| *one == before).count();
-                    let is = format!("{tool} {nth}: {key}");
-                    match yes(&tool, nth, Some((before, times, key))).await {
-                        Some(Ok(asked)) => {
-                            tried += 1;
-                            went.extend(before_it_left(&asked).map(|_| is));
-                        }
-                        Some(Err(Empty)) => empty.push(is),
-                        // A page further on, that this stand-in answers from the first.
-                        None => {}
-                    }
+                let Some(Ok(asked)) = yes(&tool, nth, None).await else {
+                    return out("no proposal comes of it here");
+                };
+                if left(&tool, &asked) == 0 {
+                    return out("nothing leaves here");
                 }
-                (tried, went, empty)
+                // Before each request that leaves, the first and those after it: a second mail, the next group.
+                let mut from = 0;
+                for (sent, until) in (0..asked.len())
+                    .filter(|at| leaves(&tool, &asked[*at]))
+                    .enumerate()
+                {
+                    let reads = &asked[from..until];
+                    for (at, key) in reads.iter().enumerate() {
+                        // The last time it is read, and what is read before that.
+                        if reads[at + 1..].contains(key) {
+                            continue;
+                        }
+                        // Two go at a time, so the one right before it can be answered after it.
+                        let earlier = reads[..at].iter().rposition(|one| one == key);
+                        let trigger = match (at, sent) {
+                            (0, 0) => None,
+                            // After the request before it.
+                            (0, _) => Some(from - 1),
+                            _ => Some(from + at.saturating_sub(3).max(earlier.unwrap_or(0))),
+                        };
+                        let when = trigger.map_or(When::Before, |trigger| {
+                            let before = &asked[trigger];
+                            let times = asked[..=trigger]
+                                .iter()
+                                .filter(|one| *one == before)
+                                .count();
+                            When::After(before, times)
+                        });
+                        let is = match sent {
+                            0 => format!("{tool} {nth}: {key}"),
+                            _ => format!("{tool} {nth} after {sent}: {key}"),
+                        };
+                        match yes(&tool, nth, Some((when, key))).await {
+                            Some(Ok(asked)) => {
+                                tried += 1;
+                                went.extend((left(&tool, &asked) > sent).then_some(is));
+                            }
+                            Some(Err(Empty)) => empty.push(is),
+                            // A page further on, that this stand-in answers from the first.
+                            None => empty.push(is),
+                        }
+                    }
+                    from = until + 1;
+                }
+                (tried, went, empty, None)
             });
         }
     }
-    let (mut tried, mut went, mut empty) = (0, Vec::new(), Vec::new());
+    let (mut tried, mut went, mut empty, mut out) = (0, Vec::new(), Vec::new(), Vec::new());
     while let Some(one) = tries.join_next().await {
-        let (many, these, nothing) = one.unwrap();
+        let (many, these, nothing, left_out) = one.unwrap();
         tried += many;
         went.extend(these);
         empty.extend(nothing);
+        out.extend(left_out);
     }
     // Exactly these: one that decides nothing any more has to go from the list as well.
     for (found, listed, what) in [
@@ -282,6 +369,11 @@ async fn what_is_another_at_the_last_read_goes_nowhere() {
             "it went although this was another",
         ),
         (empty, all_of(IS_EMPTY), "there is nothing in it to change"),
+        (
+            out,
+            LEFT_OUT.iter().map(|one| (*one).to_owned()).collect(),
+            "it was left out",
+        ),
     ] {
         let new: Vec<_> = found.iter().filter(|one| !listed.contains(one)).collect();
         let old: Vec<_> = listed.iter().filter(|one| !found.contains(one)).collect();

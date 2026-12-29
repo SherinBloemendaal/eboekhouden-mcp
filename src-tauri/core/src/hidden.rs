@@ -16,7 +16,7 @@
 
 use std::sync::LazyLock;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// What stands in the place of a value that is not kept.
 pub const HIDDEN: &str = "[verborgen]";
@@ -84,6 +84,11 @@ const ALSO_A_WORD: [&str; 17] = [
 /// The words after which the secret can follow in a sentence.
 const SPOKEN: [&str; 4] = ["wachtwoord", "password", "pincode", "beveiligingscode"];
 
+/// Whether it was taken out already, here or by what kept it.
+fn is_hidden(text: &str) -> bool {
+    text == HIDDEN || text == crate::reqlog::MASK
+}
+
 /// How sure a name is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Of {
@@ -150,7 +155,7 @@ fn is_code(value: &str) -> bool {
 pub fn hide(value: &Value, instead: &dyn Fn(&str) -> String) -> Value {
     let replaced = |secret: &Value| match secret {
         Value::Null => Value::Null,
-        Value::String(text) if text.is_empty() || text == HIDDEN => secret.clone(),
+        Value::String(text) if text.is_empty() || is_hidden(text) => secret.clone(),
         Value::String(text) => Value::String(instead(text)),
         other => Value::String(instead(&other.to_string())),
     };
@@ -176,6 +181,13 @@ pub fn hide(value: &Value, instead: &dyn Fn(&str) -> String) -> Value {
                     .collect(),
             )
         }
+        // A name and what it holds beside it, as a query or a header is kept.
+        Value::Array(pair)
+            if let [Value::String(name), held @ Value::String(_)] = &pair[..]
+                && name_of(name) == Some(Of::Secret) =>
+        {
+            json!([name, replaced(held)])
+        }
         Value::Array(items) => Value::Array(items.iter().map(|item| hide(item, instead)).collect()),
         Value::String(text) => Value::String(hide_in(text, instead)),
         other => other.clone(),
@@ -185,6 +197,32 @@ pub fn hide(value: &Value, instead: &dyn Fn(&str) -> String) -> Value {
 /// With `HIDDEN` in their place: for the disk, and for what a change is known by.
 pub fn plain(value: &Value) -> Value {
     hide(value, &|_| HIDDEN.to_owned())
+}
+
+/// What goes to the disk or into an export: the same with a mask in the place of each secret, whatever it stands in. The one way for all of them: the
+/// history, the request log and the exports. The files of what waits have their own (`plain`), since that is run again.
+///
+/// `Ok(None)`: there is none in it, so it can go as it is.
+pub fn kept<T: serde::Serialize + serde::de::DeserializeOwned>(
+    whole: &T,
+) -> Result<Option<T>, String> {
+    let value = serde_json::to_value(whole).map_err(|e| e.to_string())?;
+    match has(&value) {
+        false => Ok(None),
+        true => serde_json::from_value(masked(&value))
+            .map_err(|e| e.to_string())
+            .map(Some),
+    }
+}
+
+/// The same of a text.
+pub fn text(text: &str) -> String {
+    hide_in(text, &|_| crate::reqlog::MASK.to_owned())
+}
+
+/// The same of a value.
+pub fn masked(value: &Value) -> Value {
+    hide(value, &|_| crate::reqlog::MASK.to_owned())
 }
 
 /// With a mark in their place that is another when the value is another, and says nothing of it to who does not have the
@@ -245,7 +283,7 @@ fn secrets(text: &str) -> Vec<(usize, usize)> {
         };
         match here {
             Some((from, to)) if from < to => {
-                if &text[from..to] != HIDDEN {
+                if !is_hidden(&text[from..to]) {
                     found.push((from, to));
                 }
                 at = to;

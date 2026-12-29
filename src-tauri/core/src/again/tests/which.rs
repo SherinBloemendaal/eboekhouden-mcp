@@ -203,3 +203,68 @@ async fn a_statement_that_was_not_known_is_not_half_done() {
     assert_eq!(fake.sent().len(), 1, "the file was sent");
     assert!(!fake.state.approvals.get(id).unwrap().some_done);
 }
+
+/// The right goes between the first request and the second. What is said is of what is left: that it asks now, or is not allowed, and of a statement that
+/// nothing of it is in the books.
+#[tokio::test]
+async fn what_is_held_after_the_first_request_says_what_is_left() {
+    use crate::accounts::Level;
+    let after_the_first = |fake: &Fake, change: Level| {
+        let (state, account) = (Arc::downgrade(&fake.state), fake.account.id);
+        let turns = std::sync::atomic::AtomicUsize::new(0);
+        *fake.state.at_turn.lock().unwrap() = Some(Box::new(move || {
+            if turns.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 1 {
+                let state = state.upgrade().unwrap();
+                let set = |rights| {
+                    Ok(Rights {
+                        change,
+                        heavy: change,
+                        ..rights
+                    })
+                };
+                state.accounts.set_rights(account, set).unwrap();
+            }
+        }));
+    };
+    // A booking that needs no yes, with a file. It stands, and the file does not come along.
+    let fake = Fake::new(Rights::AUTO).await.serve(false).await;
+    after_the_first(&fake, Level::Ask);
+    let mut call = booking();
+    call["bijlage_base64"] = json!("JVBERi0xLjQ=");
+    call["bijlage_naam"] = json!("bon.pdf");
+    let said = fake.talk().await.call("mutatie_toevoegen", call).await;
+    assert_eq!(fake.sent().len(), 1, "{:?}", fake.sent());
+    assert!(
+        said.text
+            .contains("vraagt voor dit account intussen akkoord"),
+        "{}",
+        said.text
+    );
+    let record = fake.state.approvals.history(None).remove(0);
+    assert_eq!(record.status, Status::Done, "{record:?}");
+
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    fake.answer("GET grootboekrekening/bankgiro", accounts());
+    fake.answer(
+        "POST importfile/uploadfile",
+        json!({"fileId": 5, "customFileId": 6}),
+    );
+    let columns = json!({"requiredTargetColumns": ["Datum", "Omschrijving", "Bedrag"]});
+    fake.answer(
+        "GET importfile/csv/response",
+        json!({"request": {}, "response": columns}),
+    );
+    let ask = json!({"rekening": "1010", "naam": "kaart.csv", "inhoud_base64": csv("")});
+    let id = fake.talk().await.call("afschrift_inlezen", ask).await.id();
+    after_the_first(&fake, Level::Off);
+    assert!(fake.state.approvals.decide(id, true, now_ms()));
+    let ended = fake.ended(id).await;
+    let why = ended.error.clone().unwrap_or_default();
+    assert!(
+        why.contains("mag voor dit account intussen niet meer"),
+        "{ended:?}"
+    );
+    assert!(why.ends_with("Er is niets ingelezen."), "{why}");
+    assert_eq!(ended.status, Status::Failed);
+    assert!(!fake.state.approvals.get(id).unwrap().some_done);
+}

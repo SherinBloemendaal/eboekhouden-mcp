@@ -91,7 +91,7 @@ pub fn too_long(tool: &str) -> String {
             "Dit gaat altijd over alle afschrijvingen die klaarstaan, dus kleinere delen kunnen niet. Keur het goed in het venster van de EB MCP-app, of doe het in e-Boekhouden zelf."
         }
         "abonnementen_factureren" => {
-            "Dit gaat altijd over alle abonnementen in de periode. Kies een kortere periode (venster) als dat kan. Anders: keur het goed in het venster van de EB MCP-app, of doe het in e-Boekhouden zelf."
+            "Dit gaat altijd over alle abonnementen in de periode. Neem alleen wat al verlopen is (venster verlopen) als dat er minder zijn. Anders: keur het goed in het venster van de EB MCP-app, of doe het in e-Boekhouden zelf."
         }
         "incassobestand_maken" => {
             "Dit gaat altijd over alle facturen die klaarstaan voor incasso, dus kleinere delen kunnen niet. Keur het goed in het venster van de EB MCP-app, of doe het in e-Boekhouden zelf."

@@ -1684,7 +1684,7 @@ pub(crate) fn may_leave() -> Result<(), String> {
 }
 
 /// Why a change did not leave: the look before it was too long ago by the time its turn came.
-pub const TOO_LATE: &str = "Er is niets verstuurd: tussen het nakijken en het versturen zat te veel tijd. EB MCP wachtte op zijn beurt bij e-Boekhouden, of de computer sliep. Gebeurt dit vaker, vraag dan minder tegelijk, of een kortere periode.";
+pub const TOO_LATE: &str = "Er is niets verstuurd: tussen het nakijken en het versturen zat te veel tijd. EB MCP wachtte op zijn beurt bij e-Boekhouden, of de computer sliep. Gebeurt dit vaker, vraag dan minder tegelijk, of doe het in e-Boekhouden zelf.";
 
 /// The same for one of several, when others did go: without that nothing was sent.
 pub fn of_this_one(why: &str) -> &str {

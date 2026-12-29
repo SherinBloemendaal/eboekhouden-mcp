@@ -311,7 +311,7 @@ impl Server {
 }
 
 /// The folder of the machine it runs on, and the rows of a file as the file.
-fn as_it_goes(args: &mut Value) {
+pub(crate) fn as_it_goes(args: &mut Value) {
     use base64::Engine as _;
     if *args == "$DIR" {
         *args = json!(std::env::temp_dir());
