@@ -54,6 +54,32 @@ pub fn delete_password(id: Uuid) -> Result<(), String> {
     SystemStore.delete(&password_key(id))
 }
 
+/// Takes the password of an account that is gone out of the store it was in. `Err` when it is still somewhere, with where.
+#[cfg(not(test))]
+pub fn forget_password(id: Uuid) -> Result<(), String> {
+    match FOR_SERVER.get() {
+        Some(server) => server.forget(id),
+        None => delete_password(id),
+    }
+}
+
+/// In a test: nothing of the store of this computer, and why it fails for the accounts that were put here.
+#[cfg(test)]
+pub static NOT_FORGOTTEN: std::sync::Mutex<Vec<Uuid>> = std::sync::Mutex::new(Vec::new());
+
+/// The accounts whose password went, in a test.
+#[cfg(test)]
+pub static FORGOTTEN: std::sync::Mutex<Vec<Uuid>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+pub fn forget_password(id: Uuid) -> Result<(), String> {
+    if NOT_FORGOTTEN.lock().unwrap().contains(&id) {
+        return Err("de opslag zit op slot".into());
+    }
+    FORGOTTEN.lock().unwrap().push(id);
+    Ok(())
+}
+
 /// Where `eb-mcp-server` reads credentials: the usernames and passwords it was started with, per account,
 /// and its own store for the passwords of the others.
 pub struct ServerCredentials {
@@ -105,6 +131,18 @@ impl ServerCredentials {
                 env_name(account.id, "PASSWORD"),
                 label = account.label,
             ))),
+        }
+    }
+
+    /// The settings go before the store, and this program does not write them.
+    fn forget(&self, id: Uuid) -> Result<(), String> {
+        self.passwords.delete(&password_key(id))?;
+        match self.environment.contains_key(&id) {
+            true => Err(format!(
+                "{} staat in de instellingen van de server",
+                env_name(id, "PASSWORD")
+            )),
+            false => Ok(()),
         }
     }
 
@@ -753,6 +791,31 @@ mod mac {
         rx.await
             .map_err(|_| CredError("Touch ID gaf geen antwoord".into()))?
             .map_err(CredError)
+    }
+}
+
+#[cfg(test)]
+mod forgetting {
+    use super::*;
+
+    /// Of an account in the settings the password is still there, and that is said. What the store had of it goes all the same.
+    #[test]
+    fn a_password_in_the_settings_is_not_forgotten() {
+        let (here, there) = (Uuid::new_v4(), Uuid::new_v4());
+        let passwords = crate::secrets::memory::MemoryStore::default();
+        for id in [here, there] {
+            passwords.set(&password_key(id), "geheim").unwrap();
+        }
+        let server = ServerCredentials {
+            environment: HashMap::from([(there, ("a".into(), "b".into()))]),
+            passwords: Box::new(passwords),
+        };
+        assert_eq!(server.forget(here), Ok(()));
+        assert!(server.forget(there).unwrap_err().contains("instellingen"));
+        for id in [here, there] {
+            assert_eq!(server.passwords.get(&password_key(id)), Ok(None));
+        }
+        assert_eq!(server.forget(here), Ok(()), "once more is no error");
     }
 }
 

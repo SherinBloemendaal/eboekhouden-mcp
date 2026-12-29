@@ -965,6 +965,50 @@ impl Decision {
     }
 }
 
+/// `Approvals::hold`.
+pub struct Held<'a> {
+    all: &'a Approvals,
+    inner: std::sync::MutexGuard<'a, Inner>,
+    account: Uuid,
+}
+
+impl Held<'_> {
+    fn of_it(&self) -> impl Iterator<Item = &Record> {
+        let all = self.inner.records.iter().map(|detail| &detail.record);
+        all.filter(|record| record.proposal.account_id == self.account)
+    }
+
+    /// Whether a change of it is under way, also one that needed no yes.
+    pub fn is_running(&self) -> bool {
+        self.of_it().any(|record| record.status == Status::Running)
+    }
+
+    /// Whether of a change of it nobody knows whether it was done, and nobody looked yet.
+    pub fn is_unsettled(&self) -> bool {
+        self.of_it().any(Record::to_settle)
+    }
+
+    /// What waits, each with its version.
+    pub fn waiting(&self) -> Vec<(u64, u64)> {
+        let waits = self
+            .of_it()
+            .filter(|record| record.status == Status::Waiting);
+        waits
+            .map(|record| (record.proposal.id, record.proposal.revision))
+            .collect()
+    }
+
+    /// Refuses all that waits, since the account is gone. How many.
+    pub fn refuse_all(mut self, now: u64) -> usize {
+        let ids: Vec<u64> = self.waiting().into_iter().map(|(id, _)| id).collect();
+        for id in &ids {
+            let gone = Answer::Refused(REFUSED_ACCOUNT_GONE.into());
+            self.all.close(&mut self.inner, *id, gone, now, false);
+        }
+        ids.len()
+    }
+}
+
 impl Record {
     /// Whether nobody looked yet what became of it, while nobody knows that.
     pub fn to_settle(&self) -> bool {
@@ -4487,6 +4531,15 @@ impl Approvals {
     pub fn end(&self, id: u64, answer: Answer, now: u64) -> bool {
         let mut inner = self.lock();
         inner.pending.contains_key(&id) && self.close(&mut inner, id, answer, now, false)
+    }
+
+    /// The changes of this account, held as they are: nothing of it gets a yes, begins, ends or comes up for as long as this is there.
+    pub fn hold(&self, account: Uuid) -> Held<'_> {
+        Held {
+            all: self,
+            inner: self.lock(),
+            account,
+        }
     }
 
     /// Ends every waiting proposal of an account with `answer`: refused when the account is removed or set to

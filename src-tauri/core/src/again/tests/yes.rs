@@ -240,7 +240,8 @@ async fn a_yes_that_is_over_says_so_once() {
         let id = fake.talk().await.call("factuur_mailen", mail()).await.id();
         let checker = checker(&fake, otherwise);
         let life = Duration::from_secs(life);
-        fake.state.open_yeses_for(&fake.dir, Some(checker), life);
+        fake.state
+            .open_yeses_for(&fake.dir, Some(checker), None, life);
         let open = Open::new(fake).await;
         let statement = open.ask(&[id]).await;
         tokio::time::sleep(Duration::from_millis(pause)).await;
@@ -532,7 +533,12 @@ async fn a_yes_that_broke_off_is_told_after_a_restart() {
         );
         let again = open.fake.killed_and_started().await;
         again.state.open_yeses(&again.dir, None);
-        let tries = again.state.tries().unwrap().last("booking", None).unwrap();
+        let tries = again
+            .state
+            .tries()
+            .unwrap()
+            .last(&["booking"], None)
+            .unwrap();
         assert_eq!(tries[0]["ticket"], statement["ticket"]);
         assert_eq!(tries[0]["outcome"], "not_known");
         assert_eq!(tries[0]["parts"][0]["outcome"], "not_known");
@@ -554,7 +560,7 @@ async fn a_yes_that_is_over_does_not_leave() {
     let checker = checker(&fake, NO);
     let line = json!([[7, "2026-11-06T00:00:00", -2.0, "Parkeergarage", 11]]);
     fake.state
-        .open_yeses_for(&fake.dir, Some(checker), Duration::from_secs(2));
+        .open_yeses_for(&fake.dir, Some(checker), None, Duration::from_secs(2));
     let open = Open::new(fake).await;
     let statement = open.ask(&[first]).await;
     open.fake.answer(
@@ -889,7 +895,8 @@ async fn at_its_turn_it_is_looked_at_once_more() {
         let (first, _) = two(&fake).await;
         let checker = checker(&fake, NO);
         let life = Duration::from_secs(if stops { 60 } else { 2 });
-        fake.state.open_yeses_for(&fake.dir, Some(checker), life);
+        fake.state
+            .open_yeses_for(&fake.dir, Some(checker), None, life);
         let open = Open::new(fake).await;
         let statement = open.ask(&[first]).await;
         let state = Arc::downgrade(&open.fake.state);
@@ -1072,6 +1079,13 @@ async fn a_yes_to_more_rights() {
     );
     assert_eq!(tries[1]["why"], "changed");
     assert!(open.tries().await.is_empty(), "those are no bookings");
+    // The oldest first, also when they are not of one second.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let later = prepared(json!({"heavy": "asks"})).await;
+    open.confirm(&path, &later).await;
+    let tries = open.get("/companies").await["last_tries"].clone();
+    assert_eq!(tries[0]["ticket"], statement["ticket"]);
+    assert_eq!(tries[2]["ticket"], later["ticket"]);
 }
 
 /// The owner takes something back, or says once more that they get no more than this: every yes to more that is on its way is over,

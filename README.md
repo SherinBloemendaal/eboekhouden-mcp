@@ -76,7 +76,7 @@ eb-mcp-server service socket renew
 eb-mcp-server service socket off
 ```
 
-Gideon is an app of the owner that runs as a user of its own. This socket shows it what waits, with the file that goes along, and the history. Over it the owner can look in e-Boekhouden whether something is still so, refuse it, send it back with a remark, and say that he looked what became of a change with an unknown outcome. It is off until you turn it on, and it can approve nothing, unless root starts the server with `--owner-approval` (below): without that `confirm` answers `confirm_off`.
+Gideon is an app of the owner that runs as a user of its own. This socket shows it what waits, with the file that goes along, and the history. Over it the owner can look in e-Boekhouden whether something is still so, refuse it, send it back with a remark, and say that he looked what became of a change with an unknown outcome. It is off until you turn it on, and it can approve no change, unless root starts the server with `--owner-approval` (below): without that `confirm` answers `confirm_off`. Taking a company away has a switch of its own (also below).
 
 - The folder is `/usr/local/var/eb-mcp-owner`: of the user of the server, with the group of `_gideon`, mode 2750. `install-gideon` of hub-setup makes it, and then `socket on` asks for nothing more. When it is not there or not right, `socket on` prints the one command with which root makes it so. A server that runs opens the socket within two seconds.
 - **Root makes that one folder and never touches anything in it.** Whoever runs as the user of the server can put a link in it, and root would follow that. `socket on` makes `run` in it itself, for the socket and the secret.
@@ -84,6 +84,22 @@ Gideon is an app of the owner that runs as a user of its own. This socket shows 
 - Only that one user can open it, and it needs a group of its own. The secret beside the socket is another one than the token of `/mcp`; `socket renew` replaces it at once.
 - It keeps out other users of the computer, and not a program that runs as the user of the server, such as an agent that can run commands there. [docs/OWNER.md](docs/OWNER.md) says which ways such a program has.
 - On a Mac and on Linux only. The app has no such socket.
+
+### Taking a company away in Gideon
+
+```sh
+eb-mcp-server manage on
+eb-mcp-server manage status
+eb-mcp-server manage off
+```
+
+With this on, the owner can take a company out of EB MCP in Gideon, with the password of Gideon. It is off until you type it, and it is for that one thing: it opens no booking and no more rights. A server that runs follows it at once.
+
+- It takes `gideon-yes` of hub-setup, the program of root that checks the password. Without it `manage on` says what is wrong and stays off.
+- What goes is what EB MCP has: the company in the list, its sign-in, what waits for approval, and its password. Everything at e-Boekhouden stays as it is, and so does the history of what was approved.
+- A change that is still under way, or of which nobody knows how it ended, stops it. The second you let go of first, in Gideon or with `history settle`.
+- A password in the settings of the server stays, since EB MCP does not write those. Gideon says so.
+- It holds against a mistake, and against somebody at the page of Gideon who does not know the password. It is no guard against a program that runs as the user of the server.
 
 ### Only the yes of the owner
 

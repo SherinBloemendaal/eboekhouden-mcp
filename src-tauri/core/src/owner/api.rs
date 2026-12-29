@@ -19,7 +19,7 @@ use futures_util::StreamExt;
 use serde_json::{Value, json};
 
 use super::shapes::Ways;
-use super::{booking, past, right, shapes, yeses};
+use super::{away, booking, past, right, shapes, yeses};
 use crate::accounts::{Kind, Level, NotLess};
 use crate::approvals::{AsShown, Looked, NotAnswered, Place, Status, Whole};
 use crate::ebapi::Unread;
@@ -277,9 +277,23 @@ fn all_companies(state: &AppState) -> Vec<Value> {
 }
 
 async fn companies(State(state): State<Arc<AppState>>, RawQuery(given): RawQuery) -> Response {
-    answer(query(given.as_deref(), []).map(
-        |[]| json!({"companies": all_companies(&state), "last_tries": right::last_tries(&state)}),
-    ))
+    let companies = async {
+        let [] = query(given.as_deref(), [])?;
+        Ok(json!({
+            "companies": all_companies(&state),
+            "takes_away": yeses::off(&state, |yeses| yeses.manages()).await.unwrap_or(false),
+            "last_tries": last_tries(&state),
+        }))
+    };
+    answer(companies.await)
+}
+
+/// What came of the yeses to a company, to more in it and to taking it away, beside the list. `None` when that cannot be told.
+fn last_tries(state: &AppState) -> Option<Vec<Value>> {
+    let actions = [right::RIGHT.action, crate::yes::MANAGE.action];
+    state.tries().map_or(Some(Vec::new()), |tries| {
+        tries.last(&actions, state.believed_s())
+    })
 }
 
 /// The company of a path.
@@ -759,6 +773,9 @@ pub fn calls(state: Arc<AppState>, secret: Secret) -> Router {
         .route("/companies/{id}/prepare", post(right::prepare))
         .route("/companies/{id}/confirm", post(right::confirm))
         .route("/companies/{id}/sign-in", post(sign_in).delete(sign_out))
+        .route("/manage/prepare", post(away::prepare))
+        .route("/manage/confirm", post(away::confirm))
+        .route("/manage/less", post(away::less))
         .route("/history", get(history))
         .route("/stop", post(yeses::stop))
         .route("/test/prepare", post(yeses::prepare_test))

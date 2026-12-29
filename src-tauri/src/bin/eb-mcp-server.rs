@@ -46,10 +46,20 @@ const USAGE: &str = "Gebruik:
   eb-mcp-server history clear                      de geschiedenis van akkoorden leegmaken; dit kan niet terug
   eb-mcp-server requests clear                     de verzoeken leegmaken; dit kan niet terug
   eb-mcp-server resume                             weer verdergaan nadat EB MCP in Gideon is gestopt
+  eb-mcp-server manage on                          in Gideon met het wachtwoord een bedrijf kunnen weghalen, en niets anders
+  eb-mcp-server manage off
+  eb-mcp-server manage status
   eb-mcp-server --version
 
-Een niveau is off (uit), ask (vragen) of auto. Elke opdracht met service socket, account, history of requests neemt ook
+Een niveau is off (uit), ask (vragen) of auto. Elke opdracht met service socket, account, history, requests of manage neemt ook
 --env-file; zonder leest hij het instellingenbestand van de dienst. Voor history en requests moet de server uit staan. Een wachtwoord wordt gevraagd, of gelezen van de standaardinvoer.";
+
+#[derive(Debug, PartialEq, Eq)]
+enum ManageAction {
+    On,
+    Off,
+    Status,
+}
 
 /// What the program was asked to do, from its arguments.
 #[derive(Debug, PartialEq, Eq)]
@@ -68,6 +78,10 @@ enum Command {
     Socket {
         env_file: Option<PathBuf>,
         action: SocketAction,
+    },
+    Manage {
+        env_file: Option<PathBuf>,
+        action: ManageAction,
     },
     Resume {
         env_file: Option<PathBuf>,
@@ -234,6 +248,18 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Command, String> {
         ["service", ..] => {
             return Err("Kies service on, service off, service status of service socket.".into());
         }
+        ["manage", ref rest @ ..] => {
+            let action = match *rest {
+                ["on"] => ManageAction::On,
+                ["off"] => ManageAction::Off,
+                ["status"] => ManageAction::Status,
+                _ => return Err("Kies manage on, manage off of manage status.".into()),
+            };
+            Command::Manage {
+                env_file: options.env_file()?,
+                action,
+            }
+        }
         ["resume"] => Command::Resume {
             env_file: options.env_file()?,
         },
@@ -355,6 +381,7 @@ async fn main() {
         Command::ServiceOff => report(service_off()),
         Command::ServiceStatus => report(service_status().await),
         Command::Socket { env_file, action } => report(socket(env_file, action).await),
+        Command::Manage { env_file, action } => report(manage(env_file, action)),
         Command::Resume { env_file } => report(resume(env_file)),
         Command::Account { env_file, action } => report(account(env_file, action)),
         Command::History { env_file, action } => report(history(env_file, action)),
@@ -611,6 +638,36 @@ fn data_of(var: &impl Fn(&str) -> Option<String>) -> Result<PathBuf, String> {
     Ok(data)
 }
 
+/// Whether a yes in Gideon can take a company away (owner/manage.rs). Also while the server runs: it looks at the disk each time.
+fn manage(env_file: Option<PathBuf>, action: ManageAction) -> Result<i32, String> {
+    use eb_mcp_core::owner::manage;
+    let service = background::installed().ok().flatten();
+    let settings = settings_of(env_file, service.as_ref())?;
+    let data = data_of(&|name: &str| settings.var(name))?;
+    match action {
+        ManageAction::On => {
+            manage::on(&data)?;
+            println!(
+                "Aan: in Gideon kan de eigenaar met het wachtwoord van Gideon een bedrijf weghalen uit EB MCP. Boekingen en meer rechten gaan hier niet mee open."
+            );
+        }
+        ManageAction::Off => {
+            manage::off(&data)?;
+            println!("Uit: in Gideon kan niemand een bedrijf weghalen uit EB MCP.");
+        }
+        ManageAction::Status => {
+            let stands = manage::status(&data)?;
+            match (&stands.why_not, stands.is_on) {
+                (_, false) => println!("Uit. eb-mcp-server manage on zet het aan."),
+                (None, true) => println!("Aan."),
+                (Some(why), true) => println!("Aan, maar het werkt niet: {why}"),
+            }
+            return Ok(i32::from(!stands.is_on || stands.why_not.is_some()));
+        }
+    }
+    Ok(0)
+}
+
 /// Also while the server runs: it looks at the disk each time.
 fn resume(env_file: Option<PathBuf>) -> Result<i32, String> {
     let service = background::installed().ok().flatten();
@@ -860,6 +917,21 @@ mod tests {
             socket(SocketAction::Renew)
         );
         assert!(of(&["service", "socket", "on"]).is_err(), "for whom");
+        assert_eq!(
+            of(&["manage", "on", "--env-file", "env"]),
+            Ok(Command::Manage {
+                env_file: Some("env".into()),
+                action: ManageAction::On
+            })
+        );
+        for wrong in [
+            &["manage"][..],
+            &["manage", "ja"],
+            &["manage", "on", "off"],
+            &["manage", "on", "--owner-approval"],
+        ] {
+            assert!(of(wrong).is_err(), "{wrong:?}");
+        }
         assert!(of(&["service", "socket"]).is_err());
         assert!(of(&["service", "socket", "off", "--user", "_gideon"]).is_err());
         assert!(of(&["service", "off", "--env-file", "env"]).is_err());

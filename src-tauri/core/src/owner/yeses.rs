@@ -11,7 +11,8 @@ use axum::response::Response;
 use serde_json::{Value, json};
 
 use super::api::{Answered, Refused, answer, body, query};
-use crate::state::{AppEvent, AppState};
+use super::tries::{How, Try};
+use crate::state::{AppEvent, AppState, now_ms};
 use crate::yes::{
     Draws, Ended, Form, Given, No, NotStopped, RESUME, Says, Stopped, TEST, Taken, Yeses,
 };
@@ -104,6 +105,53 @@ where
     let taken = yeses.take(form.action, thing, given).await?;
     log::info!("a yes to {} was given on {}", form.action, taken.device);
     Ok(tokio::spawn(work(state.clone(), taken)).await.ok())
+}
+
+/// Reads the list of companies as it is on the disk at this moment, whoever changed it last.
+pub(super) async fn read_again(state: &Arc<AppState>) -> Result<(), Refused> {
+    let reads = state.clone();
+    let read = tokio::task::spawn_blocking(move || reads.read_accounts_again()).await;
+    read.unwrap_or_else(|e| Err(e.to_string())).map_err(|why| {
+        log::error!("the list of accounts could not be read again: {why}");
+        Refused::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal",
+            "EB MCP kan de lijst met bedrijven niet lezen.",
+        )
+    })
+}
+
+/// Carries out a yes to a company, off the threads that serve calls: that it begins is written down first, and what came of it after.
+pub(super) async fn tried(
+    state: &Arc<AppState>,
+    taken: Taken,
+    work: impl FnOnce(&Taken) -> Ended + Send + 'static,
+) -> (Ended, How) {
+    let not = Ended::not_done("other");
+    let Some(tries) = state.tries().cloned() else {
+        return (not, How::one(not));
+    };
+    let ticket = taken.ticket.clone();
+    let begins = Try {
+        ticket: ticket.clone(),
+        action: taken.form().action.to_owned(),
+        device: taken.device.clone(),
+        at: now_ms() / 1000,
+        since: None,
+        ids: Vec::new(),
+        ended: None,
+    };
+    let (begun, all) = (tries.clone(), state.clone());
+    let begun = tokio::task::spawn_blocking(move || begun.begin(begins, all.believed_s())).await;
+    if let Err(why) = begun.unwrap_or_else(|e| Err(e.to_string())) {
+        log::error!("a yes was not carried out, since it could not be written down: {why}");
+        return (not, How::one(not));
+    }
+    let done = tokio::task::spawn_blocking(move || work(&taken)).await;
+    let ended = done.unwrap_or(Ended::NOT_KNOWN);
+    let how = How::one(ended);
+    super::booking::ends(tries, ticket, how.clone()).await;
+    (ended, how)
 }
 
 fn outcome(ended: Option<Value>) -> Value {

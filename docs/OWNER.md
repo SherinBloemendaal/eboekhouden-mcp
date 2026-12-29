@@ -272,6 +272,24 @@ company**, also when a level was only said once more: when the owner takes a rig
 
 It is built and stays off ("As which user it runs" above says why).
 
+## Step F: taking a company away
+
+The form is `contract/manage` of gideon-app, form 1 of `books`: `POST /manage/prepare`, `/manage/confirm` and `/manage/less` (`owner/away.rs`). It is a yes as those of step D, with the same tickets and the same stop, and with two things of its own.
+
+- **A check and a switch apart** (`owner/manage.rs`, `yes::Apart`). `Yeses::checker_of` is the one place that says with what a yes to an action is checked: `manage_books` has its own, and every other action has the one of `--owner-approval`. So neither being on lets anything through of the other, and a
+  test tries each action against both. The switch is `manage.json` in the data folder, that `eb-mcp-server manage on` writes. It counts only while nobody but root can change `gideon-yes`. `GET /companies` says whether it is on, as `takes_away`.
+- **What it is worth.** A program that runs as the user of the server can write that file, and the list of companies as well. So it adds no way for such a program, and guards nothing against one. It is there for a mistake, and for somebody at the page of Gideon without the password.
+
+**What was shown is what goes.** The statement says the company, how many proposals wait, each right that agents have and whether it is signed in. Its `mark` is over which proposals wait in which version, over the levels and how often one went down. At the yes all of it is made anew under the lock of the list and the lock of the
+proposals (`Approvals::hold`), and both are held until the list is on the disk: nothing can come up, begin or end in between. Anything else than what was shown is `not_done` with `changed`.
+
+**The order.** 1. That this password has to go is written down (`passwords-to-go.json`), under the lock of the list, as is striking it off. 2. The list, without the company. When that cannot be written nothing went: `cannot_keep`. When it stands there and only the last step of writing it failed, the outcome is `not_known`, and the password waits for the next start. 3. What waits is refused, under the same lock. 4. The session ends. 5. The password goes. When it does not, the outcome is `done` with `password_left`,
+and each start of a server tries it again (`away::finish`). A start finds the company still in the list when it stopped before 2, and then its password stays. Without `accounts.json` on the disk no password goes at all.
+
+**A stop** throws every ticket away, so a yes that is being checked at that moment is answered with 409 `no_approval`. `not_done` with `stopped` is for one that comes after the ticket was used.
+
+**Nothing is asked of e-Boekhouden for it.** What it did is in `last_tries` beside the companies, and in the log of the server with the device. The history of approvals has a line for each proposal that was refused by it.
+
 ## Tests
 
 No test calls e-Boekhouden: `EbClient` is made with an address of the test itself, and the stand-in of `again/tests.rs` answers. What counts is what reached it (`sent`).

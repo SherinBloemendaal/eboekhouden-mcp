@@ -242,6 +242,6 @@ async fn came_of(state: &AppState, id: u64, told: tokio::sync::oneshot::Receiver
 pub(super) fn last_tries(state: &AppState) -> Option<Vec<Value>> {
     let tries = state
         .tries()
-        .map(|tries| tries.last(BOOKING.action, state.believed_s()));
+        .map(|tries| tries.last(&[BOOKING.action], state.believed_s()));
     tries.unwrap_or_else(|| Some(Vec::new()))
 }

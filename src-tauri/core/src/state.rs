@@ -149,6 +149,8 @@ pub struct AppState {
     updating: AtomicBool,
     /// The sign-ins that run and how the last one of each account ended (signin.rs).
     pub signins: Arc<crate::signin::Signins>,
+    /// The data folder, once the yeses are open.
+    data: OnceLock<std::path::PathBuf>,
     /// The yeses of the owner in his own app, and the stop (`open_yeses`). Not there in the app with windows.
     yeses: OnceLock<Arc<crate::yes::Yeses>>,
     /// What came of those yeses.
@@ -276,6 +278,7 @@ impl AppState {
             answer_wait: Mutex::default(),
             #[cfg(test)]
             after_turn: Mutex::default(),
+            data: OnceLock::new(),
             yeses: OnceLock::new(),
             tries: OnceLock::new(),
             pasts: Default::default(),
@@ -347,9 +350,10 @@ impl AppState {
     }
 
     /// From here on a stop holds for everything that leaves, and yeses of the owner are kept. Once, before anything is taken up. Without
-    /// a `checker` no such yes is ever taken.
+    /// a `checker` no such yes is ever taken, but for the one to the management: that has its own switch (`owner::manage`).
     pub fn open_yeses(&self, data: &std::path::Path, checker: Option<crate::yes::Checker>) {
-        self.open_yeses_for(data, checker, crate::yes::LIFE);
+        let apart = crate::owner::manage::apart(data);
+        self.open_yeses_for(data, checker, Some(apart), crate::yes::LIFE);
     }
 
     /// The same with statements that are good for this long.
@@ -357,9 +361,11 @@ impl AppState {
         &self,
         data: &std::path::Path,
         checker: Option<crate::yes::Checker>,
+        apart: Option<crate::yes::Apart>,
         life: Duration,
     ) {
-        let yeses = crate::yes::Yeses::new(data.to_path_buf(), checker, life);
+        self.data.get_or_init(|| data.to_path_buf());
+        let yeses = crate::yes::Yeses::new(data.to_path_buf(), checker, life).with_apart(apart);
         let yeses = self.yeses.get_or_init(|| Arc::new(yeses)).clone();
         self.approvals.stop_by(move || yeses.mark());
         self.tries
@@ -387,6 +393,10 @@ impl AppState {
         all.get(&account).cloned()
     }
 
+    pub fn data(&self) -> Option<&std::path::Path> {
+        self.data.get().map(std::path::PathBuf::as_path)
+    }
+
     pub fn yeses(&self) -> Option<&Arc<crate::yes::Yeses>> {
         self.yeses.get()
     }
@@ -403,6 +413,10 @@ impl AppState {
     /// without. After the settings that say how a change is asked: they count for what waits.
     pub fn take_up(&self, data: &std::path::Path) {
         self.clock.open(data);
+        // Only a server takes companies away so, and the app does not know its store of passwords.
+        if self.headless() {
+            crate::owner::away::finish(data, &self.accounts);
+        }
         // From here on it can be said when old contents begin to go.
         self.clock.see(now_ms());
         self.approvals.check_accounts(
