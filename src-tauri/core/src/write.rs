@@ -1460,10 +1460,10 @@ pub fn booked(model: &Value, books: &Books) -> Result<Option<(Facts, Vec<Line>)>
     let mutatie = Mutatie::from_model(model)?;
     let facts = booking_facts(&mutatie.body(None, None), books, None);
     let mut lines = mutatie.lines(books, None, false);
-    // One that is there on a kind that takes none of us.
+    // One that is there on a kind that takes none of us. Each payment names its own.
     if let Some(relatie) = mutatie
         .relatie_id
-        .filter(|_| !mutatie.soort.takes_relatie())
+        .filter(|_| !mutatie.soort.takes_relatie() && !mutatie.soort.is_betaling())
     {
         lines.push(line("Relatie", books.relatie_label(relatie)));
     }

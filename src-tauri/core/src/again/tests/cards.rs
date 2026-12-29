@@ -442,7 +442,7 @@ async fn a_payment_and_a_kostenplaats_that_are_booked() {
     fake.answer(
         "GET mutatie/nr/3910/model",
         json!({
-            "mutatie": {"nr": 3910, "soort": 4, "datum": "2026-12-22T00:00:00", "rekening": 11, "omschrijving": "Twee facturen", "inEx": "IN", "boekstuk": "B-7"},
+            "mutatie": {"nr": 3910, "soort": 4, "relatieId": 812, "datum": "2026-12-22T00:00:00", "rekening": 11, "omschrijving": "Twee facturen", "inEx": "IN", "boekstuk": "B-7"},
             "mutatieRegels": [paid(812, "HE-26-4417", 1284.29), paid(900, "F-9", 500.0)]
         }),
     );
