@@ -4,6 +4,7 @@
 use super::*;
 
 pub(super) const REMINDER: &str = "aanmaning_versturen";
+const POSTS: &str = "GET openpost/gridtable/openpost";
 
 fn open_posts(numbers: &[&str]) -> Value {
     let row = |number: &&str| json!([number, 7, "Bakkerij Jansen", 121.0, 121.0, "01-10-2026"]);
@@ -404,4 +405,339 @@ async fn what_decides_is_read_after_the_search() {
         .rposition(|one| one == "GET openpost/gridtable/openpost")
         .unwrap();
     assert!(search < open, "{asked:?}");
+}
+
+/// Twelve relaties with a post each, in three groups.
+async fn twelve() -> (Fake, Value) {
+    let numbers: Vec<String> = (1..=12).map(|n| format!("F{n:03}")).collect();
+    let fake = with_reminders(&["F001"]).await;
+    let row = |n: usize| {
+        json!([
+            numbers[n - 1],
+            100 + n,
+            format!("Klant {n}"),
+            121.0,
+            121.0,
+            "01-10-2026"
+        ])
+    };
+    let mut posts = open_posts(&["F001"]);
+    posts["data"] = (1..=12).map(row).collect();
+    fake.answer(POSTS, posts);
+    for n in 1..=12 {
+        let relatie = json!({"id": 100 + n, "bedrijf": format!("Klant {n}"), "email": format!("klant{n}@example.nl")});
+        fake.answer(&format!("GET relatie/{}", 100 + n), relatie);
+    }
+    fake.answer(
+        "POST OpenPost/aanmaning",
+        json!({"sendEmails": 5, "noEmail": 0}),
+    );
+    let post = |n: usize| json!({"factuur": numbers[n - 1], "relatie_id": 100 + n});
+    (
+        fake,
+        json!({"posten": (1..=12).map(post).collect::<Vec<_>>()}),
+    )
+}
+
+fn went_to(fake: &Fake) -> Vec<Vec<u64>> {
+    let of = |(_, body): &(String, Value)| -> Vec<u64> {
+        let posts = body["OpenPosten"].as_array().unwrap();
+        posts
+            .iter()
+            .map(|post| post["relatieId"].as_u64().unwrap())
+            .collect()
+    };
+    fake.sent().iter().map(of).collect()
+}
+
+/// To more than can be read right before one request they go in groups, under one yes, and each group is read once more right before it.
+#[tokio::test]
+async fn many_go_in_groups_each_read_right_before_it() {
+    let (fake, call) = twelve().await;
+    let id = fake.talk().await.call(REMINDER, call).await.id();
+    let words = format!(
+        "{:?}",
+        fake.state.approvals.get(id).unwrap().record.proposal.lines
+    );
+    assert!(words.contains("van hoogstens 5 relaties"), "{words}");
+    let so_far = fake.asked.lock().unwrap().len();
+    assert!(fake.state.approvals.decide(id, true, now_ms()));
+    let ended = fake.ended(id).await;
+    assert_eq!(ended.status, Status::Done, "{ended:?}");
+    let all: Vec<u64> = (101..=112).collect();
+    let groups: Vec<Vec<u64>> = all.chunks(5).map(<[u64]>::to_vec).collect();
+    assert_eq!(went_to(&fake), groups);
+    let asked = fake.asked.lock().unwrap()[so_far..].to_vec();
+    let sent: Vec<usize> = asked
+        .iter()
+        .enumerate()
+        .filter(|(_, one)| *one == "POST OpenPost/aanmaning")
+        .map(|(at, _)| at)
+        .collect();
+    for (nth, at) in sent.iter().enumerate() {
+        let from = if nth == 0 {
+            at - 2 * groups[0].len() - 1
+        } else {
+            sent[nth - 1] + 1
+        };
+        let right_before = &asked[from..*at];
+        for id in &groups[nth] {
+            assert!(
+                right_before.contains(&format!("GET relatie/{id}")),
+                "{nth}: {right_before:?}"
+            );
+        }
+        assert!(right_before.contains(&"GET aanmaansjabloon/5".to_owned()));
+    }
+}
+
+/// An address of the second group is another when the first is on its way: the second does not go, and neither does the third.
+#[tokio::test]
+async fn a_group_that_changed_stops_it_there() {
+    let other = json!({"id": 107, "bedrijf": "Klant 7", "email": "iemand@anders.example"});
+    let template = json!({"id": 5, "naam": "Eerste", "onderwerp": "Laatste kans", "tekstEmail": "<p>Beste klant</p>"});
+    // The customer paid a part meanwhile.
+    let mut posts = twelve().await.0.answers.lock().unwrap()[POSTS].clone();
+    posts["data"][6][4] = json!(21.0);
+    for (key, value) in [
+        ("GET relatie/107", other),
+        ("GET aanmaansjabloon/5", template),
+        (POSTS, posts),
+    ] {
+        let (fake, call) = twelve().await;
+        let id = fake.talk().await.call(REMINDER, call).await.id();
+        fake.meanwhile("POST OpenPost/aanmaning", 1, key, value);
+        assert!(fake.state.approvals.decide(id, true, now_ms()));
+        let ended = fake.ended(id).await;
+        assert_eq!(went_to(&fake), [[101, 102, 103, 104, 105]], "{key}");
+        let why = ended.error.clone().unwrap_or_default() + &ended.note.clone().unwrap_or_default();
+        assert!(
+            why.contains("Verstuurd voor de facturen: «F001»"),
+            "{key}: {ended:?}"
+        );
+        assert!(why.contains("intussen veranderd"), "{key}: {why}");
+        assert!(
+            why.contains("Niet geprobeerd: «F011», «F012»"),
+            "{key}: {why}"
+        );
+        assert_ne!(ended.status, Status::Done);
+        // It is over: nothing sends the first group once more.
+        assert!(!fake.state.approvals.decide(id, true, now_ms()));
+    }
+}
+
+/// Of a group nobody knows whether it went, so what comes after it stays, and so does the word that it is not known.
+#[tokio::test]
+async fn a_group_without_a_clear_answer_stops_it_there() {
+    for answer in [json!({"__cut": true}), json!({}), json!({"__status": 502})] {
+        let (fake, call) = twelve().await;
+        let id = fake.talk().await.call(REMINDER, call).await.id();
+        fake.meanwhile(
+            "POST OpenPost/aanmaning",
+            1,
+            "POST OpenPost/aanmaning",
+            answer.clone(),
+        );
+        assert!(fake.state.approvals.decide(id, true, now_ms()));
+        let ended = fake.ended(id).await;
+        assert_eq!(ended.status, Status::Unknown, "{answer}: {ended:?}");
+        assert_eq!(went_to(&fake).len(), 2, "{answer}");
+        let why = format!("{ended:?}");
+        assert!(
+            why.contains("mogelijk verstuurd") && why.contains("«F011»"),
+            "{answer}: {why}"
+        );
+    }
+}
+
+/// With the sixty calls of a real minute each group waits until there is room for all it reads, and none is too old when it goes.
+#[tokio::test]
+async fn many_groups_go_over_more_than_a_minute() {
+    let (fake, call) = twelve().await;
+    fake.state.client.at_most(crate::ebapi::PER_MINUTE);
+    let minute = Duration::from_millis(1_500);
+    fake.state.client.minute_is(minute);
+    fake.state.set_fresh(minute / 2);
+    let id = fake.talk().await.call(REMINDER, call).await.id();
+    assert!(fake.state.approvals.decide(id, true, now_ms()));
+    let ended = fake.ended(id).await;
+    assert_eq!(ended.status, Status::Done, "{ended:?}");
+    assert_eq!(went_to(&fake).len(), 3);
+}
+
+/// It stopped halfway, and the agent asks the same once more: the words say that a part went and which, for the yes would send that again. The same for
+/// what is left of it.
+#[tokio::test]
+async fn what_went_before_it_stopped_is_told_the_next_time() {
+    let (fake, call) = twelve().await;
+    let talk = fake.talk().await;
+    let id = talk.call(REMINDER, call.clone()).await.id();
+    let other = json!({"id": 107, "bedrijf": "Klant 7", "email": "iemand@anders.example"});
+    fake.meanwhile("POST OpenPost/aanmaning", 1, "GET relatie/107", other);
+    assert!(fake.state.approvals.decide(id, true, now_ms()));
+    assert_eq!(fake.ended(id).await.status, Status::Failed);
+    let mut rest = call.clone();
+    rest["posten"] = json!(call["posten"].as_array().unwrap()[4..].to_vec());
+    for again in [call, rest] {
+        let id = talk.call(REMINDER, again).await.id();
+        let lines = fake.state.approvals.get(id).unwrap().record.proposal.lines;
+        let told = lines[0].value.to_string();
+        assert!(told.contains("een deel hiervan is al uitgevoerd"), "{told}");
+        assert!(
+            told.contains("Verstuurd voor de facturen: F001, F002") && !told.contains("[U+"),
+            "{told}"
+        );
+        fake.state.approvals.decide(id, false, now_ms());
+    }
+}
+
+/// Of nobody e-Boekhouden has an address: nothing went, so it does not say that something did. And of a group it leaves some out without a word.
+#[tokio::test]
+async fn nothing_sent_is_not_sent() {
+    for (none, says) in [(5, "geen herinnering verstuurd"), (3, "gaf geen uitleg")] {
+        let (fake, call) = twelve().await;
+        fake.answer(
+            "POST OpenPost/aanmaning",
+            json!({"sendEmails": 0, "noEmail": none}),
+        );
+        let id = fake.talk().await.call(REMINDER, call).await.id();
+        assert!(fake.state.approvals.decide(id, true, now_ms()));
+        let ended = fake.ended(id).await;
+        assert_eq!(ended.status, Status::Failed, "{ended:?}");
+        assert!(ended.error.as_deref().unwrap().contains(says), "{ended:?}");
+        assert_eq!(went_to(&fake).len(), if none == 5 { 3 } else { 1 });
+        assert!(!fake.state.approvals.get(id).unwrap().some_done, "{none}");
+    }
+}
+
+/// The right goes while the first group is on its way: each group stands by itself, so the others stay.
+#[tokio::test]
+async fn a_right_that_goes_stops_the_next_group() {
+    let (fake, call) = twelve().await;
+    let id = fake.talk().await.call(REMINDER, call).await.id();
+    fake.answer(
+        "POST OpenPost/aanmaning",
+        json!({"__wait": true, "then": {"sendEmails": 5, "noEmail": 0}}),
+    );
+    assert!(fake.state.approvals.decide(id, true, now_ms()));
+    while went_to(&fake).is_empty() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let account = fake.state.accounts.list()[0].id;
+    let off = Rights {
+        send: Level::Off,
+        ..Rights::ASK
+    };
+    fake.state
+        .accounts
+        .set_rights(account, |_| Ok(off))
+        .unwrap();
+    fake.go_on.add_permits(3);
+    let ended = fake.ended(id).await;
+    assert_eq!(went_to(&fake).len(), 1, "{ended:?}");
+    let why = ended.error.unwrap();
+    assert!(
+        why.contains("Niet geprobeerd: «F011»") && !why.contains("Er is niets verstuurd"),
+        "{why}"
+    );
+}
+
+/// To thirty relaties: more reads than a minute has, so the call takes longer, and does not fail.
+#[tokio::test]
+async fn a_reminder_to_very_many_can_be_asked() {
+    let (fake, _) = twelve().await;
+    let row = |n: usize| {
+        json!([
+            format!("F{n:03}"),
+            100 + n,
+            format!("Klant {n}"),
+            121.0,
+            121.0,
+            "01-10-2026"
+        ])
+    };
+    let mut posts = fake.answers.lock().unwrap()[POSTS].clone();
+    posts["data"] = (1..=30).map(row).collect();
+    fake.answer(POSTS, posts);
+    for n in 13..=30 {
+        fake.answer(
+            &format!("GET relatie/{}", 100 + n),
+            json!({"id": 100 + n, "bedrijf": format!("Klant {n}"), "email": "klant@example.nl"}),
+        );
+    }
+    fake.state.client.at_most(crate::ebapi::PER_MINUTE);
+    fake.state.client.minute_is(Duration::from_secs(1));
+    let post = |n: usize| json!({"factuur": format!("F{n:03}"), "relatie_id": 100 + n});
+    let call = json!({"posten": (1..=30).map(post).collect::<Vec<_>>()});
+    let said = fake.talk().await.call(REMINDER, call).await;
+    assert!(!said.error, "{}", said.text);
+}
+
+/// The right goes before the first group does: nothing went, so the change is refused with that reason.
+#[tokio::test]
+async fn a_right_that_goes_before_the_first_group_refuses_it() {
+    let (fake, call) = twelve().await;
+    let id = fake.talk().await.call(REMINDER, call).await.id();
+    // The last thing the look reads, before the groups begin.
+    let answer = fake.answers.lock().unwrap()["GET aanmaansjabloon/5"].clone();
+    fake.answer(
+        "GET aanmaansjabloon/5",
+        json!({"__wait": true, "then": answer}),
+    );
+    fake.state.client.minute_is(Duration::from_secs(2));
+    assert!(fake.state.approvals.decide(id, true, now_ms()));
+    let read = || {
+        fake.asked
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|one| *one == "GET aanmaansjabloon/5")
+            .count()
+    };
+    while read() < 2 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    // From now on the minute is full, so the first group waits for room while the right goes.
+    fake.state.client.at_most(1);
+    fake.go_on.add_permits(1);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let account = fake.state.accounts.list()[0].id;
+    let off = Rights {
+        send: Level::Off,
+        ..Rights::ASK
+    };
+    fake.state
+        .accounts
+        .set_rights(account, |_| Ok(off))
+        .unwrap();
+    let ended = fake.ended(id).await;
+    assert_eq!(ended.status, Status::Refused, "{ended:?}");
+    assert!(went_to(&fake).is_empty());
+}
+
+/// One in the first group has no address: the outcome of what stopped after it does not say that something went there.
+#[tokio::test]
+async fn who_has_no_address_is_not_said_to_be_mailed() {
+    let (fake, call) = twelve().await;
+    fake.answer(
+        "GET relatie/103",
+        json!({"id": 103, "bedrijf": "Klant 3", "email": ""}),
+    );
+    fake.answer(
+        "POST OpenPost/aanmaning",
+        json!({"sendEmails": 4, "noEmail": 1}),
+    );
+    let id = fake.talk().await.call(REMINDER, call).await.id();
+    let other = json!({"id": 107, "bedrijf": "Klant 7", "email": "iemand@anders.example"});
+    fake.meanwhile("POST OpenPost/aanmaning", 1, "GET relatie/107", other);
+    assert!(fake.state.approvals.decide(id, true, now_ms()));
+    let why = fake.ended(id).await.error.unwrap();
+    assert!(
+        why.contains("Verstuurd voor de facturen: «F001», «F002», «F004», «F005»."),
+        "{why}"
+    );
+    assert!(
+        why.contains("Zonder e-mailadres, dus niet verstuurd: «F003»."),
+        "{why}"
+    );
 }

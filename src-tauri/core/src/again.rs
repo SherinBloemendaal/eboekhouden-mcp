@@ -165,6 +165,11 @@ async fn one(
     }
     // A second look only when the change could not leave right after the first.
     for last in [false, true] {
+        // What decides has to be read within ten seconds, so not with a wait for the next minute in the middle of it.
+        if send && let Some((account, _)) = state.approvals.open_of(id) {
+            let calls = state.approvals.calls_of(id);
+            state.room_for(account, calls).await;
+        }
         let Some(job) = state.approvals.job(id, turn) else {
             return Looked::Done;
         };
@@ -268,6 +273,18 @@ fn changed(label: &Words, was: Option<Words>, now: Option<Words>) -> Differs {
 /// A line of the proposal that is another: the part around the place where it differs, since all of it as it is now
 /// stands in the proposal.
 fn changed_line(label: &Words, was: &Words, now: &Words) -> Differs {
+    // Only a piece of the line stands here, and a secret is known by the word before it, that can be left out of the piece.
+    let secret = |line: &Words| crate::hidden::has(&Value::from(line.to_string()));
+    if secret(was) || secret(now) {
+        let text = ours!(
+            "{} is veranderd. Er staat een wachtwoord, token of code in, dus wat er anders is staat hier niet; hoe het nu is staat in het voorstel",
+            label
+        );
+        return Differs {
+            text: Some(text),
+            ..changed(label, None, None)
+        };
+    }
     let (was, now) = words::around_the_difference(was, now, VALUE_MAX);
     changed(label, Some(was), Some(now))
 }

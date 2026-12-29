@@ -871,7 +871,13 @@ fn an_incasso_file_lists_every_invoice_and_uses_the_settings_as_they_are() {
 fn peppol_goes_once_and_only_to_a_relatie_with_a_peppol_id() {
     let factuur = json!({"id": 12, "nummer": "F00012", "relatieId": 3, "totaal": 121.0});
     let to = peppol_id(&factuur, &relatie(), &json!(false)).unwrap();
-    let built = peppol_plan(12, &factuur, Some(Cents(12_100)), &relatie(), &to);
+    let built = peppol_plan(
+        12,
+        &factuur,
+        Some(crate::facts::Cents(12_100)),
+        &relatie(),
+        &to,
+    );
     assert_eq!(built.body, json!(12));
     assert_eq!(
         built.title,

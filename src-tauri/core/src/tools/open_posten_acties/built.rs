@@ -13,6 +13,67 @@ pub(super) const MAX_POSTEN: usize = 1000;
 /// The most of them with their invoices as pdf: each invoice is two reads, all of them within the ten seconds before the request leaves, and the
 /// reminder with its look takes them twice of the sixty a minute.
 pub(super) const MAX_MET_BIJLAGE: usize = 5;
+
+/// To how many relaties reminders go in one request: what decides them is read right before it, two or three reads each.
+pub(super) const MAX_IN_EEN_KEER: usize = 5;
+
+/// What a yes for reminders was given to, as it was read.
+pub(super) struct WasGelezen<'a> {
+    pub posten: &'a [Post],
+    pub relaties: Vec<(u64, &'a Value)>,
+    pub sjabloon: (u64, &'a Value),
+}
+
+/// Reminders in groups that stopped: what went out before it, what happened to this group, and what was not tried.
+pub(super) fn herinneringen_gestopt(
+    posten: &[Post],
+    weg: &[&[(u64, &Value)]],
+    groep: &[(u64, &Value)],
+    why: &str,
+    certain: bool,
+) -> String {
+    let why = crate::ebapi::of_this_one(why);
+    let hier: Vec<u64> = groep.iter().map(|(id, _)| *id).collect();
+    // To who has no address nothing went, as the words of the proposal said.
+    let (weg, zonder): (Vec<_>, Vec<_>) = weg
+        .iter()
+        .flat_map(|group| group.iter())
+        .partition(|(id, relatie)| Ontvanger::from_relatie(*id, relatie).adressen().is_some());
+    let in_it = |some: &[&(u64, &Value)], id: u64| some.iter().any(|(one, _)| *one == id);
+    let facturen = |which: &dyn Fn(u64) -> bool| {
+        let these: Vec<String> = posten
+            .iter()
+            .filter(|post| which(post.relatie_id))
+            .map(|post| theirs(&post.factuur).to_string())
+            .collect();
+        match these.is_empty() {
+            true => "geen".to_owned(),
+            false => these.join(", "),
+        }
+    };
+    let this = match certain {
+        true => format!(
+            "De herinneringen voor de facturen {} zijn niet verstuurd: {why}.",
+            facturen(&|id| hier.contains(&id))
+        ),
+        false => format!(
+            "De herinneringen voor de facturen {}: onbekend, mogelijk verstuurd ({why}). Kijk in e-Boekhouden in de historie van die facturen (aanmaning_historie) voordat je ze opnieuw verstuurt.",
+            facturen(&|id| hier.contains(&id))
+        ),
+    };
+    let zonder_adres = match zonder.is_empty() {
+        true => String::new(),
+        false => format!(
+            " Zonder e-mailadres, dus niet verstuurd: {}.",
+            facturen(&|id| in_it(&zonder, id))
+        ),
+    };
+    format!(
+        "{this} Verstuurd voor de facturen: {}.{zonder_adres} Niet geprobeerd: {}.",
+        facturen(&|id| in_it(&weg, id)),
+        facturen(&|id| !in_it(&weg, id) && !in_it(&zonder, id) && !hier.contains(&id))
+    )
+}
 /// The most messages one call marks as read or archives.
 pub(super) const MAX_BERICHTEN: usize = 200;
 

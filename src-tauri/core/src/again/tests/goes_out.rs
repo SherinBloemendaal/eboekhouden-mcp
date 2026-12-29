@@ -137,18 +137,25 @@ async fn whose_subscription_it_is_has_to_be_known() {
         said.text
     );
     assert!(fake.state.approvals.list().is_empty());
-    // One this user may not see: said, and no reason to stop.
-    let (fake, call) = example("abonnement_toevoegen", 1).await;
-    fake.answer("GET relatie/3", json!({"__status": 403}));
-    let (_, said) = fake.says("abonnement_toevoegen", call).await;
-    assert_eq!(of(&said, "Relatie"), Some("3"));
-    let to = of(&said, "Mailadres van de relatie").unwrap();
-    assert!(to.starts_with("onbekend"), "{to}");
-    // Neither the relatie nor the template is to be seen, or they are gone: the change goes on, and says what is not known.
-    for (status, why) in [(403, "mag"), (404, "er niet meer")] {
+    // One this user may not see, or a template: it will mail by itself, and nobody sees to whom.
+    for (tool, nth) in [("abonnement_toevoegen", 1), ("abonnement_wijzigen", 4)] {
+        for key in ["GET relatie/3", "GET EmailSjabloonAb/5"] {
+            let (fake, call) = example(tool, nth).await;
+            fake.answer(key, json!({"__status": 403}));
+            let said = fake.talk().await.call(tool, call).await;
+            let why = &said.text;
+            assert!(
+                said.error && why.contains("aan wie is niet te laten zien"),
+                "{tool} {key}: {why}"
+            );
+        }
+    }
+    // They are gone: the change goes on, and says what is not known.
+    {
+        let why = "er niet meer";
         let (fake, call) = example("abonnement_wijzigen", 4).await;
-        fake.answer("GET relatie/3", json!({"__status": status}));
-        fake.answer("GET EmailSjabloonAb/5", json!({"__status": status}));
+        fake.answer("GET relatie/3", json!({"__status": 404}));
+        fake.answer("GET EmailSjabloonAb/5", json!({"__status": 404}));
         let (_, said) = fake.says("abonnement_wijzigen", call).await;
         for label in [
             "Mailadres van de relatie",
@@ -208,7 +215,7 @@ async fn many_subscriptions_say_who_gets_a_copy() {
     for key in ["cc", "bcc"] {
         other[0].as_object_mut().unwrap().remove(key);
     }
-    for list in [other, json!([]), json!({"__status": 403})] {
+    for list in [other, json!([])] {
         let (fake, call) = example(MANY, 0).await;
         fake.answer(TEMPLATES, list);
         let (_, said) = fake.says(MANY, call).await;
@@ -372,14 +379,28 @@ async fn the_list_of_invoices_is_gone_through_to_its_end() {
     assert!(at(&format!("{LIST} +40000")) < at("GET factuur/12"));
     assert_eq!(asked.iter().filter(|key| *key == LIST).count(), 1);
 
-    let (fake, call) = example("factuur_verwerken", 0).await;
-    fake.answer(LIST, page(100_000, 2_000));
-    let said = fake.talk().await.call("factuur_verwerken", call).await;
-    assert!(
-        said.error && said.text.contains("steeds dezelfde bladzijde"),
-        "{}",
-        said.text
-    );
+    // The same page over and over, or two in turns.
+    for in_turns in [false, true] {
+        let (fake, call) = example("factuur_verwerken", 0).await;
+        fake.answer(LIST, page(100_000, 2_000));
+        for at in (1..21).filter(|at| in_turns && at % 2 == 1) {
+            fake.answer(&format!("{LIST} +{}", at * 2_000), page(200_000, 2_000));
+        }
+        let said = fake.talk().await.call("factuur_verwerken", call).await;
+        let why = &said.text;
+        assert!(
+            said.error && why.contains("steeds dezelfde bladzijden"),
+            "{why}"
+        );
+        let pages = fake
+            .asked
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|key| key.starts_with(LIST))
+            .count();
+        assert_eq!(pages, if in_turns { 3 } else { 2 });
+    }
 }
 
 /// What is taken away, and whose it was. A total that is not there is not nothing.
@@ -452,7 +473,7 @@ async fn one_mail_says_what_is_on_the_invoice() {
 #[tokio::test]
 async fn a_long_letter_and_a_long_invoice_go_together() {
     let mut before = usize::MAX;
-    for letter in [100, 6_000, 8_000] {
+    for letter in [100, 5_000, 7_000] {
         let (mut fake, mut call) = example("factuur_mailen", 0).await;
         fake = fake.serve(true).await;
         let many: Vec<Value> = (1..=100)
@@ -474,5 +495,80 @@ async fn a_long_letter_and_a_long_invoice_go_together() {
         );
         assert_eq!(fake.sent().len(), 1, "{letter}: {:?}", fake.sent());
         before = shown;
+    }
+}
+
+/// A mail that waited since a version that did not say the lines of the invoice: they are new in the proposal, and named once.
+#[tokio::test]
+async fn a_long_mail_from_before_the_lines_can_be_asked_anew() {
+    let (mut fake, mut call) = example("factuur_mailen", 0).await;
+    fake = fake.serve(true).await;
+    let many: Vec<Value> = (1..=90)
+        .map(|n| json!({"id": n, "aantal": 1, "prijsExcl": 10.0, "omschrijving": format!("Uren van week {n} {}", "x".repeat(60))}))
+        .collect();
+    call["bericht"] = json!("woord ".repeat(100));
+    let talk = fake.talk_of(json!({"elicitation": {}})).await;
+    // As good as that: when it was asked there were no lines on it.
+    fake.answer("GET factuuritem/griditems 12", json!([]));
+    let id = talk
+        .asked("factuur_mailen", call, "cancel", || {})
+        .await
+        .id();
+    fake.answer("GET factuuritem/griditems 12", json!(many));
+    let again = json!({"voorstel_id": id});
+    let said = talk
+        .asked("akkoord_opnieuw_vragen", again, "accept", || {})
+        .await;
+    let all = said.questions.concat();
+    assert!(!said.questions.is_empty(), "{}", said.text);
+    assert!(
+        all.contains("nieuw in het voorstel, en hieronder te lezen: Regel 1; Regel 2"),
+        "{all}"
+    );
+    for n in [1, 2, 40] {
+        assert_eq!(
+            all.matches(&format!("Uren van week {n} ")).count(),
+            1,
+            "{n}: {all}"
+        );
+    }
+    assert_eq!(fake.sent().len(), 1, "{}", said.text);
+}
+
+/// e-Boekhouden takes the request and says no: then nothing was done, and the same asked anew does not say that a part was.
+#[tokio::test]
+async fn a_no_of_e_boekhouden_leaves_nothing_half_done() {
+    for (tool, key, no) in [
+        (
+            "factuur_verwerken",
+            "POST factuur/bulkverwerk",
+            json!({"verwerkt": 0, "errors": [{"message": "De periode is afgesloten"}]}),
+        ),
+        (
+            "mutatie_verwijderen",
+            "POST mutatie/bulk/delete",
+            json!({"removedIds": [], "errorMessages": ["De periode is afgesloten"]}),
+        ),
+        (
+            "openpost_afboeken",
+            "POST openpost/wegboeken",
+            json!({"successIds": [], "errorIds": [{"factuur": "F1", "errorMessage": "De periode is afgesloten"}]}),
+        ),
+    ] {
+        let (fake, call) = example(tool, 0).await;
+        fake.answer(key, no);
+        let talk = fake.talk().await;
+        let id = talk.call(tool, call.clone()).await.id();
+        assert!(fake.state.approvals.decide(id, true, now_ms()));
+        let ended = fake.ended(id).await;
+        assert_eq!(ended.status, Status::Failed, "{tool}: {ended:?}");
+        assert_eq!(fake.sent().len(), 1, "{tool}");
+        let id = talk.call(tool, call).await.id();
+        let lines = fake.state.approvals.get(id).unwrap().record.proposal.lines;
+        assert!(
+            !lines[0].value.contains("al uitgevoerd"),
+            "{tool}: {:?}",
+            lines[0]
+        );
     }
 }

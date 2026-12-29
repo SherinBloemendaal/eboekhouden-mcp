@@ -185,3 +185,21 @@ async fn a_remark_is_for_the_version_that_was_shown() {
     assert_eq!(give_back(2), Err(crate::approvals::NotApproved::Gone));
     assert!(fake.sent().is_empty());
 }
+
+/// The file of a statement was taken, and not known as one: nothing of it is in the books, so no part of it is done.
+#[tokio::test]
+async fn a_statement_that_was_not_known_is_not_half_done() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    fake.answer("GET grootboekrekening/bankgiro", accounts());
+    fake.answer(
+        "POST importfile/uploadfile",
+        json!({"fileId": 5, "customFileId": 0, "fileFormat": "onbekend"}),
+    );
+    let ask = json!({"rekening": "1010", "naam": "kaart.csv", "inhoud_base64": csv("")});
+    let id = fake.talk().await.call("afschrift_inlezen", ask).await.id();
+    assert!(fake.state.approvals.decide(id, true, now_ms()));
+    let ended = fake.ended(id).await;
+    assert_eq!(ended.status, Status::Failed, "{ended:?}");
+    assert_eq!(fake.sent().len(), 1, "the file was sent");
+    assert!(!fake.state.approvals.get(id).unwrap().some_done);
+}

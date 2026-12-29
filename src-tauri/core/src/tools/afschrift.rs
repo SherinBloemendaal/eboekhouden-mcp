@@ -423,6 +423,8 @@ impl EbMcp {
                 })),
             )
             .await?;
+        // Nothing of it is in the books by that.
+        run.nothing_done();
         let nothing_in = "Er is niets ingelezen.";
         let (Some(file_id), Some(custom_id)) = (
             uploaded.get("fileId").and_then(Value::as_u64),

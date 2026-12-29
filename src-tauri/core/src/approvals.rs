@@ -326,6 +326,9 @@ const NOT_LOOKED: &str = "Nog niet verstuurd";
 /// The same when there was no yes, and somebody only asked to look.
 const NOT_CHECKED: &str = "Let op, niet nagekeken";
 
+/// How many lines that were added it names.
+const NAMES: usize = 5;
+
 impl Stopped {
     /// In one line, for the proposal's own lines.
     fn words(&self) -> Words {
@@ -345,20 +348,33 @@ impl Stopped {
                 "in e-Boekhouden is dit nu anders dan toen het werd gevraagd. Er is niets verstuurd.".words()
             }
         };
-        let differs = self
-            .differs
-            .iter()
-            .map(|d| match (&d.text, &d.was, &d.now) {
+        // A line that was not there before stands whole among those of the proposal, so its name is enough.
+        let added = |d: &&Differs| d.text.is_none() && d.was.is_none() && d.now.is_some();
+        let (added, other): (Vec<&Differs>, Vec<&Differs>) = self.differs.iter().partition(added);
+        let mut said = vec![start];
+        said.extend(other.into_iter().map(|differs| {
+            match (&differs.text, &differs.was, &differs.now) {
                 (Some(text), _, _) => text.clone(),
                 (None, was, now) => ours!(
                     "{}: was {}, is nu {}",
-                    d.label,
+                    differs.label,
                     was.clone().unwrap_or("er niet".words()),
                     now.clone().unwrap_or("er niet meer".words())
                 ),
-            });
+            }
+        }));
+        if !added.is_empty() {
+            let mut names: Vec<Words> = added.iter().take(NAMES).map(|d| d.label.clone()).collect();
+            if added.len() > NAMES {
+                names.push(ours!("en nog {}", added.len() - NAMES));
+            }
+            said.push(ours!(
+                "nieuw in het voorstel, en hieronder te lezen: {}",
+                Words::join(names, "; ")
+            ));
+        }
         // Each on a line of its own, so a long list can go on in the next part of a question.
-        Words::join(std::iter::once(start).chain(differs), "\n")
+        Words::join(said, "\n")
     }
 }
 
@@ -849,6 +865,8 @@ pub struct Again {
     /// The client puts it to the user in a question, at once or after a press on its card: known from the start, so that no word in the chat is
     /// ever first (`Waiting::by_question`).
     pub by_question: bool,
+    /// How many calls to e-Boekhouden it took to build it.
+    pub calls: usize,
 }
 
 /// Why a change that needs no approval may not simply run.
@@ -1085,6 +1103,24 @@ pub struct Detail {
     pub some_done: bool,
 }
 
+impl Record {
+    /// Without anything that looks like a secret. In memory the user reads what waits as it is.
+    fn for_disk(&self) -> Record {
+        let whole = serde_json::to_value(self).ok();
+        let Some(whole) = whole.filter(hidden::has) else {
+            return self.clone();
+        };
+        serde_json::from_value(hidden::hide(&whole, &|_| MASK.to_owned())).unwrap_or_else(|why| {
+            log::error!("a record with a secret could not be kept whole: {why}");
+            let mut bare = self.clone();
+            (bare.proposal.lines, bare.proposal.stopped) = (Vec::new(), None);
+            (bare.error, bare.note, bare.remark) = (None, None, None);
+            bare.proposal.title = MASK.words();
+            bare
+        })
+    }
+}
+
 impl Detail {
     /// By what its mutation is known: also when the history was cleared.
     fn mutation_key(&self) -> Option<String> {
@@ -1240,14 +1276,19 @@ impl Detail {
         }
     }
 
-    /// The record as it is written to the history file or an export: without a link to pay something. In
-    /// memory the result keeps it, because `akkoord_status` is how the AI client gets the outcome of a
+    /// The record as it is written to the history file or an export: without a link to pay something, and without anything that looks like a
+    /// secret in what the user reads: the lines, what differs, what came of it. In
+    /// memory the result keeps such a link, because `akkoord_status` is how the AI client gets the outcome of a
     /// change that waited, and for a payment link the link is that outcome. After a restart it is gone.
     fn for_disk(&self) -> Detail {
         Detail {
+            record: self.record.for_disk(),
             args: without_pay_links(&self.args),
             body: without_pay_links(&self.body),
-            result: self.result.as_ref().map(without_pay_links),
+            result: self
+                .result
+                .as_ref()
+                .map(|result| scrub(&without_pay_links(result))),
             ..self.clone()
         }
     }
@@ -1506,8 +1547,10 @@ struct Waiting {
     for_press: bool,
     /// How often its question was put to the user.
     asked: u32,
-    /// In which conversations a card of it alone was given to an app that draws them. Not kept: after a restart it is not known any more.
-    shown: BTreeSet<Option<String>>,
+    /// In which conversations a card of it alone was given to an app that draws them, and of which version. Not kept: after a restart it is not known any more.
+    shown: BTreeSet<(Option<String>, u64)>,
+    /// How many calls it takes to build it, as far as is known: a look after a yes begins when there is room for them (`EbApi::room_for`).
+    calls: usize,
     identity: String,
     /// The SHA-256 of the file it takes along.
     file_hash: Option<String>,
@@ -1770,6 +1813,7 @@ impl Waiting {
             for_press: saved.for_press,
             asked: saved.asked,
             shown: BTreeSet::new(),
+            calls: 0,
             identity: saved.identity,
             unkept: None,
         })
@@ -2465,6 +2509,7 @@ impl Approvals {
                 for_press: false,
                 asked: 0,
                 shown: BTreeSet::new(),
+                calls: again.calls,
                 identity: again.identity,
                 kept,
                 file,
@@ -2979,6 +3024,40 @@ impl Approvals {
         let tried = Self::unknown_same(inner, known, now);
         let mut by: Vec<(u64, bool)> = tried.iter().map(|(id, _)| (*id, true)).collect();
         let mut told = Vec::new();
+        // One of which a part went says which part, in the words it ended with.
+        let part_of = |id: u64| {
+            let detail = inner.records.iter().find(|d| d.record.proposal.id == id);
+            detail.filter(|d| d.record.status == Status::Failed)
+        };
+        let shared_all = Self::unknown_shared(inner, known, now);
+        let ids: BTreeSet<u64> = tried
+            .iter()
+            .map(|(id, _)| *id)
+            .chain(shared_all.iter().map(|(id, ..)| *id))
+            .collect();
+        for one in ids.iter().filter_map(|id| part_of(*id)) {
+            /// More than enough to name hundreds of invoices, and never a whole question.
+            const MOST: usize = 1_500;
+            let ended = one.record.error.as_deref().unwrap_or_default();
+            let ended: String = match ended.chars().count() > MOST {
+                true => ended.chars().take(MOST).chain(['…']).collect(),
+                false => ended.to_owned(),
+            };
+            told.push(ours!(
+                "een deel hiervan is al uitgevoerd: {} stopte onderweg. Dat deel gebeurt nu nog een keer, als het hier weer bij staat. Zo eindigde het: {}",
+                Self::named(&[(one.record.proposal.id, one.record.proposal.asked_at)]),
+                message(ended)
+            ));
+        }
+        by.extend(
+            ids.iter()
+                .filter(|id| part_of(**id).is_some())
+                .map(|id| (*id, true)),
+        );
+        let tried: Vec<(u64, u64)> = tried
+            .into_iter()
+            .filter(|(id, _)| part_of(*id).is_none())
+            .collect();
         if !tried.is_empty() {
             told.push(ours!(
                 "precies dezelfde wijziging ging al naar e-Boekhouden als {}, en er kwam geen duidelijk antwoord. Zij kan dus al gebeurd zijn, en dan gebeurt het nu twee keer. Kijk eerst {}",
@@ -2988,9 +3067,9 @@ impl Approvals {
         }
         // Not the same change, and it does the same with one of the same things: mails an invoice that may be mailed
         // already.
-        let shared: Vec<Words> = Self::unknown_shared(inner, known, now)
+        let shared: Vec<Words> = shared_all
             .iter()
-            .filter(|(id, ..)| !tried.iter().any(|(same, _)| same == id))
+            .filter(|(id, ..)| part_of(*id).is_none() && !tried.iter().any(|(same, _)| same == id))
             .map(|(id, at, names)| {
                 by.push((*id, true));
                 ours!(
@@ -3009,6 +3088,7 @@ impl Approvals {
             ));
         }
         by.sort_unstable();
+        by.dedup();
         (!by.is_empty()).then(|| Already {
             by,
             line: line(TRIED_BEFORE, Words::join(told, "\n")),
@@ -3050,7 +3130,7 @@ impl Approvals {
             .filter(|d| {
                 // What is done once does not become less so after a week.
                 let once = || known.shared_once(&d.known).is_some();
-                d.record.status == Status::Unknown && (Self::recent_unknown(d, now) || once())
+                Self::in_doubt(d) && (Self::recent_unknown(d, now) || once())
             })
             .filter_map(|d| {
                 // Of what is done once the name that says most is enough.
@@ -3072,9 +3152,18 @@ impl Approvals {
             .collect()
     }
 
+    /// Whether something of it may be there although it did not end well: nobody knows, or a part went before it stopped.
+    fn in_doubt(detail: &Detail) -> bool {
+        match detail.record.status {
+            Status::Unknown => true,
+            Status::Failed => detail.some_done,
+            _ => false,
+        }
+    }
+
     fn recent_unknown(detail: &Detail, now: u64) -> bool {
         let since = now.saturating_sub(RECENT.as_millis() as u64);
-        detail.record.status == Status::Unknown
+        Self::in_doubt(detail)
             && detail
                 .finished_at
                 .unwrap_or(detail.record.proposal.asked_at)
@@ -3403,16 +3492,23 @@ impl Approvals {
 
     /// A card of this one alone was given in this conversation, to an app that draws them.
     pub fn card_shown(&self, id: u64, conversation: Option<&str>) {
-        if let Some(waiting) = self.lock().pending.get_mut(&id) {
-            waiting.shown.insert(conversation.map(str::to_owned));
+        let mut inner = self.lock();
+        let version = Self::revision_of(&inner, id);
+        if let Some(waiting) = inner.pending.get_mut(&id) {
+            waiting
+                .shown
+                .insert((conversation.map(str::to_owned), version));
         }
     }
 
-    /// Whether its question waits for a press on its card, and when it does whether that was given in this conversation, as far as is known.
+    /// Whether its question waits for a press on its card, and when it does whether that was given in this conversation as it is now, as far as is known.
     pub fn for_press(&self, id: u64, conversation: Option<&str>) -> Option<bool> {
         let inner = self.lock();
         let waiting = inner.pending.get(&id)?;
-        let here = conversation.map(str::to_owned);
+        let here = (
+            conversation.map(str::to_owned),
+            Self::revision_of(&inner, id),
+        );
         waiting.for_press.then(|| waiting.shown.contains(&here))
     }
 
@@ -3861,6 +3957,30 @@ impl Approvals {
             log_id: detail.log_id,
             turn,
         })
+    }
+
+    /// How many calls it takes to build this one, 0 when that is not known.
+    pub fn calls_of(&self, id: u64) -> usize {
+        let inner = self.lock();
+        let open = inner.pending.get(&id).or_else(|| inner.running.get(&id));
+        open.map_or(0, |waiting| waiting.calls)
+    }
+
+    /// As after a restart: nobody knows how many it takes.
+    #[cfg(test)]
+    pub fn forget_calls(&self, id: u64) {
+        let mut inner = self.lock();
+        inner.pending.get_mut(&id).unwrap().calls = 0;
+    }
+
+    /// So many it took this time.
+    pub fn took_calls(&self, id: u64, calls: usize) {
+        let mut inner = self.lock();
+        let inner = &mut *inner;
+        let open = inner.pending.get_mut(&id);
+        if let Some(waiting) = open.or_else(|| inner.running.get_mut(&id)) {
+            waiting.calls = waiting.calls.max(calls);
+        }
     }
 
     fn of_turn(inner: &Inner, id: u64, turn: Turn) -> Option<&Waiting> {

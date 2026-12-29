@@ -57,6 +57,8 @@ mod discount;
 /// What goes out, and to whom, stands in the words.
 mod goes_out;
 mod kept;
+/// What is read last before a request leaves.
+mod last;
 /// Where money moves, or an invoice gets another amount.
 mod money;
 /// The answers and the looks that come from Gideon.

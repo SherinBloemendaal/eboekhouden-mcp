@@ -756,27 +756,37 @@ async fn a_secret_in_the_facts_stays_out_of_the_files() {
     let talk = fake.talk().await;
     let id = talk.call("factuur_mailen", call).await.id();
     assert!(fake.state.approvals.unkept(id));
-    // Beside the words, that the history keeps as the user read them (docs/APPROVAL.md).
-    let beside = |state: &AppState, id| {
-        let mut detail = state.approvals.get(id).unwrap();
-        let said = std::mem::take(&mut detail.record.proposal.lines);
-        let line = said.iter().find(|line| line.label == "Regel 1").unwrap();
-        assert!(line.value.contains("Zomer-2026"), "{}", line.value);
-        format!("{detail:?}")
+    // The user reads the line as it goes out, as long as it waits.
+    let line = |state: &AppState| {
+        let said = state.approvals.get(id).unwrap().record.proposal.lines;
+        said.iter()
+            .find(|line| line.label == "Regel 1")
+            .unwrap()
+            .value
+            .to_string()
     };
-    let nowhere = |text: &str| !text.contains("Zomer-2026") && !text.contains("Winter-2027");
-    assert!(nowhere(&beside(&fake.state, id)));
-    assert!(
-        beside(&fake.state, id).contains("Beheer"),
-        "the rest of it is there"
+    assert!(line(&fake.state).contains("Zomer-2026"));
+    let nowhere = |text: &str| {
+        !text.contains("Zomer-2026")
+            && !text.contains("Winter-2027")
+            && !text.contains("Lente-2027")
+    };
+    let waits = written(&fake);
+    assert!(waits.contains("Beheer") && nowhere(&waits), "{waits}");
+    // It became another: what it was and what it is stand in the sentence that says so.
+    fake.answer(
+        "GET factuuritem/griditems",
+        json!([{"id": 1, "omschrijving": "Beheer, wachtwoord: Lente-2027!", "aantal": 1, "prijsExcl": 100.0}]),
     );
-    // Also after another look, and when it is over.
     fake.state.approvals.look(id).unwrap().await.unwrap();
-    assert!(nowhere(&beside(&fake.state, id)));
+    assert!(line(&fake.state).contains("Lente-2027"));
+    let differs = written(&fake);
+    assert!(nowhere(&differs), "{differs}");
+    // Also when it is over, and after a restart.
     assert!(fake.state.approvals.decide(id, false, now_ms()));
-    fake.state.approvals.save().unwrap();
+    assert!(nowhere(&written(&fake)));
     let again = fake.killed_and_started().await;
-    let history = beside(&again.state, id);
+    let history = format!("{:?}", again.state.approvals.get(id).unwrap());
     assert!(nowhere(&history) && history.contains("Beheer"), "{history}");
 
     // One that waits is compared with all of it.
@@ -997,4 +1007,80 @@ async fn an_edit_counts_from_the_read_it_is_made_of() {
     fake.answer("PUT mutatie", json!({"mutNr": 3908}));
     assert!(fake.state.approvals.decide(id, true, now_ms()));
     assert_eq!(fake.ended(id).await.status, Status::Done);
+}
+
+/// All that is written: the history as it is on the disk, the folder of what waits, and an export.
+fn written(fake: &Fake) -> String {
+    fake.state.approvals.save().unwrap();
+    let mut all = String::new();
+    let read = |path: &std::path::Path| {
+        let mut text = String::new();
+        let file = std::fs::File::open(path).unwrap();
+        std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(file), &mut text).unwrap();
+        text
+    };
+    all += &read(&crate::approvals::history_file(&fake.dir));
+    for file in std::fs::read_dir(fake.dir.join("proposals"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        all += &std::fs::read_to_string(file.path()).unwrap_or_default();
+    }
+    let lines = fake
+        .state
+        .approvals
+        .export_lines(&[], &chrono::Local::now())
+        .unwrap();
+    all += &lines.concat();
+    all
+}
+
+/// What is another in a line stands on its own as a piece of it. That can begin after the word a secret is known by, and have the secret in it.
+#[tokio::test]
+async fn a_secret_in_a_piece_of_a_line_stays_out_of_the_files() {
+    for between in [0, 5, 8, 10, 12, 15] {
+        let fake = Fake::new(Rights::ASK).await.serve(false).await;
+        let line = |ends: &str| {
+            let text = format!(
+                "Beheer, wachtwoord: Lente-2027! {}{ends}",
+                "x ".repeat(between)
+            );
+            json!([{"id": 1, "omschrijving": text, "aantal": 1, "prijsExcl": 100.0}])
+        };
+        fake.answer("GET factuuritem/griditems", line("hier"));
+        let id = fake.talk().await.call("factuur_mailen", mail()).await.id();
+        fake.answer("GET factuuritem/griditems", line("daar"));
+        fake.state.approvals.look(id).unwrap().await.unwrap();
+        let now = waits_again(&fake.state, id).await;
+        let told = now.lines[0].value.to_string();
+        assert!(told.contains("Regel 1 is veranderd"), "{told}");
+        let all = written(&fake);
+        assert!(
+            all.contains("Beheer") && !all.contains("Lente-2027"),
+            "{between}: {all}"
+        );
+    }
+}
+
+/// What e-Boekhouden gives back of a change is kept as well, and can have the same line in it.
+#[tokio::test]
+async fn a_secret_in_the_answer_stays_out_of_the_history() {
+    let fake = Fake::new(Rights::AUTO).await.serve(false).await;
+    fake.answer(
+        "POST mutatie",
+        json!({"mutNr": 3908, "omschrijving": "Beheer, wachtwoord: Zomer-2026!"}),
+    );
+    let said = fake.talk().await.call("mutatie_toevoegen", booking()).await;
+    assert!(!said.error, "{}", said.text);
+    let lines = fake
+        .state
+        .approvals
+        .export_lines(&[], &chrono::Local::now())
+        .unwrap()
+        .concat();
+    assert!(
+        lines.contains("3908") && !lines.contains("Zomer-2026"),
+        "{lines}"
+    );
 }

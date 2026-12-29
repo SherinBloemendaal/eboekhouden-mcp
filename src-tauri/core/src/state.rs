@@ -835,6 +835,11 @@ impl AppState {
         stale
     }
 
+    /// Waits until this account has room for so many calls in its minute (`EbApi::room_for`).
+    pub async fn room_for(&self, account_id: Uuid, calls: usize) {
+        self.client.room_for(account_id, calls).await;
+    }
+
     /// A GET on e-Boekhouden's API in the session of `account_id`, logged
     /// under the MCP call `parent` (if any) for `client`.
     pub async fn api_get(

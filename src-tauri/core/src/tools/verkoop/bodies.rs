@@ -1497,6 +1497,10 @@ pub(super) fn incasso_plan(
         "e-Boekhouden maakt een SEPA-incassobestand van deze facturen; ze staan daarna niet meer klaar voor incasso. EB MCP zet het bestand op deze computer; het geld wordt pas geïncasseerd als iemand het bestand bij de bank aanbiedt.",
     ));
     lines.push(line(
+        "Nagekeken",
+        "voor het bestand op deze computer komt, vergelijkt EB MCP de rekeningen, de bedragen, het contract en de dag erin met wat hier staat. Klopt er iets niet, of zet e-Boekhouden de dag er anders in dan EB MCP verwacht (een echt bestand was er nog niet om dat na te kijken), dan bewaart EB MCP het niet. Het staat dan wel in e-Boekhouden, en de facturen staan niet meer klaar",
+    ));
+    lines.push(line(
         "Gevolg voor de bank",
         "dit is een betaalopdracht voor de bank en is in EB MCP niet terug te draaien. Komt er voor het maken een factuur bij of gaat er een af, dan maakt EB MCP het bestand niet.",
     ));
@@ -1768,6 +1772,7 @@ pub(super) fn bulk_mail_stopped(
     why: &str,
     certain: bool,
 ) -> String {
+    let why = crate::ebapi::of_this_one(why);
     let nummers = |part: &[Ontvanger]| {
         if part.is_empty() {
             "geen".to_owned()

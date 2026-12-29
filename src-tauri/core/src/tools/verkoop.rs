@@ -220,7 +220,7 @@ impl EbMcp {
                     crate::write::totaal_of_onbekend(&offerte, "totaalIncl"),
                 ));
                 let lines = crate::listed::lines(&regels, |lines| crate::question::fits(&built.title, &run.account.label, &built.lines, lines));
-            built.lines.extend(lines);
+                built.lines.extend(lines);
             }
             this.approve(&run, TOOL, &built, true).await?;
             let sent = this
@@ -859,6 +859,10 @@ impl EbMcp {
             for (at, mail) in rows(&built.body["mails"]).iter().enumerate() {
                 // The mails go one by one, after all of the invoices were read: so each invoice is read once more
                 // right before its own mail, the first one too, and the mail goes right after that or not.
+                // The invoice, its lines, its relatie, and the mail.
+                if let Err(why) = this.decides_next(&run, 4).await {
+                    return Err(Halt::Error(bulk_mail_stopped(&ontvangers, at, &why, true)));
+                }
                 let why = match this.whole_invoice(&run, ontvangers[at].factuur_id).await {
                     Ok(nu) if nu == facturen[at] => None,
                     Ok(_) => Some("de factuur is intussen veranderd".to_owned()),

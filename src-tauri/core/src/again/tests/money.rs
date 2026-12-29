@@ -251,7 +251,7 @@ async fn another_rate_is_asked_anew() {
 
 pub(super) const SUBSCRIPTIONS: &str = "abonnementen_factureren";
 /// Where the request of it begins. The stand-in has no hub, so it goes no further, and that it was tried is enough.
-pub(super) const TRIED: &str = "POST hub/factuur/abonnementenfactureren/negotiate";
+const TRIED: &str = "POST hub/factuur/abonnementenfactureren/negotiate";
 
 fn subscriptions(many: u64) -> Value {
     let one = |id: u64| {
@@ -456,25 +456,14 @@ async fn more_than_can_be_read_is_said() {
     );
 
     let fake = with_subscriptions(16).await;
-    let id = fake.talk().await.call(SUBSCRIPTIONS, json!({})).await.id();
-    let lines = format!(
-        "{:?}",
-        fake.state.approvals.get(id).unwrap().record.proposal.lines
-    );
+    let said = fake.talk().await.call(SUBSCRIPTIONS, json!({})).await;
+    let why = &said.text;
     assert!(
-        lines.contains("Let op")
-            && lines.contains("niet gelezen zijn")
-            && !lines.contains("Regels van abonnement"),
-        "{lines}"
+        said.error && why.contains("Er zijn 16 abonnementen") && why.contains("hoogstens 15"),
+        "{why}"
     );
-    assert!(
-        !fake
-            .asked
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|one| one.starts_with("GET abonnement/1"))
-    );
+    let asked = fake.asked.lock().unwrap();
+    assert!(!asked.iter().any(|one| one.starts_with("GET abonnement/1")));
 }
 
 /// Of whom it is collected has to be known.
@@ -620,17 +609,21 @@ async fn a_file_of_another_day_is_not_kept() {
 /// A user who may not see the relaties: of subscriptions that is said, and a debit file is not made, with the reason.
 #[tokio::test]
 async fn who_may_not_see_the_relaties_hears_that() {
-    let fake = with_subscriptions(2).await;
-    fake.answer("GET relatie/3", json!({"__status": 403}));
-    let id = fake.talk().await.call(SUBSCRIPTIONS, json!({})).await.id();
-    let lines = fake.state.approvals.get(id).unwrap().record.proposal.lines;
-    for label in ["Mail van abonnement 1", "Incasso van abonnement 1"] {
-        let line = lines.iter().find(|line| line.label == label);
-        let said = line.unwrap().value.to_string();
+    // To whom it goes, from whom it is collected, and who gets a copy.
+    for (key, says) in [
+        ("GET relatie/3", "mag de relatie niet zien"),
+        ("GET emailsjabloonab", "wie er een kopie krijgt"),
+    ] {
+        let fake = with_subscriptions(2).await;
+        fake.answer(key, json!({"__status": 403}));
+        let said = fake.talk().await.call(SUBSCRIPTIONS, json!({})).await;
         assert!(
-            said.contains("onbekend: deze gebruiker mag de relatie niet zien"),
-            "{said}"
+            said.error && said.text.contains(says),
+            "{key}: {}",
+            said.text
         );
+        assert!(said.text.contains("Er is niets gemaakt"), "{}", said.text);
+        assert_eq!(fake.state.approvals.list().len(), 0);
     }
     let (fake, folder) = with_debits().await;
     fake.answer("GET relatie/4", json!({"__status": 403}));
@@ -657,29 +650,47 @@ async fn the_most() -> Fake {
     fake
 }
 
-/// By hand, since it takes a minute: a yes at once. The look reads all of it again in the same minute.
+/// How long a minute is in these two: what waits for a turn is as patient for its part.
+const MINUTE: Duration = Duration::from_secs(4);
+
+/// A yes at once. The look reads all of it again in the same minute: it waits until there is room for all of that, and then goes at its first try.
 #[tokio::test]
-#[ignore = "takes a minute"]
 async fn the_most_and_a_yes_at_once() {
     let fake = the_most().await;
+    fake.state.client.minute_is(MINUTE);
+    // What decides would be too old with a wait in the middle of it.
+    fake.state.set_fresh(MINUTE / 2);
     let start = std::time::Instant::now();
     let id = fake.talk().await.call(SUBSCRIPTIONS, json!({})).await.id();
-    let asked = start.elapsed();
+    let looks = || {
+        fake.asked
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|one| *one == "GET relatie/115")
+            .count()
+    };
+    assert_eq!(looks(), 1);
     assert!(fake.state.approvals.decide(id, true, 1));
     let tried = || fake.asked.lock().unwrap().iter().any(|one| one == TRIED);
     while !tried() {
-        assert!(start.elapsed() < Duration::from_secs(120), "it never went");
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        let status = fake.state.approvals.get(id).unwrap().record.status;
+        assert_eq!(status, Status::Running, "it did not go");
+        tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    println!("asked after {asked:?}, went after {:?}", start.elapsed());
-    assert!(start.elapsed() > Duration::from_secs(50), "it had to wait");
+    assert!(
+        start.elapsed() > MINUTE * 9 / 10,
+        "it had to wait: {:?}",
+        start.elapsed()
+    );
+    assert_eq!(looks(), 2, "one look was enough");
 }
 
-/// By hand as well: the question put again at once comes before an app gives up on the call.
+/// The look before a question is not that patient: it comes before an app gives up on the call.
 #[tokio::test]
-#[ignore = "takes a minute"]
 async fn the_most_and_the_question_at_once() {
     let fake = the_most().await.serve(true).await;
+    fake.state.client.minute_is(MINUTE);
     let talk = fake.talk_of(json!({"elicitation": {}})).await;
     let id = talk
         .asked(SUBSCRIPTIONS, json!({}), "cancel", || {})
@@ -690,9 +701,12 @@ async fn the_most_and_the_question_at_once() {
     let said = talk
         .asked("akkoord_opnieuw_vragen", again, "cancel", || {})
         .await;
-    println!("the question came after {:?}", start.elapsed());
     assert_eq!(said.questions.len(), 1, "{}", said.text);
-    assert!(start.elapsed() < Duration::from_secs(50));
+    let waited = start.elapsed();
+    assert!(
+        waited > MINUTE / 2 && waited < MINUTE * 9 / 10,
+        "{waited:?}"
+    );
 }
 
 /// The most there can be, each of another relatie: it fits in what a minute has.
@@ -737,17 +751,4 @@ async fn hours_without_a_price_have_no_total() {
         said("Totaal volgens tarief"),
         "onbekend, zonder btw: 2 uur en 10 km"
     );
-}
-
-/// Of a few subscriptions all that is read decides, so the clock starts before the first of them. Of more the list decides, and the words say that
-/// the rest is a little older.
-#[tokio::test]
-async fn many_subscriptions_are_a_little_older() {
-    for (many, older) in [(4, false), (5, true)] {
-        let fake = with_subscriptions(many).await;
-        let id = fake.talk().await.call(SUBSCRIPTIONS, json!({})).await.id();
-        let lines = fake.state.approvals.get(id).unwrap().record.proposal.lines;
-        let said = |line: &crate::approvals::Line| line.value.contains("na elkaar gelezen");
-        assert_eq!(lines.iter().any(said), older, "{many}");
-    }
 }
