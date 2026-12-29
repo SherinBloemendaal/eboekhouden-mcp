@@ -9,6 +9,9 @@ use serde_json::{Value, json};
 
 /// The most open posten e-Boekhouden's own screen takes in one go (reminders and writing off).
 pub(super) const MAX_POSTEN: usize = 1000;
+/// The most of them with their invoices as pdf: each invoice is two reads, all of them within the ten seconds before the request leaves, and the
+/// reminder with its look takes them twice of the sixty a minute.
+pub(super) const MAX_MET_BIJLAGE: usize = 5;
 /// The most messages one call marks as read or archives.
 pub(super) const MAX_BERICHTEN: usize = 200;
 
@@ -212,17 +215,16 @@ pub(super) fn find_posten(
     let mut found = Vec::with_capacity(wanted.len());
     for (factuur, relatie_id) in wanted {
         let factuur = factuur.trim();
-        let post = open
-            .iter()
-            .filter(|(id, _)| id == relatie_id)
-            .flat_map(|(_, posts)| posts)
+        // The row says whose it is as well: two relaties can have an invoice with one number.
+        let mine = || {
+            open.iter()
+                .filter(|(id, _)| id == relatie_id)
+                .flat_map(|(_, posts)| posts)
+                .filter(|p| p.relatie_id == *relatie_id)
+        };
+        let post = mine()
             .find(|p| p.factuur == factuur)
-            .or_else(|| {
-                open.iter()
-                    .filter(|(id, _)| id == relatie_id)
-                    .flat_map(|(_, posts)| posts)
-                    .find(|p| p.factuur.eq_ignore_ascii_case(factuur))
-            })
+            .or_else(|| mine().find(|p| p.factuur.eq_ignore_ascii_case(factuur)))
             .ok_or_else(|| {
                 format!(
                     "Factuur {} van relatie {relatie_id} staat niet open; zoek de open posten op met open_posten", theirs(factuur)
@@ -279,7 +281,7 @@ impl Ontvanger {
 }
 
 /// `POST OpenPost/aanmaning`, as e-Boekhouden's aanmaning form sends it for reminders by e-mail. `bijlage`: the invoices that go along as pdf
-/// (`EbMcp::whole_invoice`), one for each of the posten.
+/// (`factuur` with its `regels`), one for each of the posten.
 pub(super) fn aanmaning(
     posten: &[Post],
     ontvangers: &[Ontvanger],
@@ -349,7 +351,7 @@ pub(super) fn aanmaning(
         },
     ));
     // The amount of the pdf, which can be another than what is open, and the discounts on it.
-    for whole in bijlage.unwrap_or_default() {
+    for (post, whole) in posten.iter().zip(bijlage.unwrap_or_default()) {
         let invoice = crate::facts::invoice(whole);
         let on = crate::write::date_of(&whole["factuur"]["datum"])
             .map(|day| ours!(", van {}", crate::write::dutch(day)));
@@ -357,13 +359,19 @@ pub(super) fn aanmaning(
             "totaal onbekend: e-Boekhouden geeft geen bedrag".words(),
             |total| ours!("totaal {}", crate::statement::euro(total.0)),
         );
+        // Two relaties can have an invoice with one number.
         lines.push(line(
-            ours!("Pdf van factuur {}", theirs(&invoice.number)),
-            ours!("{}{}", total, on.unwrap_or_default()),
+            ours!("Pdf van factuur {}", theirs(&post.factuur)),
+            ours!(
+                "{}, {}{}",
+                known(&post.relatie),
+                total,
+                on.unwrap_or_default()
+            ),
         ));
         lines.extend(crate::listed::discounts(
             &whole["regels"],
-            &ours!(" van factuur {}", theirs(&invoice.number)),
+            &ours!(" van factuur {}", theirs(&post.factuur)),
         ));
     }
     if let Some(kopie) = &kopie {

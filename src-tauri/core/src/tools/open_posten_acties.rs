@@ -15,12 +15,12 @@ mod built;
 mod tests;
 
 use built::{
-    Aanmaansjabloon, Begunstigde, BerichtActie, Kant, Ontvanger, Payment, Post, TWEE_POSTEN,
-    Tegenrekening, aanmaning, accountant, afboeken, afgeboekt, antwoord_onderwerp, berichten_actie,
-    betaalbestand, betaalbestand_gemaakt, check_wanted, controle_aanvraag, controle_beoordeling,
-    field, file_pays, find_posten, ing_verzending, is_accountant, moment, naar_ing,
-    nog_zoals_voorgesteld, payments, pick_tegenrekening, relatie_ids, rows, text, verrekend,
-    verrekenen, verrekening_onbekend, verzonden,
+    Aanmaansjabloon, Begunstigde, BerichtActie, Kant, MAX_MET_BIJLAGE, Ontvanger, Payment, Post,
+    TWEE_POSTEN, Tegenrekening, aanmaning, accountant, afboeken, afgeboekt, antwoord_onderwerp,
+    berichten_actie, betaalbestand, betaalbestand_gemaakt, check_wanted, controle_aanvraag,
+    controle_beoordeling, field, file_pays, find_posten, ing_verzending, is_accountant, moment,
+    naar_ing, nog_zoals_voorgesteld, payments, pick_tegenrekening, relatie_ids, rows, text,
+    verrekend, verrekenen, verrekening_onbekend, verzonden,
 };
 
 /// The tools of this part that only read.
@@ -74,7 +74,7 @@ pub struct AanmaningVersturenArgs {
     pub posten: Vec<OpenPostRef>,
     /// Id van het aanmaansjabloon per e-mail (uit sjablonen met soort aanmaan). Standaard het eerste, zoals e-Boekhouden het voorstelt.
     pub sjabloon_id: Option<u64>,
-    /// De facturen als pdf meesturen (standaard niet).
+    /// De facturen als pdf meesturen (standaard niet). Dan hoogstens 5 open posten per aanroep, en elk met een verkoopfactuur in e-Boekhouden.
     pub facturen_als_bijlage: Option<bool>,
     /// Een e-mailadres dat een kopie van elke herinnering krijgt.
     pub kopie_naar: Option<String>,
@@ -406,6 +406,12 @@ impl EbMcp {
         const TOOL: &str = "aanmaning_versturen";
         let account = args.account.clone();
         self.write_tool(&context, TOOL, account.as_deref(), args, "Herinneringen aangeboden aan e-Boekhouden; data.uitkomst zegt wat er is verstuurd", move |this, run, args| async move {
+            let bijlage = args.facturen_als_bijlage.unwrap_or(false);
+            if bijlage && args.posten.len() > MAX_MET_BIJLAGE {
+                return Err(Halt::Error(format!(
+                    "Met de facturen als bijlage gaan er hoogstens {MAX_MET_BIJLAGE} tegelijk: EB MCP leest elke factuur vlak voor het versturen, en e-Boekhouden laat maar een aantal vragen per minuut toe. Er is niets verstuurd. Verdeel ze over meer aanroepen, of laat facturen_als_bijlage weg."
+                )));
+            }
             let posten = this.opa_open_posten(&run, Kant::Debiteuren, &args.posten).await?;
             // The templates the aanmaning form offers for e-mail; the first is its default.
             let choices = rows(&this.fetch(&run, "aanmaansjabloon/soort/E", Vec::new()).await?);
@@ -443,23 +449,37 @@ impl EbMcp {
                 ontvangers.push(Ontvanger::from_relatie(relatie_id, &relatie));
             }
             run.also("het sjabloon", &found);
-            // The request names only the numbers, and e-Boekhouden makes each pdf while it sends: so the invoices themselves are part of what
-            // is approved, as for factuur_mailen.
-            let bijlage = args.facturen_als_bijlage.unwrap_or(false);
-            let mut facturen = Vec::new();
-            if bijlage {
-                let wanted: Vec<(String, u64)> = posten.iter().map(|p| (p.factuur.clone(), p.relatie_id)).collect();
-                facturen = this.whole_invoices(&run, &wanted).await?;
-                for (post, factuur) in posten.iter().zip(&facturen) {
-                    run.also_factuur(&format!(" van {}", post.factuur), factuur);
+            let ids = match bijlage {
+                true => {
+                    let wanted: Vec<(String, u64)> = posten.iter().map(|p| (p.factuur.clone(), p.relatie_id)).collect();
+                    this.factuur_ids(&run, &wanted).await?
                 }
-            }
-            // What is open was read before every one of the relaties, so once more at the end.
+                false => Vec::new(),
+            };
+            // What is open was read before every one of the relaties, so once more at the end. From here on it decides: the change leaves within
+            // ten seconds of this, or not at all.
             run.deciding();
             if this.opa_open_posten(&run, Kant::Debiteuren, &args.posten).await? != posten {
                 return Err(Halt::Error(
                     "De open posten veranderden terwijl EB MCP ze las. Er is niets verstuurd; bekijk open_posten en doe de aanroep opnieuw".into(),
                 ));
+            }
+            // The request names only the numbers, and e-Boekhouden makes each pdf while it sends: so the invoices themselves are part of what
+            // is approved, as for factuur_mailen.
+            let mut facturen = Vec::with_capacity(ids.len());
+            for (post, id) in posten.iter().zip(ids) {
+                let (factuur, regels) = this.with_items(&run, "factuur", id).await?;
+                if factuur["relatieId"].as_u64() != Some(post.relatie_id) {
+                    return Err(Halt::Error(format!(
+                        "Verkoopfactuur {} in e-Boekhouden is niet van relatie {}, dus welke pdf er meegaat is niet te laten zien. Er is niets verstuurd. Doe die in een eigen aanroep zonder facturen_als_bijlage.",
+                        theirs(&post.factuur),
+                        post.relatie_id
+                    )));
+                }
+                // Two relaties can have an invoice with one number.
+                run.also(&format!("de factuur van {} van relatie {}", post.factuur, post.relatie_id), &factuur);
+                run.also(&format!("de factuurregels van {} van relatie {}", post.factuur, post.relatie_id), &regels);
+                facturen.push(json!({"factuur": factuur, "regels": regels}));
             }
             let built = aanmaning(
                 &posten,

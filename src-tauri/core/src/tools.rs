@@ -4266,34 +4266,19 @@ impl EbMcp {
 
     /// An invoice or subscription with its lines, as the tools that read or change one need it.
     /// The row of one invoice in `factuur/normaal/gridtable`, which is where e-Boekhouden says whether it is
-    /// processed (`factuur/{id}` does not). The grid takes no filter on id, so the pages are walked, at the size
-    /// e-Boekhouden's own page asks for.
+    /// processed (`factuur/{id}` does not).
     async fn factuur_row(&self, run: &Run, id: u64) -> Result<Value, String> {
-        const PAGE: u64 = 2000;
-        let mut offset = 0;
-        loop {
-            let query = vec![
-                ("offset".to_owned(), offset.to_string()),
-                ("limit".to_owned(), PAGE.to_string()),
-                ("orderBy".to_owned(), String::new()),
-                ("sortDirection".to_owned(), String::new()),
-            ];
-            let page = named_rows(self.fetch(run, "factuur/normaal/gridtable", query).await?);
-            if let Some(found) = write::factuur_row(&page, id) {
-                return Ok(found.clone());
-            }
-            let rows = page
-                .get("data")
-                .and_then(Value::as_array)
-                .map_or(0, Vec::len) as u64;
-            let total = page.get("rowCount").and_then(Value::as_u64).unwrap_or(0);
-            offset += rows;
-            if rows == 0 || offset >= total {
-                return Err(format!(
-                    "Factuur {id} staat niet bij de verkoopfacturen van deze administratie: neem het id uit facturen. Er is niets geboekt."
-                ));
-            }
-        }
+        let mut found = None;
+        self.factuur_pages(run, |page| {
+            found = write::factuur_row(page, id).cloned();
+            found.is_some()
+        })
+        .await?;
+        found.ok_or_else(|| {
+            format!(
+                "Factuur {id} staat niet bij de verkoopfacturen van deze administratie: neem het id uit facturen. Er is niets geboekt."
+            )
+        })
     }
 
     async fn with_items(&self, run: &Run, path: &str, id: u64) -> Result<(Value, Value), String> {
@@ -4323,16 +4308,77 @@ impl EbMcp {
         Ok(json!({"factuur": factuur, "regels": regels, "relatie": relatie}))
     }
 
-    /// The invoices with these numbers, each of its own relatie, with everything on them (`whole_invoice`). For a request that names an invoice
-    /// by its number, as an open post does, and lets e-Boekhouden look it up. The grid knows no relatie by its id, so that is held against
-    /// the invoice itself. One that is not there, or that more have, is an error: what goes out cannot be said then.
-    async fn whole_invoices(
+    /// The id of each invoice that is named by its number and its relatie, for a request that lets e-Boekhouden look it up, as an open post
+    /// does. The list knows no relatie by its id, so where more have the number the invoice itself says whose it is. One that is not there, or
+    /// that two have, is an error: what goes out cannot be said then.
+    async fn factuur_ids(&self, run: &Run, wanted: &[(String, u64)]) -> Result<Vec<u64>, String> {
+        let mut found: Vec<std::collections::BTreeSet<u64>> =
+            vec![Default::default(); wanted.len()];
+        self.factuur_pages(run, |page| {
+            for row in page["data"].as_array().map_or(&[][..], Vec::as_slice) {
+                let number = row["nummer"].as_str().unwrap_or_default().trim();
+                for ((nummer, _), ids) in wanted.iter().zip(&mut found) {
+                    // As the open posten are looked up here, and it is not known how e-Boekhouden does: two that differ only in case are two.
+                    if number.eq_ignore_ascii_case(nummer.trim()) {
+                        ids.extend(row["id"].as_u64());
+                    }
+                }
+            }
+            false
+        })
+        .await?;
+        let named = |which: &dyn Fn(usize) -> bool| -> String {
+            let some = wanted
+                .iter()
+                .zip(&found)
+                .filter(|(_, ids)| which(ids.len()));
+            let some = some
+                .map(|((nummer, relatie), _)| format!("{} (relatie {relatie})", theirs(nummer)));
+            some.collect::<Vec<_>>().join(", ")
+        };
+        const ALONE: &str = "Er is niets verstuurd. Doe die in een eigen aanroep zonder facturen_als_bijlage, en de andere apart met.";
+        let none = named(&|many| many == 0);
+        if !none.is_empty() {
+            return Err(format!(
+                "Van deze facturen vindt EB MCP geen verkoopfactuur in e-Boekhouden, dus er is geen pdf te laten zien: {none}. {ALONE}"
+            ));
+        }
+        let mut ids = Vec::with_capacity(wanted.len());
+        for ((nummer, relatie), all) in wanted.iter().zip(&found) {
+            let mut mine = Vec::new();
+            for id in all {
+                if all.len() == 1
+                    || self
+                        .fetch(run, &format!("factuur/{id}"), Vec::new())
+                        .await?["relatieId"]
+                        .as_u64()
+                        == Some(*relatie)
+                {
+                    mine.push(*id);
+                }
+            }
+            match mine[..] {
+                [one] => ids.push(one),
+                _ => {
+                    return Err(format!(
+                        "Bij factuur {} van relatie {relatie} vindt EB MCP {} verkoopfacturen in e-Boekhouden, dus welke pdf er meegaat is niet te laten zien. {ALONE}",
+                        theirs(nummer),
+                        mine.len()
+                    ));
+                }
+            }
+        }
+        Ok(ids)
+    }
+
+    /// Walks the list of invoices until `seen` has what it looks for. The grid takes no filter on id or number, so it goes page by page, at the
+    /// size e-Boekhouden's own page asks for.
+    async fn factuur_pages(
         &self,
         run: &Run,
-        wanted: &[(String, u64)],
-    ) -> Result<Vec<Value>, String> {
+        mut seen: impl FnMut(&Value) -> bool,
+    ) -> Result<(), String> {
         const PAGE: u64 = 2000;
-        let mut ids: Vec<Vec<u64>> = vec![Vec::new(); wanted.len()];
         let mut offset = 0;
         loop {
             let query = vec![
@@ -4342,47 +4388,14 @@ impl EbMcp {
                 ("sortDirection".to_owned(), String::new()),
             ];
             let page = named_rows(self.fetch(run, "factuur/normaal/gridtable", query).await?);
-            let rows = page["data"].as_array().map_or(&[][..], Vec::as_slice);
-            for row in rows {
-                let number = row["nummer"].as_str().unwrap_or_default().trim();
-                for (at, (nummer, _)) in wanted.iter().enumerate() {
-                    if number == nummer
-                        && let Some(id) = row["id"].as_u64()
-                    {
-                        ids[at].push(id);
-                    }
-                }
-            }
-            offset += rows.len() as u64;
-            if rows.is_empty() || offset >= page["rowCount"].as_u64().unwrap_or(0) {
-                break;
+            let rows = page["data"].as_array().map_or(0, Vec::len) as u64;
+            offset += rows;
+            // Without a count a full page can have one after it.
+            let total = page["rowCount"].as_u64();
+            if seen(&page) || rows == 0 || total.map_or(rows < PAGE, |total| offset >= total) {
+                return Ok(());
             }
         }
-        let mut found = Vec::with_capacity(wanted.len());
-        for ((nummer, relatie_id), ids) in wanted.iter().zip(ids) {
-            let mut mine = Vec::new();
-            for id in ids {
-                let whole = self.whole_invoice(run, id).await?;
-                if whole["factuur"]["relatieId"].as_u64() == Some(*relatie_id) {
-                    mine.push(whole);
-                }
-            }
-            match <[Value; 1]>::try_from(mine) {
-                Ok([one]) => found.push(one),
-                Err(many) => {
-                    let why = if many.is_empty() {
-                        "geen"
-                    } else {
-                        "meer dan een"
-                    };
-                    return Err(format!(
-                        "Bij factuur {} van relatie {relatie_id} vindt EB MCP {why} verkoopfactuur in e-Boekhouden, dus welke pdf er meegaat is niet te laten zien. Er is niets verstuurd. Laat facturen_als_bijlage weg voor deze factuur.",
-                        theirs(nummer)
-                    ));
-                }
-            }
-        }
-        Ok(found)
     }
 
     /// Every row of a list, page by page, as named rows.

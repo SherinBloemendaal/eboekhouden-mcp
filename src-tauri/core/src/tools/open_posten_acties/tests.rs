@@ -103,7 +103,10 @@ fn a_reminder_names_template_recipients_and_amounts() {
         )],
         &sjabloon(),
         Some(" boekhouding@studio.example "),
-        Some(&[]),
+        Some(&[
+            json!({"factuur": {"nummer": "F001", "totaal": 121.0, "datum": {"day": 1, "month": 9, "year": 2026}}, "regels": []}),
+            json!({"factuur": {"nummer": "F002", "totaal": 0}, "regels": [{"korting": 10}]}),
+        ]),
     )
     .unwrap();
     assert_eq!(
@@ -146,6 +149,18 @@ fn a_reminder_names_template_recipients_and_amounts() {
         Some("nog open € 100,00 van € 121,00, vervaldatum 01-10-2026: «Bakkerij Jansen»")
     );
     assert_eq!(label(&built, "Totaal openstaand"), Some("€ 150,00"));
+    assert_eq!(
+        label(&built, "Pdf van factuur «F001»"),
+        Some("«Bakkerij Jansen», totaal 121,00, van 01-09-2026")
+    );
+    assert_eq!(
+        label(&built, "Pdf van factuur «F002»"),
+        Some("«Bakkerij Jansen», totaal onbekend: e-Boekhouden geeft geen bedrag")
+    );
+    assert_eq!(
+        label(&built, "Korting op regel 1 van factuur «F002»"),
+        Some("10%")
+    );
     assert_eq!(
         label(&built, "Bijlage"),
         Some("de facturen als pdf; e-Boekhouden maakt die pas op het moment van versturen")

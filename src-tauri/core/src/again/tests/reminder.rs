@@ -127,11 +127,11 @@ async fn what_goes_along_is_said() {
     };
     assert_eq!(
         said("Pdf van factuur «F001»"),
-        "totaal 121,00, van 01-09-2026"
+        "«Bakkerij Jansen», totaal 121,00, van 01-09-2026"
     );
     assert_eq!(
         said("Pdf van factuur «F002»"),
-        "totaal 121,00, van 01-09-2026"
+        "«Bakkerij Jansen», totaal 121,00, van 01-09-2026"
     );
     assert_eq!(said("Korting op regel 1 van factuur «F002»"), "10%");
     assert_eq!(
@@ -174,53 +174,56 @@ async fn anything_that_goes_out_and_changed_is_asked_anew() {
     }
 }
 
-/// Which pdf goes along has to be known: with none or two that it could be, nothing is proposed.
+/// Which pdf goes along has to be known: with none or two that it could be, nothing is proposed, and it says how the rest can go.
 #[tokio::test]
 async fn an_invoice_that_cannot_be_named_goes_with_no_reminder() {
-    let of_another = json!({"id": 21, "nummer": "F001", "relatieId": 8, "totaal": 121.0});
-    let twin = json!({"id": 20, "nummer": "F001", "relatieId": 7, "totaal": 50.0});
-    let cases = [
+    let invoice = |id: u64, number: &str, relatie: u64| {
+        (
+            format!("GET factuur/{id}"),
+            json!({"id": id, "nummer": number, "relatieId": relatie, "totaal": 50.0}),
+        )
+    };
+    for (list, invoice, says) in [
         (invoices(&[(20, "F0010")]), None, "geen verkoopfactuur"),
+        // Its only one is of somebody else.
         (
             invoices(&[(21, "F001")]),
-            Some(("GET factuur/21", of_another)),
-            "geen verkoopfactuur",
+            Some(invoice(21, "F001", 8)),
+            "niet van relatie 7",
         ),
         (
             invoices(&[(20, "F001"), (21, "F001")]),
-            Some(("GET factuur/20", twin)),
-            "meer dan een verkoopfactuur",
+            Some(invoice(20, "F001", 7)),
+            "2 verkoopfacturen",
         ),
-    ];
-    for (list, other, says) in cases {
+        // How e-Boekhouden looks it up is not known: one that differs only in case is another one it could be.
+        (
+            invoices(&[(20, "f001"), (21, "F001")]),
+            Some(invoice(20, "f001", 7)),
+            "2 verkoopfacturen",
+        ),
+    ] {
         let fake = with_reminders(&["F001"]).await;
         fake.answer("GET factuur/normaal/gridtable", list);
-        fake.answer("GET factuuritem/griditems 20", lines(50.0, 0));
-        fake.answer(
-            "GET relatie/8",
-            json!({"id": 8, "bedrijf": "Iemand anders"}),
-        );
-        if let Some((key, value)) = other {
-            fake.answer(key, value);
+        if let Some((key, value)) = invoice {
+            fake.answer(&key, value);
         }
-        let said = fake
-            .talk()
-            .await
-            .call(REMINDER, reminder(&["F001"], true))
-            .await;
+        let talk = fake.talk().await;
+        let said = talk.call(REMINDER, reminder(&["F001"], true)).await;
         assert!(
             said.error && said.text.contains(says) && said.text.contains("F001"),
+            "{}",
+            said.text
+        );
+        assert!(
+            said.text.contains("zonder facturen_als_bijlage"),
             "{}",
             said.text
         );
         assert!(fake.state.approvals.list().is_empty());
         // Without them it can go: then no invoice is read.
         let before = fake.asked.lock().unwrap().len();
-        fake.talk()
-            .await
-            .call(REMINDER, reminder(&["F001"], false))
-            .await
-            .id();
+        talk.call(REMINDER, reminder(&["F001"], false)).await.id();
         let asked = fake.asked.lock().unwrap()[before..].to_vec();
         assert!(
             !asked.iter().any(|one| one.contains("factuur")),
@@ -229,27 +232,122 @@ async fn an_invoice_that_cannot_be_named_goes_with_no_reminder() {
     }
 }
 
+/// Of two relaties with one number each has its own, and a change of the second is told as what it is.
+#[tokio::test]
+async fn one_number_at_two_relaties() {
+    let fake = with_reminders(&["F001"]).await;
+    let both = json!([
+        ["F001", 7, "Bakkerij Jansen", 121.0, 121.0, "01-10-2026"],
+        ["F001", 8, "Molen De Hoop", 121.0, 121.0, "01-10-2026"]
+    ]);
+    fake.answer(
+        "GET openpost/gridtable/openpost",
+        grid(
+            &[
+                "mutFactuur",
+                "relatieId",
+                "bedrijf",
+                "sBedrag",
+                "teOntvangen",
+                "sVervaldatum",
+            ],
+            both,
+        ),
+    );
+    fake.answer(
+        "GET relatie/8",
+        json!({"id": 8, "bedrijf": "Molen De Hoop", "email": "info@hoop.example"}),
+    );
+    fake.answer(
+        "GET factuur/normaal/gridtable",
+        invoices(&[(21, "F001"), (22, "F001")]),
+    );
+    fake.answer(
+        "GET factuur/22",
+        json!({"id": 22, "nummer": "F001", "relatieId": 8, "totaal": 121.0}),
+    );
+    let call = json!({"posten": [{"factuur": "F001", "relatie_id": 7}, {"factuur": "F001", "relatie_id": 8}], "facturen_als_bijlage": true});
+    let id = fake.talk().await.call(REMINDER, call).await.id();
+    fake.answer("GET factuuritem/griditems 22", lines(9000.0, 0));
+    assert!(fake.state.approvals.decide(id, true, 1));
+    let now = waits_again(&fake.state, id).await;
+    assert!(fake.sent().is_empty(), "{:?}", fake.sent());
+    let stopped = format!("{:?}", now.stopped);
+    assert!(
+        stopped.contains("F001 van relatie 8") && stopped.contains("9.000,00"),
+        "{stopped}"
+    );
+}
+
+/// The invoices are read last, after everything else: what goes out is as old as they are.
+#[tokio::test]
+async fn the_invoices_are_read_right_before_it_goes() {
+    let fake = with_reminders(&["F001", "F002"]).await;
+    let id = fake
+        .talk()
+        .await
+        .call(REMINDER, reminder(&["F001", "F002"], true))
+        .await
+        .id();
+    assert!(fake.state.approvals.decide(id, true, 1));
+    assert_eq!(fake.ended(id).await.status, Status::Done);
+    let asked = fake.asked.lock().unwrap().clone();
+    let end = asked
+        .iter()
+        .position(|one| one == "POST OpenPost/aanmaning")
+        .unwrap();
+    assert_eq!(
+        asked[end - 5..end],
+        [
+            "GET openpost/gridtable/openpost",
+            "GET factuur/21",
+            "GET factuuritem/griditems 21",
+            "GET factuur/22",
+            "GET factuuritem/griditems 22",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn with_their_invoices_only_a_few_go_at_once() {
+    let numbers = ["F1", "F2", "F3", "F4", "F5", "F6"];
+    let fake = with_reminders(&numbers).await;
+    let talk = fake.talk().await;
+    let said = talk.call(REMINDER, reminder(&numbers, true)).await;
+    assert!(
+        said.error && said.text.contains("hoogstens 5"),
+        "{}",
+        said.text
+    );
+    assert!(
+        fake.asked.lock().unwrap().is_empty(),
+        "before anything is read"
+    );
+    talk.call(REMINDER, reminder(&numbers, false)).await.id();
+}
+
 /// The list of invoices comes in pages.
 #[tokio::test]
 async fn an_invoice_on_a_later_page_is_found() {
-    let fake = with_reminders(&["F002"]).await;
+    let fake = with_reminders(&["F001", "F002"]).await;
     let mut first = invoices(&[(20, "F0010"), (21, "F001")]);
-    first["rowCount"] = json!(3);
+    first["rowCount"] = json!(4);
     fake.answer("GET factuur/normaal/gridtable", first);
     fake.meanwhile(
         "GET factuur/normaal/gridtable",
         1,
         "GET factuur/normaal/gridtable",
         {
-            let mut last = invoices(&[(22, "F002")]);
-            last["rowCount"] = json!(3);
+            // A row that was moved on by a new one comes twice.
+            let mut last = invoices(&[(21, "F001"), (22, "F002")]);
+            last["rowCount"] = json!(4);
             last
         },
     );
     let id = fake
         .talk()
         .await
-        .call(REMINDER, reminder(&["F002"], true))
+        .call(REMINDER, reminder(&["F001", "F002"], true))
         .await
         .id();
     let words = format!(
