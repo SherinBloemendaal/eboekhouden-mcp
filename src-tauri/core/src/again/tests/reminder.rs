@@ -432,6 +432,12 @@ async fn twelve() -> (Fake, Value) {
         "POST OpenPost/aanmaning",
         json!({"sendEmails": 5, "noEmail": 0}),
     );
+    // The last group is of two.
+    fake.from(
+        "POST OpenPost/aanmaning",
+        3,
+        json!({"sendEmails": 2, "noEmail": 0}),
+    );
     let post = |n: usize| json!({"factuur": numbers[n - 1], "relatie_id": 100 + n});
     (
         fake,
@@ -595,10 +601,18 @@ async fn what_went_before_it_stopped_is_told_the_next_time() {
 /// Of nobody e-Boekhouden has an address: nothing went, so it does not say that something did. And of a group it leaves some out without a word.
 #[tokio::test]
 async fn nothing_sent_is_not_sent() {
-    for (none, says) in [(5, "geen herinnering verstuurd"), (3, "gaf geen uitleg")] {
+    for (none, says) in [
+        (5, "geen herinnering verstuurd"),
+        (
+            3,
+            "het meldt er 3 zonder e-mailadres, terwijl het om 5 relaties gaat, en voor de rest gaf het geen uitleg",
+        ),
+        (0, "gaf geen uitleg"),
+    ] {
         let (fake, call) = twelve().await;
-        fake.answer(
+        fake.from(
             "POST OpenPost/aanmaning",
+            1,
             json!({"sendEmails": 0, "noEmail": none}),
         );
         let id = fake.talk().await.call(REMINDER, call).await.id();
@@ -727,20 +741,20 @@ async fn what_went_is_what_e_boekhouden_said() {
         (
             0,
             5,
-            format!("volgens e-Boekhouden is er geen e-mailadres: {first}."),
+            format!("Niet verstuurd: {first}. e-Boekhouden meldt er 5 zonder e-mailadres."),
         ),
         (
             4,
             1,
             format!(
-                "Onbekend welke wel en welke niet: {first}. e-Boekhouden meldt daarvan 4 verstuurd en 1 zonder"
+                "Onbekend welke wel en welke niet: {first}. e-Boekhouden meldt 4 verstuurd en 1 zonder"
             ),
         ),
         (
             3,
             0,
             format!(
-                "Onbekend welke wel en welke niet: {first}. e-Boekhouden meldt daarvan 3 verstuurd en 0 zonder"
+                "Onbekend welke wel en welke niet: {first}. e-Boekhouden meldt 3 verstuurd en 0 zonder"
             ),
         ),
     ] {
@@ -875,14 +889,15 @@ async fn an_answer_that_falls_away_is_not_none() {
             !why.contains("Verstuurd voor de facturen: geen"),
             "{before}: {why}"
         );
-        assert_eq!(why.contains("Niet verstuurd, want"), before == 1, "{why}");
+        assert_eq!(why.contains("Niet verstuurd: "), before == 1, "{why}");
     }
 }
 
 /// All groups were taken, and of one e-Boekhouden says that fewer went than there are: then the outcome says that it is not known which.
 #[tokio::test]
 async fn fewer_than_there_are_is_said_when_all_is_done() {
-    for (sent, none, says) in [(5, 0, false), (3, 0, true), (4, 1, true)] {
+    // More than there are is no count of relaties, and says as little of who got one.
+    for (sent, none, says) in [(5, 0, false), (3, 0, true), (4, 1, true), (7, 0, true)] {
         let (fake, call) = twelve().await;
         fake.answer(
             "POST OpenPost/aanmaning",
@@ -897,7 +912,12 @@ async fn fewer_than_there_are_is_said_when_all_is_done() {
         );
         let id = fake.talk().await.call(REMINDER, call).await.id();
         assert!(fake.state.approvals.decide(id, true, now_ms()));
-        assert_eq!(fake.ended(id).await.status, Status::Done);
+        // Of all five something is said, or it is not known how it ended.
+        let ends = match sent + none {
+            5 => Status::Done,
+            _ => Status::Unknown,
+        };
+        assert_eq!(fake.ended(id).await.status, ends, "{sent} {none}");
         let detail = fake.state.approvals.get(id).unwrap();
         let result = detail.result.clone().unwrap().to_string();
         let first = "«F001» van «Klant 1», «F002» van «Klant 2»";
@@ -906,12 +926,139 @@ async fn fewer_than_there_are_is_said_when_all_is_done() {
             says,
             "{result}"
         );
-        assert!(!result.contains("«F006»"), "{result}");
+        // And of whom it is known, when there is something to say.
+        let known = "Verstuurd voor de facturen: «F006» van «Klant 6»";
+        assert_eq!(result.contains(known), says, "{result}");
         let note = detail.record.note.unwrap_or_default();
         assert_eq!(
             note.contains("Onbekend welke"),
             says,
             "{sent} {none}: {note}"
         );
+    }
+}
+
+/// To five or fewer it goes in one request, and that says as much: all of them, some of them and it is not known which, or none and why.
+#[tokio::test]
+async fn one_request_says_whom_it_did_not_reach() {
+    let first = "«F001» van «Klant 1», «F002» van «Klant 2», «F003» van «Klant 3»";
+    for (many, sent, none, says) in [
+        (3, 3, 0, None),
+        (
+            3,
+            2,
+            0,
+            Some(format!(
+                "Onbekend welke wel en welke niet: {first}. e-Boekhouden meldt 2 verstuurd en 0 zonder e-mailadres, en het gaat om 3 relaties"
+            )),
+        ),
+        (
+            3,
+            2,
+            1,
+            Some(format!("Onbekend welke wel en welke niet: {first}")),
+        ),
+        (
+            3,
+            4,
+            0,
+            Some(format!(
+                "Onbekend welke wel en welke niet: {first}. e-Boekhouden meldt 4 verstuurd"
+            )),
+        ),
+        // Of one relatie it is known who got it, whatever is counted.
+        (1, 2, 0, None),
+        (1, 1, 1, None),
+    ] {
+        let (fake, mut call) = twelve().await;
+        call["posten"] = json!(call["posten"].as_array().unwrap()[..many].to_vec());
+        fake.answer(
+            "POST OpenPost/aanmaning",
+            json!({"sendEmails": sent, "noEmail": none}),
+        );
+        let id = fake.talk().await.call(REMINDER, call).await.id();
+        assert!(fake.state.approvals.decide(id, true, now_ms()));
+        let ended = fake.ended(id).await;
+        assert_eq!(went_to(&fake).len(), 1);
+        let ends = match sent + none == many as i32 || many == 1 {
+            true => Status::Done,
+            false => Status::Unknown,
+        };
+        assert_eq!(ended.status, ends, "{many} {sent} {none}: {ended:?}");
+        let note = ended.note.unwrap_or_default();
+        match says {
+            Some(says) => assert!(
+                note.contains(&says) && !note.contains("aanmaning_historie"),
+                "{sent} {none}: {note}"
+            ),
+            None => assert_eq!(note, "", "{many} {sent}"),
+        }
+    }
+    for (none, says) in [
+        (3, "het meldt er 3 zonder e-mailadres"),
+        (
+            2,
+            "het meldt er 2 zonder e-mailadres, terwijl het om 3 relaties gaat",
+        ),
+        (0, "gaf geen uitleg"),
+    ] {
+        let (fake, mut call) = twelve().await;
+        call["posten"] = json!(call["posten"].as_array().unwrap()[..3].to_vec());
+        fake.answer(
+            "POST OpenPost/aanmaning",
+            json!({"sendEmails": 0, "noEmail": none}),
+        );
+        let id = fake.talk().await.call(REMINDER, call).await.id();
+        assert!(fake.state.approvals.decide(id, true, now_ms()));
+        let ended = fake.ended(id).await;
+        assert_eq!(ended.status, Status::Failed, "{none}: {ended:?}");
+        assert!(
+            ended.error.as_deref().unwrap().contains(says),
+            "{none}: {ended:?}"
+        );
+        assert!(!fake.state.approvals.get(id).unwrap().some_done, "{none}");
+    }
+}
+
+/// It is not known whom it reached, and the agent sends the same again, or a part of it: the words say so first. Where all were told of, also when it is the
+/// invoices that are counted, there is nothing to say.
+#[tokio::test]
+async fn what_may_have_gone_is_told_the_next_time() {
+    for (sent, warns) in [(2, true), (3, false), (4, false)] {
+        let (fake, mut call) = twelve().await;
+        call["posten"] = json!(call["posten"].as_array().unwrap()[..3].to_vec());
+        // The third relatie has two invoices.
+        let mut posts = fake.answers.lock().unwrap()[POSTS].clone();
+        let mut second = posts["data"][2].clone();
+        second[0] = json!("F099");
+        posts["data"].as_array_mut().unwrap().push(second);
+        fake.answer(POSTS, posts);
+        let more = json!({"factuur": "F099", "relatie_id": 103});
+        call["posten"].as_array_mut().unwrap().push(more);
+        fake.answer(
+            "POST OpenPost/aanmaning",
+            json!({"sendEmails": sent, "noEmail": 0}),
+        );
+        let talk = fake.talk().await;
+        let id = talk.call(REMINDER, call.clone()).await.id();
+        assert!(fake.state.approvals.decide(id, true, now_ms()));
+        let ends = if warns { Status::Unknown } else { Status::Done };
+        assert_eq!(fake.ended(id).await.status, ends, "{sent}");
+        let mut part = call.clone();
+        part["posten"] = json!([call["posten"][1]]);
+        for again in [call, part] {
+            let id = talk.call(REMINDER, again).await.id();
+            let first = fake
+                .state
+                .approvals
+                .get(id)
+                .unwrap()
+                .record
+                .proposal
+                .lines
+                .remove(0);
+            assert_eq!(first.label.contains("Let op"), warns, "{sent}: {first:?}");
+            fake.state.approvals.decide(id, false, now_ms());
+        }
     }
 }

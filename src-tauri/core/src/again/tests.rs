@@ -21,6 +21,9 @@ const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789a
 /// stands under `then` if anything does.
 type Answers = Arc<Mutex<HashMap<String, Value>>>;
 
+/// Under this stands the answer to every change that has none of its own.
+const ANY_CHANGE: &str = "any change";
+
 /// Something somebody else does in e-Boekhouden: after the answer to the nth request that is `key`, the answer to
 /// `then` becomes `value`.
 struct Meanwhile {
@@ -30,7 +33,7 @@ struct Meanwhile {
     value: Value,
 }
 
-/// From the nth request that is `key` on, its answer is `value`. The stand-in counts as it answers, so whatever order two requests arrive in, this one has it.
+/// From the nth request that is `key` on, its answer is `value`, and of more of these the one that was set last counts. The stand-in counts as it answers, so whatever order two requests arrive in, this one has it.
 struct From {
     key: String,
     nth: usize,
@@ -290,9 +293,14 @@ impl Fake {
                         .lock()
                         .unwrap()
                         .iter()
+                        .rev()
                         .find(from_now)
                         .map(|one| one.value.clone());
-                    let answer = from_now.or_else(|| answers.lock().unwrap().get(&key).cloned());
+                    let answer = from_now.or_else(|| {
+                        let answers = answers.lock().unwrap();
+                        let any = || answers.get(ANY_CHANGE).filter(|_| method != Method::GET);
+                        answers.get(&key).or_else(any).cloned()
+                    });
                     for one in meanwhile.lock().unwrap().iter() {
                         if one.key == key && one.nth == count {
                             answers

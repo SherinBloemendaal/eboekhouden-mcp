@@ -24,6 +24,8 @@ pub(super) struct WasGelezen<'a> {
     pub sjabloon: (u64, &'a Value),
 }
 
+const GEEN_UITLEG: &str = "e-Boekhouden heeft geen herinnering verstuurd en gaf geen uitleg";
+
 /// What e-Boekhouden said of a group of reminders that it took.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Groep {
@@ -33,13 +35,43 @@ pub(super) struct Groep {
 }
 
 impl Groep {
-    /// All of so many relaties.
+    /// What it answered to a request for so many relaties. `Err`: it does not say how many went (`false`: they may have gone), or it says that none did
+    /// and not why of each of them (`true`).
+    pub fn van(answer: &Value, many: usize) -> Result<Groep, (String, bool)> {
+        let count = |key: &str| field(answer, key).and_then(Value::as_u64);
+        let zonder = count("noEmail").unwrap_or(0);
+        match count("sendEmails") {
+            None => Err((
+                "e-Boekhouden zei niet hoeveel herinneringen er zijn verstuurd".to_owned(),
+                false,
+            )),
+            Some(0) if zonder < many as u64 => Err((
+                match zonder {
+                    0 => GEEN_UITLEG.to_owned(),
+                    _ => format!(
+                        "e-Boekhouden heeft geen herinnering verstuurd: het meldt er {zonder} zonder e-mailadres, terwijl het om {many} relaties gaat, en voor de rest gaf het geen uitleg"
+                    ),
+                },
+                true,
+            )),
+            Some(verstuurd) => Ok(Groep { verstuurd, zonder }),
+        }
+    }
+
+    /// All of so many relaties. More than there are is no count of relaties, and then it says nothing of who got one; of one relatie it does.
     fn all(self, many: usize) -> bool {
-        self.zonder == 0 && self.verstuurd >= many as u64
+        many == 1 && self.verstuurd > 0 || self.zonder == 0 && self.verstuurd == many as u64
     }
 
     fn none(self) -> bool {
         self.verstuurd == 0
+    }
+
+    /// Whether its numbers are of everybody. It counts relaties or invoices, and it is not known which. When they come to neither, somebody was left
+    /// out without a word, or it counts something else.
+    fn of_everybody(self, relaties: usize, facturen: usize) -> bool {
+        let told = self.verstuurd + self.zonder;
+        told == relaties as u64 || told == facturen as u64 || self.all(relaties)
     }
 }
 
@@ -68,26 +100,67 @@ fn facturen_van(posten: &[Post], which: &[Relaties<'_>]) -> String {
 /// all or to none, which ones went is not known.
 pub(super) fn niet_alle(posten: &[Post], groepen: &[Relaties<'_>], weg: &[Groep]) -> Vec<String> {
     let gone = || groepen.iter().copied().zip(weg.iter().copied());
-    let none: Vec<Relaties<'_>> = gone()
-        .filter(|(_, said)| said.none())
-        .map(|(group, _)| group)
-        .collect();
     let mut told = Vec::new();
-    if !none.is_empty() {
+    for (group, said) in gone().filter(|(_, said)| said.none()) {
         told.push(format!(
-            "Niet verstuurd, want volgens e-Boekhouden is er geen e-mailadres: {}.",
-            facturen_van(posten, &none)
+            "Niet verstuurd: {}. e-Boekhouden meldt er {} zonder e-mailadres.",
+            facturen_van(posten, &[group]),
+            said.zonder
         ));
     }
     for (group, said) in gone().filter(|(group, said)| !said.all(group.len()) && !said.none()) {
         told.push(format!(
-            "Onbekend welke wel en welke niet: {}. e-Boekhouden meldt daarvan {} verstuurd en {} zonder e-mailadres; kijk in de historie van die facturen (aanmaning_historie).",
+            "Onbekend welke wel en welke niet: {}. e-Boekhouden meldt {} verstuurd en {} zonder e-mailadres, en het gaat om {} relaties; kijk in de historie van die facturen (aanmaning_historie).",
             facturen_van(posten, &[group]),
             said.verstuurd,
-            said.zonder
+            said.zonder,
+            group.len()
         ));
     }
     told
+}
+
+/// The groups of which e-Boekhouden said that all went.
+fn heel<'a>(groepen: &[Relaties<'a>], weg: &[Groep]) -> Vec<Relaties<'a>> {
+    let whole = groepen
+        .iter()
+        .zip(weg)
+        .filter(|(group, said)| said.all(group.len()));
+    whole.map(|(group, _)| *group).collect()
+}
+
+/// How reminders ended that e-Boekhouden took: how many went, and whom they did not reach, or perhaps not. `Err`: none went.
+pub(super) fn herinneringen_gedaan(
+    posten: &[Post],
+    groepen: &[Relaties<'_>],
+    weg: &[Groep],
+) -> Result<Value, String> {
+    let sum = |of: fn(&Groep) -> u64| weg.iter().map(of).sum::<u64>();
+    let mut done =
+        verzonden(&json!({"sendEmails": sum(|g| g.verstuurd), "noEmail": sum(|g| g.zonder)}))?;
+    let mut not_all = niet_alle(posten, groepen, weg);
+    if !not_all.is_empty() {
+        let whole = heel(groepen, weg);
+        if !whole.is_empty() {
+            let went = format!(
+                "Verstuurd voor de facturen: {}.",
+                facturen_van(posten, &whole)
+            );
+            not_all.insert(0, went);
+        }
+        done["let_op"] = json!(not_all.join(" "));
+        // He has no tools.
+        done["voor_de_gebruiker"] = json!(not_all.join(" ").replace(" (aanmaning_historie)", ""));
+    }
+    // Then it is not known how this ended, and who sends the same again is told so first.
+    let unclear = groepen.iter().zip(weg).any(|(group, said)| {
+        let in_it = |post: &&Post| group.iter().any(|(id, _)| *id == post.relatie_id);
+        !said.of_everybody(group.len(), posten.iter().filter(in_it).count())
+    });
+    if unclear {
+        done["uitkomst"] = json!("onbekend");
+    }
+    Ok(done)
 }
 
 /// Reminders in groups that stopped: what happened to this group, what went out before it, and what was not tried. `weg`: what e-Boekhouden said of each
@@ -112,11 +185,7 @@ pub(super) fn herinneringen_gestopt(
             facturen_van(posten, here)
         ),
     };
-    let whole = gone
-        .iter()
-        .zip(weg)
-        .filter(|(group, said)| said.all(group.len()));
-    let whole: Vec<Relaties<'_>> = whole.map(|(group, _)| *group).collect();
+    let whole = heel(gone, weg);
     let mut told = vec![this];
     // That none went is said only when that is certain: of this group, and by e-Boekhouden of each before it.
     if !whole.is_empty() || certain && weg.iter().all(|said| said.none()) {
@@ -1227,10 +1296,10 @@ pub(super) fn verzonden(answer: &Value) -> Result<Value, String> {
     match field(answer, "sendEmails").map(Value::as_u64) {
         Some(Some(0)) => Err(if zonder > 0 {
             format!(
-                "e-Boekhouden heeft geen herinnering verstuurd: bij {zonder} relatie(s) is geen e-mailadres bekend"
+                "e-Boekhouden heeft geen herinnering verstuurd: het meldt er {zonder} zonder e-mailadres"
             )
         } else {
-            "e-Boekhouden heeft geen herinnering verstuurd en gaf geen uitleg".to_owned()
+            GEEN_UITLEG.to_owned()
         }),
         Some(Some(verstuurd)) => Ok(json!({
             "uitkomst": "verstuurd",

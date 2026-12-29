@@ -5223,7 +5223,7 @@ fn nobody_knows(message: &str) -> String {
     )
 }
 
-/// Of reminders in groups that all were taken: whom it did not reach, or perhaps not (`open_posten_acties::niet_alle`).
+/// Of reminders that all were taken, in one request or in groups: whom it did not reach, or perhaps not (`open_posten_acties::niet_alle`).
 fn not_all_were_sent(data: &Value) -> Option<String> {
     let sent = data.get("uitkomst").and_then(Value::as_str) == Some("verstuurd");
     let told = data.get("voor_de_gebruiker").filter(|_| sent)?;
