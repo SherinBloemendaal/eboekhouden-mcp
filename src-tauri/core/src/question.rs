@@ -194,6 +194,36 @@ pub fn parts(proposal: &Proposal, put: Put, now: u64) -> Option<Vec<String>> {
     })
 }
 
+/// Whether these lines fit in the questions beside the others of a change that sends something, however and whenever it is asked. With room for what the
+/// queue says when something became another (`Stopped`).
+pub fn fits(title: &Words, account: &str, others: &[Line], lines: &[Line]) -> bool {
+    const FOR_THE_QUEUE: usize = 800;
+    let room = crate::approvals::line("Let op", theirs("x ".repeat(FOR_THE_QUEUE / 2)));
+    let proposal = Proposal {
+        id: u64::from(u32::MAX),
+        account_id: uuid::Uuid::nil(),
+        account: account.to_owned(),
+        client: String::new(),
+        tool: String::new(),
+        title: title.clone(),
+        lines: [others, lines, &[room]].concat(),
+        danger: true,
+        asked_at: 0,
+        file: None,
+        statement: None,
+        revision: 1000,
+        stopped: None,
+        label: String::new(),
+        batch: None,
+        expires_at: None,
+    };
+    let put = Put {
+        times: 1000,
+        elsewhere: true,
+    };
+    parts(&proposal, put, 7 * 24 * 60 * 60 * 1000).is_some()
+}
+
 fn said(line: &Line) -> Words {
     ours!("{}: {}", line.label, line.value)
 }

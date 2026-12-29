@@ -582,7 +582,8 @@ impl Service {
         let answered = approvals.approve_shown(id, revision, state::now_ms());
         let _ = self.state.events.send(AppEvent::ApprovalsChanged);
         answered.map_err(|why| match why {
-            approvals::NotApproved::Gone => NOT_WAITING.into(),
+            // The second is of the chat only.
+            approvals::NotApproved::Gone | approvals::NotApproved::ByQuestion => NOT_WAITING.into(),
             approvals::NotApproved::Changed(_) => CHANGED_MEANWHILE.into(),
         })
     }
@@ -609,7 +610,8 @@ impl Service {
         );
         let _ = self.state.events.send(AppEvent::ApprovalsChanged);
         answered.map_err(|why| match why {
-            approvals::NotApproved::Gone => NOT_WAITING.into(),
+            // The second is of the chat only.
+            approvals::NotApproved::Gone | approvals::NotApproved::ByQuestion => NOT_WAITING.into(),
             approvals::NotApproved::Changed(_) => REMARK_TOO_LATE.into(),
         })
     }

@@ -3904,14 +3904,7 @@ pub fn abonnement_mailt_zelf(relatie: &Gezien, sjabloon: &Gezien, stil: bool) ->
                 "dit abonnement factureert, verwerkt en verstuurt zichzelf: e-Boekhouden maakt en mailt de volgende facturen zonder dat iemand ze eerst ziet"
             },
         ),
-        line(
-            "Mailadres van de relatie",
-            match relatie {
-                Gezien::Daar(relatie) => mailadressen(relatie),
-                Gezien::Afgeschermd => "onbekend: deze gebruiker mag de relatie niet zien".words(),
-                Gezien::Weg => "onbekend: de relatie is er niet meer".words(),
-            },
-        ),
+        line("Mailadres van de relatie", mailadressen_van(relatie)),
     ];
     let sjabloon = match sjabloon {
         Gezien::Daar(sjabloon) => sjabloon,
@@ -3928,9 +3921,10 @@ pub fn abonnement_mailt_zelf(relatie: &Gezien, sjabloon: &Gezien, stil: bool) ->
         }
     };
     let said = |key: &str| sjabloon[key].as_str().unwrap_or_default().trim();
-    let copy = |key: &str| match sjabloon.get(key) {
-        Some(_) => theirs_or(said(key), "geen"),
-        None => "onbekend".words(),
+    // A field that is not there says nothing.
+    let of = |key: &str, empty: &'static str| match sjabloon.get(key) {
+        Some(Value::String(_) | Value::Null) => theirs_or(said(key), empty),
+        _ => "onbekend".words(),
     };
     // That a mail that goes by itself takes these is as the template is meant. It is not seen, so they are said to be the template's.
     lines.extend([
@@ -3938,15 +3932,15 @@ pub fn abonnement_mailt_zelf(relatie: &Gezien, sjabloon: &Gezien, stil: bool) ->
             "Van volgens het e-mailsjabloon",
             ours!(
                 "{} <{}>",
-                theirs_or(said("vanNaam"), "geen naam"),
-                theirs_or(said("vanEmail"), "geen adres")
+                of("vanNaam", "geen naam"),
+                of("vanEmail", "geen adres")
             ),
         ),
-        line("Cc volgens het e-mailsjabloon", copy("cc")),
-        line("Bcc volgens het e-mailsjabloon", copy("bcc")),
+        line("Cc volgens het e-mailsjabloon", of("cc", "geen")),
+        line("Bcc volgens het e-mailsjabloon", of("bcc", "geen")),
         line(
             "Onderwerp volgens het e-mailsjabloon",
-            theirs_or(said("subject"), "geen"),
+            of("subject", "geen"),
         ),
     ]);
     lines
@@ -4351,6 +4345,7 @@ pub fn bedrag_of_onbekend(total: Option<Cents>) -> Words {
 }
 
 /// What there is to see of a record that something else points to.
+#[derive(Clone, Debug)]
 pub enum Gezien {
     Daar(Value),
     /// This user may not see it.
@@ -4384,17 +4379,58 @@ pub fn mailadressen(relatie: &Value) -> Words {
     }
 }
 
+/// The same of one that may not be there to see.
+fn mailadressen_van(relatie: &Gezien) -> Words {
+    match relatie {
+        Gezien::Daar(relatie) => mailadressen(relatie),
+        Gezien::Afgeschermd => RELATIE_AFGESCHERMD.words(),
+        Gezien::Weg => RELATIE_WEG.words(),
+    }
+}
+
+const RELATIE_AFGESCHERMD: &str = "onbekend: deze gebruiker mag de relatie niet zien";
+const RELATIE_WEG: &str = "onbekend: de relatie is er niet meer";
+
+/// The account a subscription collects from. `Err`: its own and that of its relatie, that differ.
+fn incasso_van(abonnement: &Value, relatie: &Gezien) -> Result<Words, (String, String)> {
+    let seen = match relatie {
+        Gezien::Daar(relatie) => relatie,
+        Gezien::Afgeschermd | Gezien::Weg => {
+            let unknown = match relatie {
+                Gezien::Weg => RELATIE_WEG,
+                _ => RELATIE_AFGESCHERMD,
+            };
+            return Ok(match debited(abonnement, &Value::Null) {
+                // Another one can stand with the relatie.
+                Debited::From(own) => ours!(
+                    "{} bij het abonnement; bij de relatie {}",
+                    theirs(own),
+                    unknown
+                ),
+                _ => unknown.words(),
+            });
+        }
+    };
+    match debited(abonnement, seen) {
+        Debited::From(iban) => Ok(theirs(iban)),
+        Debited::Either { own, relatie } => Err((own, relatie)),
+        Debited::Unknown => Ok("geen IBAN bij het abonnement of de relatie".words()),
+    }
+}
+
 /// What a subscription has that the list does not say: itself, its lines, and its relatie, who is mailed or collected from.
 pub struct WholeAbonnement {
     pub abonnement: Value,
     /// Its e-mail template, when that is to be seen.
     pub sjabloon: Option<Value>,
     pub items: Value,
-    pub relatie: Value,
+    pub relatie: Gezien,
 }
 
 /// The most subscriptions that are read whole: with a relatie each three reads, and seven for the lists, of the sixty a minute.
 pub const MOST_WHOLE: usize = 15;
+/// The most of which that takes well under ten seconds.
+pub const AT_ONCE_WHOLE: usize = 4;
 
 /// The subscriptions a call would take now, or why that cannot be said.
 pub fn abonnementen_van(
@@ -4459,7 +4495,7 @@ pub fn abonnementen_factureren(
             if on("emailen") || zelf {
                 let to = ours!(
                     "{}{}",
-                    mailadressen(&whole.relatie),
+                    mailadressen_van(&whole.relatie),
                     kopie_volgens(whole.sjabloon.as_ref())
                 );
                 lines.push(line(ours!("Mail van abonnement {}", at + 1), to));
@@ -4468,18 +4504,16 @@ pub fn abonnementen_factureren(
                 automatisch.push(at + 1);
             }
             if on("incasso") {
-                let from = match debited(&whole.abonnement, &whole.relatie) {
-                    Debited::From(iban) => theirs(iban),
-                    Debited::Either { own, relatie } => {
+                let from = incasso_van(&whole.abonnement, &whole.relatie).unwrap_or_else(
+                    |(own, relatie)| {
                         twee_rekeningen.push(at + 1);
                         ours!(
                             "{} bij het abonnement, {} bij de relatie",
                             theirs(own),
                             theirs(relatie)
                         )
-                    }
-                    Debited::Unknown => "geen IBAN bij het abonnement of de relatie".words(),
-                };
+                    },
+                );
                 lines.push(line(ours!("Incasso van abonnement {}", at + 1), from));
             }
         }
@@ -4499,6 +4533,12 @@ pub fn abonnementen_factureren(
             lines.push(line("Let op", ours!("abonnement {} staat {}", which, what)));
         }
     }
+    if whole.len() > AT_ONCE_WHOLE {
+        lines.push(line(
+            "Let op",
+            "de regels, adressen en rekeningen worden na elkaar gelezen, en bij zo veel abonnementen duurt dat even. Verandert er een in de minuut voordat de facturen worden gemaakt, dan ziet EB MCP dat niet",
+        ));
+    }
     if whole.is_empty() {
         lines.push(line(
             "Let op",
@@ -4510,6 +4550,7 @@ pub fn abonnementen_factureren(
         line(
             "Boeken",
             match (boeken, !automatisch.is_empty()) {
+                (false, _) if whole.is_empty() => "nog niet, maar of er abonnementen bij zijn die op automatisch verwerken staan is niet gelezen: van zo een weet EB MCP niet of e-Boekhouden het toch doet",
                 (true, _) => "meteen als mutatie",
                 (false, false) => "nog niet",
                 (false, true) => "nog niet, maar van een abonnement dat op automatisch verwerken staat weet EB MCP niet of e-Boekhouden het toch doet",
@@ -6476,7 +6517,7 @@ mod tests {
                 abonnement: json!({"autoVerwerk": n == 1, "rekening": if n == 3 { "NL02 ABNA 0123 4567 89" } else { "" }}),
                 sjabloon: (n != 3).then(|| json!({"cc": "", "bcc": if n == 1 { "archief@elders.example" } else { "" }})),
                 items: regel(n),
-                relatie: json!({"iban": if n == 2 { "" } else { "NL91ABNA0417164300" }, "email": "info@deeik.example", "emailFactuur": if n == 1 { "facturen@deeik.example" } else { "" }}),
+                relatie: Gezien::Daar(json!({"iban": if n == 2 { "" } else { "NL91ABNA0417164300" }, "email": "info@deeik.example", "emailFactuur": if n == 1 { "facturen@deeik.example" } else { "" }})),
             })
             .collect();
         let mut collects = taken.clone();
@@ -6534,6 +6575,10 @@ mod tests {
                 .iter()
                 .any(|line| line.label == "Let op" && line.value.contains("hoogstens 15"))
         );
+        // Nor whether one of them books itself.
+        let books_itself = built.lines.iter().find(|line| line.label == "Boeken");
+        let said = books_itself.unwrap().value.to_string();
+        assert!(said.contains("is niet gelezen"), "{said}");
         // Each of them by name, and not the one whose time has not come.
         for n in [1, 2, 3] {
             assert!(

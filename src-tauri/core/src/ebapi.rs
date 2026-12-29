@@ -5,6 +5,7 @@ use crate::until::{Now, Until};
 use crate::words::theirs;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -20,7 +21,7 @@ pub const API_BASE: &str = "https://secure20.e-boekhouden.nl/v1/api/";
 /// this per page. Shown as the limit line on the Dashboard.
 /// Both count per account (`in_lane`): each administration is a user of its own at e-Boekhouden, so several AI
 /// workers in different administrations do not use up one another's minute (Sherin, 2026-12-07).
-const PER_MINUTE: usize = 60;
+pub const PER_MINUTE: usize = 60;
 const AT_ONCE: usize = 2;
 const BACKOFF_START: Duration = Duration::from_secs(2);
 const BACKOFF_MAX: Duration = Duration::from_secs(300);
@@ -29,7 +30,9 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 /// few workers in one administration to take turns instead of failing (it was 10 s until 2026-12-07), and under
 /// the minute after which some AI clients give up on a tool call.
 const QUEUE_WAIT: Duration = Duration::from_secs(45);
-/// A change was approved by the user: it waits out a full window rather than fail on EB MCP's own limit.
+/// A change was approved by the user: it waits out a full window rather than fail on EB MCP's own limit. So does what is read after the yes to look
+/// whether it is still what was shown (`Seen::patient`): a tool that reads fifty things does so twice, and with a quick yes the second time falls in the same
+/// minute.
 const CHANGE_WAIT: Duration = Duration::from_secs(75);
 
 /// One call as the request log keeps it. Secrets never get in here.
@@ -137,9 +140,15 @@ impl EbClient {
 
     /// For tests, which ask a stand-in far more than sixty things a minute.
     #[cfg(test)]
-    pub fn unhurried(mut self) -> Self {
-        self.limiter.per_minute = usize::MAX;
+    pub fn unhurried(self) -> Self {
+        self.at_most(usize::MAX);
         self
+    }
+
+    /// How many a minute from now on; `PER_MINUTE` is what the program itself has.
+    #[cfg(test)]
+    pub fn at_most(&self, per_minute: usize) {
+        self.limiter.per_minute.store(per_minute, Ordering::Relaxed);
     }
 
     pub fn production() -> Self {
@@ -186,7 +195,7 @@ impl EbClient {
                 return (call, None);
             }
         };
-        let _permit = match self.limiter.acquire(QUEUE_WAIT).await {
+        let _permit = match self.limiter.acquire(read_wait()).await {
             Ok(permit) => permit,
             Err(busy) => {
                 call.no_turn = true;
@@ -194,6 +203,7 @@ impl EbClient {
                 return (call, None);
             }
         };
+        has_its_turn();
         let started = Instant::now();
         let mut request = self
             .http
@@ -290,6 +300,7 @@ impl EbClient {
             call.error = Some(why);
             return call;
         }
+        has_its_turn();
         let started = Instant::now();
         let verb = if method == "POST" {
             reqwest::Method::POST
@@ -381,7 +392,7 @@ impl EbClient {
                 return (call, None);
             }
         };
-        let _permit = match self.limiter.acquire(QUEUE_WAIT).await {
+        let _permit = match self.limiter.acquire(read_wait()).await {
             Ok(permit) => permit,
             Err(busy) => {
                 call.no_turn = true;
@@ -389,6 +400,7 @@ impl EbClient {
                 return (call, None);
             }
         };
+        has_its_turn();
         let started = Instant::now();
         let mut request = self.http.get(url);
         if !cookies.is_empty() {
@@ -445,6 +457,7 @@ impl EbClient {
         target: &str,
         argument: &Value,
     ) -> ApiCall {
+        has_its_turn();
         let started = Instant::now();
         let mut call = ApiCall {
             method: "HUB",
@@ -525,7 +538,7 @@ impl EbClient {
             }
         };
         let patience = if method == "GET" {
-            QUEUE_WAIT
+            read_wait()
         } else {
             CHANGE_WAIT
         };
@@ -544,6 +557,7 @@ impl EbClient {
                 return call;
             }
         };
+        has_its_turn();
         let started = Instant::now();
         let verb = match method {
             "POST" => reqwest::Method::POST,
@@ -919,6 +933,7 @@ impl EbClient {
             call.error = Some(why);
             return (call, None);
         }
+        has_its_turn();
         let started = Instant::now();
         let result = request.send().await;
         let answer = match result {
@@ -981,6 +996,7 @@ impl EbClient {
             no_turn: false,
         };
         let url = self.base.join("auth").expect("auth URL");
+        has_its_turn();
         let started = Instant::now();
         let mut request = self
             .http
@@ -1522,8 +1538,21 @@ tokio::task_local! {
 pub struct Seen {
     /// The first call that said nothing about what e-Boekhouden has (`ApiCall::unread`): why, and in its own words.
     pub unread: std::sync::Mutex<Option<(Unread, String)>>,
-    /// When the last call ended.
-    pub last: std::sync::Mutex<Option<Now>>,
+    /// When the first call had its turn.
+    pub first: std::sync::Mutex<Option<Now>>,
+    /// Its reads wait out a full window for their turn.
+    pub patient: bool,
+}
+
+impl Seen {
+    /// For a look at a proposal. After a yes it waits for its turn. Before a question it does not: somebody sits there and waits, some clients
+    /// give up after a minute, and the look after the yes comes anyway.
+    pub fn of_a_look(after_a_yes: bool) -> Self {
+        Self {
+            patient: after_a_yes,
+            ..Self::default()
+        }
+    }
 }
 
 tokio::task_local! {
@@ -1535,10 +1564,35 @@ pub async fn watching<T>(seen: Arc<Seen>, run: impl Future<Output = T>) -> T {
     SEEN.scope(seen, run).await
 }
 
+/// Runs `run` with its calls noted nowhere, and as patient as those around it.
+pub async fn unnoted<T>(run: impl Future<Output = T>) -> T {
+    let patient = SEEN.try_with(|seen| seen.patient).unwrap_or(false);
+    let apart = Seen {
+        patient,
+        ..Seen::default()
+    };
+    watching(Arc::new(apart), run).await
+}
+
+/// A call has its turn, and leaves now.
+fn has_its_turn() {
+    let _ = SEEN.try_with(|seen| {
+        let mut first = seen.first.lock().unwrap_or_else(|e| e.into_inner());
+        first.get_or_insert_with(Now::here);
+    });
+}
+
+/// How long a call that reads waits for its turn.
+fn read_wait() -> Duration {
+    match SEEN.try_with(|seen| seen.patient) {
+        Ok(true) => CHANGE_WAIT,
+        _ => QUEUE_WAIT,
+    }
+}
+
 /// Notes a call for the run that made it, if anyone watches it.
 pub fn saw(call: &ApiCall, had_session: bool) {
     let _ = SEEN.try_with(|seen| {
-        *seen.last.lock().unwrap_or_else(|e| e.into_inner()) = Some(Now::here());
         if call.unread() {
             seen.unread
                 .lock()
@@ -1614,7 +1668,7 @@ pub async fn in_lane<T>(account: uuid::Uuid, calls: impl Future<Output = T>) -> 
 /// 60 starts per minute and 2 at a time per account, and one growing pause after errors for all of them: an error
 /// says something about e-Boekhouden, not about one account.
 struct Limiter {
-    per_minute: usize,
+    per_minute: AtomicUsize,
     lanes: std::sync::Mutex<HashMap<uuid::Uuid, Arc<Lane>>>,
     state: Mutex<LimiterState>,
 }
@@ -1633,7 +1687,7 @@ struct LimiterState {
 impl Limiter {
     fn new() -> Self {
         Self {
-            per_minute: PER_MINUTE,
+            per_minute: AtomicUsize::new(PER_MINUTE),
             lanes: Default::default(),
             state: Mutex::new(LimiterState {
                 failures: 0,
@@ -1694,7 +1748,7 @@ impl Limiter {
                 {
                     starts.pop_front();
                 }
-                let window = (starts.len() >= self.per_minute)
+                let window = (starts.len() >= self.per_minute.load(Ordering::Relaxed))
                     .then(|| Duration::from_secs(60) - now.duration_since(starts[0]));
                 match pause.max(window) {
                     Some(wait) => wait,
@@ -2021,6 +2075,59 @@ mod tests {
             waited >= Duration::from_secs(45) && waited < Duration::from_secs(46),
             "{waited:?}"
         );
+    }
+
+    /// The clock of a run without `Run::deciding` starts at its first call, and what is read apart does not start it.
+    #[tokio::test]
+    async fn the_first_call_starts_the_clock() {
+        let seen = Arc::new(Seen::default());
+        let first = || *seen.first.lock().unwrap();
+        watching(seen.clone(), async {
+            unnoted(async { has_its_turn() }).await;
+            assert!(first().is_none());
+            has_its_turn();
+            let at = first().unwrap();
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            has_its_turn();
+            let now = Now::here();
+            let left = |since: Now| since.within(Duration::from_secs(1)).left(now);
+            assert_eq!(left(first().unwrap()), left(at), "the first one stays");
+            assert!(left(at) < Duration::from_millis(980));
+        })
+        .await;
+    }
+
+    /// A tool that reads fifty things, and a yes five seconds after it: the look reads them again in the same minute. It gets its turn, and what it
+    /// reads last goes well within the ten seconds.
+    #[tokio::test(start_paused = true)]
+    async fn a_look_right_after_a_long_read_gets_its_turn() {
+        for (patient, comes) in [(true, true), (false, false)] {
+            let limiter = Limiter::new();
+            let read = async |many: usize| {
+                for _ in 0..many {
+                    let permit = limiter.acquire(read_wait()).await;
+                    if permit.is_err() {
+                        return false;
+                    }
+                    tokio::time::sleep(Duration::from_millis(150)).await;
+                }
+                true
+            };
+            assert!(read(51).await);
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            let seen = Seen {
+                patient,
+                ..Seen::default()
+            };
+            let look = async {
+                if !read(46).await {
+                    return false;
+                }
+                let deciding = TokioInstant::now();
+                read(5).await && deciding.elapsed() < Duration::from_secs(5)
+            };
+            assert_eq!(watching(Arc::new(seen), look).await, comes);
+        }
     }
 
     #[tokio::test(start_paused = true)]

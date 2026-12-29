@@ -161,15 +161,17 @@ turn under the rate limit takes the change past 10 seconds after its last read, 
 more, and after a second time it waits. None of the requests this program knows carries a version or a condition that
 makes e-Boekhouden refuse what changed in between, so the gap cannot be closed from here.
 
-The 10 seconds count from the first of the reads that decide (the invoice of a mail), not from the last one.
+**One rule for every tool: the 10 seconds count from the first read that decides what goes out.** Without a word of the tool that is the first read of the look at all (`Seen::first`), from the moment it has its turn. A tool says otherwise (`Run::deciding`) only after reads that decide nothing: a
+search for where something stands in a list, or a first look that a later one is held against. Of `facturen_mailen` the mails go one by one, and each invoice, the first one too, is read once more right before its own mail. What has to be read in that time goes two at a time.
 
-Of `facturen_mailen` the mails go one by one, and each invoice, the first one too, is read once more right before its own mail.
-Of `betaalbestand_maken` and `aanmaning_versturen` the open amounts are read once more after the last relatie; with many relaties the first IBANs and addresses are as old
-as it takes to read them all. A reminder that takes the invoices along reads each of them after that, and the 10 seconds count from the open amounts on. So at most five go at once. `incassobestand_maken` reads of each invoice which IBAN it is collected from before it looks at the list once more, for 20 at most, and
-`abonnementen_factureren` each subscription with its lines and its relatie, for 15 at most (three reads each, of the sixty a minute): of more its card says that these are not part of the yes.
-`uren_bij_factuur` reads the prices of the hours and the invoice last. Everything else that takes several requests is looked at once, before the first.
+Three things take longer to read than that:
+- **More than four subscriptions** (`abonnementen_factureren`): the list with the amounts and dates decides, and is read last. The lines, addresses and accounts (of fifteen at most, three reads each) are compared as well and can be a minute older; its words say that. Of more than fifteen they say that it is not read.
+- **A reminder to more than five relaties** (`aanmaning_versturen`): the text and what is open are read last, the addresses before that, and its words say so. With the invoices as attachment at most five go at once, and then all of it is read in time.
+- **The files for the bank** (`betaalbestand_maken`, `incassobestand_maken`): the IBANs are read before the lists. Its words do not say that, since the file that e-Boekhouden makes is held against what was shown before anybody has it.
 
 The 10 seconds hold for each mail of `facturen_mailen`, not only for the first.
+
+A tool that reads a lot reads it twice, for the question and after the yes, and with a quick yes both fall in one minute of sixty calls. So the look after a yes waits up to 75 seconds for its turn (`Seen::patient`), where another read gives up after 45. That wait is not counted: the clock starts when the read has its turn. When it is the change itself that has to wait, it is looked at once more. The look before a question put again is not that patient, for somebody waits for it: when it gets no turn the question comes with what was shown, and the look after the yes finds what is another by then. The app hears meanwhile that the call goes on.
 
 An invoice that was made in e-Boekhouden's own form has 0 as its total. The amount is taken from the list of invoices then (`EbMcp::factuur_rijen`), by the id of
 the invoice and before the reads that decide. It is only said: what is compared stays the invoice, its lines and its relatie, with the words. A list that cannot
@@ -182,8 +184,8 @@ Which of two addresses e-Boekhouden takes then, and that it uses the copies of t
 not see the relatie or the template hears that it is not known. `controleopdracht_beoordelen` names the client from the accountant's own list, all that the
 list says of it, since which column has the name is not seen either.
 
-Mails with invoices, reminders with invoices, a quote and Peppol name every line of what goes along (`core/src/listed.rs`). One mail has the lines beside the
-words, in its facts. An invoice with very many long lines does not fit in a question of the client; on a server without a window that one has to be sent from e-Boekhouden itself.
+Mails with invoices, reminders with invoices, a quote and Peppol name every line of what goes along (`core/src/listed.rs`). One mail has as many
+lines as fit in the questions beside its letter (`question::fits`), and says from which line on they are not there; its facts have them all.
 
 **The payment file itself is made by e-Boekhouden.** EB MCP fetches it and compares what goes to each IBAN, in whole cents, and the
 account it is paid from, with what was shown. When it is something else, or the file cannot be read, it is not
@@ -191,9 +193,9 @@ saved and does not go to ING, and the user hears which IBAN and amount, that the
 either.
 
 **So is the direct debit file** (`incassobestand_maken`), and e-Boekhouden puts in it what is ready at that moment. EB MCP holds it against the IBAN,
-the amounts, the own account and the contract id that were shown (`core/src/sepa.rs`), and keeps no file that says something else. The IBAN is that of the
+the amounts, the own account and the contract id that were shown (`core/src/sepa.rs`), and keeps no file that says something else. Right before it is made each invoice has to have the amount that was shown: in the file those of one account are one sum. The IBAN is that of the
 invoice or subscription itself (`rekening`) or of its relatie. Which one e-Boekhouden takes is not seen: when both are there and differ, no file is made, and
-the card of a subscription names both. A file with another day of collection is kept, and the answer says which day.
+the card of a subscription names both. A file that has the bank collect on another day than was shown is not kept either. Whether e-Boekhouden moves a day on which the banks are closed is not known, so the day is a working day of the banks unless the call names another, and then the words warn.
 
 The file is read by an XML parser. Each batch has exactly one account it is paid from and each payment exactly one it goes to, an IBAN
 and nothing beside it, and no other IBAN stands anywhere in the file; one amount and one payment order, with nothing beside them; the currency is what `Ccy` says; an amount of zero or less is refused, since it could take away from another payment
@@ -208,11 +210,12 @@ yes needs `auto` each time, so one that began before the user chose "vragen" doe
 **The card can go before the question** (`Account::card_first`, for each company, off unless set). It does when the client shows cards and the card of this change has the button that has the question put (`EbMcp::card_first`); else the question comes at once, so nothing waits for a button that is not there. The
 question is then left for a press (`Approvals::leave_for_press`, kept in its file): from that moment only the answer to a question approves it, as if it was put, so no word of an agent in the chat does. The press puts a sentence of the user in the chat, the agent calls
 `akkoord_opnieuw_vragen`, and that looks at e-Boekhouden and puts the question as always. An agent that calls it without a press only makes the question come sooner: the yes is the answer to it either way. The same call again, from whatever conversation, puts no question then: it says that the
-card goes first, and whether one was given. Which apps draw cards is what the client says of itself (`io.modelcontextprotocol/ui`). A gateway has one connection for all its apps, so its word with each call goes before that (hando: `io.github.sherinbloemendaal.hando/shows-cards`).
+card goes first, and whether one was given in this conversation. A conversation is a session of MCP: behind a gateway that has one session for all its apps, a card given in one of them counts in the others too. That decides only what the agent hears. Which apps draw cards is what the client says of itself (`io.modelcontextprotocol/ui`). A gateway has one connection for all its apps, so its word with each call goes before that (hando: `io.github.sherinbloemendaal.hando/shows-cards`).
 
 **Two things always ask** (`Run::always_asks`), also when boeken en wijzigen goes without approval, since customers get them later with nobody asked: every change of a subscription that sends its own
 invoices, also one on hold or one that is taken off it, and the text and the name of the sender of a mail template (e-mail and reminder), a new one too. A subscription that sends itself says the whole text of a template it is given, and so does one that starts to send itself.
 Other words that reach such an invoice go by the level of boeken en wijzigen: the name, the salutation, the contact person and the address of a relatie, and the name of a unit.
+Only the user can say that yes, in a window, in Gideon or in a question of the client: where a word in the chat is all there is, it is refused.
 What asks this way stays an ordinary change: with
 ingrijpend off it asks and is not refused. The address of the sender and the copies are ingrijpend, as they were.
 
@@ -303,7 +306,7 @@ reaches outside or changes something. It changes nothing about when EB MCP itsel
   them. One of the two is enough, so a default that is said out loud (`"ubl": false`) makes no other change. The history keeps a
   hash of both, not the arguments.
 - The very same call never makes a second proposal in silence, and never runs beside one that still runs. In the same conversation the question of the one that waits
-  is put again; in another one the client hears its number and how long it waits. When it means a second, equal
+  is put again (unless its card goes first and nobody was asked yet: then it says that, everywhere); in another one the client hears its number and how long it waits. When it means a second, equal
   change it says so with `ook_naast_voorstel` and that number, and the proposal tells the user that there are two.
 - **A payment names the invoice it is for, as long as that is a proposal itself** ("Let op, nog niet geboekt", with its number): the same company, relatie and invoice number, and the kind that this payment is for. That invoice was booked, and the yes to the payment
   that named it still counts. It ended otherwise, and that is a new version. An invoice that was asked after the payment is named from the next look on, and the payment does not go before it either way. With one yes to both the payment goes after the invoice, and when it has its turn while the

@@ -72,6 +72,9 @@ async fn a_true_zero_is_a_total() {
     let nothing = json!([line(1, 10), line(-1, 10)]);
     let zero = totals(&|id| list(id, json!(0)), Some(nothing.clone())).await;
     all_say(&zero, "0,00");
+    // One without a line.
+    let empty = totals(&|id| list(id, json!(0)), Some(json!([]))).await;
+    all_say(&empty, "0,00");
     all_say(
         &totals(&|_| list(13, json!(5)), Some(nothing)).await,
         "0,00",
@@ -81,7 +84,7 @@ async fn a_true_zero_is_a_total() {
 #[tokio::test]
 async fn what_stands_nowhere_is_not_known() {
     let elsewhere = |_: u64| list(13, json!(5));
-    let cases: [(List, Option<Value>); 10] = [
+    let cases: [(List, Option<Value>); 12] = [
         (&elsewhere, None),
         (&|id| list(id, json!(null)), None),
         (&|_| json!({"__status": 500}), None),
@@ -96,6 +99,17 @@ async fn what_stands_nowhere_is_not_known() {
         (
             &|id| list(id, json!(0)),
             Some(json!([{"id": 1, "aantal": 1, "prijsIncl": 121.0, "omschrijving": "Advies"}])),
+        ),
+        // A 0 in the list, and lines that cannot be worked out: a discount as an amount, a price that is not there.
+        (
+            &|id| list(id, json!(0)),
+            Some(
+                json!([{"id": 1, "aantal": 1, "prijsIncl": 121.0, "korting": 100, "kortingIsPerc": false, "omschrijving": "Advies"}]),
+            ),
+        ),
+        (
+            &|id| list(id, json!(0)),
+            Some(json!([{"id": 1, "aantal": 1, "omschrijving": "Advies"}])),
         ),
         // The price with btw is 0 and the one without is not, whatever the list says.
         (

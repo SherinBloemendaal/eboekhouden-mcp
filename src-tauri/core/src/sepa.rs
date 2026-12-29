@@ -236,7 +236,17 @@ pub fn holds(
         return Err(onleesbaar());
     }
     if let Some(contract) = contract {
-        // On the batch or on each order in it, and always the same.
+        // On the batch or on each order in it, of every batch, and always the same.
+        let has = |node: &Node<'_, '_>| {
+            node.descendants()
+                .any(|n| n.is_element() && n.tag_name().name() == "CdtrSchmeId")
+        };
+        let covered = |batch: &Node<'_, '_>| {
+            !within(*batch, "CdtrSchmeId").is_empty() || within(*batch, as_is.one).iter().all(has)
+        };
+        if !batches.iter().all(covered) {
+            return Err("niet bij elke incasso staat het incassocontract".into());
+        }
         let ids: Vec<Option<String>> = xml
             .descendants()
             .filter(|n| n.is_element() && n.tag_name().name() == "CdtrSchmeId")
@@ -350,6 +360,23 @@ mod tests {
         assert_eq!(collects(&file(&changed), &asked[..1]), Ok(()));
         let from_there = changed.replace(EIK, "NL39RABO0300065264");
         assert!(collects(&file(&from_there), &asked[..1]).is_err());
+    }
+
+    #[test]
+    fn each_batch_has_the_contract() {
+        let day = "2026-12-30";
+        let asked = [(EIK, 12_100), (OOST, 6_050)];
+        let scheme = format!(
+            "<CdtrSchmeId><Id><PrvtId><Othr><Id>{CONTRACT}</Id></Othr></PrvtId></Id></CdtrSchmeId>"
+        );
+        let first = batch(day, &debit(EIK, "121.00", ""));
+        let second = batch(day, &debit(OOST, "60.50", ""));
+        let without = second.replace(&scheme, "");
+        let said = collects(&file(&(first.clone() + &without)), &asked).unwrap_err();
+        assert!(said.contains("niet bij elke incasso"), "{said}");
+        // On the debit itself instead of on its batch.
+        let there = without.replace("<MndtId>", &format!("{scheme}<MndtId>"));
+        assert_eq!(collects(&file(&(first + &there)), &asked), Ok(()));
     }
 
     #[test]

@@ -11,6 +11,7 @@ use std::future::Future;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
+use futures_util::future::try_join_all;
 use rmcp::{
     ErrorData as McpError, RoleServer, ServerHandler,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
@@ -34,7 +35,7 @@ use crate::approvals::{
 use crate::ebapi::Unread;
 use crate::facts::{self, Cents, Facts};
 use crate::reqlog::Outcome;
-use crate::state::{AppEvent, AppState, NotStarted, now_ms};
+use crate::state::{ASKS_THE_USER_HIMSELF, AppEvent, AppState, NotStarted, now_ms};
 use crate::until::{Now, Until};
 use crate::words::{self, Said, Words, figures, theirs, theirs_or};
 use crate::write::{self, Books, Built, Gezien};
@@ -1147,10 +1148,13 @@ impl Run {
     }
 
     /// What is read from here on decides the next request: that leaves within `AppState::fresh` of this moment, or not
-    /// at all. Without it the moment of the last read counts, whatever that was about.
+    /// at all. Without it all that the run read counts, from its first read on. So a tool says it only after what does not decide: a search for
+    /// where something stands, or a first look that is held against a later one.
     fn deciding(&self) {
         if let Some(write) = &self.write {
             write.progress().deciding = Some(Now::here());
+            // From the turn of the next read on, not from here: that can wait a minute for it.
+            *write.seen.first.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
     }
 
@@ -1477,17 +1481,28 @@ fn can_ask(context: &RequestContext<RoleServer>) -> bool {
 
 /// The answer when the card goes before the question (`Account::card_first`). Nobody asked the user anything yet, so the client has to know that it
 /// is its turn. `shown`: the card was given already.
-fn card_goes_first(id: u64, shown: bool) -> String {
+fn card_goes_first(id: u64, shown: bool, cards: kaarten::Cards) -> String {
     let first = match shown {
         true => format!(
-            "De kaart van dit voorstel is al gegeven, en de gebruiker drukte nog niet op de knop: er is nog niets gevraagd en niets gewijzigd. Laat de kaart alleen opnieuw zien als de gebruiker daarom vraagt (voorstel_tonen, voorstel_id {id})."
+            "De kaart van dit voorstel is al gegeven, en voor zover EB MCP weet drukte de gebruiker nog niet op de knop: er is nog niets gevraagd en niets gewijzigd. Laat de kaart alleen opnieuw zien als de gebruiker daarom vraagt (voorstel_tonen, voorstel_id {id})."
         ),
         false => format!(
             "DE GEBRUIKER HEEFT DIT NOG NIET GEZIEN, voor zover EB MCP weet: er is nog niets gevraagd en niets gewijzigd. Laat het nu zien met voorstel_tonen (voorstel_id {id}; een paar die bij elkaar horen in één keer, met voorstel_ids)."
         ),
     };
+    let without = match cards {
+        kaarten::Cards::Perhaps => format!(
+            " Toont je app zelf geen kaarten in de chat, zoals Codex, wacht dan nergens op en roep meteen akkoord_opnieuw_vragen aan (voorstel_id {id}): in de vraag staat alles."
+        ),
+        kaarten::Cards::Shown | kaarten::Cards::None => String::new(),
+    };
+    let wait = if without.is_empty() {
+        "Wacht dan"
+    } else {
+        "Wacht anders"
+    };
     format!(
-        "{first} Wacht dan op de gebruiker. Drukt die op de knop van de kaart, vraagt die in gewone woorden om verder te gaan, of is er geen kaart te zien: roep dan akkoord_opnieuw_vragen aan (voorstel_id {id}), en EB MCP stelt de vraag. Alleen het antwoord daarop is het akkoord. Doe deze aanroep niet opnieuw."
+        "{first}{without} {wait} op de gebruiker. Drukt die op de knop van de kaart, vraagt die in gewone woorden om verder te gaan, of zegt die dat er geen kaart te zien is: roep dan akkoord_opnieuw_vragen aan (voorstel_id {id}), en EB MCP stelt de vraag. Alleen het antwoord daarop is het akkoord. Doe deze aanroep niet opnieuw."
     )
 }
 
@@ -2453,11 +2468,18 @@ impl EbMcp {
         if self.asks_client(run.can_ask, id) {
             if self.card_first(context, run.can_ask, id) {
                 self.state.approvals.leave_for_press(id);
-                return Ok(self.waiting(id, None, Some(card_goes_first(id, false))));
+                return Ok(self.waiting(
+                    id,
+                    None,
+                    Some(card_goes_first(id, false, Self::cards(context))),
+                ));
             }
             let conversation = run.conversation.as_deref();
             return Ok(match self.state.approvals.put_question(id, conversation) {
-                Ok(put) => self.ask_client(context, &run.client, id, put, told).await,
+                Ok(put) => {
+                    let progress = StillWaits::new(context, id, None);
+                    self.ask_client(progress, &run.client, id, put, told).await
+                }
                 // Withdrawn and asked anew: it is the same question.
                 Err(rest) => self.waiting(id, None, Some(rests(id, rest))),
             });
@@ -2492,12 +2514,19 @@ impl EbMcp {
             .as_ref()
             .is_some_and(|d| d.record.status == approvals::Status::Waiting);
         // Not asked yet, since the card goes first. Asking twice is no press on it, in whatever conversation.
-        if let Some(shown) = self.state.approvals.for_press(first)
+        if let Some(shown) = self
+            .state
+            .approvals
+            .for_press(first, run.conversation.as_deref())
             && self.card_first(context, run.can_ask, first)
         {
             self.state.log.link_proposal(run.id, first);
             end(Outcome::Ok, None);
-            return self.waiting(first, None, Some(card_goes_first(first, shown)));
+            return self.waiting(
+                first,
+                None,
+                Some(card_goes_first(first, shown, Self::cards(context))),
+            );
         }
         if waits
             && self
@@ -2556,7 +2585,8 @@ impl EbMcp {
             ));
             return;
         }
-        let seen = Arc::<crate::ebapi::Seen>::default();
+        let after_a_yes = matches!(job.turn, approvals::Turn::Yes(_));
+        let seen = Arc::new(crate::ebapi::Seen::of_a_look(after_a_yes));
         let run = Arc::new(Run {
             id: job.log_id.unwrap_or_default(),
             client: job.proposal.client.clone(),
@@ -2739,11 +2769,20 @@ impl EbMcp {
                 return refused(rests(id, rest));
             }
         };
-        again::look(&self.state, id).await;
+        let mut progress = StillWaits::new(context, id, None);
+        let look = again::look(&self.state, id);
+        tokio::pin!(look);
+        loop {
+            tokio::select! {
+                biased;
+                _ = &mut look => break,
+                _ = progress.tick() => {}
+            }
+        }
         let Some(told) = self.state.approvals.listen(id) else {
             return not_waiting(self.state.approvals.get(id));
         };
-        self.ask_client(context, client, id, put, told).await
+        self.ask_client(progress, client, id, put, told).await
     }
 
     /// Akkoord via de client: sends the AI client a question with what proposal `id` does (MCP elicitation),
@@ -2756,7 +2795,7 @@ impl EbMcp {
     /// proposal, here or another way.
     async fn ask_client(
         &self,
-        context: &RequestContext<RoleServer>,
+        mut progress: StillWaits<'_>,
         client: &str,
         id: u64,
         put: approvals::Put,
@@ -2772,7 +2811,7 @@ impl EbMcp {
             return CallToolResult::error(vec![ContentBlock::text(CUT_OFF.to_owned())]);
         };
         let revision = shown.revision;
-        let mut progress = StillWaits::new(context, id, None);
+        let context = progress.context;
         let mut asked_all = true;
         let parts = crate::question::parts(&shown, put, now_ms());
         if parts.is_none() {
@@ -2847,7 +2886,7 @@ impl EbMcp {
                     return self.waiting(id, None, self.overtaken(id, now));
                 }
                 // Somebody else was first: what came of that follows.
-                Err(NotApproved::Gone) => {}
+                Err(NotApproved::Gone | NotApproved::ByQuestion) => {}
             }
         }
         let _ = self.state.events.send(AppEvent::ApprovalsChanged);
@@ -3080,10 +3119,18 @@ impl EbMcp {
         let mut value = self.status_of(detail, full);
         let id = detail.record.proposal.id;
         let can_ask = can_ask(context);
-        if self.state.approvals.for_press(id) == Some(false) && self.asks_client(can_ask, id) {
+        if self
+            .state
+            .approvals
+            .for_press(id, conversation(context).as_deref())
+            == Some(false)
+            && self.asks_client(can_ask, id)
+        {
             value["nog_niet_gezien"] = match full {
                 false => json!(true),
-                true if self.card_first(context, can_ask, id) => json!(card_goes_first(id, false)),
+                true if self.card_first(context, can_ask, id) => {
+                    json!(card_goes_first(id, false, Self::cards(context)))
+                }
                 true => json!(format!(
                     "De gebruiker heeft dit nog niet gezien, voor zover EB MCP weet: er is nog niets gevraagd. Leg het voor met akkoord_opnieuw_vragen (voorstel_id {id}), of trek het in met akkoord_intrekken."
                 )),
@@ -3467,8 +3514,12 @@ impl EbMcp {
             write.progress().same = Some(first);
             Err(Halt::Refused(WENT_UP.into()))
         };
+        let asks = write.progress().asks;
+        if asks && let Some(message) = self.state.only_chat_approves(danger, run.can_ask) {
+            return Err(Halt::Refused(message.into()));
+        }
         let now = now_ms();
-        if rights.level(kind) == Level::Auto && !write.progress().asks {
+        if rights.level(kind) == Level::Auto && !asks {
             match self
                 .state
                 .approvals
@@ -3506,6 +3557,7 @@ impl EbMcp {
             also: shown.also,
             source,
             identity: crate::proposals::identity(&run.account),
+            by_question: self.state.asks_client(danger, run.can_ask),
         };
         let (proposal, told) = match self.state.approvals.ask(ask, technical, write.beside, now) {
             Ok(up) => up,
@@ -3576,6 +3628,18 @@ impl EbMcp {
         if let Err(message) = self.still_allowed(run, kind) {
             return stop(Report::Refused(message));
         }
+        // One from before this was so can still wait, and was approved by a word in the chat.
+        let id = redo.job.proposal.id;
+        let by_the_chat = || {
+            let place = self.state.approvals.get(id)?.record.place;
+            (place == Some(Place::Chat)).then_some(ASKS_THE_USER_HIMSELF)
+        };
+        if redo.send()
+            && write.progress().asks
+            && let Some(why) = by_the_chat()
+        {
+            return stop(Report::Refused(why.into()));
+        }
         self.state.approvals.concerns(
             redo.job.proposal.id,
             redo.job.turn,
@@ -3635,7 +3699,8 @@ impl EbMcp {
             return Err(Halt::Error(NOT_APPROVED.into()));
         };
         // Read right before this request (`Run::deciding`): then this request goes right after that, or not.
-        let deciding = progress.deciding.take();
+        let first = *write.seen.first.lock().unwrap_or_else(|e| e.into_inner());
+        let deciding = progress.deciding.take().map(|said| first.unwrap_or(said));
         let by = |since: Now| Some(since.within(self.state.fresh()));
         if progress.sent {
             return Ok(write.redo.as_ref().and(deciding).and_then(by));
@@ -3680,8 +3745,7 @@ impl EbMcp {
             return Ok(None);
         };
         redo.sent.store(true, std::sync::atomic::Ordering::SeqCst);
-        let last = *write.seen.last.lock().unwrap_or_else(|e| e.into_inner());
-        Ok(by(deciding.or(last).unwrap_or_else(Now::here)))
+        Ok(by(deciding.or(first).unwrap_or_else(Now::here)))
     }
 
     /// Notes what became of a request that was let go: one that never left was not sent after all, and one
@@ -4392,10 +4456,10 @@ impl EbMcp {
     /// An invoice or subscription with its lines, as the tools that read or change one need it.
     /// The row of one invoice in `factuur/normaal/gridtable`, which is where e-Boekhouden says whether it is
     /// processed (`factuur/{id}` does not).
-    async fn factuur_row(&self, run: &Run, id: u64) -> Result<Value, String> {
+    async fn factuur_row(&self, run: &Run, id: u64) -> Result<(Value, u64), String> {
         let mut found = None;
-        self.factuur_pages(run, |page| {
-            found = write::factuur_row(page, id).cloned();
+        self.factuur_pages(run, |page, offset| {
+            found = write::factuur_row(page, id).map(|row| (row.clone(), offset));
             found.is_some()
         })
         .await?;
@@ -4404,6 +4468,15 @@ impl EbMcp {
                 "Factuur {id} staat niet bij de verkoopfacturen van deze administratie: neem het id uit facturen. Er is niets geboekt."
             )
         })
+    }
+
+    /// The same once more, from the page it was found on (its offset). One that moved to another meanwhile is looked for again.
+    async fn factuur_row_at(&self, run: &Run, id: u64, offset: u64) -> Result<Value, String> {
+        let page = self.factuur_page(run, offset).await?;
+        match write::factuur_row(&page, id) {
+            Some(row) => Ok(row.clone()),
+            None => Ok(self.factuur_row(run, id).await?.0),
+        }
     }
 
     async fn with_items(&self, run: &Run, path: &str, id: u64) -> Result<(Value, Value), String> {
@@ -4495,7 +4568,7 @@ impl EbMcp {
     ) -> Result<Vec<std::collections::BTreeMap<u64, Value>>, String> {
         let mut found: Vec<std::collections::BTreeMap<u64, Value>> =
             vec![Default::default(); numbers.len()];
-        self.factuur_pages(run, |page| {
+        self.factuur_pages(run, |page, _| {
             for row in page["data"].as_array().map_or(&[][..], Vec::as_slice) {
                 let number = row["nummer"].as_str().unwrap_or_default().trim();
                 for (nummer, ids) in numbers.iter().zip(&mut found) {
@@ -4511,27 +4584,35 @@ impl EbMcp {
         Ok(found)
     }
 
-    /// Walks the list of invoices until `seen` has what it looks for. The grid takes no filter on id or number, so it goes page by page, at the
+    /// Walks the list of invoices until `seen` has what it looks for; it gets where each page begins as well. The grid takes no filter on id or number, so it goes page by page, at the
     /// size e-Boekhouden's own page asks for.
     async fn factuur_pages(
         &self,
         run: &Run,
-        mut seen: impl FnMut(&Value) -> bool,
+        mut seen: impl FnMut(&Value, u64) -> bool,
     ) -> Result<(), String> {
-        /// 40.000 invoices, for a third of the calls of a minute.
-        const PAGES: u32 = 20;
         let mut offset = 0;
-        for _ in 0..PAGES {
+        let mut begins = Value::Null;
+        loop {
             let page = self.factuur_page(run, offset).await?;
             let rows = page["data"].as_array().map_or(0, Vec::len) as u64;
+            // It gets as far as the list goes, and stops when that gives the same page over and over.
+            let first = page["data"][0].clone();
+            if rows > 0 && first == begins {
+                return Err("e-Boekhouden geeft steeds dezelfde bladzijde van de lijst met verkoopfacturen, dus EB MCP kan die niet nakijken. Er is niets gewijzigd".into());
+            }
+            begins = first;
+            let at = offset;
             offset += rows;
             // Without a count a full page can have one after it.
             let total = page["rowCount"].as_u64();
-            if seen(&page) || rows == 0 || total.map_or(rows < FACTUREN, |total| offset >= total) {
+            if seen(&page, at)
+                || rows == 0
+                || total.map_or(rows < FACTUREN, |total| offset >= total)
+            {
                 return Ok(());
             }
         }
-        Err("De lijst met verkoopfacturen is te lang om na te kijken; er is niets gewijzigd".into())
     }
 
     /// The row with this id in a list, page by page until it is there.
@@ -4579,7 +4660,7 @@ impl EbMcp {
         let mut offset = 0;
         loop {
             // Watched apart: that this one cannot be read is no reason to hold back what a yes was given for (`still_as_shown`).
-            let page = crate::ebapi::watching(Arc::default(), self.factuur_page(run, offset));
+            let page = crate::ebapi::unnoted(self.factuur_page(run, offset));
             let page = page.await.unwrap_or_default();
             let row = |id: &u64| Some((*id, row_with_id(&page, *id)?.clone()));
             found.extend(ids.iter().filter_map(row));
@@ -6021,10 +6102,13 @@ impl EbMcp {
             ));
         }
         // Its question went to the user himself: only his answer there counts, not what a client says he said.
-        if self.state.approvals.by_question(id) {
-            return refused(format!(
+        let by_question = || {
+            format!(
                 "Voorstel {id} keurt de gebruiker goed in een vraag die je client toont, en alleen het antwoord daarop telt. Er is niets goedgekeurd. Leg de vraag voor met akkoord_opnieuw_vragen (voorstel_id {id})."
-            ));
+            )
+        };
+        if self.state.approvals.by_question(id) {
+            return refused(by_question());
         }
         let now = crate::state::now_ms();
         if let Some(why) = self.too_old_for_chat(id, detail.record.proposal.asked_at, now) {
@@ -6043,6 +6127,7 @@ impl EbMcp {
         {
             Ok(()) => {}
             Err(NotApproved::Gone) => return refused(gone_by_now(id)),
+            Err(NotApproved::ByQuestion) => return refused(by_question()),
             Err(NotApproved::Changed(is_now)) => {
                 return refused(format!(
                     "Voorstel {id} is nu versie {is_now} en niet meer wat de gebruiker zag; er is niets goedgekeurd. Laat de gebruiker zien wat er nu staat (akkoord_status met voorstel_id {id}), vraag opnieuw om akkoord en geef versie {is_now} mee."
@@ -7300,8 +7385,11 @@ impl EbMcp {
             args,
             "Factuur verwerkt; data.mutNr is het mutatienummer",
             move |this, run, args| async move {
-                let row = this.factuur_row(&run, args.id).await?;
+                // Where it stands in the list can take many pages, and decides nothing.
+                let (_, offset) = this.factuur_row(&run, args.id).await?;
                 let books = this.books(&run).await?;
+                run.deciding();
+                let row = this.factuur_row_at(&run, args.id, offset).await?;
                 let mut built = write::factuur_verwerk(args.id, &row, &books)?;
                 run.facts(Some(Facts {
                     about: row["relatie"]
@@ -7319,7 +7407,7 @@ impl EbMcp {
                 built.lines.extend(write::factuur_klaar(&factuur));
                 this.approve(&run, TOOL, &built, false).await?;
                 // The invoice may have been processed while the proposal waited: look again before it goes out.
-                let nummer = write::factuur_onverwerkt(&this.factuur_row(&run, args.id).await?)?;
+                let nummer = write::factuur_onverwerkt(&this.factuur_row_at(&run, args.id, offset).await?)?;
                 let answer = this
                     .change(&run, "POST", "factuur/bulkverwerk", Some(&built.body))
                     .await?;
@@ -7629,18 +7717,30 @@ impl EbMcp {
             let taken = write::abonnementen_van(&args, first.0, &first.1, today())?;
             // The list has the amounts and the dates. What the invoices say, and who is mailed or collected from, is with each of them.
             let mut whole = Vec::new();
+            // Of a few all that is read decides, and goes out within ten seconds of the first. Of more the reading itself takes longer: then the list
+            // decides, and the words say that the rest is a little older (`write::abonnementen_factureren`).
+            let few = taken.len() <= write::AT_ONCE_WHOLE;
+            if few {
+                run.deciding();
+            }
             if taken.len() <= write::MOST_WHOLE {
-                let mut relaties: HashMap<u64, Value> = HashMap::new();
+                let mut relaties: HashMap<u64, Gezien> = HashMap::new();
                 // All of them at once, with who gets a copy. One who may not see them hears that it is not known.
                 let sjablonen = this.gezien(&run, "emailsjabloonab").await?;
                 let mut genoemd = std::collections::HashSet::new();
+                let mut ids = Vec::new();
                 for row in &taken {
-                    let id = row["id"].as_u64().ok_or_else(|| Halt::Error("e-Boekhouden gaf een abonnement zonder id terug. Er is niets gemaakt".into()))?;
-                    let (abonnement, items) = this.with_items(&run, "abonnement", id).await?;
+                    ids.push(row["id"].as_u64().ok_or_else(|| Halt::Error("e-Boekhouden gaf een abonnement zonder id terug. Er is niets gemaakt".into()))?);
+                }
+                // Two at a time (ebapi.rs), in the order of the list.
+                let gelezen = try_join_all(ids.iter().map(|id| this.with_items(&run, "abonnement", *id))).await?;
+                for (id, (abonnement, items)) in ids.into_iter().zip(gelezen) {
                     let relatie_id = abonnement["relatieId"].as_u64().unwrap_or(0);
                     if let std::collections::hash_map::Entry::Vacant(slot) = relaties.entry(relatie_id) {
-                        let relatie = this.fetch(&run, &format!("relatie/{relatie_id}"), Vec::new()).await?;
-                        run.also(&format!("de relatie {relatie_id}"), &relatie);
+                        let relatie = this.gezien(&run, &format!("relatie/{relatie_id}")).await?;
+                        if let Some(relatie) = relatie.daar() {
+                            run.also(&format!("de relatie {relatie_id}"), relatie);
+                        }
                         slot.insert(relatie);
                     }
                     run.also(&format!("het abonnement {id}"), &abonnement);
@@ -7656,7 +7756,9 @@ impl EbMcp {
                 }
             }
             // Which ones it takes and for how much was read before every one of them, so once more at the end.
-            run.deciding();
+            if !few {
+                run.deciding();
+            }
             let now = list().await?;
             if now != first {
                 return Err(Halt::Error("De abonnementen veranderden terwijl EB MCP ze las. Er is niets gemaakt; doe de aanroep opnieuw".into()));
@@ -7948,14 +8050,19 @@ impl EbMcp {
                 "Totaal van de factuur",
                 write::bedrag_of_onbekend(invoice.total),
             ));
+            let title = ours!("Factuur {} mailen naar {}", theirs(&nummer), theirs(&aan));
             let discounts = crate::listed::discounts(&whole["regels"]);
+            let others = [&lines[..], &discounts[..], &letter[..]].concat();
+            lines.extend(crate::listed::lines(&whole["regels"], |lines| {
+                crate::question::fits(&title, &run.account.label, &others, lines)
+            }));
             lines.extend(discounts.iter().cloned());
             lines.extend(letter.iter().cloned());
             // What the facts have no field for, in sight beside the letter: an app that draws them has the words behind a tap.
             let beside: Vec<Line> = ubl.then_some(files).into_iter().chain(discounts).chain(letter).collect();
             let built = Built {
                 body: factuur_mail_body(&mail, ubl, args.id),
-                title: ours!("Factuur {} mailen naar {}", theirs(&nummer), theirs(&aan)),
+                title,
                 lines,
             };
             run.facts(mail_facts(&mail, &whole, invoice, beside));

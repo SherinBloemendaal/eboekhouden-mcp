@@ -178,16 +178,16 @@ pub fn total_of(factuur: &Value) -> Option<Cents> {
 }
 
 /// What an invoice comes to: what it says itself, else what the list says. It is never worked out here, but for lines that come to nothing. A 0
-/// in the list beside lines that cost something is no amount: then it is not known.
+/// in the list is one only when they do, or when there are none: beside lines that cost something, or that cannot be worked out, it is not known.
 pub fn total(factuur: &Value, regels: &Value, row: Option<&Value>) -> Option<Cents> {
     if let Some(total) = total_of(factuur) {
         return Some(total);
     }
     let nothing = come_to_nothing(regels);
     match row.and_then(|row| Cents::of(&row["bedragIncl"])) {
-        Some(Cents(0)) => (nothing != Some(false)).then_some(Cents(0)),
+        Some(Cents(0)) if regels.as_array().is_some_and(Vec::is_empty) => Some(Cents(0)),
+        Some(Cents(0)) | None => (nothing == Some(true)).then_some(Cents(0)),
         Some(total) => Some(total),
-        None => (nothing == Some(true)).then_some(Cents(0)),
     }
 }
 

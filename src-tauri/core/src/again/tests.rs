@@ -50,6 +50,8 @@ mod always;
 mod away;
 /// The cards in the chat, as an app gets them.
 mod cards;
+/// When the ten seconds after a yes begin.
+mod clock;
 /// A discount on what is sent.
 mod discount;
 /// What goes out, and to whom, stands in the words.
@@ -402,8 +404,13 @@ impl Fake {
 
     /// One of a client that says it can do this.
     async fn talk_of(&self, can: Value) -> Talk<'_> {
+        self.talk_as("Claude", can).await
+    }
+
+    /// The same of an app with this name.
+    async fn talk_as(&self, name: &str, can: Value) -> Talk<'_> {
         let init = self
-            .post(None, json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": can, "clientInfo": {"name": "test", "title": "Claude", "version": "1"}}}))
+            .post(None, json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": can, "clientInfo": {"name": "test", "title": name, "version": "1"}}}))
             .await;
         let session = init.headers()["mcp-session-id"]
             .to_str()
@@ -896,7 +903,7 @@ async fn the_question_of_a_waiting_proposal_can_be_put_again() {
     // One sentence the agent can pass on as it is.
     assert_eq!(
         value["voor_de_gebruiker"],
-        "Niet uitgevoerd: in e-Boekhouden is intussen veranderd: prijs van regel 1 van de factuurregels (was 100,00, is nu 90,00). Het gaat om: Factuur «F00012» mailen naar «info@deeik.example»",
+        "Niet uitgevoerd: in e-Boekhouden is intussen veranderd: Regel 1 (was 1 x voor 100,00 per stuk: «Advies», is nu 1 x voor 90,00 per stuk: «Advies»); prijs van regel 1 van de factuurregels (was 100,00, is nu 90,00). Het gaat om: Factuur «F00012» mailen naar «info@deeik.example»",
     );
     assert!(
         value["let_op"]

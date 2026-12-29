@@ -127,10 +127,20 @@ impl EbMcp {
                 .await?;
             let relatie_id = id_of(&factuur, "relatieId").unwrap_or(0);
             if let std::collections::hash_map::Entry::Vacant(slot) = relaties.entry(relatie_id) {
-                slot.insert(
-                    self.fetch(run, &format!("relatie/{relatie_id}"), Vec::new())
-                        .await?,
-                );
+                let relatie = match self.gezien(run, &format!("relatie/{relatie_id}")).await? {
+                    write::Gezien::Daar(relatie) => relatie,
+                    unseen => {
+                        return Err(format!(
+                            "{}, dus van welke rekening er voor factuur {} wordt geïncasseerd is niet te laten zien. Er is geen incassobestand gemaakt.",
+                            match unseen {
+                                write::Gezien::Weg => "De relatie van deze factuur is er niet meer",
+                                _ => "Deze gebruiker van e-Boekhouden mag de relaties niet zien",
+                            },
+                            theirs(&nummer)
+                        ));
+                    }
+                };
+                slot.insert(relatie);
             }
             let iban = match debited(&factuur, &relaties[&relatie_id]) {
                 Debited::From(iban) => iban,
@@ -175,6 +185,8 @@ impl EbMcp {
         const TOOL: &str = "offerte_mailen";
         let account = args.account.clone();
         self.write_tool(&context, TOOL, account.as_deref(), args, "Offerte verstuurd per e-mail", move |this, run, args| async move {
+            // All that is read decides: e-Boekhouden fills the codes and makes the pdf while it sends.
+            run.deciding();
             let offerte = this.fetch(&run, &format!("offerte/{}", args.id), Vec::new()).await?;
             let nummer = s(&offerte, "nummer");
             let relatie_id = id_of(&offerte, "relatieId").unwrap_or(0);
@@ -207,7 +219,8 @@ impl EbMcp {
                     "Totaal incl. btw",
                     crate::write::totaal_of_onbekend(&offerte, "totaalIncl"),
                 ));
-                built.lines.extend(crate::listed::lines(&regels));
+                let lines = crate::listed::lines(&regels, |lines| crate::question::fits(&built.title, &run.account.label, &built.lines, lines));
+            built.lines.extend(lines);
             }
             this.approve(&run, TOOL, &built, true).await?;
             let sent = this
@@ -651,7 +664,7 @@ impl EbMcp {
             let vandaag = today();
             let uitvoer = match args.uitvoerdatum.as_deref() {
                 Some(datum) => parse_date(datum)?,
-                None => next_day(vandaag),
+                None => next_bank_day(vandaag),
             };
             let admin = this.fetch(&run, "administratie/incassoinfo", Vec::new()).await?;
             let first = named_rows(this.fetch(&run, "factuur/machtiginggrid", grid(Some(MAX_ROWS), None)?).await?);
@@ -696,24 +709,12 @@ impl EbMcp {
                 .await;
             match file {
                 // e-Boekhouden got no list, so what is in the file is held against what was shown before anybody has it.
-                Some((bytes, _)) if call.ok() => match incasso_klopt(&bytes, &built.body, &debits).map(|()| write_new(&dir, safe, &bytes)) {
+                Some((bytes, _)) if call.ok() => match incasso_klopt(&bytes, &built.body, uitvoer, &debits).map(|()| write_new(&dir, safe, &bytes)) {
                     Err(why) => Err(Halt::Error(format!(
                         "EB MCP heeft incassobestand {} van e-Boekhouden nagekeken en niet opgeslagen: {why}. Het staat wel in e-Boekhouden, onder Facturen > Incassobestand > Oude incassobestanden: bied het niet bij de bank aan voor je het hebt nagekeken. De facturen staan nu niet meer klaar voor incasso, dus een nieuw bestand neemt ze niet vanzelf mee: tot er een goed bestand bij de bank ligt, wordt er niets geïncasseerd.",
                         theirs(safe)
                     ))),
-                    Ok(Ok(target)) => {
-                        let mut done = json!({"gemaakt": true, "bestand": safe, "pad": target.to_string_lossy(), "bytes": bytes.len()});
-                        // The bank collects on the day in the file. Whether e-Boekhouden may move it is not known, and the file waits for the user.
-                        let days = crate::sepa::other_days(&bytes, &dashed(uitvoer));
-                        if days.as_ref().is_none_or(|days| !days.is_empty()) {
-                            let is = days.map_or_else(|| "niet overal een datum".to_owned(), |days| theirs(days.join(", ")).to_string());
-                            done["let_op"] = json!(format!(
-                                "In het bestand staat {is} als dag van incasso, en niet {}. Kijk dat na voor je het bij de bank aanbiedt.",
-                                dutch(uitvoer)
-                            ));
-                        }
-                        Ok(done)
-                    }
+                    Ok(Ok(target)) => Ok(json!({"gemaakt": true, "bestand": safe, "pad": target.to_string_lossy(), "bytes": bytes.len()})),
                     Ok(Err(e)) => Ok(json!({"gemaakt": true, "bestand": safe, "let_op": format!("Het bestand is niet op te slaan in {}: {e}. {manual}", dir.display())})),
                 },
                 _ => Ok(json!({"gemaakt": true, "bestand": safe, "let_op": format!(
@@ -765,7 +766,8 @@ impl EbMcp {
             let total = crate::facts::total(&whole["factuur"], &whole["regels"], row.as_ref());
             let mut built = peppol_plan(args.id, &factuur, total, &relatie, &peppol_id);
             run.also_factuur("", &whole);
-            built.lines.extend(crate::listed::lines(&whole["regels"]));
+            let lines = crate::listed::lines(&whole["regels"], |lines| crate::question::fits(&built.title, &run.account.label, &built.lines, lines));
+            built.lines.extend(lines);
             this.approve(&run, TOOL, &built, true).await?;
             // An invoice goes over Peppol once: it may have gone while the approval waited.
             let verstuurd = this.fetch(&run, &format!("factuur/haspeppolverzending/{}", args.id), Vec::new()).await?;

@@ -249,6 +249,9 @@ pub fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Of a change that always asks (`Run::always_asks`), where only a word in the chat could approve it.
+pub const ASKS_THE_USER_HIMSELF: &str = "Deze wijziging bepaalt wat klanten later vanzelf gemaild krijgen, en vraagt daarom altijd het akkoord van de gebruiker zelf. Dat kan op deze server alleen in een vraag die je AI-client toont, en dat kan hier niet; een ja in de chat telt hiervoor niet. Er is niets gewijzigd. Probeer het niet opnieuw; de gebruiker doet dit in e-Boekhouden zelf, met de EB MCP-app, of in een client die vragen van een MCP-server toont.";
+
 impl AppState {
     pub fn new(accounts: AccountStore, client: EbClient, jar: Arc<dyn CookieJar>) -> Self {
         let (events, _) = broadcast::channel(64);
@@ -566,6 +569,13 @@ impl AppState {
         danger.then_some(
             "Verwijderen, versturen en ingrijpende wijzigingen vragen akkoord in een venster van EB MCP, en dat heeft deze server niet: akkoord in de chat geldt alleen voor boeken en wijzigen. Er is niets gewijzigd. Probeer het niet opnieuw; de gebruiker doet dit in e-Boekhouden zelf of met de EB MCP-app.",
         )
+    }
+
+    /// Why a change that always asks (`Run::always_asks`) cannot be approved here, when only a word in the chat could: that is the agent's own, and what
+    /// it lets through goes to customers later with nobody asked.
+    pub fn only_chat_approves(&self, danger: bool, can_ask: bool) -> Option<&'static str> {
+        let user = !self.headless() || self.asks_owner() || self.asks_client(danger, can_ask);
+        (!user).then_some(ASKS_THE_USER_HIMSELF)
     }
 
     /// How long after the look at it a change may still leave for e-Boekhouden.

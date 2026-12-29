@@ -170,16 +170,46 @@ pub fn items(regels: &Value) -> Words {
     }
 }
 
-/// The lines of the one thing a proposal is about, each on its own.
-pub fn lines(regels: &Value) -> Vec<Line> {
-    match regels.as_array() {
-        Some(regels) if !regels.is_empty() => regels
-            .iter()
-            .enumerate()
-            .map(|(at, regel)| line(ours!("Regel {}", at + 1), item(regel)))
-            .collect(),
-        _ => vec![line("Regels", items(regels))],
+/// The lines of the one thing a proposal is about, each on its own, as many as fit beside the rest in a question (`fit`: `question::fits`). What does
+/// not fit is said with its place: it goes along as well, and it is part of what the yes is for.
+pub fn lines(regels: &Value, fit: impl Fn(&[Line]) -> bool) -> Vec<Line> {
+    let all = match regels.as_array() {
+        Some(regels) if !regels.is_empty() => regels,
+        _ => return vec![line("Regels", items(regels))],
+    };
+    let of = all.len();
+    let mut lines: Vec<Line> = all
+        .iter()
+        .enumerate()
+        .map(|(at, regel)| line(ours!("Regel {}", at + 1), item(regel)))
+        .collect();
+    if fit(&lines) {
+        return lines;
     }
+    let rest = |shown: usize| {
+        line(
+            "Let op",
+            ours!(
+                "hier staan {} van de {} regels, voor meer is geen plaats: regel {} t/m {} niet. Die gaan wel mee, en je akkoord geldt voor alle regels zoals ze nu in e-Boekhouden staan. Bekijk ze daar als je twijfelt",
+                shown,
+                of,
+                shown + 1,
+                of
+            ),
+        )
+    };
+    // The most that fit, by halves: `shown` of them do, or none.
+    let (mut shown, mut too_many) = (0, of);
+    while shown + 1 < too_many {
+        let half = shown + (too_many - shown) / 2;
+        match fit(&[&lines[..half], &[rest(half)]].concat()) {
+            true => shown = half,
+            false => too_many = half,
+        }
+    }
+    lines.truncate(shown);
+    lines.push(rest(shown));
+    lines
 }
 
 /// Whether the discount on a line is a part of it, and no amount.

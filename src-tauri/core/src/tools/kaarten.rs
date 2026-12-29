@@ -26,6 +26,17 @@ const PAST_WAIT: Duration = Duration::from_secs(8);
 
 /// What hando says with each call to a server with pages: whether the client behind it shows them. No client can say it through hando.
 const SHOWS_CARDS: &str = "io.github.sherinbloemendaal.hando/shows-cards";
+/// How hando calls itself. One that does not say that word yet leaves it open which app calls.
+const GATEWAY: &str = "hando";
+
+/// Whether an app draws the cards of this server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Cards {
+    Shown,
+    /// A gateway says so for all its apps together, and this one may be another.
+    Perhaps,
+    None,
+}
 
 #[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -38,22 +49,33 @@ pub struct VoorstelTonenArgs {
 }
 
 impl EbMcp {
-    /// Whether the app on the other side shows MCP Apps. A gateway has one connection for all its apps, so what it says at the start is not of the
-    /// one that calls: then its word with the call counts. It decides when a question comes and what the words say, and never whether something
-    /// is approved.
-    pub(super) fn shows_cards(context: &RequestContext<RoleServer>) -> bool {
-        if let Some(shows) = context.meta.get(SHOWS_CARDS).and_then(Value::as_bool) {
-            return shows;
+    /// Whether the app on the other side shows MCP Apps. It decides when a question comes and what the words say, and never whether something is
+    /// approved.
+    pub(super) fn cards(context: &RequestContext<RoleServer>) -> Cards {
+        match context.meta.get(SHOWS_CARDS).and_then(Value::as_bool) {
+            Some(true) => return Cards::Shown,
+            Some(false) => return Cards::None,
+            None => {}
         }
-        let Some(info) = context.peer.peer_info() else {
-            return false;
-        };
-        let extensions = info.capabilities.extensions.as_ref();
-        let kinds = extensions
+        let info = context.peer.peer_info();
+        let kinds = info
+            .as_ref()
+            .and_then(|info| info.capabilities.extensions.as_ref())
             .and_then(|all| all.get(kaart::EXTENSION))
             .and_then(|settings| settings.get("mimeTypes"))
             .and_then(Value::as_array);
-        kinds.is_some_and(|kinds| kinds.iter().any(|kind| kind == kaart::MIME))
+        if !kinds.is_some_and(|kinds| kinds.iter().any(|kind| kind == kaart::MIME)) {
+            return Cards::None;
+        }
+        // One connection for all its apps: that it shows them is said of all together.
+        match client_name(context).eq_ignore_ascii_case(GATEWAY) {
+            true => Cards::Perhaps,
+            false => Cards::Shown,
+        }
+    }
+
+    pub(super) fn shows_cards(context: &RequestContext<RoleServer>) -> bool {
+        Self::cards(context) != Cards::None
     }
 
     fn place(&self) -> Place<'_> {
@@ -74,11 +96,15 @@ impl EbMcp {
         short: String,
         names: Value,
     ) -> CallToolResult {
-        let words = match Self::shows_cards(context) {
-            true => format!(
+        let words = match Self::cards(context) {
+            Cards::Shown => format!(
                 "{short} De gebruiker ziet de kaart in de chat: herhaal niet wat erin staat."
             ),
-            false => kaart::as_text(&card),
+            Cards::Perhaps => format!(
+                "{short} Toont je app kaarten in de chat, dan ziet de gebruiker de kaart: herhaal dan niet wat erin staat. Toont je app geen kaarten, zoals Codex, laat de gebruiker dan zelf zien wat hieronder staat.\n\n{}",
+                kaart::as_text(&card)
+            ),
+            Cards::None => kaart::as_text(&card),
         };
         let mut answer = CallToolResult::success(vec![ContentBlock::text(words)]);
         answer.structured_content = Some(names);
@@ -174,8 +200,13 @@ impl EbMcp {
                 None => return refused(self.no_such(*id)),
             }
         }
-        if Self::shows_cards(&context) {
-            self.state.approvals.card_shown(&ids);
+        // An overview has a row for each, and the user may have opened none.
+        if let [id] = ids[..]
+            && !all_that_waits
+            && Self::shows_cards(&context)
+        {
+            let here = conversation(&context);
+            self.state.approvals.card_shown(id, here.as_deref());
         }
         let place = self.place();
         const TOOL: &str = "voorstel_tonen";

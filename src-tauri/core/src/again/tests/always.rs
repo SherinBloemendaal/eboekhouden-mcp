@@ -85,7 +85,7 @@ async fn where_nobody_can_approve_it_is_refused() {
     fake.state.set_headless();
     let said = fake.talk().await.call("abonnement_wijzigen", call).await;
     assert!(
-        said.error && said.text.contains("niemand akkoord geven"),
+        said.error && said.text.contains("het akkoord van de gebruiker zelf"),
         "{}",
         said.text
     );
@@ -149,4 +149,55 @@ fn a_switch_in_an_unknown_form_is_on() {
     ] {
         assert_eq!(crate::write::aan(&value), on, "{value}");
     }
+}
+
+/// With only a word in the chat to go by it is refused, also where the client could show a question and may not; with such a question it asks.
+#[tokio::test]
+async fn a_word_in_the_chat_is_not_enough() {
+    let ask = async |client: crate::state::ClientApproval| {
+        let (fake, call) = example_with(Rights::AUTO, "abonnement_wijzigen", 4).await;
+        fake.state.set_headless();
+        fake.state.set_chat_approval(true);
+        fake.state.set_client_approval(client);
+        let talk = fake.talk_of(json!({"elicitation": {}})).await;
+        let said = talk
+            .asked("abonnement_wijzigen", call, "cancel", || {})
+            .await;
+        (said.error, said.questions.len(), said.text)
+    };
+    let (refused, questions, text) = ask(crate::state::ClientApproval::Off).await;
+    assert!(refused && questions == 0, "{text}");
+    assert!(
+        text.contains("een ja in de chat telt hiervoor niet"),
+        "{text}"
+    );
+    let (refused, questions, text) = ask(crate::state::ClientApproval::All).await;
+    assert!(!refused && questions == 1, "{text}");
+}
+
+/// One that waited already when this came in can have a yes from the chat: that is none for it.
+#[tokio::test]
+async fn a_word_in_the_chat_does_not_let_it_go() {
+    let (fake, call) = example_with(Rights::ASK, "emailsjabloon_toevoegen", 0).await;
+    fake.answer("POST emailsjabloonab", json!(true));
+    let said = fake
+        .talk()
+        .await
+        .call("emailsjabloon_toevoegen", call)
+        .await;
+    let (id, place) = (said.id(), crate::approvals::Place::Chat);
+    let yes = fake
+        .state
+        .approvals
+        .approve_in_chat(id, None, place, "ja".into(), now_ms());
+    assert_eq!(yes, Ok(()));
+    let ended = fake.ended(id).await;
+    assert_eq!(ended.status, Status::Refused, "{ended:?}");
+    assert!(
+        ended
+            .error
+            .unwrap()
+            .contains("een ja in de chat telt hiervoor niet")
+    );
+    assert!(fake.sent().is_empty(), "{:?}", fake.sent());
 }

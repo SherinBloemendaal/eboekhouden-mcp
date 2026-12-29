@@ -695,7 +695,7 @@ fn rekeningen() -> std::collections::HashMap<String, String> {
 
 /// The file e-Boekhouden makes of the two that are ready.
 const DEBITS: &str = concat!(
-    "<Document xmlns=\"urn:iso:std:iso:20022:tech:xsd:pain.008.001.02\"><CstmrDrctDbtInitn><PmtInf><CdtrAcct><Id><IBAN>NL91ABNA0417164300</IBAN></Id></CdtrAcct>",
+    "<Document xmlns=\"urn:iso:std:iso:20022:tech:xsd:pain.008.001.02\"><CstmrDrctDbtInitn><PmtInf><ReqdColltnDt>2099-01-02</ReqdColltnDt><CdtrAcct><Id><IBAN>NL91ABNA0417164300</IBAN></Id></CdtrAcct>",
     "<CdtrSchmeId><Id><PrvtId><Othr><Id>NL00ZZZ123456780000</Id></Othr></PrvtId></Id></CdtrSchmeId>",
     "<DrctDbtTxInf><InstdAmt Ccy=\"EUR\">121.00</InstdAmt><DbtrAcct><Id><IBAN>NL02ABNA0123456789</IBAN></Id></DbtrAcct></DrctDbtTxInf>",
     "<DrctDbtTxInf><InstdAmt Ccy=\"EUR\">60.50</InstdAmt><DbtrAcct><Id><IBAN>NL39RABO0300065264</IBAN></Id></DbtrAcct></DrctDbtTxInf>",
@@ -820,6 +820,17 @@ fn an_incasso_file_lists_every_invoice_and_uses_the_settings_as_they_are() {
         vec!["F00010".to_owned(), "F00011".to_owned()]
     );
     assert_eq!(incasso_zelfde(&lijst, &info, &incasso_grid()), Ok(()));
+    // Two that change places leave the number, the total and what each account pays as they were.
+    let mut other = incasso_grid();
+    for (at, much) in [(0, 60.5), (1, 121.0)] {
+        other["data"][at]["bedrag"] = json!(much);
+    }
+    let changed = incasso_zelfde(&lijst, &info, &other).unwrap_err();
+    assert!(
+        changed.contains("factuur «F00010» is nu 60,50")
+            && changed.contains("factuur «F00011» is nu 121,00"),
+        "{changed}"
+    );
     let erbij = json!({"data": [{"nummer": "F00010", "bedrijf": "Studio Noord", "bedrag": 121.0, "machtigingMessage": ""},
                                 {"nummer": "F00012", "bedrijf": "Bakkerij Oost", "bedrag": 60.5, "machtigingMessage": ""}]});
     let changed = incasso_zelfde(&lijst, &info, &erbij).unwrap_err();
@@ -840,7 +851,17 @@ fn an_incasso_file_lists_every_invoice_and_uses_the_settings_as_they_are() {
             .unwrap_err()
             .contains("geen facturen")
     );
-    assert_eq!(next_day((2026, 12, 31)), (2027, 1, 1));
+    // New Year's Day is a Friday.
+    assert_eq!(next_bank_day((2026, 12, 31)), (2027, 1, 4));
+    assert_eq!(next_bank_day((2026, 12, 29)), (2026, 12, 30));
+    // From the Thursday before Easter to the Tuesday after it, in three years.
+    for (thursday, tuesday) in [
+        ((2026, 4, 2), (2026, 4, 7)),
+        ((2027, 3, 25), (2027, 3, 30)),
+        ((2030, 4, 18), (2030, 4, 23)),
+    ] {
+        assert_eq!(next_bank_day(thursday), tuesday);
+    }
     assert_eq!(safe_file_name(" EBOEK_DD_1.xml "), Some("EBOEK_DD_1.xml"));
     assert_eq!(safe_file_name("../x.xml"), None);
     assert_eq!(safe_file_name("a/b.xml"), None);
@@ -2155,4 +2176,24 @@ async fn unlinking_printing_and_the_codes() {
     let (is_error, text) = h.call("peppol_versturen", json!({"id": 12})).await;
     assert!(is_error && text.contains("alleen-lezen"), "{text}");
     assert_eq!(h.changes().len(), 4);
+}
+
+/// On a day the banks are closed the words say so, with one that they work.
+#[test]
+fn an_incasso_on_a_day_without_banks_says_so() {
+    let warned = |day: Date| {
+        let info = json!({"aantal": 2, "bedrag": 181.5});
+        let (admin, grid) = (incasso_admin(), incasso_grid());
+        let (built, ..) =
+            incasso_plan(day, (2026, 11, 12), &admin, &info, &grid, &rekeningen()).unwrap();
+        let found = built.lines.iter().find(|line| line.label == "Let op");
+        found.map(|line| line.value.to_string())
+    };
+    assert_eq!(warned((2026, 11, 13)), None);
+    let saturday = warned((2026, 11, 14)).unwrap();
+    assert!(
+        saturday.contains("14-11-2026") && saturday.contains("16-11-2026"),
+        "{saturday}"
+    );
+    assert!(warned((2026, 12, 25)).unwrap().contains("28-12-2026"));
 }
