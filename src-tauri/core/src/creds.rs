@@ -795,6 +795,31 @@ mod mac {
 }
 
 #[cfg(test)]
+mod forgetting {
+    use super::*;
+
+    /// Of an account in the settings the password is still there, and that is said. What the store had of it goes all the same.
+    #[test]
+    fn a_password_in_the_settings_is_not_forgotten() {
+        let (here, there) = (Uuid::new_v4(), Uuid::new_v4());
+        let passwords = crate::secrets::memory::MemoryStore::default();
+        for id in [here, there] {
+            passwords.set(&password_key(id), "geheim").unwrap();
+        }
+        let server = ServerCredentials {
+            environment: HashMap::from([(there, ("a".into(), "b".into()))]),
+            passwords: Box::new(passwords),
+        };
+        assert_eq!(server.forget(here), Ok(()));
+        assert!(server.forget(there).unwrap_err().contains("instellingen"));
+        for id in [here, there] {
+            assert_eq!(server.passwords.get(&password_key(id)), Ok(None));
+        }
+        assert_eq!(server.forget(here), Ok(()), "once more is no error");
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::{
         Credentials, OpListError, OpReader, OpRequest, about_1password, batch_template,

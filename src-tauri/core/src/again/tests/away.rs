@@ -454,6 +454,28 @@ async fn one_that_never_went_keeps_its_password() {
     assert!(!crate::creds::FORGOTTEN.lock().unwrap().contains(&id));
 }
 
+/// One that was typed wrong and never signed in goes as well: it has no name at e-Boekhouden, and nothing beside it.
+#[tokio::test]
+async fn one_that_never_signed_in_goes_too() {
+    let open = open(fake().await, true).await;
+    let state = &open.fake.state;
+    let other = crate::accounts::AccountInput {
+        label: "Tikfout".into(),
+        ..input(Rights::OFF)
+    };
+    let id = state.change_accounts(|all| all.add(other)).unwrap().id;
+    let asked = asked(&id.to_string()).to_string();
+    let said = open.give("/manage/prepare", &asked).await.json();
+    let statement: Value = serde_json::from_str(said["statement"].as_str().unwrap()).unwrap();
+    super::socket::same_shape(&statement, &example("manage-books-never"), "");
+    assert_eq!(statement["about"]["of"]["goes_to"], Value::Null);
+    let changes = statement["about"]["changes"].as_array().unwrap();
+    assert!(changes.len() == 1 && changes[0]["what"] == "company");
+    assert_eq!(came(&open.yes_away(&statement).await), ("done", None));
+    assert!(open.is_there(), "the other one stays");
+    assert!(state.accounts.get(id).is_none() && state.sessions().len() == 1);
+}
+
 /// Exactly this is asked for, by an app that can draw it, and never without a yes.
 #[tokio::test]
 async fn nothing_else_goes_by_these_calls() {

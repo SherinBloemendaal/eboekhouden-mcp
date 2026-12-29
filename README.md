@@ -85,6 +85,22 @@ Gideon is an app of the owner that runs as a user of its own. This socket shows 
 - It keeps out other users of the computer, and not a program that runs as the user of the server, such as an agent that can run commands there. [docs/OWNER.md](docs/OWNER.md) says which ways such a program has.
 - On a Mac and on Linux only. The app has no such socket.
 
+### Taking a company away in Gideon
+
+```sh
+eb-mcp-server manage on
+eb-mcp-server manage status
+eb-mcp-server manage off
+```
+
+With this on, the owner can take a company out of EB MCP in Gideon, with the password of Gideon. It is off until you type it, and it is for that one thing: it opens no booking and no more rights. A server that runs follows it at once.
+
+- It takes `gideon-yes` of hub-setup, the program of root that checks the password. Without it `manage on` says what is wrong and stays off.
+- What goes is what EB MCP has: the company in the list, its sign-in, what waits for approval, and its password. Everything at e-Boekhouden stays as it is, and so does the history of what was approved.
+- A change that is still under way, or of which nobody knows how it ended, stops it. The second you let go of first, in Gideon or with `history settle`.
+- A password in the settings of the server stays, since EB MCP does not write those. Gideon says so.
+- It holds against a mistake, and against somebody at the page of Gideon who does not know the password. It is no guard against a program that runs as the user of the server.
+
 ### Only the yes of the owner
 
 `serve --owner-approval` is built and stays off. With it a change that needs approval waits in Gideon, and only the yes of the owner there counts: a question in the client and a yes in the chat approve nothing. What an account allows without approval still goes by itself.
