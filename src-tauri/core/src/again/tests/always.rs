@@ -1,0 +1,152 @@
+//! With "boeken en wijzigen" without approval most changes go at once. What decides what customers get later, with nobody asked then, asks.
+
+use super::goes_out::example_with;
+use super::*;
+
+/// Whether this call waits for a yes, or went out at once.
+async fn waits(tool: &str, nth: usize, set: impl Fn(&Fake, &mut Value)) -> bool {
+    let (fake, mut call) = example_with(Rights::AUTO, tool, nth).await;
+    for key in [
+        "PUT abonnement/model",
+        "PUT emailsjabloonab",
+        "PUT aanmaansjabloon",
+        "POST emailsjabloonab",
+        "POST aanmaansjabloon",
+        "POST factuursjabloon",
+    ] {
+        fake.answer(key, json!(true));
+    }
+    set(&fake, &mut call);
+    let said = fake.talk().await.call(tool, call).await;
+    assert!(!said.error, "{tool}: {}", said.text);
+    let put = fake.sent().iter().any(|(key, _)| !key.contains("auth"));
+    let waits = said.text.contains("\"status\":\"wacht\"");
+    assert_ne!(put, waits, "{tool}: {}", said.text);
+    waits
+}
+
+#[tokio::test]
+async fn a_subscription_that_mails_itself_always_asks() {
+    const TOOL: &str = "abonnement_wijzigen";
+    assert!(!waits(TOOL, 0, |_, _| {}).await, "one that does not");
+    assert!(waits(TOOL, 4, |_, _| {}).await);
+    // On hold, and taken off: it is one that mails itself all the same.
+    let hold = |fake: &Fake, _: &mut Value| {
+        fake.with("GET abonnement/71", "geenFactuur", json!(true));
+    };
+    assert!(waits(TOOL, 4, hold).await);
+    let off = |_: &Fake, call: &mut Value| call["automatisch"] = json!(false);
+    assert!(waits(TOOL, 4, off).await);
+}
+
+#[tokio::test]
+async fn the_text_of_a_mail_always_asks() {
+    for (tool, id) in [("emailsjabloon_wijzigen", 0), ("sjabloon_wijzigen", 1)] {
+        for (field, asks) in [("naam", false), ("onderwerp", true), ("bericht", true)] {
+            let only = |_: &Fake, call: &mut Value| {
+                let kept = ["id", "soort"].map(|key| (key, call[key].clone()));
+                *call = json!({field: "Iets anders"});
+                for (key, value) in kept.into_iter().filter(|(_, value)| !value.is_null()) {
+                    call[key] = value;
+                }
+            };
+            assert_eq!(waits(tool, id, only).await, asks, "{tool} {field}");
+        }
+    }
+    // A new one, that a subscription can be given after it.
+    assert!(waits("emailsjabloon_toevoegen", 0, |_, _| {}).await);
+    assert!(
+        waits("sjabloon_toevoegen", 0, |_, _| {}).await,
+        "a reminder"
+    );
+    assert!(!waits("sjabloon_toevoegen", 1, |_, _| {}).await, "a layout");
+    let name = |_: &Fake, call: &mut Value| *call = json!({"id": call["id"], "van_naam": "Iemand"});
+    assert!(waits("emailsjabloon_wijzigen", 0, name).await);
+}
+
+/// It is no matter for the right that reaches far: with that one off it asks, and is not refused.
+#[tokio::test]
+async fn it_asks_also_where_the_far_reaching_right_is_off() {
+    let rights = Rights {
+        heavy: Level::Off,
+        ..Rights::AUTO
+    };
+    let (fake, call) = example_with(rights, "abonnement_wijzigen", 4).await;
+    let said = fake.talk().await.call("abonnement_wijzigen", call).await;
+    assert!(said.text.contains("\"status\":\"wacht\""), "{}", said.text);
+    let waiting = fake.state.approvals.list();
+    assert!(!waiting[0].danger, "an ordinary change");
+}
+
+/// Where nobody can say yes it is refused, and nothing goes.
+#[tokio::test]
+async fn where_nobody_can_approve_it_is_refused() {
+    let (fake, call) = example_with(Rights::AUTO, "abonnement_wijzigen", 4).await;
+    fake.state.set_headless();
+    let said = fake.talk().await.call("abonnement_wijzigen", call).await;
+    assert!(
+        said.error && said.text.contains("niemand akkoord geven"),
+        "{}",
+        said.text
+    );
+    assert!(fake.sent().is_empty() && fake.state.approvals.list().is_empty());
+}
+
+/// And with a yes it goes, once.
+#[tokio::test]
+async fn after_the_yes_it_goes() {
+    let (fake, call) = example_with(Rights::AUTO, "emailsjabloon_wijzigen", 0).await;
+    fake.answer("PUT emailsjabloonab", json!(true));
+    let id = fake
+        .talk()
+        .await
+        .call("emailsjabloon_wijzigen", call)
+        .await
+        .id();
+    assert!(fake.state.approvals.decide(id, true, 1));
+    assert_eq!(fake.ended(id).await.status, Status::Done);
+    assert_eq!(fake.sent().len(), 1);
+}
+
+/// A subscription that gets another template, or that starts to send itself, says the whole text of it.
+#[tokio::test]
+async fn the_text_is_there_when_the_template_is_picked() {
+    const TEXT: &str = "Bericht volgens het e-mailsjabloon";
+    for (set, there) in [
+        (json!({}), false),
+        (json!({"email_sjabloon_id": 5}), true),
+        (json!({"automatisch": true}), true),
+    ] {
+        let (fake, mut call) = example_with(Rights::ASK, "abonnement_wijzigen", 4).await;
+        // Really turned on with this change.
+        if set["automatisch"] == true {
+            fake.with("GET abonnement/71", "autoVerwerk", json!(false));
+        }
+        fake.answer(
+            "GET emailsjabloonab/forfactuur",
+            json!([{"id": 5, "naam": "Factuur per mail"}]),
+        );
+        call.as_object_mut()
+            .unwrap()
+            .extend(set.as_object().unwrap().clone());
+        let (_, said) = fake.says("abonnement_wijzigen", call).await;
+        let text = super::goes_out::of(&said, TEXT);
+        assert_eq!(text, there.then_some("«Hierbij uw factuur.»"), "{set}");
+    }
+}
+
+#[test]
+fn a_switch_in_an_unknown_form_is_on() {
+    for (value, on) in [
+        (json!(true), true),
+        (json!(1), true),
+        (json!("J"), true),
+        (json!([]), true),
+        (json!(false), false),
+        (json!(0), false),
+        (json!("0"), false),
+        (json!(null), false),
+    ] {
+        assert_eq!(crate::write::aan(&value), on, "{value}");
+    }
+}

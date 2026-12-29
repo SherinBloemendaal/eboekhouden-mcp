@@ -4,9 +4,13 @@ use super::*;
 
 /// The stand-in with the answers of an example call (`hostile/tools.json`), and that call.
 pub(super) async fn example(tool: &str, nth: usize) -> (Fake, Value) {
+    example_with(Rights::ASK, tool, nth).await
+}
+
+pub(super) async fn example_with(rights: Rights, tool: &str, nth: usize) -> (Fake, Value) {
     let all: Value = serde_json::from_str(include_str!("../../hostile/tools.json")).unwrap();
     let one = &all[tool][nth];
-    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let fake = Fake::new(rights).await.serve(false).await;
     for (path, answer) in one["answers"].as_object().unwrap() {
         let key = match path.split_once('?') {
             Some((path, query)) => match query.strip_prefix("factid=") {
