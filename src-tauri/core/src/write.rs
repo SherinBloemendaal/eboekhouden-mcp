@@ -2110,8 +2110,9 @@ impl LineSum {
                     korting if crate::listed::in_percent(item) => {
                         Some(all * (1.0 - korting / 100.0))
                     }
-                    // Whether an amount is taken off a line that is credited, or put on it, e-Boekhouden does not say.
-                    korting => (all > 0.0).then_some(all - korting),
+                    // Whether an amount goes off the whole line or off each piece is not known, nor whether it goes off a line that is
+                    // credited or on it. Of one piece it is the same.
+                    korting => (many == 1.0).then_some(all - korting),
                 },
             }
         });
@@ -4357,7 +4358,19 @@ mod tests {
             ),
             (
                 json!({"aantal": 2, "prijsExcl": 50, "korting": 10, "kortingIsPerc": false}),
-                Some(90.0),
+                None,
+            ),
+            (
+                json!({"aantal": 0.5, "prijsExcl": 50, "korting": 10, "kortingIsPerc": false}),
+                None,
+            ),
+            (
+                json!({"aantal": 1, "prijsExcl": 50, "korting": 10, "kortingIsPerc": false}),
+                Some(40.0),
+            ),
+            (
+                json!({"aantal": "1.00", "prijsExcl": 50, "korting": "10", "kortingIsPerc": false}),
+                Some(40.0),
             ),
             (
                 json!({"aantal": -2, "prijsExcl": 50, "korting": 10, "kortingIsPerc": false}),
@@ -4370,8 +4383,8 @@ mod tests {
                 None,
             ),
             (
-                json!({"aantal": 2, "prijsExcl": 50, "korting": 10, "kortingIsPerc": 0}),
-                Some(90.0),
+                json!({"aantal": 1, "prijsExcl": 50, "korting": 10, "kortingIsPerc": 0}),
+                Some(40.0),
             ),
             (
                 json!({"aantal": 1, "prijsExcl": 50, "korting": 10, "kortingIsPerc": 1}),
