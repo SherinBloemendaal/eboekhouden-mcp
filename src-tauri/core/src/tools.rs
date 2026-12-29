@@ -5494,7 +5494,7 @@ impl EbMcp {
                 // Said before the first of it goes: on a server nobody reads it in a window.
                 "ruimt_voor_het_eerst_op": self.state.forgetting_starts_at().and_then(local_time),
                 "let_op": self.state.unsure_how_long().then_some(
-                    "Wat de gebruiker koos, was niet te lezen. EB MCP bewaart daarom zo lang mogelijk, tot de gebruiker een kortere tijd kiest bij Instellingen, Bewaren. Zeg hem dat."
+                    "Wat de gebruiker koos, was niet te lezen. EB MCP bewaart daarom zo lang mogelijk, tot de gebruiker een kortere tijd kiest bij Instellingen, Bewaren. Zeg dat tegen de gebruiker."
                 ),
             },
             "alleen_lezen": !can_write,
@@ -5507,7 +5507,7 @@ impl EbMcp {
             } else if self.state.client_approval() != crate::state::ClientApproval::Off {
                 "via een vraag die je AI-client de gebruiker toont zodra een tool een wijziging wil uitvoeren die akkoord vraagt: de aanroep blijft open tot er een antwoord is. akkoord_opnieuw_vragen legt een voorstel dat nog wacht opnieuw voor. Een client die zo'n vraag niet kan tonen, wordt geweigerd"
             } else if self.state.chat_approval() {
-                "in de chat, alleen voor boeken en wijzigen: laat de gebruiker het voorstel zien en roep akkoord_geven pas aan na een uitdrukkelijk ja. Verwijderen, versturen en ingrijpend die akkoord vragen, weigert deze server"
+                "in de chat, alleen voor boeken en wijzigen: laat de gebruiker het voorstel zien en roep akkoord_geven pas aan na een uitdrukkelijk ja van de gebruiker. Verwijderen, versturen en ingrijpend die akkoord vragen, weigert deze server"
             } else if self.state.headless() {
                 "niet mogelijk op deze server: een wijziging die akkoord vraagt wordt geweigerd, alleen wat zonder akkoord mag wordt uitgevoerd"
             } else {

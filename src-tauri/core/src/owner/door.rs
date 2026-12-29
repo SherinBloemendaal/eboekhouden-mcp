@@ -334,7 +334,7 @@ fn can_have_one(
     }
     if gid == ours.1 || !members.is_empty() {
         return Err(format!(
-            "In de groep van {user} zitten ook anderen, en die zouden het geheim kunnen lezen. Geef {user} eerst een groep van hemzelf."
+            "In de groep van {user} zitten ook anderen, en die zouden het geheim kunnen lezen. Geef {user} eerst een eigen groep."
         ));
     }
     Ok(())
