@@ -19,7 +19,7 @@ use futures_util::StreamExt;
 use serde_json::{Value, json};
 
 use super::shapes::Ways;
-use super::{booking, past, right, shapes, yeses};
+use super::{away, booking, past, right, shapes, yeses};
 use crate::accounts::{Kind, Level, NotLess};
 use crate::approvals::{AsShown, Looked, NotAnswered, Place, Status, Whole};
 use crate::ebapi::Unread;
@@ -277,9 +277,26 @@ fn all_companies(state: &AppState) -> Vec<Value> {
 }
 
 async fn companies(State(state): State<Arc<AppState>>, RawQuery(given): RawQuery) -> Response {
-    answer(query(given.as_deref(), []).map(
-        |[]| json!({"companies": all_companies(&state), "last_tries": right::last_tries(&state)}),
-    ))
+    answer(query(given.as_deref(), []).map(|[]| {
+        json!({
+            "companies": all_companies(&state),
+            "takes_away": state.yeses().is_some_and(|yeses| yeses.manages()),
+            "last_tries": last_tries(&state),
+        })
+    }))
+}
+
+/// What came of the yeses to a company, beside the list: to more in it and to taking it away, the newest first. `None` when that cannot
+/// be told.
+fn last_tries(state: &AppState) -> Option<Vec<Value>> {
+    let Some(tries) = state.tries() else {
+        return Some(Vec::new());
+    };
+    let of = |form: crate::yes::Form| tries.last(form.action, state.believed_s());
+    let mut all = of(right::RIGHT)?;
+    all.extend(of(crate::yes::MANAGE)?);
+    all.sort_by(|one, other| other["at"].as_str().cmp(&one["at"].as_str()));
+    Some(all)
 }
 
 /// The company of a path.
@@ -759,6 +776,9 @@ pub fn calls(state: Arc<AppState>, secret: Secret) -> Router {
         .route("/companies/{id}/prepare", post(right::prepare))
         .route("/companies/{id}/confirm", post(right::confirm))
         .route("/companies/{id}/sign-in", post(sign_in).delete(sign_out))
+        .route("/manage/prepare", post(away::prepare))
+        .route("/manage/confirm", post(away::confirm))
+        .route("/manage/less", post(away::less))
         .route("/history", get(history))
         .route("/stop", post(yeses::stop))
         .route("/test/prepare", post(yeses::prepare_test))

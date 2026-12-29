@@ -538,6 +538,19 @@ impl AccountStore {
         })
     }
 
+    /// The same when `when` has nothing against it. What that gives stays until the list is on the disk, so a lock in it holds that long.
+    pub fn remove_when<T>(
+        &self,
+        id: Uuid,
+        when: impl FnOnce(&Account) -> Result<T, String>,
+    ) -> Result<(Account, T), String> {
+        self.change(|accounts| {
+            let index = accounts.iter().position(|a| a.id == id).ok_or(GONE)?;
+            let holds = when(&accounts[index])?;
+            Ok((accounts.remove(index), holds))
+        })
+    }
+
     fn change_one(
         &self,
         id: Uuid,

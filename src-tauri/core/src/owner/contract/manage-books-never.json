@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "action": "manage_books",
+  "server": "books",
+  "form": 1,
+  "ticket": "c41d7e0a92b35f68d0a7c3e91b5f2846",
+  "expires": "2026-12-28T16:20:00Z",
+  "about": {
+    "of": {
+      "kind": "company",
+      "id": "c-duin",
+      "name": "Duin en Kust",
+      "goes_to": null,
+      "new": false
+    },
+    "changes": [
+      {"what": "company", "on": "", "from": {"is": "there", "text": null}, "to": {"is": "none", "text": null}, "more": [], "less": [], "notes": []}
+    ]
+  },
+  "mark": "b0c5e7d2914f3a68d7e1c09b5f2a8436e4d0b7c3a915f8e26d4b0c7e3a51f982"
+}

@@ -149,6 +149,8 @@ pub struct AppState {
     updating: AtomicBool,
     /// The sign-ins that run and how the last one of each account ended (signin.rs).
     pub signins: Arc<crate::signin::Signins>,
+    /// The data folder, once the yeses are open.
+    data: OnceLock<std::path::PathBuf>,
     /// The yeses of the owner in his own app, and the stop (`open_yeses`). Not there in the app with windows.
     yeses: OnceLock<Arc<crate::yes::Yeses>>,
     /// What came of those yeses.
@@ -276,6 +278,7 @@ impl AppState {
             answer_wait: Mutex::default(),
             #[cfg(test)]
             after_turn: Mutex::default(),
+            data: OnceLock::new(),
             yeses: OnceLock::new(),
             tries: OnceLock::new(),
             pasts: Default::default(),
@@ -361,6 +364,7 @@ impl AppState {
         apart: Option<crate::yes::Apart>,
         life: Duration,
     ) {
+        self.data.get_or_init(|| data.to_path_buf());
         let yeses = crate::yes::Yeses::new(data.to_path_buf(), checker, life).with_apart(apart);
         let yeses = self.yeses.get_or_init(|| Arc::new(yeses)).clone();
         self.approvals.stop_by(move || yeses.mark());
@@ -387,6 +391,10 @@ impl AppState {
     pub fn books_of(&self, account: Uuid) -> Option<Arc<crate::write::Books>> {
         let all = self.books.lock().unwrap_or_else(|e| e.into_inner());
         all.get(&account).cloned()
+    }
+
+    pub fn data(&self) -> Option<&std::path::Path> {
+        self.data.get().map(std::path::PathBuf::as_path)
     }
 
     pub fn yeses(&self) -> Option<&Arc<crate::yes::Yeses>> {

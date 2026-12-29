@@ -579,6 +579,11 @@ impl Yeses {
         self.checker.is_some()
     }
 
+    /// The same for [`MANAGE`] alone: whether its switch is on and it can be checked.
+    pub fn manages(&self) -> bool {
+        self.checker_of(MANAGE.action).is_some()
+    }
+
     /// Whether there is something to check a yes with, for every action but [`MANAGE`].
     pub fn on(&self) -> bool {
         self.checker_of(TEST.action).is_some()

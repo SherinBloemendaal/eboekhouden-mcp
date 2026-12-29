@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "action": "manage_books",
+  "server": "books",
+  "form": 1,
+  "ticket": "7f3c1a90d5e24b6892ac0e7d41b85f36",
+  "expires": "2026-12-28T16:05:00Z",
+  "about": {
+    "of": {
+      "kind": "company",
+      "id": "c-bouw",
+      "name": "Noordduin Bouw",
+      "goes_to": "Noordduin Bouw B.V.",
+      "new": false
+    },
+    "changes": [
+      {"what": "company", "on": "", "from": {"is": "there", "text": null}, "to": {"is": "none", "text": null}, "more": [], "less": [], "notes": []},
+      {"what": "proposals", "on": "", "from": {"is": "waiting", "text": "3"}, "to": {"is": "refused", "text": null}, "more": [], "less": [], "notes": []},
+      {"what": "right_change", "on": "", "from": {"is": "self", "text": null}, "to": {"is": "off", "text": null}, "more": [], "less": [], "notes": []},
+      {"what": "right_heavy", "on": "", "from": {"is": "asks", "text": null}, "to": {"is": "off", "text": null}, "more": [], "less": [], "notes": []},
+      {"what": "right_remove", "on": "", "from": {"is": "asks", "text": null}, "to": {"is": "off", "text": null}, "more": [], "less": [], "notes": []},
+      {"what": "right_send", "on": "", "from": {"is": "asks", "text": null}, "to": {"is": "off", "text": null}, "more": [], "less": [], "notes": []},
+      {"what": "sign_in", "on": "", "from": {"is": "signed_in", "text": null}, "to": {"is": "none", "text": null}, "more": [], "less": [], "notes": []}
+    ]
+  },
+  "mark": "3e7b0d5f1c9a4826e0b7d3f5a1c86924f7d0e5b3a9c1482d6f0e7b5d3a9c1f48"
+}

@@ -207,11 +207,3 @@ fn raise(state: &AppState, id: Uuid, taken: &Taken) -> Ended {
         }
     }
 }
-
-/// What came of the yeses to more, beside the list of companies.
-pub(super) fn last_tries(state: &AppState) -> Option<Vec<Value>> {
-    let tries = state
-        .tries()
-        .map(|tries| tries.last(RIGHT.action, state.believed_s()));
-    tries.unwrap_or_else(|| Some(Vec::new()))
-}

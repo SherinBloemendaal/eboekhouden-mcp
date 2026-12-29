@@ -18,7 +18,7 @@ fn accounts() -> Value {
 }
 
 /// The bank line of the booking says something else at e-Boekhouden by now.
-fn another_line(fake: &Fake) {
+pub(super) fn another_line(fake: &Fake) {
     let line = json!([[7, "2026-11-06T00:00:00", -2.0, "Iets heel anders", 11]]);
     fake.answer("GET import/gridtable", bank_lines(line));
 }

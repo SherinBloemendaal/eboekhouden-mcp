@@ -44,6 +44,8 @@ mod sign_in;
 /// The same thing in two proposals.
 mod twice;
 
+/// Taking a company away in Gideon.
+mod away;
 mod kept;
 /// The answers and the looks that come from Gideon.
 mod owner;
