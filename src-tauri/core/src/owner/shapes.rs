@@ -301,7 +301,7 @@ pub fn failed(one: &FailedReads, accounts: &[Account]) -> Option<Value> {
 }
 
 /// Facts have the shapes of the contract already, but for the numbers of a relatie and a bank line, that are text there.
-fn told(facts: &impl serde::Serialize) -> Value {
+pub fn told(facts: &impl serde::Serialize) -> Value {
     fn walk(value: Value) -> Value {
         match value {
             Value::Object(map) => map

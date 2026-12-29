@@ -19,12 +19,14 @@ use std::time::Duration;
 
 use eb_mcp_core::accounts::{Kind, Level, Rights};
 use eb_mcp_core::server::{self, Health};
-use eb_mcp_core::{admin, background, envfile};
+use eb_mcp_core::{admin, background, envfile, kaart};
 
 const USAGE: &str = "Gebruik:
   eb-mcp-server [serve] [--env-file <bestand>]     de server starten
   eb-mcp-server serve --owner-approval --env-file <bestand>
                                                    zo start root hem: alleen een akkoord van de eigenaar in Gideon telt
+  eb-mcp-server serve --tool-prefix <begin>        wat een gateway voor de namen van de tools zet, zoals e_boekhouden__
+                                                   (als dienst: EB_MCP_TOOL_PREFIX in het instellingenbestand)
   eb-mcp-server service on [--env-file <bestand>]  de server op de achtergrond zetten, of opnieuw starten
   eb-mcp-server service off                        de dienst stoppen en weghalen
   eb-mcp-server service status                     of de dienst draait, en welke versie antwoordt
@@ -67,6 +69,8 @@ enum Command {
     Serve {
         env_file: Option<PathBuf>,
         owner_approval: bool,
+        /// Goes before `EB_MCP_TOOL_PREFIX`.
+        tool_prefix: Option<String>,
     },
     Version,
     Help,
@@ -218,6 +222,10 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Command, String> {
         [] | ["serve"] => Command::Serve {
             env_file: options.env_file()?,
             owner_approval: options.take(OWNER_APPROVAL)?.is_some(),
+            tool_prefix: options
+                .take("tool-prefix")?
+                .map(|text| kaart::tool_prefix(&text))
+                .transpose()?,
         },
         ["service", "on"] => Command::ServiceOn {
             env_file: options.env_file()?,
@@ -376,7 +384,8 @@ async fn main() {
         Command::Serve {
             env_file,
             owner_approval,
-        } => serve(env_file, owner_approval).await,
+            tool_prefix,
+        } => serve(env_file, owner_approval, tool_prefix).await,
         Command::ServiceOn { env_file } => report(service_on(env_file).await),
         Command::ServiceOff => report(service_off()),
         Command::ServiceStatus => report(service_status().await),
@@ -397,7 +406,11 @@ fn report(outcome: Result<i32, String>) -> i32 {
     })
 }
 
-async fn serve(env_file: Option<PathBuf>, owner_approval: bool) -> i32 {
+async fn serve(
+    env_file: Option<PathBuf>,
+    owner_approval: bool,
+    tool_prefix: Option<String>,
+) -> i32 {
     let _ = log::set_logger(&server::StderrLog);
     log::set_max_level(log::LevelFilter::Info);
     let found = Settings::load(env_file.as_deref())
@@ -409,6 +422,9 @@ async fn serve(env_file: Option<PathBuf>, owner_approval: bool) -> i32 {
             return 2;
         }
     };
+    if let Some(prefix) = tool_prefix {
+        config.tool_prefix = prefix;
+    }
     if owner_approval && let Err(e) = server::approved_by_owner(&mut config, env_file.as_deref()) {
         log::error!("{e} De server start niet: akkoord van de eigenaar zou hier niets beschermen.");
         return 2;
@@ -839,9 +855,18 @@ mod tests {
             Ok(Command::Serve {
                 env_file: env_file.map(PathBuf::from),
                 owner_approval,
+                tool_prefix: None,
             })
         };
         assert_eq!(of(&[]), serve(None, false));
+        assert_eq!(
+            of(&["serve", "--tool-prefix", "e_boekhouden__"]),
+            Ok(Command::Serve {
+                env_file: None,
+                owner_approval: false,
+                tool_prefix: Some("e_boekhouden__".into()),
+            })
+        );
         // It has no value, and stands for nothing but serving.
         for args in [
             ["serve", "--owner-approval", "--env-file", "/etc/eb"],
@@ -855,6 +880,9 @@ mod tests {
             &["serve", "--owner-approval", "--owner-approval"],
             &["serve", "--owner-approval=ja"],
             &["serve", "--owner-approval", "ja"],
+            &["serve", "--tool-prefix", "e boekhouden"],
+            &["serve", "--tool-prefix"],
+            &["service", "on", "--tool-prefix", "e_boekhouden__"],
         ] {
             assert!(of(none).is_err(), "{none:?}");
         }

@@ -662,7 +662,7 @@ impl Demo {
                 history_days: 90,
                 request_days: 14,
             },
-            // 187: the number of tools the README gives for the real server.
+            // 191: the number of tools the README gives for the real server.
             server_info: ServerInfo {
                 url: "http://127.0.0.1:47821/mcp".into(),
                 token_tail: "d3m0".into(),
@@ -670,7 +670,7 @@ impl Demo {
                 error: None,
                 sessions: 1,
                 log_count: log.len() as u64,
-                tool_count: 187,
+                tool_count: 191,
             },
             clients: vec![
                 client(

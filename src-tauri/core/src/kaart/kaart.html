@@ -1,0 +1,961 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<!-- The page restricts itself, whatever the app around it allows. Nothing is loaded from anywhere. The
+     one script and the one style sheet that run are the page's own, named by their hash (filled in by
+     the server). There is no style attribute in it, so none is allowed. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-__SCRIPT_HASH__'; style-src 'sha256-__STYLE_HASH__'; style-src-elem 'sha256-__STYLE_HASH__'; style-src-attr 'none'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kaart van e-Boekhouden</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: var(--color-background-primary, light-dark(#ffffff, #1b1b1b));
+    --bg-soft: var(--color-background-secondary, light-dark(#f4f5f6, #262626));
+    --text: var(--color-text-primary, light-dark(#1a1a1a, #f2f2f2));
+    --muted: var(--color-text-secondary, light-dark(#5f6368, #a8a8a8));
+    --line: var(--color-border-primary, light-dark(#d9dbde, #3c3c3c));
+    --danger: var(--color-text-danger, light-dark(#b3261e, #f2b8b5));
+    --ok: var(--color-text-success, light-dark(#1c6b3c, #8fd6a8));
+    --accent: light-dark(#1f5fbf, #8ab4f8);
+    --on-accent: light-dark(#ffffff, #10233f);
+    --radius: var(--border-radius-md, 8px);
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.45 var(--font-sans, Inter, system-ui, -apple-system, "Segoe UI", sans-serif);
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+  h1, h2, h3 { font-size: inherit; font-weight: inherit; }
+  .card { padding: 14px 16px 16px; }
+
+  /* Every text of the data. One that turns the direction of what follows does so in its own place alone,
+     and a word that is too long for its place is broken. */
+  .d { unicode-bidi: isolate; overflow-wrap: anywhere; white-space: pre-line; }
+  /* A short amount or number stays on one line. A long one is no amount, and may break. */
+  .whole { white-space: nowrap; }
+  .aloud { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+  .facts { display: grid; grid-template-columns: fit-content(42%) minmax(0, 1fr); gap: 3px 12px; }
+  .facts dt { color: var(--muted); }
+  .facts .bold { font-weight: 600; }
+  .head { margin: 0 0 12px; }
+  /* The new value stays in one piece where it can: it goes below the old one before it breaks. */
+  .was, .now { display: inline-block; max-width: 100%; }
+  .was { color: var(--muted); text-decoration: line-through; margin-right: 8px; }
+  .none { color: var(--muted); }
+
+  .sheet { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; font-variant-numeric: tabular-nums; }
+  .block { padding: 7px 18px; }
+  .block:first-child { padding-top: 16px; }
+  .block:last-child { padding-bottom: 16px; }
+  /* Paper and bank lines go from edge to edge, with a line between them and what stands beside them. */
+  .edge + *, * + .edge { border-top: 1px solid var(--line); }
+  .edge + .block { padding-top: 16px; }
+  .block:has(+ .edge) { padding-bottom: 16px; }
+  .small-title { color: var(--muted); font-size: 12.5px; font-weight: 600; margin-bottom: 6px; }
+
+  .top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 20px; }
+  .top > div:first-child { flex: 1 1 12em; min-width: 0; }
+  .top h2 { font-size: 16px; font-weight: 700; }
+  .top .below { color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .amount { font-size: 20px; font-weight: 650; }
+
+  table { width: 100%; border-collapse: collapse; }
+  th { font-weight: 500; color: var(--muted); text-align: left; font-size: 12.5px; padding: 0 0 6px; vertical-align: bottom; }
+  td { padding: 9px 0; border-top: 1px solid var(--line); vertical-align: top; }
+  th + th, th + td, td + td, td + th { padding-left: 16px; }
+  .below { display: block; color: var(--muted); font-size: 12.5px; }
+  .right { text-align: right; }
+  tfoot td { padding-top: 6px; padding-bottom: 6px; border-top: 0; }
+  tbody + tfoot tr:first-child td { border-top: 1px solid var(--line); padding-top: 10px; }
+  tfoot .total td { font-weight: 650; font-size: 15px; }
+  .folded { display: none; color: var(--muted); font-size: 12.5px; }
+  .folded > span { margin-right: 12px; }
+
+  .file { display: flex; gap: 10px; align-items: center; padding: 9px 12px; border-radius: 6px; background: var(--bg-soft); font-size: 13px; }
+  .file svg { flex: none; }
+  .file .d { min-width: 0; }
+
+  /* White in every theme: this is how it looks for who gets it. */
+  .paper, .letter {
+    --text: #1a1a1a;
+    --muted: #5f6368;
+    --danger: #b3261e;
+    background: #ffffff;
+    color: #1a1a1a;
+    color-scheme: light;
+  }
+  .edge.paper, .edge.letter { border-top-color: #d9dbde; }
+  .letter { padding: 16px 18px; line-height: 1.5; }
+  .letter p { white-space: pre-wrap; }
+  .letter p + p { margin-top: 10px; }
+  .paper { --line: #e3e5e8; padding: 22px 26px 24px; font-size: 13.5px; line-height: 1.5; }
+  .paper-top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 24px; margin-bottom: 22px; }
+  .paper-top h2 { font-size: 21px; font-weight: 650; letter-spacing: -.01em; }
+  .paper-top > * { min-width: 0; }
+  .sender { text-align: right; color: var(--muted); }
+  .sender .first { color: var(--text); font-size: 14.5px; font-weight: 700; }
+  .paper .facts { gap: 2px 16px; margin-bottom: 18px; }
+  .paper th, .paper thead td { border-bottom: 1px solid #1a1a1a; border-top: 0; }
+  .paper td { padding-top: 8px; padding-bottom: 8px; border-top: 0; border-bottom: 1px solid var(--line); }
+  .sum { margin: 12px 0 0 auto; width: 250px; max-width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) fit-content(65%); gap: 4px 16px; }
+  .sum .bold { font-size: 15px; font-weight: 700; }
+  .paper-below { margin-top: 16px; color: var(--muted); }
+
+  .warning { border-left: 3px solid var(--danger); padding: 4px 0 4px 12px; }
+  .warning h2 { color: var(--danger); font-weight: 600; }
+  .warning .facts { margin-top: 6px; }
+
+  .day h2 { padding: 12px 18px 5px; color: var(--muted); font-size: 12.5px; font-weight: 600; }
+  .day + .day { border-top: 1px solid var(--line); }
+  ul { list-style: none; padding: 0; }
+  .line { display: grid; grid-template-columns: minmax(0, 1fr) fit-content(50%); gap: 2px 20px; }
+  .line .name, .line .money { font-weight: 600; }
+  .line .money, .line .state { text-align: right; }
+  .line .under, .line .state { color: var(--muted); font-size: 13px; }
+  .line .in { color: var(--ok); }
+  .day .line { padding: 10px 18px; border-top: 1px solid var(--line); }
+  .before .line { padding: 6px 0; font-size: 13px; }
+  .before .line:last-child { padding-bottom: 0; }
+  .before .line + .line { border-top: 1px solid var(--line); }
+  .before .line .name, .before .line .money { font-weight: 400; }
+  .before .line .under { font-size: 12.5px; }
+  .soft { color: var(--muted); font-size: 12.5px; }
+
+  .several > li + li { border-top: 1px solid var(--line); }
+  .several .open { background: var(--bg); border: 0; border-radius: 0; width: 100%; padding: 10px 18px 10px 38px; text-align: left; position: relative; }
+  .several .open::before {
+    content: ""; position: absolute; left: 18px; top: 16px; width: 7px; height: 7px;
+    border: solid var(--muted); border-width: 0 1.6px 1.6px 0; transform: rotate(-45deg);
+  }
+  .several .open[aria-expanded="true"]::before { transform: rotate(45deg); top: 14px; }
+  .several .open:hover:enabled { background: var(--bg-soft); }
+  .several .open:focus-visible { outline-offset: -2px; border-radius: var(--radius); }
+  .inner { padding: 6px 18px 16px; }
+
+  .note { color: var(--muted); font-size: 12.5px; margin: 8px 0 0; }
+  .note.read { color: var(--text); font-weight: 600; }
+  .status { margin: 12px 0 0; }
+  /* The one that speaks stays in the page, also when it says nothing: a screen reader hears only what
+     comes into a place it knew. It takes no room then. */
+  .status:empty { margin: 0; }
+  #waiting, #whole[hidden] ~ .status:not(:empty) { margin-top: 2px; }
+  .status.bad { color: var(--danger); }
+  .app { color: var(--muted); font-size: 12px; margin: 4px 0 0; }
+  .type { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; margin: 8px 0 0; font-size: 12.5px; user-select: all; -webkit-user-select: all; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; }
+  button {
+    font: inherit;
+    padding: 7px 16px;
+    border-radius: var(--radius);
+    border: 1px solid var(--line);
+    background: var(--bg-soft);
+    color: var(--text);
+    cursor: pointer;
+    max-width: 100%;
+  }
+  button.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+  button:hover:enabled { border-color: var(--text); }
+  button:focus-visible, .status:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button:disabled { opacity: .55; cursor: default; }
+  @media (pointer: coarse) { button { min-height: 44px; } }
+
+  @media (max-width: 480px) {
+    /* The columns in the middle of a wide table go below the first. */
+    .folds .middle { display: none; }
+    .folds .folded { display: block; }
+    .paper { padding: 18px 18px 20px; }
+    .sender { text-align: left; }
+    .line { column-gap: 12px; }
+    th + th, th + td, td + td, td + th { padding-left: 12px; }
+  }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="card">
+  <p id="waiting" class="status">De kaart wordt gelezen.</p>
+  <div id="whole" hidden>
+    <h1 id="title" class="aloud d"></h1>
+    <dl id="head" class="head facts"></dl>
+    <div id="sheet" class="sheet"></div>
+    <ul id="several" class="sheet several"></ul>
+    <div id="notes"></div>
+    <div class="actions">
+      <button id="do" class="main d" type="button"></button>
+      <button id="look" type="button">Opnieuw kijken</button>
+      <button id="close" type="button">Sluiten</button>
+    </div>
+  </div>
+  <p id="status" class="status d" role="status" tabindex="-1"></p>
+  <p id="type" class="type d" hidden></p>
+  <p id="app" class="app d" hidden></p>
+  <p id="rest" class="status d" role="status"></p>
+</div>
+<script>
+(function () {
+  'use strict';
+
+  /* This page draws what the server made: every word and every amount comes from there, in the form of
+     FORM.md. It calls one tool, the one that reads the same card again, by the name that came with the
+     card. It books, sends and changes nothing: a press puts a sentence in the chat. */
+  var KEY = 'eb-mcp/kaart';
+  var FORM = 1;
+
+  var waiting = {};
+  var nextId = 1;
+  var canCall = false;
+  var takesMessage = false;
+  var over = false;
+  /* The card that is shown, and whether it is being read again at this moment. */
+  var given = null;
+  var reading = false;
+  /* The number of the last time it was read: an answer to one before that is not taken. */
+  var readings = 0;
+
+  /* How long an app may take to say that a message went, before the sentence is shown to type. It is no
+     failure then: some apps ask the user first. */
+  var PATIENCE = 8000;
+  /* How long the look before a press may take. After that the sentence goes to the chat all the same: the
+     server looks once more before it asks. */
+  var READ_LATE = 10000;
+  /* How long a look that was asked for may take. An answer after either is not taken any more. */
+  var LOOK_LATE = 30000;
+
+  function el(id) { return document.getElementById(id); }
+
+  /* A card has a place on the page: the whole one, or one of several that was opened. */
+  var whole = {
+    card: null, asked: false, turn: 0, said: null,
+    head: el('head'), sheet: el('sheet'), notes: el('notes'), button: el('do'),
+    status: el('status'), type: el('type'), app: el('app'), rest: el('rest')
+  };
+  /* The rows of several cards: { of, button, holder, place }. */
+  var rows = [];
+
+  function post(message) { window.parent.postMessage(message, '*'); }
+
+  function request(method, params) {
+    var id = nextId++;
+    return new Promise(function (resolve, reject) {
+      waiting[id] = { resolve: resolve, reject: reject };
+      post({ jsonrpc: '2.0', id: id, method: method, params: params });
+    });
+  }
+
+  function notify(method, params) { post({ jsonrpc: '2.0', method: method, params: params }); }
+
+  /* What comes in is looked at by its kind, so a field that is missing or is something else draws as an
+     empty one and stops nothing. */
+  function text(value) { return typeof value === 'string' ? value : typeof value === 'number' ? String(value) : ''; }
+  function list(value) { return Array.isArray(value) ? value : []; }
+  function thing(value) { return value && typeof value === 'object' && !Array.isArray(value) ? value : null; }
+
+  function make(name, look) {
+    var node = document.createElement(name);
+    if (look) node.className = look;
+    return node;
+  }
+
+  /* The one way in which a text of the data comes on the page. */
+  function put(parent, name, look, value) {
+    var node = make(name, (look ? look + ' ' : '') + 'd');
+    node.textContent = text(value);
+    parent.appendChild(node);
+    return node;
+  }
+
+  function aloud(parent, words) {
+    var node = make('span', 'aloud');
+    node.textContent = words;
+    parent.appendChild(node);
+  }
+
+  function empty(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+
+  /* A short text that may not break, such as an amount. */
+  function short(value) { return text(value).length <= 24 ? 'whole' : ''; }
+
+  function facts(parent, values, look) {
+    if (!list(values).length) return null;
+    var box = make('dl', look || 'facts');
+    fill(box, values);
+    parent.appendChild(box);
+    return box;
+  }
+
+  function fill(box, values) {
+    list(values).forEach(function (one) {
+      one = thing(one) || {};
+      var bold = one.vet === true ? 'bold' : '';
+      put(box, 'dt', bold && box.className === 'sum' ? bold : '', one.label);
+      if (box.className === 'sum') { put(box, 'dd', ('right ' + short(one.waarde) + ' ' + bold).trim(), one.waarde); return; }
+      if (!text(one.was)) { put(box, 'dd', bold, one.waarde); return; }
+      var value = make('dd', bold);
+      aloud(value, 'was ');
+      put(value, 's', 'was', one.was);
+      aloud(value, ', nu ');
+      if (text(one.waarde)) put(value, 'span', 'now', one.waarde); else put(value, 'span', 'now none', 'leeg');
+      box.appendChild(value);
+    });
+  }
+
+  function table(parent, data) {
+    data = thing(data) || {};
+    var columns = list(data.kolommen).map(function (one) { return thing(one) || {}; });
+    var body = list(data.rijen);
+    var foot = list(data.voet);
+    if (!columns.length && !body.length && !foot.length) return;
+    var last = columns.length - 1;
+    body.concat(foot).forEach(function (row) { last = Math.max(last, list(row && row.cellen).length - 1); });
+    var folds = last >= 3;
+    var box = make('table', folds ? 'folds' : '');
+
+    function look(at) {
+      return ((columns[at] && columns[at].rechts === true ? 'right' : '') + (at > 0 && at < last ? ' middle' : '')).trim();
+    }
+    function line(into, row) {
+      var cells = list(row && row.cellen).map(function (one) { return thing(one) || {}; });
+      var tr = make('tr', row && row.vet === true ? 'total' : '');
+      for (var at = 0; at <= last; at++) {
+        var cell = cells[at] || {};
+        var td = make('td', look(at));
+        put(td, 'span', at ? short(cell.tekst) : '', cell.tekst);
+        if (text(cell.klein)) put(td, 'span', 'below', cell.klein);
+        if (at === 0 && folds) fold(td, cells);
+        tr.appendChild(td);
+      }
+      into.appendChild(tr);
+    }
+    /* What stands in the middle of a wide table stands below the first cell as well, with the name of its
+       column. The style sheet shows one of the two, by the width of the page. */
+    function fold(td, cells) {
+      var under = make('span', 'folded');
+      for (var at = 1; at < last; at++) {
+        if (!text(cells[at] && cells[at].tekst)) continue;
+        var pair = make('span');
+        if (text(columns[at] && columns[at].naam)) {
+          put(pair, 'span', '', columns[at].naam);
+          pair.appendChild(document.createTextNode(' '));
+        }
+        put(pair, 'span', short(cells[at].tekst), cells[at].tekst);
+        if (text(cells[at].klein)) {
+          pair.appendChild(document.createTextNode(' '));
+          put(pair, 'span', '', cells[at].klein);
+        }
+        under.appendChild(pair);
+        under.appendChild(document.createTextNode(' '));
+      }
+      if (under.firstChild) td.appendChild(under);
+    }
+
+    if (columns.some(function (one) { return text(one.naam); })) {
+      var thead = make('thead');
+      var names = make('tr');
+      for (var at = 0; at <= last; at++) {
+        var name = columns[at] && columns[at].naam;
+        var th = make(text(name) ? 'th' : 'td', look(at));
+        if (text(name)) th.setAttribute('scope', 'col');
+        put(th, 'span', at ? short(name) : '', name);
+        names.appendChild(th);
+      }
+      thead.appendChild(names);
+      box.appendChild(thead);
+    }
+    if (body.length) {
+      var tbody = make('tbody');
+      body.forEach(function (row) { line(tbody, row); });
+      box.appendChild(tbody);
+    }
+    if (foot.length) {
+      var tfoot = make('tfoot');
+      foot.forEach(function (row) { line(tfoot, row); });
+      box.appendChild(tfoot);
+    }
+    parent.appendChild(box);
+  }
+
+  function sheetIcon() {
+    var SVG = 'http://www.w3.org/2000/svg';
+    var icon = document.createElementNS(SVG, 'svg');
+    var how = { viewBox: '0 0 24 24', width: '20', height: '20', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.6', 'stroke-linejoin': 'round', 'aria-hidden': 'true' };
+    for (var name in how) icon.setAttribute(name, how[name]);
+    ['M6 3h8l4 4v14H6z', 'M14 3v4h4'].forEach(function (line) {
+      var path = document.createElementNS(SVG, 'path');
+      path.setAttribute('d', line);
+      icon.appendChild(path);
+    });
+    return icon;
+  }
+
+  function moneyLine(parent, name, money, under, state, came) {
+    var row = make('li', 'line');
+    put(row, 'span', 'name', name);
+    put(row, 'span', ('money ' + short(money) + (came ? ' in' : '')).trim(), money);
+    if (text(under) || text(state)) {
+      put(row, 'span', 'under', under);
+      put(row, 'span', 'state', state);
+    }
+    parent.appendChild(row);
+  }
+
+  /* How each block is drawn. A name that is not here is an unknown one. */
+  var BLOCKS = {
+    boven: function (sheet, block) {
+      var box = make('div', 'block top');
+      var left = make('div');
+      put(left, 'h2', '', block.titel);
+      list(block.onder).forEach(function (one) { put(left, 'div', 'below', one); });
+      box.appendChild(left);
+      if (text(block.rechts)) put(box, 'div', ('amount ' + short(block.rechts)).trim(), block.rechts);
+      sheet.appendChild(box);
+    },
+    tabel: function (sheet, block) {
+      var box = make('div', 'block');
+      table(box, block);
+      sheet.appendChild(box);
+    },
+    feiten: function (sheet, block) {
+      var box = make('div', 'block');
+      if (text(block.titel)) put(box, 'h2', 'small-title', block.titel);
+      facts(box, block.rijen);
+      sheet.appendChild(box);
+    },
+    bestand: function (sheet, block) {
+      var box = make('div', 'block');
+      var strip = make('div', 'file');
+      strip.appendChild(sheetIcon());
+      put(strip, 'span', '', block.tekst);
+      box.appendChild(strip);
+      sheet.appendChild(box);
+    },
+    brief: function (sheet, block) {
+      var box = make('div', 'edge letter');
+      text(block.tekst).replace(/\r\n?/g, '\n').split('\n\n').forEach(function (part) { put(box, 'p', '', part); });
+      sheet.appendChild(box);
+    },
+    papier: function (sheet, block) {
+      var box = make('div', 'edge paper');
+      var top = make('div', 'paper-top');
+      put(top, 'h2', '', block.titel);
+      var from = make('div', 'sender');
+      text(block.van).split('\n').forEach(function (one, at) { put(from, 'div', at ? '' : 'first', one); });
+      if (text(block.van)) top.appendChild(from);
+      box.appendChild(top);
+      facts(box, block.feiten);
+      table(box, block.tabel);
+      facts(box, block.som, 'sum');
+      if (list(block.onder).length) {
+        var below = make('div', 'paper-below');
+        block.onder.forEach(function (one) { put(below, 'p', '', one); });
+        box.appendChild(below);
+      }
+      sheet.appendChild(box);
+    },
+    let_op: function (sheet, block) {
+      var box = make('div', 'block');
+      var warning = make('div', 'warning');
+      put(warning, 'h2', '', text(block.titel) || 'Let op');
+      if (text(block.tekst)) put(warning, 'p', '', block.tekst);
+      facts(warning, block.rijen);
+      box.appendChild(warning);
+      sheet.appendChild(box);
+    },
+    dagen: function (sheet, block) {
+      var box = make('div', 'edge');
+      list(block.dagen).forEach(function (day) {
+        day = thing(day) || {};
+        var part = make('section', 'day');
+        put(part, 'h2', '', day.dag);
+        var lines = make('ul');
+        list(day.regels).forEach(function (one) {
+          one = thing(one) || {};
+          moneyLine(lines, one.naam, one.bedrag, one.onder, one.stand, one.bij === true);
+        });
+        part.appendChild(lines);
+        box.appendChild(part);
+      });
+      sheet.appendChild(box);
+    },
+    eerder: function (sheet, block) {
+      var box = make('div', 'block before');
+      if (text(block.titel)) put(box, 'h2', 'small-title', block.titel);
+      var lines = make('ul');
+      list(block.rijen).forEach(function (one) {
+        one = thing(one) || {};
+        moneyLine(lines, one.links, one.rechts, one.onder, '');
+      });
+      box.appendChild(lines);
+      sheet.appendChild(box);
+    },
+    tekst: function (sheet, block) {
+      var box = make('div', 'block');
+      put(box, 'p', block.zacht === true ? 'soft' : '', block.tekst);
+      sheet.appendChild(box);
+    }
+  };
+
+  function known(block) {
+    return !!thing(block) && typeof block.soort === 'string' && Object.prototype.hasOwnProperty.call(BLOCKS, block.soort);
+  }
+
+  /* Draw a card in its place: all of it but the row of several, which only the whole one has. */
+  function draw(place, card) {
+    place.card = card;
+    place.asked = false;
+    place.said = null;
+    place.turn++;
+    empty(place.head);
+    empty(place.sheet);
+    empty(place.notes);
+    fill(place.head, card.kop);
+    place.head.hidden = !place.head.firstChild;
+    var blocks = list(card.vel);
+    blocks.filter(known).forEach(function (block) { BLOCKS[block.soort](place.sheet, block); });
+    place.sheet.hidden = !place.sheet.firstChild;
+    list(card.noten).forEach(function (one) {
+      one = thing(one) || {};
+      if (text(one.tekst)) put(place.notes, 'p', one.lezen === true ? 'note read' : 'note', one.tekst);
+    });
+    /* What this page does not know is not left out in silence. */
+    if (!blocks.every(known) || (card.vorm !== undefined && card.vorm !== null && card.vorm !== FORM)) {
+      put(place.notes, 'p', 'note read', 'Een deel van deze kaart kan hier niet worden getoond.');
+    }
+    place.button.textContent = sentence(place) ? text(card.knop.tekst) || 'Verder in de chat' : '';
+    say(place, '');
+    typeIt(place, '');
+    appSays(place, null);
+  }
+
+  /* The sentence a press puts in the chat, made by the server. Without it there is nothing to press. */
+  function sentence(place) {
+    var button = place.card && thing(place.card.knop);
+    return button ? text(button.zin) : '';
+  }
+
+  function canLook() { var again = given && thing(given.opnieuw); return !!(canCall && again && text(again.tool)); }
+
+  /* Which buttons there are, and which can be pressed. */
+  function buttons() {
+    places().forEach(function (place) {
+      var is = !!sentence(place);
+      place.button.hidden = !is;
+      place.button.disabled = !is || place.asked || reading || over;
+      if (place.actions) place.actions.hidden = !is;
+      var told = thing(place.card && place.card.melding);
+      var under = is && !place.asked && !reading ? text(place.card.knop.onder) : '';
+      var words = told ? text(told.tekst) : under;
+      if (over) words = '';
+      place.rest.className = told && told.fout === true ? 'status d bad' : 'status d';
+      if (place.rest.textContent !== words) place.rest.textContent = words;
+    });
+    el('look').hidden = !canLook();
+    el('look').disabled = reading || over;
+    resize();
+  }
+
+  function places() {
+    return [whole].concat(rows.filter(function (row) { return row.place; }).map(function (row) { return row.place; }))
+      .filter(function (place) { return place.card; });
+  }
+
+  function say(place, words, bad) {
+    place.status.textContent = words || '';
+    place.status.className = bad ? 'status d bad' : 'status d';
+  }
+
+  /* What stays to be said of a press, also after another look at the same card. */
+  function result(place, words, bad) {
+    place.said = { words: words, bad: !!bad };
+    say(place, words, bad);
+  }
+
+  function typeIt(place, words) {
+    place.type.textContent = words || '';
+    place.type.hidden = !words;
+  }
+
+  /* Words of the app itself, small below the words of this page. */
+  function appSays(place, error) {
+    var words = (error && typeof error.message === 'string') ? error.message.slice(0, 200) : '';
+    place.app.textContent = words ? 'De app zei: ' + words : '';
+    place.app.hidden = !words;
+  }
+
+  /* A button that is switched off loses the focus. So which one had it is kept at the press, and it goes
+     back there, or to what is said when the button cannot be pressed any more. Never when somebody went
+     on meanwhile, to another button here or in the app, such as in the chat: they would type here all at
+     once. */
+  var pressed = null;
+  /* A browser takes the focus from a button that was switched off a moment later, so one that is off
+     counts as nowhere. */
+  function nowhere() {
+    var at = document.activeElement;
+    return !at || at === document.body || at.disabled === true;
+  }
+  function press(button) { pressed = document.activeElement === button ? button : null; }
+  function giveBack(place, toWhatIsSaid) {
+    var button = pressed;
+    pressed = null;
+    if (!button || !document.hasFocus() || !nowhere()) return;
+    if (!toWhatIsSaid && !button.disabled && !button.hidden) button.focus(); else place.status.focus();
+  }
+
+  /* Several cards: a row for each, that opens and closes its own. One is open at a time. */
+  function drawRows(cards) {
+    var box = el('several');
+    empty(box);
+    rows = list(cards).map(function (one, at) {
+      one = thing(one) || {};
+      var item = make('li');
+      var button = make('button', 'open line');
+      button.type = 'button';
+      put(button, 'span', 'name', one.kop);
+      put(button, 'span', ('money ' + short(one.rechts)).trim(), one.rechts);
+      put(button, 'span', 'under', one.onder);
+      put(button, 'span', 'state', one.stand);
+      var holder = make('div', 'inner');
+      holder.id = 'card-' + at;
+      holder.hidden = true;
+      button.id = 'row-' + at;
+      button.setAttribute('aria-expanded', 'false');
+      button.setAttribute('aria-controls', holder.id);
+      holder.setAttribute('role', 'region');
+      holder.setAttribute('aria-labelledby', button.id);
+      item.appendChild(button);
+      item.appendChild(holder);
+      box.appendChild(item);
+      var row = { of: name(one), card: thing(one.kaart) || {}, button: button, holder: holder, place: null };
+      button.addEventListener('click', function () { if (!over) turnRow(row, holder.hidden); });
+      return row;
+    });
+    box.hidden = !rows.length;
+  }
+
+  function turnRow(row, open) {
+    rows.forEach(function (one) {
+      var is = open && one === row;
+      if (is && !one.place) one.place = innerPlace(one);
+      one.holder.hidden = !is;
+      one.button.setAttribute('aria-expanded', is ? 'true' : 'false');
+    });
+    buttons();
+  }
+
+  function innerPlace(row) {
+    var place = { card: null, asked: false, turn: 0, said: null };
+    function add(name, parent, tag, look) {
+      place[name] = make(tag, look);
+      parent.appendChild(place[name]);
+      return place[name];
+    }
+    add('head', row.holder, 'dl', 'head facts');
+    add('sheet', row.holder, 'div', 'sheet');
+    add('notes', row.holder, 'div');
+    var actions = add('actions', row.holder, 'div', 'actions');
+    add('button', actions, 'button', 'main d').type = 'button';
+    add('status', row.holder, 'p', 'status d').setAttribute('role', 'status');
+    place.status.tabIndex = -1;
+    add('type', row.holder, 'p', 'type d');
+    add('app', row.holder, 'p', 'app d');
+    add('rest', row.holder, 'p', 'status d').setAttribute('role', 'status');
+    place.button.addEventListener('click', function (event) { toPress(place, event); });
+    draw(place, row.card);
+    return place;
+  }
+
+  function cardOf(answer) {
+    if (!answer || answer.isError) return null;
+    return thing(answer._meta && answer._meta[KEY]);
+  }
+
+  function words(answer) {
+    return list(answer && answer.content).filter(function (one) { return one && one.type === 'text' && text(one.text); })
+      .map(function (one) { return one.text; }).join('\n');
+  }
+
+  function show(answer) {
+    if (over) return;
+    var card = cardOf(answer);
+    el('waiting').hidden = true;
+    reading = false;
+    readings++;
+    if (!card) {
+      given = null;
+      whole.card = null;
+      whole.turn++;
+      rows = [];
+      el('whole').hidden = true;
+      typeIt(whole, '');
+      appSays(whole, null);
+      whole.rest.textContent = '';
+      var bad = !!(answer && answer.isError);
+      say(whole, words(answer) || (bad ? 'Dit is niet gelukt. De reden is niet gegeven.' : 'Er is niets om te laten zien.'), bad);
+      resize();
+      return;
+    }
+    drawAll(card);
+  }
+
+  function drawAll(card) {
+    given = card;
+    el('title').textContent = text(card.titel);
+    el('title').hidden = !text(card.titel);
+    draw(whole, card);
+    drawRows(card.kaarten);
+    el('whole').hidden = false;
+    buttons();
+  }
+
+  /* Whether nothing of what is shown is another now. */
+  function same(one, other) {
+    if (text(one.gezien) && text(other.gezien)) return one.gezien === other.gezien;
+    return JSON.stringify(one) === JSON.stringify(other);
+  }
+
+  /* The card in the new answer that stands in this row, when there is exactly one. Only that one counts for a
+     press here: another of the list may have been booked meanwhile. */
+  function ofRow(card, place) {
+    var mine = rows.filter(function (row) { return row.place === place; })[0];
+    var now = list(card.kaarten).filter(function (one) { return mine && thing(one) && name(one) === mine.of; });
+    return now.length === 1 ? thing(now[0].kaart) : null;
+  }
+  function name(one) { return text(one.kop) + '\n' + text(one.onder); }
+
+  /* Read the card again. One of the two is called, once, and none after the page was closed or got
+     another card. */
+  function read(late, came, failed) {
+    var mine = ++readings;
+    var open = true;
+    function done(then, value) {
+      if (!open || mine !== readings) return;
+      open = false;
+      if (over) return;
+      reading = false;
+      then(value);
+    }
+    reading = true;
+    buttons();
+    window.setTimeout(function () { done(failed, null); }, late);
+    request('tools/call', { name: given.opnieuw.tool, arguments: thing(given.opnieuw.argumenten) || {} }).then(function (answer) {
+      var card = cardOf(answer);
+      if (card) done(came, card); else done(failed, { says: words(answer) });
+    }, function (error) { done(failed, error); });
+  }
+
+  /* Draw the new card. The row that was open is opened again when it is still there. Gives the place of
+     the card that `place` was. */
+  function redraw(card, place) {
+    var was = rows.filter(function (row) { return !row.holder.hidden; })[0];
+    var inner = place !== whole;
+    drawAll(card);
+    var now = was ? rows.filter(function (row) { return row.of === was.of; }) : [];
+    if (now.length === 1) turnRow(now[0], true);
+    return inner && now.length === 1 ? now[0].place : whole;
+  }
+
+  /* A press. What stands here can be old: a thing that is done already, or that is another one now, is
+     not asked for. */
+  function toPress(place, event) {
+    /* The second of a double click comes when the card may just have been drawn anew. */
+    if (event && event.detail > 1) return;
+    if (over || reading || place.asked || !sentence(place)) return;
+    press(place.button);
+    if (!canLook()) { toTheChat(place); return; }
+    typeIt(place, '');
+    appSays(place, null);
+    say(place, 'Even kijken of dit nog zo is.');
+    read(READ_LATE, function (card) {
+      var now = place === whole ? card : ofRow(card, place);
+      if (now && same(place === whole ? given : place.card, now)) { toTheChat(place); return; }
+      now = redraw(card, place);
+      say(now, 'Dit is intussen veranderd. Bekijk eerst hoe het nu is.', true);
+      giveBack(now, true);
+      resize();
+    }, function () { toTheChat(place); });
+  }
+
+  /* Put the sentence of this card in the chat, once. It is never the yes itself: the agent calls the
+     tool, and that asks. */
+  function toTheChat(place) {
+    if (over || place.asked || !sentence(place)) return;
+    var words = sentence(place);
+    var mine = ++place.turn;
+    place.asked = true;
+    typeIt(place, '');
+    appSays(place, null);
+    if (!takesMessage) {
+      result(place, 'Deze app zet van hier niets in de chat. Typ daar dit:');
+      typeIt(place, words);
+      buttons();
+      giveBack(place);
+      return;
+    }
+    say(place, 'De vraag gaat naar de chat.');
+    buttons();
+    giveBack(place);
+    window.setTimeout(function () {
+      if (mine !== place.turn || over) return;
+      result(place, 'De app heeft nog niet gezegd of het bericht is gegaan. Misschien vraagt de app je dat eerst. Komt er niets, typ dan dit in de chat:');
+      typeIt(place, words);
+      resize();
+    }, PATIENCE);
+    request('ui/message', { role: 'user', content: [{ type: 'text', text: words }] }).then(function (answer) {
+      if (mine !== place.turn || over) return;
+      place.turn++;
+      if (answer && answer.isError) { refused(null); return; }
+      typeIt(place, '');
+      result(place, 'Beantwoord de vraag in de chat.');
+      resize();
+    }, function (error) {
+      if (mine !== place.turn || over) return;
+      place.turn++;
+      refused(error);
+    });
+    function refused(error) {
+      result(place, 'Het bericht is niet gegaan. Typ dit in de chat:', true);
+      typeIt(place, words);
+      appSays(place, error);
+      resize();
+    }
+  }
+
+  el('do').addEventListener('click', function (event) { toPress(whole, event); });
+
+  el('look').addEventListener('click', function () {
+    if (over || reading || !canLook()) return;
+    press(el('look'));
+    appSays(whole, null);
+    say(whole, 'Er wordt opnieuw gekeken.');
+    read(LOOK_LATE, function (card) {
+      if (same(given, card)) {
+        /* It still waits: who closed the question without an answer can ask for it once more. */
+        places().forEach(function (place) {
+          place.turn++;
+          place.asked = false;
+          place.said = null;
+          say(place, '');
+          typeIt(place, '');
+          appSays(place, null);
+        });
+        say(whole, 'Er is niets veranderd.');
+      } else {
+        redraw(card, whole);
+        say(whole, 'Dit is veranderd. Zo is het nu.', true);
+      }
+      buttons();
+      giveBack(whole);
+    }, function (error) {
+      var why = error && text(error.says);
+      say(whole, 'Opnieuw kijken is niet gelukt' + (why ? ': ' + why : '.') + ' Wat hier staat kan intussen veranderd zijn.' + (whole.said ? ' ' + whole.said.words : ''), true);
+      appSays(whole, error);
+      buttons();
+      giveBack(whole);
+    });
+  });
+
+  el('close').addEventListener('click', function () {
+    if (over) return;
+    var held = pressed || !nowhere();
+    over = true;
+    whole.turn++;
+    typeIt(whole, '');
+    appSays(whole, null);
+    whole.rest.textContent = '';
+    el('whole').hidden = true;
+    say(whole, 'Gesloten.');
+    if (held && document.hasFocus()) whole.status.focus();
+    pressed = null;
+    resize();
+    request('ui/update-model-context', { content: [{ type: 'text',
+      text: 'De gebruiker heeft de kaart gesloten: dat is geen ja en geen nee, en zegt niets over het voorstel.' }] })
+      .then(function () {}, function () {});
+  });
+
+  function theme(context) {
+    if (!context) return;
+    if (context.theme === 'light' || context.theme === 'dark') {
+      document.documentElement.style.colorScheme = context.theme;
+    }
+    var variables = context.styles && context.styles.variables;
+    if (variables) {
+      for (var name in variables) {
+        if (name.indexOf('--') === 0 && typeof variables[name] === 'string') {
+          document.documentElement.style.setProperty(name, variables[name]);
+        }
+      }
+    }
+  }
+
+  var lastHeight = 0;
+  function resize() {
+    var height = Math.ceil(document.documentElement.getBoundingClientRect().height);
+    if (height && height !== lastHeight) {
+      lastHeight = height;
+      notify('ui/notifications/size-changed', { height: height });
+    }
+  }
+
+  window.addEventListener('message', function (event) {
+    if (event.source !== window.parent) return;
+    var message = event.data;
+    if (!message || message.jsonrpc !== '2.0') return;
+    if (message.id !== undefined && message.method === undefined) {
+      var one = waiting[message.id];
+      if (!one) return;
+      delete waiting[message.id];
+      if (message.error) one.reject(message.error); else one.resolve(message.result);
+      return;
+    }
+    switch (message.method) {
+      case 'ui/notifications/tool-result':
+        show(message.params);
+        break;
+      case 'ui/notifications/tool-cancelled':
+        if (over || given) break;
+        el('waiting').hidden = true;
+        say(whole, 'Het lezen van de kaart is gestopt.', true);
+        resize();
+        break;
+      case 'ui/notifications/host-context-changed':
+        theme(message.params);
+        break;
+      case 'ui/resource-teardown':
+      case 'ping':
+        if (message.id !== undefined) post({ jsonrpc: '2.0', id: message.id, result: {} });
+        break;
+      default:
+        if (message.id !== undefined) {
+          post({ jsonrpc: '2.0', id: message.id, error: { code: -32601, message: 'Method not found' } });
+        }
+    }
+  });
+
+  if (window.ResizeObserver) new ResizeObserver(resize).observe(document.documentElement);
+
+  request('ui/initialize', {
+    protocolVersion: '2026-01-26',
+    appInfo: { name: 'eboekhouden-mcp kaart', version: '1' },
+    appCapabilities: { availableDisplayModes: ['inline'] }
+  }).then(function (answer) {
+    var can = (answer && answer.hostCapabilities) || {};
+    canCall = !!can.serverTools;
+    /* An app that takes messages says of which kinds: this page has text alone. */
+    takesMessage = !!(can.message && typeof can.message === 'object' && (can.message.text || !Object.keys(can.message).length));
+    theme(answer && answer.hostContext);
+    notify('ui/notifications/initialized', {});
+    if (given) buttons();
+    resize();
+  }, function () {
+    el('waiting').hidden = true;
+    say(whole, 'Deze app heeft de kaart niet gestart.', true);
+  });
+})();
+</script>
+</body>
+</html>

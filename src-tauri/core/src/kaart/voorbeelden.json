@@ -1,0 +1,2108 @@
+{
+  "already-booked": {
+    "gezien": "een woord over wat er staat",
+    "knop": null,
+    "kop": [
+      {
+        "label": "Bedrijf",
+        "waarde": "Duinzicht Beheer"
+      },
+      {
+        "label": "Voorstel",
+        "waarde": "4398, versie 2, wacht op je akkoord, tot 29 december 15:22"
+      },
+      {
+        "label": "Wat",
+        "waarde": "Uitgave boeken. Dit is later nog te wijzigen."
+      }
+    ],
+    "melding": {
+      "fout": false,
+      "tekst": "Dit voorstel kan zo niet worden uitgevoerd. Vraag je AI-client om het in te trekken."
+    },
+    "noten": [
+      {
+        "lezen": false,
+        "tekst": "De btw rekent e-Boekhouden uit. Dat bedrag is hier niet zeker, en staat er daarom niet bij."
+      }
+    ],
+    "opnieuw": {
+      "argumenten": {
+        "voorstel_id": 1
+      },
+      "tool": "e_boekhouden__voorstel_tonen"
+    },
+    "titel": "Voorstel 4398",
+    "vel": [
+      {
+        "rijen": [],
+        "soort": "let_op",
+        "tekst": "Deze bankregel is al geboekt met mutatie 1187 van 21 december 2026, € 412,61. Dit voorstel kan niet meer worden uitgevoerd.",
+        "titel": "Al geboekt"
+      },
+      {
+        "onder": [
+          "Van 21 december 2026"
+        ],
+        "rechts": "€ 412,61",
+        "soort": "boven",
+        "titel": "Garage Van Loon"
+      },
+      {
+        "rijen": [
+          {
+            "label": "Van",
+            "waarde": "21 december 2026"
+          },
+          {
+            "label": "Bedrag",
+            "waarde": "€ −412,61"
+          },
+          {
+            "label": "Omschrijving",
+            "waarde": "GARAGE VAN LOON DUINZICHT"
+          }
+        ],
+        "soort": "feiten",
+        "titel": "Verwerkt deze bankregel"
+      },
+      {
+        "kolommen": [
+          {
+            "naam": "Grootboek"
+          },
+          {
+            "naam": "Btw"
+          },
+          {
+            "naam": "Bedrag incl. btw",
+            "rechts": true
+          }
+        ],
+        "rijen": [
+          {
+            "cellen": [
+              {
+                "klein": null,
+                "tekst": "4390 Overige autokosten"
+              },
+              {
+                "tekst": "21%"
+              },
+              {
+                "tekst": "€ 412,61"
+              }
+            ]
+          }
+        ],
+        "soort": "tabel",
+        "voet": [
+          {
+            "cellen": [
+              {
+                "tekst": "Totaal op 1010 Bank"
+              },
+              {
+                "tekst": ""
+              },
+              {
+                "tekst": "€ 412,61"
+              }
+            ],
+            "vet": true
+          }
+        ]
+      }
+    ],
+    "vorm": 1
+  },
+  "bank-line": {
+    "gezien": "een woord over wat er staat",
+    "knop": {
+      "onder": "Je krijgt één vraag met alle gegevens. Pas na je ja wordt er geboekt.",
+      "tekst": "Boeken in de chat",
+      "zin": "Ik drukte in de kaart op de knop bij voorstel 4421, versie 1. Roep nu één keer e_boekhouden__akkoord_opnieuw_vragen aan met voorstel_id 4421, zodat EB MCP mij de vraag hier stelt. Dit bericht is geen akkoord: alleen mijn antwoord op die vraag is dat. Is het intussen al uitgevoerd of veranderd, stop dan en zeg het me. Doe verder niets met dit voorstel."
+    },
+    "kop": [
+      {
+        "label": "Bedrijf",
+        "waarde": "Duinzicht Beheer"
+      },
+      {
+        "label": "Voorstel",
+        "waarde": "4421, wacht op je akkoord, tot 30 december 12:20"
+      },
+      {
+        "label": "Wat",
+        "waarde": "Uitgave boeken. Dit is later nog te wijzigen."
+      }
+    ],
+    "melding": null,
+    "noten": [],
+    "opnieuw": {
+      "argumenten": {
+        "voorstel_id": 1
+      },
+      "tool": "e_boekhouden__voorstel_tonen"
+    },
+    "titel": "Voorstel 4421",
+    "vel": [
+      {
+        "rijen": [],
+        "soort": "let_op",
+        "tekst": "Precies deze wijziging wacht al in voorstel 4398.",
+        "titel": "Let op"
+      },
+      {
+        "onder": [
+          "Van 21 december 2026"
+        ],
+        "rechts": "€ 412,61",
+        "soort": "boven",
+        "titel": "Garage Van Loon"
+      },
+      {
+        "rijen": [
+          {
+            "label": "Van",
+            "waarde": "21 december 2026"
+          },
+          {
+            "label": "Bedrag",
+            "waarde": "€ −412,61"
+          },
+          {
+            "label": "Omschrijving",
+            "waarde": "GARAGE VAN LOON DUINZICHT"
+          }
+        ],
+        "soort": "feiten",
+        "titel": "Verwerkt deze bankregel"
+      },
+      {
+        "kolommen": [
+          {
+            "naam": "Grootboek"
+          },
+          {
+            "naam": "Btw"
+          },
+          {
+            "naam": "Bedrag incl. btw",
+            "rechts": true
+          }
+        ],
+        "rijen": [
+          {
+            "cellen": [
+              {
+                "klein": null,
+                "tekst": "4390 Overige autokosten"
+              },
+              {
+                "tekst": "21%"
+              },
+              {
+                "tekst": "€ 412,61"
+              }
+            ]
+          }
+        ],
+        "soort": "tabel",
+        "voet": [
+          {
+            "cellen": [
+              {
+                "tekst": "Excl. btw"
+              },
+              {
+                "tekst": ""
+              },
+              {
+                "tekst": "€ 341,00"
+              }
+            ],
+            "vet": false
+          },
+          {
+            "cellen": [
+              {
+                "tekst": "Btw"
+              },
+              {
+                "tekst": ""
+              },
+              {
+                "tekst": "€ 71,61"
+              }
+            ],
+            "vet": false
+          },
+          {
+            "cellen": [
+              {
+                "tekst": "Totaal op 1010 Bank"
+              },
+              {
+                "tekst": ""
+              },
+              {
+                "tekst": "€ 412,61"
+              }
+            ],
+            "vet": true
+          }
+        ]
+      }
+    ],
+    "vorm": 1
+  },
+  "bank-lines": {
+    "gezien": "een woord over wat er staat",
+    "knop": null,
+    "kop": [
+      {
+        "label": "Bedrijf",
+        "waarde": "Noordduin Verhuur"
+      },
+      {
+        "label": "Bankregels",
+        "waarde": "4 van 12, nog niet verwerkt"
+      },
+      {
+        "label": "Rekening",
+        "waarde": "NL00 VOOR 0000 0000 01"
+      }
+    ],
+    "melding": null,
+    "noten": [],
+    "opnieuw": {
+      "argumenten": {
+        "account": "c-verhuur"
+      },
+      "tool": "e_boekhouden__bankregels_tonen"
+    },
+    "titel": "Bankregels",
+    "vel": [
+      {
+        "dagen": [
+          {
+            "dag": "Dinsdag 22 december",
+            "regels": [
+              {
+                "bedrag": "€ 968,00",
+                "bij": true,
+                "naam": "BAKKERIJ ZONNEVELD FACTUUR 2026-0139",
+                "onder": "",
+                "stand": "Nog te verwerken"
+              }
+            ]
+          },
+          {
+            "dag": "Maandag 21 december",
+            "regels": [
+              {
+                "bedrag": "€ −1.784,29",
+                "bij": false,
+                "naam": "HOUTHANDEL DE EIK 4417 4390",
+                "onder": "",
+                "stand": "Voorstel 4421 wacht"
+              },
+              {
+                "bedrag": "€ −412,61",
+                "bij": false,
+                "naam": "GARAGE VAN LOON KEN 12-ABC-3",
+                "onder": "",
+                "stand": "Voorstel 4418 wacht"
+              },
+              {
+                "bedrag": "€ −12,50",
+                "bij": false,
+                "naam": "PARKEREN CENTRUM",
+                "onder": "De factuur bij deze regel bestaat niet",
+                "stand": "Verwerken mislukt"
+              }
+            ]
+          }
+        ],
+        "soort": "dagen"
+      }
+    ],
+    "vorm": 1
+  },
+  "booking": {
+    "gezien": "een woord over wat er staat",
+    "knop": {
+      "onder": "Je krijgt één vraag met alle gegevens. Pas na je ja wordt er geboekt.",
+      "tekst": "Boeken in de chat",
+      "zin": "Ik drukte in de kaart op de knop bij voorstel 4417, versie 1. Roep nu één keer e_boekhouden__akkoord_opnieuw_vragen aan met voorstel_id 4417, zodat EB MCP mij de vraag hier stelt. Dit bericht is geen akkoord: alleen mijn antwoord op die vraag is dat. Is het intussen al uitgevoerd of veranderd, stop dan en zeg het me. Doe verder niets met dit voorstel."
+    },
+    "kop": [
+      {
+        "label": "Bedrijf",
+        "waarde": "Noordduin Verhuur"
+      },
+      {
+        "label": "Voorstel",
+        "waarde": "4417, wacht op je akkoord, tot 30 december 13:31"
+      },
+      {
+        "label": "Wat",
+        "waarde": "Inkoopfactuur boeken. Dit is later nog te wijzigen."
+      }
+    ],
+    "melding": null,
+    "noten": [
+      {
+        "lezen": false,
+        "tekst": "De vorige keer boekte je deze relatie ook op 7010 Inkoop materialen."
+      }
+    ],
+    "opnieuw": {
+      "argumenten": {
+        "voorstel_id": 1
+      },
+      "tool": "e_boekhouden__voorstel_tonen"
+    },
+    "titel": "Voorstel 4417",
+    "vel": [
+      {
+        "onder": [
+          "Factuur HE-26-4417 van 17 december 2026, betalen binnen 30 dagen",
+          "Hout voor de schutting aan de Zaagweg"
+        ],
+        "rechts": "€ 1.284,29",
+        "soort": "boven",
+        "titel": "Houthandel De Eik"
+      },
+      {
+        "kolommen": [
+          {
+            "naam": "Grootboek"
+          },
+          {
+            "naam": "Btw"
+          },
+          {
+            "naam": "Bedrag",
+            "rechts": true
+          }
+        ],
+        "rijen": [
+          {
+            "cellen": [
+              {
+                "klein": null,
+                "tekst": "7010 Inkoop materialen"
+              },
+              {
+                "tekst": "21%"
+              },
+              {
+                "tekst": "€ 1.011,40"
+              }
+            ]
+          },
+          {
+            "cellen": [
+              {
+                "klein": "Bezorgen op de bouwplaats",
+                "tekst": "4610 Vrachtkosten"
+              },
+              {
+                "tekst": "21%"
+              },
+              {
+                "tekst": "€ 50,00"
+              }
+            ]
+          }
+        ],
+        "soort": "tabel",
+        "voet": [
+          {
+            "cellen": [
+              {
+                "tekst": "Excl. btw"
+              },
+              {
+                "tekst": ""
+              },
+              {
+                "tekst": "€ 1.061,40"
+              }
+            ],
+            "vet": false
+          },
+          {
+            "cellen": [
+              {
+                "tekst": "Btw"
+              },
+              {
+                "tekst": ""
+              },
+              {
+                "tekst": "€ 222,89"
+              }
+            ],
+            "vet": false
+          },
+          {
+            "cellen": [
+              {
+                "tekst": "Totaal op 1600 Crediteuren"
+              },
+              {
+                "tekst": ""
+              },
+              {
+                "tekst": "€ 1.284,29"
+              }
+            ],
+            "vet": true
+          }
+        ]
+      },
+      {
+        "soort": "bestand",
+        "tekst": "De Eik HE-26-4417.pdf, 180 kB. Komt na de boeking in het digitaal archief."
+      },
+      {
+        "rijen": [
+          {
+            "links": "19 november 2026, mutatie 871",
+            "onder": "7010 Inkoop materialen",
+            "rechts": "€ 964,12"
+          },
+          {
+            "links": "22 oktober 2026, mutatie 842",
+            "onder": "7010 Inkoop materialen, 4610 Vrachtkosten",
+            "rechts": "€ 1.318,90"
+          },
+          {
+            "links": "17 september 2026, mutatie 799",
+            "onder": "7010 Inkoop materialen",
+            "rechts": "€ 405,35"
+          }
+        ],
+        "soort": "eerder",
+        "titel": "Eerder geboekt voor deze relatie"
+      }
+    ],
+    "vorm": 1
+  },
+  "changed": {
+    "gezien": "een woord over wat er staat",
+    "knop": {
+      "onder": "Je krijgt één vraag met alle gegevens. Pas na je ja gaat de mail weg.",
+      "tekst": "Versturen in de chat",
+      "zin": "Ik drukte in de kaart op de knop bij voorstel 4428, versie 2. Roep nu één keer e_boekhouden__akkoord_opnieuw_vragen aan met voorstel_id 4428, zodat EB MCP mij de vraag hier stelt. Dit bericht is geen akkoord: alleen mijn antwoord op die vraag is dat. Is het intussen al uitgevoerd of veranderd, stop dan en zeg het me. Doe verder niets met dit voorstel."
+    },
+    "kop": [
+      {
+        "label": "Bedrijf",
+        "waarde": "Noordduin Bouw"
+      },
+      {
+        "label": "Voorstel",
+        "waarde": "4428, versie 2, wacht op je akkoord, tot 30 december 13:58"
+      },
+      {
+        "label": "Wat",
+        "waarde": "Factuur mailen. Dit is niet terug te draaien."
+      },
+      {
+        "label": "Van",
+        "waarde": "facturen@noordduin.example (Noordduin Bouw)"
+      },
+      {
+        "label": "Aan",
+        "waarde": "administratie@lageland-zorg.example (Zorggroep Het Lage Land)"
+      },
+      {
+        "label": "Onderwerp",
+        "vet": true,
+        "waarde": "Factuur 2026-0141 van Noordduin Bouw"
+      }
+    ],
+    "melding": null,
+    "noten": [
+      {
+        "lezen": true,
+        "tekst": "Dit verstuurt een echte e-mail en is niet terug te draaien."
+      },
+      {
+        "lezen": false,
+        "tekst": "De factuur is hier getekend uit de gegevens van e-Boekhouden. De ontvanger krijgt de pdf met jullie eigen opmaak."
+      }
+    ],
+    "opnieuw": {
+      "argumenten": {
+        "voorstel_id": 1
+      },
+      "tool": "e_boekhouden__voorstel_tonen"
+    },
+    "titel": "Voorstel 4428",
+    "vel": [
+      {
+        "rijen": [
+          {
+            "label": "Regel 2, Mortel en verf",
+            "waarde": "€ 580,00",
+            "was": "€ 380,00"
+          },
+          {
+            "label": "Totaal excl. btw",
+            "waarde": "€ 3.050,00",
+            "was": "€ 2.850,00"
+          },
+          {
+            "label": "Btw",
+            "waarde": "€ 640,50",
+            "was": "€ 598,50"
+          },
+          {
+            "label": "Totaal incl. btw",
+            "waarde": "€ 3.690,50",
+            "was": "€ 3.448,50"
+          }
+        ],
+        "soort": "let_op",
+        "tekst": "Na je akkoord keek EB MCP het na, en er is niets gewijzigd of verstuurd. In e-Boekhouden is dit nu anders dan wat je eerder zag. Hieronder staat hoe het nu is.",
+        "titel": "Intussen veranderd"
+      },
+      {
+        "soort": "brief",
+        "tekst": "Beste administratie,\n\nIn de bijlage staat factuur 2026-0141 voor het herstel van de gevel aan de noordkant.\n\nWe krijgen het bedrag graag binnen 30 dagen.\n\nMet vriendelijke groet,\nNoordduin Bouw"
+      },
+      {
+        "rijen": [
+          {
+            "label": "Link",
+            "waarde": "\"Bekijk online\" gaat naar https://facturen.noordduin.example/2026-0141"
+          }
+        ],
+        "soort": "feiten",
+        "titel": "In deze mail"
+      },
+      {
+        "feiten": [
+          {
+            "label": "Voor",
+            "waarde": "Zorggroep Het Lage Land"
+          },
+          {
+            "label": "Datum",
+            "waarde": "22 december 2026"
+          },
+          {
+            "label": "Betalen voor",
+            "waarde": "21 januari 2027"
+          }
+        ],
+        "onder": [],
+        "som": [
+          {
+            "label": "Excl. btw",
+            "waarde": "€ 3.050,00"
+          },
+          {
+            "label": "Btw 21%",
+            "waarde": "€ 640,50"
+          },
+          {
+            "label": "Totaal",
+            "vet": true,
+            "waarde": "€ 3.690,50"
+          }
+        ],
+        "soort": "papier",
+        "tabel": {
+          "kolommen": [
+            {
+              "naam": "Omschrijving"
+            },
+            {
+              "naam": "Aantal",
+              "rechts": true
+            },
+            {
+              "naam": "Prijs",
+              "rechts": true
+            },
+            {
+              "naam": "Btw",
+              "rechts": true
+            },
+            {
+              "naam": "Bedrag",
+              "rechts": true
+            }
+          ],
+          "rijen": [
+            {
+              "cellen": [
+                {
+                  "tekst": "Gevel noordkant herstellen, uur"
+                },
+                {
+                  "tekst": "38"
+                },
+                {
+                  "tekst": "€ 65,00"
+                },
+                {
+                  "tekst": "21%"
+                },
+                {
+                  "tekst": "€ 2.470,00"
+                }
+              ]
+            },
+            {
+              "cellen": [
+                {
+                  "tekst": "Mortel en verf"
+                },
+                {
+                  "tekst": "1"
+                },
+                {
+                  "tekst": "€ 580,00"
+                },
+                {
+                  "tekst": "21%"
+                },
+                {
+                  "tekst": "€ 580,00"
+                }
+              ]
+            }
+          ]
+        },
+        "titel": "Factuur 2026-0141",
+        "van": "Noordduin Bouw"
+      }
+    ],
+    "vorm": 1
+  },
+  "gone": {
+    "gezien": "een woord over wat er staat",
+    "knop": null,
+    "kop": [
+      {
+        "label": "Bedrijf",
+        "waarde": "Duinzicht Beheer"
+      },
+      {
+        "label": "Voorstel",
+        "waarde": "4399, versie 2, wacht op je akkoord, tot 29 december 15:24"
+      },
+      {
+        "label": "Wat",
+        "waarde": "Uitgave boeken. Dit is later nog te wijzigen."
+      }
+    ],
+    "melding": {
+      "fout": false,
+      "tekst": "Dit voorstel kan zo niet worden uitgevoerd. Vraag je AI-client om het in te trekken."
+    },
+    "noten": [
+      {
+        "lezen": false,
+        "tekst": "De btw rekent e-Boekhouden uit. Dat bedrag is hier niet zeker, en staat er daarom niet bij."
+      }
+    ],
+    "opnieuw": {
+      "argumenten": {
+        "voorstel_id": 1
+      },
+      "tool": "e_boekhouden__voorstel_tonen"
+    },
+    "titel": "Voorstel 4399",
+    "vel": [
+      {
+        "rijen": [],
+        "soort": "let_op",
+        "tekst": "Na je akkoord keek EB MCP het na, en er is niets gewijzigd of verstuurd. De bankregel van dit voorstel staat niet meer bij de onverwerkte bankregels. Hieronder staat hoe het was.",
+        "titel": "Niet meer te boeken"
+      },
+      {
+        "onder": [
+          "Van 21 december 2026"
+        ],
+        "rechts": "€ 18,75",
+        "soort": "boven",
+        "titel": "Parkeren Centrum"
+      },
+      {
+        "rijen": [
+          {
+            "label": "Van",
+            "waarde": "21 december 2026"
+          },
+          {
+            "label": "Bedrag",
+            "waarde": "€ −18,75"
+          },
+          {
+            "label": "Omschrijving",
+            "waarde": "PARKEREN CENTRUM"
+          }
+        ],
+        "soort": "feiten",
+        "titel": "Verwerkt deze bankregel"
+      },
+      {
+        "kolommen": [
+          {
+            "naam": "Grootboek"
+          },
+          {
+            "naam": "Btw"
+          },
+          {
+            "naam": "Bedrag incl. btw",
+            "rechts": true
+          }
+        ],
+        "rijen": [
+          {
+            "cellen": [
+              {
+                "klein": null,
+                "tekst": "4320 Parkeren"
+              },
+              {
+                "tekst": "21%"
+              },
+              {
+                "tekst": "€ 18,75"
+              }
+            ]
+          }
+        ],
+        "soort": "tabel",
+        "voet": [
+          {
+            "cellen": [
+              {
+                "tekst": "Totaal op 1010 Bank"
+              },
+              {
+                "tekst": ""
+              },
+              {
+                "tekst": "€ 18,75"
+              }
+            ],
+            "vet": true
+          }
+        ]
+      }
+    ],
+    "vorm": 1
+  },
+  "invoice": {
+    "gezien": "een woord over wat er staat",
+    "knop": null,
+    "kop": [
+      {
+        "label": "Bedrijf",
+        "waarde": "Noordduin Bouw"
+      },
+      {
+        "label": "Stand",
+        "waarde": "Verwerkt in de boekhouding"
+      }
+    ],
+    "melding": null,
+    "noten": [
+      {
+        "lezen": false,
+        "tekst": "De factuur is hier getekend uit de gegevens van e-Boekhouden. De pdf heeft jullie eigen opmaak."
+      }
+    ],
+    "opnieuw": {
+      "argumenten": {
+        "id": 12
+      },
+      "tool": "e_boekhouden__factuur_tonen"
+    },
+    "titel": "Factuur",
+    "vel": [
+      {
+        "feiten": [
+          {
+            "label": "Voor",
+            "waarde": "Zorggroep Het Lage Land"
+          },
+          {
+            "label": "Datum",
+            "waarde": "22 december 2026"
+          },
+          {
+            "label": "Betalen voor",
+            "waarde": "21 januari 2027"
+          }
+        ],
+        "onder": [],
+        "som": [
+          {
+            "label": "Excl. btw",
+            "waarde": "€ 2.850,00"
+          },
+          {
+            "label": "Btw 21%",
+            "waarde": "€ 598,50"
+          },
+          {
+            "label": "Totaal",
+            "vet": true,
+            "waarde": "€ 3.448,50"
+          }
+        ],
+        "soort": "papier",
+        "tabel": {
+          "kolommen": [
+            {
+              "naam": "Omschrijving"
+            },
+            {
+              "naam": "Aantal",
+              "rechts": true
+            },
+            {
+              "naam": "Prijs",
+              "rechts": true
+            },
+            {
+              "naam": "Btw",
+              "rechts": true
+            },
+            {
+              "naam": "Bedrag",
+              "rechts": true
+            }
+          ],
+          "rijen": [
+            {
+              "cellen": [
+                {
+                  "tekst": "Gevel noordkant herstellen, uur"
+                },
+                {
+                  "tekst": "38"
+                },
+                {
+                  "tekst": "€ 65,00"
+                },
+                {
+                  "tekst": "21%"
+                },
+                {
+                  "tekst": "€ 2.470,00"
+                }
+              ]
+            },
+            {
+              "cellen": [
+                {
+                  "tekst": "Mortel en verf"
+                },
+                {
+                  "tekst": "1"
+                },
+                {
+                  "tekst": "€ 380,00"
+                },
+                {
+                  "tekst": "21%"
+                },
+                {
+                  "tekst": "€ 380,00"
+                }
+              ]
+            }
+          ]
+        },
+        "titel": "Factuur 2026-0141",
+        "van": "Noordduin Bouw"
+      }
+    ],
+    "vorm": 1
+  },
+  "list": {
+    "gezien": "een woord over wat er staat",
+    "kaarten": [
+      {
+        "kaart": {
+          "gezien": "5a3ef09db42ae845a4089ce6f95f0f5cc1df682269ea7c16e8358b98a939b3b7",
+          "knop": {
+            "onder": "Je krijgt één vraag met alle gegevens. Pas na je ja wordt er geboekt.",
+            "tekst": "Boeken in de chat",
+            "zin": "Ik drukte in de kaart op de knop bij voorstel 4417, versie 1. Roep nu één keer e_boekhouden__akkoord_opnieuw_vragen aan met voorstel_id 4417, zodat EB MCP mij de vraag hier stelt. Dit bericht is geen akkoord: alleen mijn antwoord op die vraag is dat. Is het intussen al uitgevoerd of veranderd, stop dan en zeg het me. Doe verder niets met dit voorstel."
+          },
+          "kop": [
+            {
+              "label": "Bedrijf",
+              "waarde": "Noordduin Verhuur"
+            },
+            {
+              "label": "Voorstel",
+              "waarde": "4417, wacht op je akkoord, tot 30 december 13:31"
+            },
+            {
+              "label": "Wat",
+              "waarde": "Inkoopfactuur boeken. Dit is later nog te wijzigen."
+            }
+          ],
+          "melding": null,
+          "noten": [
+            {
+              "lezen": false,
+              "tekst": "De vorige keer boekte je deze relatie ook op 7010 Inkoop materialen."
+            }
+          ],
+          "titel": "Voorstel 4417",
+          "vel": [
+            {
+              "onder": [
+                "Factuur HE-26-4417 van 17 december 2026, betalen binnen 30 dagen",
+                "Hout voor de schutting aan de Zaagweg"
+              ],
+              "rechts": "€ 1.284,29",
+              "soort": "boven",
+              "titel": "Houthandel De Eik"
+            },
+            {
+              "kolommen": [
+                {
+                  "naam": "Grootboek"
+                },
+                {
+                  "naam": "Btw"
+                },
+                {
+                  "naam": "Bedrag",
+                  "rechts": true
+                }
+              ],
+              "rijen": [
+                {
+                  "cellen": [
+                    {
+                      "klein": null,
+                      "tekst": "7010 Inkoop materialen"
+                    },
+                    {
+                      "tekst": "21%"
+                    },
+                    {
+                      "tekst": "€ 1.011,40"
+                    }
+                  ]
+                },
+                {
+                  "cellen": [
+                    {
+                      "klein": "Bezorgen op de bouwplaats",
+                      "tekst": "4610 Vrachtkosten"
+                    },
+                    {
+                      "tekst": "21%"
+                    },
+                    {
+                      "tekst": "€ 50,00"
+                    }
+                  ]
+                }
+              ],
+              "soort": "tabel",
+              "voet": [
+                {
+                  "cellen": [
+                    {
+                      "tekst": "Excl. btw"
+                    },
+                    {
+                      "tekst": ""
+                    },
+                    {
+                      "tekst": "€ 1.061,40"
+                    }
+                  ],
+                  "vet": false
+                },
+                {
+                  "cellen": [
+                    {
+                      "tekst": "Btw"
+                    },
+                    {
+                      "tekst": ""
+                    },
+                    {
+                      "tekst": "€ 222,89"
+                    }
+                  ],
+                  "vet": false
+                },
+                {
+                  "cellen": [
+                    {
+                      "tekst": "Totaal op 1600 Crediteuren"
+                    },
+                    {
+                      "tekst": ""
+                    },
+                    {
+                      "tekst": "€ 1.284,29"
+                    }
+                  ],
+                  "vet": true
+                }
+              ]
+            },
+            {
+              "soort": "bestand",
+              "tekst": "De Eik HE-26-4417.pdf, 180 kB. Komt na de boeking in het digitaal archief."
+            },
+            {
+              "rijen": [
+                {
+                  "links": "19 november 2026, mutatie 871",
+                  "onder": "7010 Inkoop materialen",
+                  "rechts": "€ 964,12"
+                },
+                {
+                  "links": "22 oktober 2026, mutatie 842",
+                  "onder": "7010 Inkoop materialen, 4610 Vrachtkosten",
+                  "rechts": "€ 1.318,90"
+                },
+                {
+                  "links": "17 september 2026, mutatie 799",
+                  "onder": "7010 Inkoop materialen",
+                  "rechts": "€ 405,35"
+                }
+              ],
+              "soort": "eerder",
+              "titel": "Eerder geboekt voor deze relatie"
+            }
+          ],
+          "vorm": 1
+        },
+        "kop": "Houthandel De Eik",
+        "onder": "Voorstel 4417, inkoopfactuur boeken",
+        "rechts": "€ 1.284,29",
+        "stand": "Wacht op je akkoord"
+      },
+      {
+        "kaart": {
+          "gezien": "e8729390fadc92ae9b829c0a33c5517f311f96adc127b2a7728a05d5d3f58807",
+          "knop": {
+            "onder": "Je krijgt één vraag met alle gegevens. Pas na je ja wordt er geboekt.",
+            "tekst": "Boeken in de chat",
+            "zin": "Ik drukte in de kaart op de knop bij voorstel 4425, versie 1. Roep nu één keer e_boekhouden__akkoord_opnieuw_vragen aan met voorstel_id 4425, zodat EB MCP mij de vraag hier stelt. Dit bericht is geen akkoord: alleen mijn antwoord op die vraag is dat. Is het intussen al uitgevoerd of veranderd, stop dan en zeg het me. Doe verder niets met dit voorstel."
+          },
+          "kop": [
+            {
+              "label": "Bedrijf",
+              "waarde": "Noordduin Verhuur"
+            },
+            {
+              "label": "Voorstel",
+              "waarde": "4425, wacht op je akkoord, tot 30 december 13:40"
+            },
+            {
+              "label": "Wat",
+              "waarde": "Betaalde factuur boeken. Dit is later nog te wijzigen."
+            }
+          ],
+          "melding": null,
+          "noten": [],
+          "titel": "Voorstel 4425",
+          "vel": [
+            {
+              "rijen": [],
+              "soort": "let_op",
+              "tekst": "Factuur «HE-26-4390» is waarschijnlijk al betaald met mutatie 902 van 15-12-2026.",
+              "titel": "Let op"
+            },
+            {
+              "rijen": [],
+              "soort": "let_op",
+              "tekst": "eerst moet voorstel 4417 geboekt zijn, dat is factuur «HE-26-4417»",
+              "titel": "Let op"
+            },
+            {
+              "onder": [
+                "Van 22 december 2026"
+              ],
+              "rechts": "€ 1.784,29",
+              "soort": "boven",
+              "titel": "Houthandel De Eik en 1 andere"
+            },
+            {
+              "rijen": [
+                {
+                  "label": "Van",
+                  "waarde": "21 december 2026"
+                },
+                {
+                  "label": "Bedrag",
+                  "waarde": "€ −1.784,29"
+                },
+                {
+                  "label": "Omschrijving",
+                  "waarde": "HOUTHANDEL DE EIK 4417 4390"
+                }
+              ],
+              "soort": "feiten",
+              "titel": "Verwerkt deze bankregel"
+            },
+            {
+              "kolommen": [
+                {
+                  "naam": "Betaalt"
+                },
+                {
+                  "naam": "Bedrag",
+                  "rechts": true
+                }
+              ],
+              "rijen": [
+                {
+                  "cellen": [
+                    {
+                      "klein": "Factuur HE-26-4417, relatie 812",
+                      "tekst": "Houthandel De Eik"
+                    },
+                    {
+                      "tekst": "€ 1.284,29"
+                    }
+                  ]
+                },
+                {
+                  "cellen": [
+                    {
+                      "klein": "Factuur HE-26-4390, relatie 1093",
+                      "tekst": "Houthandel De Eik"
+                    },
+                    {
+                      "tekst": "€ 500,00"
+                    }
+                  ]
+                }
+              ],
+              "soort": "tabel",
+              "voet": [
+                {
+                  "cellen": [
+                    {
+                      "tekst": "Totaal op 1010 Bank"
+                    },
+                    {
+                      "tekst": "€ 1.784,29"
+                    }
+                  ],
+                  "vet": true
+                }
+              ]
+            }
+          ],
+          "vorm": 1
+        },
+        "kop": "Houthandel De Eik en 1 andere",
+        "onder": "Voorstel 4425, betaalde factuur boeken",
+        "rechts": "€ 1.784,29",
+        "stand": "Wacht, let op"
+      },
+      {
+        "kaart": {
+          "gezien": "e88a14e7f1e9d3c1ba2a21c521c9743eecc6b9985b814e2f70fdc2055a9c6dc0",
+          "knop": null,
+          "kop": [
+            {
+              "label": "Bedrijf",
+              "waarde": "Duinzicht Beheer"
+            },
+            {
+              "label": "Voorstel",
+              "waarde": "4399, versie 2, wacht op je akkoord, tot 29 december 15:24"
+            },
+            {
+              "label": "Wat",
+              "waarde": "Uitgave boeken. Dit is later nog te wijzigen."
+            }
+          ],
+          "melding": {
+            "fout": false,
+            "tekst": "Dit voorstel kan zo niet worden uitgevoerd. Vraag je AI-client om het in te trekken."
+          },
+          "noten": [
+            {
+              "lezen": false,
+              "tekst": "De btw rekent e-Boekhouden uit. Dat bedrag is hier niet zeker, en staat er daarom niet bij."
+            }
+          ],
+          "titel": "Voorstel 4399",
+          "vel": [
+            {
+              "rijen": [],
+              "soort": "let_op",
+              "tekst": "Na je akkoord keek EB MCP het na, en er is niets gewijzigd of verstuurd. De bankregel van dit voorstel staat niet meer bij de onverwerkte bankregels. Hieronder staat hoe het was.",
+              "titel": "Niet meer te boeken"
+            },
+            {
+              "onder": [
+                "Van 21 december 2026"
+              ],
+              "rechts": "€ 18,75",
+              "soort": "boven",
+              "titel": "Parkeren Centrum"
+            },
+            {
+              "rijen": [
+                {
+                  "label": "Van",
+                  "waarde": "21 december 2026"
+                },
+                {
+                  "label": "Bedrag",
+                  "waarde": "€ −18,75"
+                },
+                {
+                  "label": "Omschrijving",
+                  "waarde": "PARKEREN CENTRUM"
+                }
+              ],
+              "soort": "feiten",
+              "titel": "Verwerkt deze bankregel"
+            },
+            {
+              "kolommen": [
+                {
+                  "naam": "Grootboek"
+                },
+                {
+                  "naam": "Btw"
+                },
+                {
+                  "naam": "Bedrag incl. btw",
+                  "rechts": true
+                }
+              ],
+              "rijen": [
+                {
+                  "cellen": [
+                    {
+                      "klein": null,
+                      "tekst": "4320 Parkeren"
+                    },
+                    {
+                      "tekst": "21%"
+                    },
+                    {
+                      "tekst": "€ 18,75"
+                    }
+                  ]
+                }
+              ],
+              "soort": "tabel",
+              "voet": [
+                {
+                  "cellen": [
+                    {
+                      "tekst": "Totaal op 1010 Bank"
+                    },
+                    {
+                      "tekst": ""
+                    },
+                    {
+                      "tekst": "€ 18,75"
+                    }
+                  ],
+                  "vet": true
+                }
+              ]
+            }
+          ],
+          "vorm": 1
+        },
+        "kop": "Parkeren Centrum",
+        "onder": "Voorstel 4399, uitgave boeken",
+        "rechts": "€ 18,75",
+        "stand": "Wacht, let op"
+      }
+    ],
+    "knop": null,
+    "kop": [
+      {
+        "label": "Bedrijf",
+        "waarde": "Meer dan een"
+      },
+      {
+        "label": "Voorstellen",
+        "waarde": "3, waarvan 3 op je akkoord wachten"
+      }
+    ],
+    "melding": null,
+    "noten": [
+      {
+        "lezen": false,
+        "tekst": "Open een voorstel om te zien wat het doet. Elk voorstel heeft een eigen akkoord."
+      }
+    ],
+    "opnieuw": {
+      "argumenten": {
+        "voorstel_ids": [
+          1,
+          2
+        ]
+      },
+      "tool": "e_boekhouden__voorstel_tonen"
+    },
+    "titel": "Voorstellen",
+    "vel": [],
+    "vorm": 1
+  },
+  "mail": {
+    "gezien": "een woord over wat er staat",
+    "knop": {
+      "onder": "Je krijgt één vraag met alle gegevens. Pas na je ja gaat de mail weg.",
+      "tekst": "Versturen in de chat",
+      "zin": "Ik drukte in de kaart op de knop bij voorstel 4427, versie 1. Roep nu één keer e_boekhouden__akkoord_opnieuw_vragen aan met voorstel_id 4427, zodat EB MCP mij de vraag hier stelt. Dit bericht is geen akkoord: alleen mijn antwoord op die vraag is dat. Is het intussen al uitgevoerd of veranderd, stop dan en zeg het me. Doe verder niets met dit voorstel."
+    },
+    "kop": [
+      {
+        "label": "Bedrijf",
+        "waarde": "Noordduin Bouw"
+      },
+      {
+        "label": "Voorstel",
+        "waarde": "4427, wacht op je akkoord, tot 30 december 13:58"
+      },
+      {
+        "label": "Wat",
+        "waarde": "Factuur mailen. Dit is niet terug te draaien."
+      },
+      {
+        "label": "Van",
+        "waarde": "facturen@noordduin.example (Noordduin Bouw)"
+      },
+      {
+        "label": "Aan",
+        "waarde": "administratie@lageland-zorg.example (Zorggroep Het Lage Land)"
+      },
+      {
+        "label": "Onderwerp",
+        "vet": true,
+        "waarde": "Factuur 2026-0141 van Noordduin Bouw"
+      }
+    ],
+    "melding": null,
+    "noten": [
+      {
+        "lezen": true,
+        "tekst": "Dit verstuurt een echte e-mail en is niet terug te draaien."
+      },
+      {
+        "lezen": false,
+        "tekst": "De factuur is hier getekend uit de gegevens van e-Boekhouden. De ontvanger krijgt de pdf met jullie eigen opmaak."
+      }
+    ],
+    "opnieuw": {
+      "argumenten": {
+        "voorstel_id": 1
+      },
+      "tool": "e_boekhouden__voorstel_tonen"
+    },
+    "titel": "Voorstel 4427",
+    "vel": [
+      {
+        "soort": "brief",
+        "tekst": "Beste administratie,\n\nIn de bijlage staat factuur 2026-0141 voor het herstel van de gevel aan de noordkant.\n\nWe krijgen het bedrag graag binnen 30 dagen.\n\nMet vriendelijke groet,\nNoordduin Bouw"
+      },
+      {
+        "rijen": [
+          {
+            "label": "Link",
+            "waarde": "\"Bekijk online\" gaat naar https://facturen.noordduin.example/2026-0141"
+          }
+        ],
+        "soort": "feiten",
+        "titel": "In deze mail"
+      },
+      {
+        "feiten": [
+          {
+            "label": "Voor",
+            "waarde": "Zorggroep Het Lage Land"
+          },
+          {
+            "label": "Datum",
+            "waarde": "22 december 2026"
+          },
+          {
+            "label": "Betalen voor",
+            "waarde": "21 januari 2027"
+          }
+        ],
+        "onder": [],
+        "som": [
+          {
+            "label": "Excl. btw",
+            "waarde": "€ 2.850,00"
+          },
+          {
+            "label": "Btw 21%",
+            "waarde": "€ 598,50"
+          },
+          {
+            "label": "Totaal",
+            "vet": true,
+            "waarde": "€ 3.448,50"
+          }
+        ],
+        "soort": "papier",
+        "tabel": {
+          "kolommen": [
+            {
+              "naam": "Omschrijving"
+            },
+            {
+              "naam": "Aantal",
+              "rechts": true
+            },
+            {
+              "naam": "Prijs",
+              "rechts": true
+            },
+            {
+              "naam": "Btw",
+              "rechts": true
+            },
+            {
+              "naam": "Bedrag",
+              "rechts": true
+            }
+          ],
+          "rijen": [
+            {
+              "cellen": [
+                {
+                  "tekst": "Gevel noordkant herstellen, uur"
+                },
+                {
+                  "tekst": "38"
+                },
+                {
+                  "tekst": "€ 65,00"
+                },
+                {
+                  "tekst": "21%"
+                },
+                {
+                  "tekst": "€ 2.470,00"
+                }
+              ]
+            },
+            {
+              "cellen": [
+                {
+                  "tekst": "Mortel en verf"
+                },
+                {
+                  "tekst": "1"
+                },
+                {
+                  "tekst": "€ 380,00"
+                },
+                {
+                  "tekst": "21%"
+                },
+                {
+                  "tekst": "€ 380,00"
+                }
+              ]
+            }
+          ]
+        },
+        "titel": "Factuur 2026-0141",
+        "van": "Noordduin Bouw"
+      }
+    ],
+    "vorm": 1
+  },
+  "mutation": {
+    "gezien": "een woord over wat er staat",
+    "knop": null,
+    "kop": [
+      {
+        "label": "Bedrijf",
+        "waarde": "Noordduin Verhuur"
+      },
+      {
+        "label": "Mutatie",
+        "waarde": "3921, geboekt"
+      },
+      {
+        "label": "Soort",
+        "waarde": "Factuur ontvangen"
+      }
+    ],
+    "melding": null,
+    "noten": [],
+    "opnieuw": {
+      "argumenten": {
+        "nr": 3921
+      },
+      "tool": "e_boekhouden__mutatie_tonen"
+    },
+    "titel": "Mutatie 3921",
+    "vel": [
+      {
+        "onder": [
+          "Factuur HE-26-4417 van 17 december 2026, betalen binnen 30 dagen",
+          "Hout voor de schutting aan de Zaagweg"
+        ],
+        "rechts": "€ 1.284,29",
+        "soort": "boven",
+        "titel": "Houthandel De Eik"
+      },
+      {
+        "kolommen": [
+          {
+            "naam": "Grootboek"
+          },
+          {
+            "naam": "Btw"
+          },
+          {
+            "naam": "Bedrag",
+            "rechts": true
+          }
+        ],
+        "rijen": [
+          {
+            "cellen": [
+              {
+                "klein": null,
+                "tekst": "7010 Inkoop materialen"
+              },
+              {
+                "tekst": "21%"
+              },
+              {
+                "tekst": "€ 1.011,40"
+              }
+            ]
+          },
+          {
+            "cellen": [
+              {
+                "klein": "Bezorgen op de bouwplaats",
+                "tekst": "4610 Vrachtkosten"
+              },
+              {
+                "tekst": "21%"
+              },
+              {
+                "tekst": "€ 50,00"
+              }
+            ]
+          }
+        ],
+        "soort": "tabel",
+        "voet": [
+          {
+            "cellen": [
+              {
+                "tekst": "Excl. btw"
+              },
+              {
+                "tekst": ""
+              },
+              {
+                "tekst": "€ 1.061,40"
+              }
+            ],
+            "vet": false
+          },
+          {
+            "cellen": [
+              {
+                "tekst": "Btw"
+              },
+              {
+                "tekst": ""
+              },
+              {
+                "tekst": "€ 222,89"
+              }
+            ],
+            "vet": false
+          },
+          {
+            "cellen": [
+              {
+                "tekst": "Totaal op 1600 Crediteuren"
+              },
+              {
+                "tekst": ""
+              },
+              {
+                "tekst": "€ 1.284,29"
+              }
+            ],
+            "vet": true
+          }
+        ]
+      }
+    ],
+    "vorm": 1
+  },
+  "not-made-anew": {
+    "gezien": "een woord over wat er staat",
+    "knop": null,
+    "kop": [
+      {
+        "label": "Bedrijf",
+        "waarde": "Noordduin Verhuur"
+      },
+      {
+        "label": "Voorstel",
+        "waarde": "4429, versie 2, wacht op je akkoord, tot 30 december 12:50"
+      },
+      {
+        "label": "Wat",
+        "waarde": "Inkoopfactuur boeken. Dit is later nog te wijzigen."
+      }
+    ],
+    "melding": {
+      "fout": false,
+      "tekst": "Dit voorstel kan zo niet worden uitgevoerd. Vraag je AI-client om het in te trekken."
+    },
+    "noten": [
+      {
+        "lezen": false,
+        "tekst": "De btw rekent e-Boekhouden uit. Dat bedrag is hier niet zeker, en staat er daarom niet bij."
+      }
+    ],
+    "opnieuw": {
+      "argumenten": {
+        "voorstel_id": 1
+      },
+      "tool": "e_boekhouden__voorstel_tonen"
+    },
+    "titel": "Voorstel 4429",
+    "vel": [
+      {
+        "rijen": [
+          {
+            "label": "Relatie",
+            "waarde": "Relatie 655 is er niet meer in e-Boekhouden."
+          }
+        ],
+        "soort": "let_op",
+        "tekst": "In e-Boekhouden is iets veranderd waardoor dit zo niet meer kan. Hieronder staat hoe het was.",
+        "titel": "Niet opnieuw te maken"
+      },
+      {
+        "rijen": [],
+        "soort": "let_op",
+        "tekst": "De laatste keer kon dit niet opnieuw worden opgebouwd.",
+        "titel": "Let op"
+      },
+      {
+        "onder": [
+          "Factuur KH-9981 van 20 december 2026, betalen binnen 14 dagen"
+        ],
+        "rechts": null,
+        "soort": "boven",
+        "titel": "Kraanbedrijf Hoogland"
+      },
+      {
+        "kolommen": [
+          {
+            "naam": "Grootboek"
+          },
+          {
+            "naam": "Btw"
+          },
+          {
+            "naam": "Bedrag",
+            "rechts": true
+          }
+        ],
+        "rijen": [
+          {
+            "cellen": [
+              {
+                "klein": null,
+                "tekst": "7020 Huur materieel"
+              },
+              {
+                "tekst": "BTW verlegd"
+              },
+              {
+                "tekst": "€ 640,00"
+              }
+            ]
+          }
+        ],
+        "soort": "tabel",
+        "voet": [
+          {
+            "cellen": [
+              {
+                "tekst": "Excl. btw"
+              },
+              {
+                "tekst": ""
+              },
+              {
+                "tekst": "€ 640,00"
+              }
+            ],
+            "vet": false
+          }
+        ]
+      },
+      {
+        "soort": "bestand",
+        "tekst": "KH-9981.heic, 2,2 MB. Komt na de boeking in het digitaal archief."
+      }
+    ],
+    "vorm": 1
+  },
+  "payment": {
+    "gezien": "een woord over wat er staat",
+    "knop": {
+      "onder": "Je krijgt één vraag met alle gegevens. Pas na je ja wordt er geboekt.",
+      "tekst": "Boeken in de chat",
+      "zin": "Ik drukte in de kaart op de knop bij voorstel 4425, versie 1. Roep nu één keer e_boekhouden__akkoord_opnieuw_vragen aan met voorstel_id 4425, zodat EB MCP mij de vraag hier stelt. Dit bericht is geen akkoord: alleen mijn antwoord op die vraag is dat. Is het intussen al uitgevoerd of veranderd, stop dan en zeg het me. Doe verder niets met dit voorstel."
+    },
+    "kop": [
+      {
+        "label": "Bedrijf",
+        "waarde": "Noordduin Verhuur"
+      },
+      {
+        "label": "Voorstel",
+        "waarde": "4425, wacht op je akkoord, tot 30 december 13:40"
+      },
+      {
+        "label": "Wat",
+        "waarde": "Betaalde factuur boeken. Dit is later nog te wijzigen."
+      }
+    ],
+    "melding": null,
+    "noten": [],
+    "opnieuw": {
+      "argumenten": {
+        "voorstel_id": 1
+      },
+      "tool": "e_boekhouden__voorstel_tonen"
+    },
+    "titel": "Voorstel 4425",
+    "vel": [
+      {
+        "rijen": [],
+        "soort": "let_op",
+        "tekst": "Factuur «HE-26-4390» is waarschijnlijk al betaald met mutatie 902 van 15-12-2026.",
+        "titel": "Let op"
+      },
+      {
+        "rijen": [],
+        "soort": "let_op",
+        "tekst": "eerst moet voorstel 4417 geboekt zijn, dat is factuur «HE-26-4417»",
+        "titel": "Let op"
+      },
+      {
+        "onder": [
+          "Van 22 december 2026"
+        ],
+        "rechts": "€ 1.784,29",
+        "soort": "boven",
+        "titel": "Houthandel De Eik en 1 andere"
+      },
+      {
+        "rijen": [
+          {
+            "label": "Van",
+            "waarde": "21 december 2026"
+          },
+          {
+            "label": "Bedrag",
+            "waarde": "€ −1.784,29"
+          },
+          {
+            "label": "Omschrijving",
+            "waarde": "HOUTHANDEL DE EIK 4417 4390"
+          }
+        ],
+        "soort": "feiten",
+        "titel": "Verwerkt deze bankregel"
+      },
+      {
+        "kolommen": [
+          {
+            "naam": "Betaalt"
+          },
+          {
+            "naam": "Bedrag",
+            "rechts": true
+          }
+        ],
+        "rijen": [
+          {
+            "cellen": [
+              {
+                "klein": "Factuur HE-26-4417, relatie 812",
+                "tekst": "Houthandel De Eik"
+              },
+              {
+                "tekst": "€ 1.284,29"
+              }
+            ]
+          },
+          {
+            "cellen": [
+              {
+                "klein": "Factuur HE-26-4390, relatie 1093",
+                "tekst": "Houthandel De Eik"
+              },
+              {
+                "tekst": "€ 500,00"
+              }
+            ]
+          }
+        ],
+        "soort": "tabel",
+        "voet": [
+          {
+            "cellen": [
+              {
+                "tekst": "Totaal op 1010 Bank"
+              },
+              {
+                "tekst": "€ 1.784,29"
+              }
+            ],
+            "vet": true
+          }
+        ]
+      }
+    ],
+    "vorm": 1
+  },
+  "unknown": {
+    "gezien": "een woord over wat er staat",
+    "knop": null,
+    "kop": [
+      {
+        "label": "Bedrijf",
+        "waarde": "Duinzicht Beheer"
+      },
+      {
+        "label": "Voorstel",
+        "waarde": "4386, niet bekend of het is uitgevoerd"
+      },
+      {
+        "label": "Wat",
+        "waarde": "Uitgave boeken. Dit is later nog te wijzigen."
+      }
+    ],
+    "melding": {
+      "fout": true,
+      "tekst": "De wijziging is naar e-Boekhouden gestuurd, maar er kwam geen duidelijk antwoord, dus of zij is uitgevoerd is onbekend (Geen verbinding met e-Boekhouden). Kijk eerst in e-Boekhouden bij de mutaties, op de datum en het bedrag, en of een bankregel die erbij hoorde nog openstaat, voordat iemand het opnieuw laat doen."
+    },
+    "noten": [
+      {
+        "lezen": false,
+        "tekst": "De btw rekent e-Boekhouden uit. Dat bedrag is hier niet zeker, en staat er daarom niet bij."
+      }
+    ],
+    "opnieuw": {
+      "argumenten": {
+        "voorstel_id": 1
+      },
+      "tool": "e_boekhouden__voorstel_tonen"
+    },
+    "titel": "Voorstel 4386",
+    "vel": [
+      {
+        "onder": [
+          "Van 21 december 2026"
+        ],
+        "rechts": "€ 38,40",
+        "soort": "boven",
+        "titel": "Bakkerij Zonneveld"
+      },
+      {
+        "rijen": [
+          {
+            "label": "Van",
+            "waarde": "21 december 2026"
+          },
+          {
+            "label": "Bedrag",
+            "waarde": "€ −38,40"
+          },
+          {
+            "label": "Omschrijving",
+            "waarde": "BAKKERIJ ZONNEVELD DUINZICHT"
+          }
+        ],
+        "soort": "feiten",
+        "titel": "Verwerkt deze bankregel"
+      },
+      {
+        "kolommen": [
+          {
+            "naam": "Grootboek"
+          },
+          {
+            "naam": "Btw"
+          },
+          {
+            "naam": "Bedrag incl. btw",
+            "rechts": true
+          }
+        ],
+        "rijen": [
+          {
+            "cellen": [
+              {
+                "klein": null,
+                "tekst": "4550 Kantinekosten"
+              },
+              {
+                "tekst": "9%"
+              },
+              {
+                "tekst": "€ 38,40"
+              }
+            ]
+          }
+        ],
+        "soort": "tabel",
+        "voet": [
+          {
+            "cellen": [
+              {
+                "tekst": "Totaal op 1010 Bank"
+              },
+              {
+                "tekst": ""
+              },
+              {
+                "tekst": "€ 38,40"
+              }
+            ],
+            "vet": true
+          }
+        ]
+      }
+    ],
+    "vorm": 1
+  },
+  "unreadable": {
+    "gezien": "een woord over wat er staat",
+    "knop": null,
+    "kop": [
+      {
+        "label": "Bedrijf",
+        "waarde": "onbekend"
+      },
+      {
+        "label": "Voorstel",
+        "waarde": "4379, niet bekend of het is uitgevoerd"
+      }
+    ],
+    "melding": {
+      "fout": true,
+      "tekst": "EB MCP stopte terwijl deze wijziging liep, en de bestanden ervan zijn niet meer te lezen. Er kan iets zijn veranderd. Kijk in e-Boekhouden wat er is gewijzigd rond het moment dat EB MCP stopte. Dat kan eerder zijn dan de tijd die erbij staat."
+    },
+    "noten": [],
+    "opnieuw": {
+      "argumenten": {
+        "voorstel_id": 1
+      },
+      "tool": "e_boekhouden__voorstel_tonen"
+    },
+    "titel": "Voorstel 4379",
+    "vel": [
+      {
+        "soort": "tekst",
+        "tekst": "Een wijziging die EB MCP niet meer kan lezen"
+      }
+    ],
+    "vorm": 1
+  },
+  "words": {
+    "gezien": "een woord over wat er staat",
+    "knop": {
+      "onder": "Je krijgt één vraag met alle gegevens. Pas na je ja wordt het uitgevoerd.",
+      "tekst": "Uitvoeren in de chat",
+      "zin": "Ik drukte in de kaart op de knop bij voorstel 4431, versie 1. Roep nu één keer e_boekhouden__akkoord_opnieuw_vragen aan met voorstel_id 4431, zodat EB MCP mij de vraag hier stelt. Dit bericht is geen akkoord: alleen mijn antwoord op die vraag is dat. Is het intussen al uitgevoerd of veranderd, stop dan en zeg het me. Doe verder niets met dit voorstel."
+    },
+    "kop": [
+      {
+        "label": "Bedrijf",
+        "waarde": "Noordduin Bouw"
+      },
+      {
+        "label": "Voorstel",
+        "waarde": "4431, wacht op je akkoord, tot 30 december 11:10"
+      },
+      {
+        "label": "Wat",
+        "waarde": "Een ingrijpende wijziging. Dit is niet terug te draaien."
+      }
+    ],
+    "melding": null,
+    "noten": [],
+    "opnieuw": {
+      "argumenten": {
+        "voorstel_id": 1
+      },
+      "tool": "e_boekhouden__voorstel_tonen"
+    },
+    "titel": "Voorstel 4431",
+    "vel": [
+      {
+        "rijen": [],
+        "soort": "let_op",
+        "tekst": "Betalingen aan deze relatie gaan voortaan naar het nieuwe IBAN.",
+        "titel": "Let op"
+      },
+      {
+        "rijen": [],
+        "soort": "let_op",
+        "tekst": "Dezelfde wijziging is gisteren naar e-Boekhouden gegaan zonder duidelijk antwoord. Kijk eerst of het IBAN al anders is.",
+        "titel": "Let op"
+      },
+      {
+        "rijen": [
+          {
+            "label": "Relatie",
+            "waarde": "377 «Steigerverhuur Hoog en Droog»",
+            "was": null
+          },
+          {
+            "label": "IBAN",
+            "waarde": "«NL00 VOOR 0000 0000 02»",
+            "was": "«NL00 VOOR 0000 0000 01»"
+          }
+        ],
+        "soort": "feiten",
+        "titel": "Relatie wijzigen: Steigerverhuur Hoog en Droog"
+      }
+    ],
+    "vorm": 1
+  }
+}
