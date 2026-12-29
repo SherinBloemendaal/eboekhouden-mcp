@@ -276,8 +276,8 @@ async fn proposals_have_the_shapes_of_the_contract() {
     assert_eq!(words["about"], "Houthandel De Eik");
     assert_eq!(words["what"], "Nieuw telefoonnummer");
     let theirs = example("proposal-words");
-    let what = theirs["what"].as_str().unwrap().replace(['«', '»'], "");
-    assert_eq!(theirs["about"], what, "the same there");
+    assert_eq!(theirs["about"], "Steigerverhuur Hoog en Droog");
+    assert_eq!(theirs["what"], "Nieuw IBAN", "the same there");
     // And so it is in the history.
     open.call("DELETE", &Open::no(words)).await.json();
     let ended = open.get("/history").await["items"][0].clone();
