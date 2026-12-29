@@ -846,3 +846,72 @@ async fn a_right_that_goes_holds_every_request() {
         assert!(!why.contains("Er is niets"), "{tool}: {why}");
     }
 }
+
+/// The answer to a group falls away: it may have gone, so it does not say beside that that nothing went. Not for the first group, and not after one of
+/// which e-Boekhouden said that none went.
+#[tokio::test]
+async fn an_answer_that_falls_away_is_not_none() {
+    for before in [0, 1] {
+        let (fake, call) = twelve().await;
+        let cut = json!({"__cut": true});
+        match before {
+            0 => fake.answer("POST OpenPost/aanmaning", cut),
+            _ => {
+                fake.answer(
+                    "POST OpenPost/aanmaning",
+                    json!({"sendEmails": 0, "noEmail": 5}),
+                );
+                fake.meanwhile("POST OpenPost/aanmaning", 1, "POST OpenPost/aanmaning", cut);
+            }
+        }
+        let id = fake.talk().await.call(REMINDER, call).await.id();
+        assert!(fake.state.approvals.decide(id, true, now_ms()));
+        let ended = fake.ended(id).await;
+        assert_eq!(went_to(&fake).len(), before + 1);
+        assert_eq!(ended.status, Status::Unknown, "{ended:?}");
+        let why = format!("{:?} {:?}", ended.error, ended.note);
+        assert!(why.contains("mogelijk verstuurd"), "{before}: {why}");
+        assert!(
+            !why.contains("Verstuurd voor de facturen: geen"),
+            "{before}: {why}"
+        );
+        assert_eq!(why.contains("Niet verstuurd, want"), before == 1, "{why}");
+    }
+}
+
+/// All groups were taken, and of one e-Boekhouden says that fewer went than there are: then the outcome says that it is not known which.
+#[tokio::test]
+async fn fewer_than_there_are_is_said_when_all_is_done() {
+    for (sent, none, says) in [(5, 0, false), (3, 0, true), (4, 1, true)] {
+        let (fake, call) = twelve().await;
+        fake.answer(
+            "POST OpenPost/aanmaning",
+            json!({"sendEmails": sent, "noEmail": none}),
+        );
+        // The last one is of two relaties, and goes whole.
+        fake.meanwhile(
+            "POST OpenPost/aanmaning",
+            1,
+            "POST OpenPost/aanmaning",
+            json!({"sendEmails": 5, "noEmail": 0}),
+        );
+        let id = fake.talk().await.call(REMINDER, call).await.id();
+        assert!(fake.state.approvals.decide(id, true, now_ms()));
+        assert_eq!(fake.ended(id).await.status, Status::Done);
+        let detail = fake.state.approvals.get(id).unwrap();
+        let result = detail.result.clone().unwrap().to_string();
+        let first = "«F001» van «Klant 1», «F002» van «Klant 2»";
+        assert_eq!(
+            result.contains(&format!("Onbekend welke wel en welke niet: {first}")),
+            says,
+            "{result}"
+        );
+        assert!(!result.contains("«F006»"), "{result}");
+        let note = detail.record.note.unwrap_or_default();
+        assert_eq!(
+            note.contains("Onbekend welke"),
+            says,
+            "{sent} {none}: {note}"
+        );
+    }
+}

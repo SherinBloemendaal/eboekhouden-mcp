@@ -186,7 +186,8 @@ pub fn hide(value: &Value, instead: &dyn Fn(&str) -> String) -> Value {
             if let [Value::String(name), held @ Value::String(_)] = &pair[..]
                 && name_of(name) == Some(Of::Secret) =>
         {
-            json!([name, replaced(held)])
+            // The name can be a whole text, with a secret of its own in it.
+            json!([hide_in(name, instead), replaced(held)])
         }
         Value::Array(items) => Value::Array(items.iter().map(|item| hide(item, instead)).collect()),
         Value::String(text) => Value::String(hide_in(text, instead)),
@@ -642,6 +643,19 @@ mod tests {
     thread_local! {
         /// How much the search looked at.
         pub(super) static WORK: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// Two texts beside each other are taken for a name and what it holds, and the first can have a secret in it as well.
+    #[test]
+    fn of_two_texts_both_are_looked_at() {
+        let hidden = plain(&json!(["Beheer, wachtwoord: Zomer-2026!", "nog iets"]));
+        assert!(!hidden.to_string().contains("Zomer-2026"), "{hidden}");
+        assert_eq!(
+            plain(&json!(["password", "Zomer-2026!"])),
+            json!(["password", HIDDEN])
+        );
+        let ordinary = json!(["zoeken", "bakker"]);
+        assert_eq!(plain(&ordinary), ordinary);
     }
 
     #[test]

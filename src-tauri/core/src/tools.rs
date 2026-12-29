@@ -4036,7 +4036,8 @@ impl EbMcp {
                             Ok(&value),
                             missed(&value["data"])
                                 .or_else(|| afschrift::missed(&value["data"]))
-                                .or_else(|| not_sent_to_bank(&value["data"])),
+                                .or_else(|| not_sent_to_bank(&value["data"]))
+                                .or_else(|| not_all_were_sent(&value["data"])),
                             now,
                         ),
                     }
@@ -5220,6 +5221,13 @@ fn nobody_knows(message: &str) -> String {
     format!(
         "De wijziging is naar e-Boekhouden gestuurd, maar er kwam geen duidelijk antwoord, dus of zij is uitgevoerd is onbekend ({message})."
     )
+}
+
+/// Of reminders in groups that all were taken: whom it did not reach, or perhaps not (`open_posten_acties::niet_alle`).
+fn not_all_were_sent(data: &Value) -> Option<String> {
+    let sent = data.get("uitkomst").and_then(Value::as_str) == Some("verstuurd");
+    let told = data.get("voor_de_gebruiker").filter(|_| sent)?;
+    told.as_str().map(str::to_owned)
 }
 
 /// What did not come of a payment file that was made and should have gone to the bank (`naar_bank`): it was

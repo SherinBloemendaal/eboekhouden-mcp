@@ -782,6 +782,10 @@
      "bedrijf": "Klant 7",
      "email": "klant7@voorbeeld.example",
      "id": 107
+    },
+    "POST OpenPost/aanmaning": {
+     "noEmail": 0,
+     "sendEmails": 5
     }
    },
    "args": {

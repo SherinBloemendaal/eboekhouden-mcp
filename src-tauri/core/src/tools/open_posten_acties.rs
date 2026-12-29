@@ -20,9 +20,9 @@ use built::{
     Ontvanger, Post, TWEE_POSTEN, Tegenrekening, WasGelezen, aanmaning, accountant, afboeken,
     afgeboekt, antwoord_onderwerp, berichten_actie, betaalbestand, betaalbestand_gemaakt,
     check_wanted, controle_aanvraag, controle_beoordeling, field, file_pays, find_posten,
-    herinneringen_gestopt, ing_verzending, is_accountant, moment, naar_ing, nog_zoals_voorgesteld,
-    payments, pick_tegenrekening, relatie_ids, rows, text, verrekend, verrekenen,
-    verrekening_onbekend, verzonden,
+    herinneringen_gestopt, ing_verzending, is_accountant, moment, naar_ing, niet_alle,
+    nog_zoals_voorgesteld, payments, pick_tegenrekening, relatie_ids, rows, text, verrekend,
+    verrekenen, verrekening_onbekend, verzonden,
 };
 
 /// The tools of this part that only read.
@@ -442,7 +442,15 @@ impl EbMcp {
         }
         let sum = |of: fn(&Groep) -> u64| weg.iter().map(of).sum::<u64>();
         let all = json!({"sendEmails": sum(|g| g.verstuurd), "noEmail": sum(|g| g.zonder)});
-        verzonden(&all).map_err(|why| run.said_no(&all, why))
+        let mut done = verzonden(&all).map_err(|why| run.said_no(&all, why))?;
+        let not_all = niet_alle(seen.posten, &groepen, &weg);
+        if !not_all.is_empty() {
+            done["let_op"] = json!(not_all.join(" "));
+            // He has no tools.
+            done["voor_de_gebruiker"] =
+                json!(not_all.join(" ").replace(" (aanmaning_historie)", ""));
+        }
+        Ok(done)
     }
 
     /// Whether the signed-in user is an accountant, from `POST auth`: the check e-Boekhouden's own app makes at
@@ -504,7 +512,7 @@ const STANDS_THERE: &str = "Er is niets betaald, en de facturen staan nog open. 
 #[tool_router(router = open_posten_acties_router, vis = "pub(super)")]
 impl EbMcp {
     #[tool(
-        description = "Een herinnering of aanmaning per e-mail versturen vanuit e-Boekhouden, voor één of meer open posten van debiteuren (uit open_posten), zoals Aanmanen per e-mail op de open posten in e-Boekhouden. De tekst komt uit een aanmaansjabloon per e-mail (sjablonen met soort aanmaan; maak er een met sjabloon_toevoegen); e-Boekhouden vult de codes per relatie en factuur in en kiest zelf naar welk e-mailadres van de relatie de mail gaat. Dit verstuurt echte e-mail en is niet terug te draaien. De gebruiker moet dit altijd goedkeuren in EB MCP en ziet daar de relaties met de e-mailadressen die EB MCP van ze kent, het sjabloon met onderwerp en tekst, en de facturen met hun openstaande bedragen. Geef per aanroep hoogstens 25 relaties: EB MCP leest elke relatie eerst, en bij meer duurt dat langer dan een minuut, waarna sommige AI-clients de aanroep afbreken. Aan meer dan vijf relaties gaan ze in groepen, onder dat ene akkoord; stopt het onderweg, dan zegt het antwoord welke er weg zijn. Is de uitkomst onbekend, kijk dan eerst met aanmaning_historie of de herinnering al is verstuurd voordat je het opnieuw probeert. Vraagt de wijziging akkoord, dan komt er status wacht met een voorstel_id terug: de wijziging gaat door zodra de gebruiker in EB MCP goedkeurt, akkoord_status geeft later de uitkomst, en je kunt intussen verder met ander werk. Doe de aanroep dan niet opnieuw. Heeft de gebruiker wachten in de aanroep aangezet, dan blijft de aanroep eerst hooguit een paar minuten open en geeft hij de uitkomst zelf als de gebruiker in die tijd beslist.",
+        description = "Een herinnering of aanmaning per e-mail versturen vanuit e-Boekhouden, voor één of meer open posten van debiteuren (uit open_posten), zoals Aanmanen per e-mail op de open posten in e-Boekhouden. De tekst komt uit een aanmaansjabloon per e-mail (sjablonen met soort aanmaan; maak er een met sjabloon_toevoegen); e-Boekhouden vult de codes per relatie en factuur in en kiest zelf naar welk e-mailadres van de relatie de mail gaat. Dit verstuurt echte e-mail en is niet terug te draaien. De gebruiker moet dit altijd goedkeuren in EB MCP en ziet daar de relaties met de e-mailadressen die EB MCP van ze kent, het sjabloon met onderwerp en tekst, en de facturen met hun openstaande bedragen. Advies, geen grens: vraag het per aanroep voor hoogstens 25 relaties. EB MCP leest elke relatie eerst, en bij meer duurt dat langer dan een minuut, waarna sommige AI-clients de aanroep afbreken. Aan meer dan vijf relaties gaan ze in groepen, onder dat ene akkoord; stopt het onderweg, dan zegt het antwoord welke er weg zijn. Is de uitkomst onbekend, kijk dan eerst met aanmaning_historie of de herinnering al is verstuurd voordat je het opnieuw probeert. Vraagt de wijziging akkoord, dan komt er status wacht met een voorstel_id terug: de wijziging gaat door zodra de gebruiker in EB MCP goedkeurt, akkoord_status geeft later de uitkomst, en je kunt intussen verder met ander werk. Doe de aanroep dan niet opnieuw. Heeft de gebruiker wachten in de aanroep aangezet, dan blijft de aanroep eerst hooguit een paar minuten open en geeft hij de uitkomst zelf als de gebruiker in die tijd beslist.",
         annotations(
             title = "Herinnering versturen",
             read_only_hint = false,
