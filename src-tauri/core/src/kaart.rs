@@ -840,7 +840,7 @@ fn paper(invoice: &Value, to: Option<&str>, from: Option<&str>) -> (Value, bool)
         "soort": "papier", "titel": number, "van": from, "feiten": facts,
         "tabel": {"kolommen": columns, "rijen": rows}, "som": sums, "onder": [],
     });
-    (paper, comes_to.is_none() || holds)
+    (paper, comes_to.is_none() || total.is_none() || holds)
 }
 
 /// A quantity as e-Boekhouden has it ("1.5") times whole cents, when that is a whole number of cents.
@@ -1473,6 +1473,8 @@ fn all_as_text(card: &Value) -> String {
         }
     }
     facts(&card["kop"], &mut out);
+    // Before what can be cut: that it cannot be done, or how it ended.
+    out.extend(text_of(&card["melding"], "tekst").map(readable::below));
     for block in list(&card["vel"]) {
         out.push(String::new());
         let title = text(&block["titel"]);
@@ -1546,7 +1548,6 @@ fn all_as_text(card: &Value) -> String {
     }
     out.push(String::new());
     out.extend(list(&card["noten"]).iter().map(|one| text(&one["tekst"])));
-    out.extend(text_of(&card["melding"], "tekst").map(str::to_owned));
     out.join("\n").trim().to_owned()
 }
 

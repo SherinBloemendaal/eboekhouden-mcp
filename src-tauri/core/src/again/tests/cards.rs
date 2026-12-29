@@ -465,16 +465,31 @@ async fn a_payment_and_a_kostenplaats_that_are_booked() {
     fake.answer(
         "GET mutatie/nr/3911/model",
         json!({
-            "mutatie": {"nr": 3911, "soort": 6, "datum": "2026-11-06T00:00:00", "rekening": 11, "omschrijving": "Parkeren", "inEx": "IN"},
+            "mutatie": {"nr": 3911, "soort": 6, "relatieId": 900, "datum": "2026-11-06T00:00:00", "rekening": 11, "omschrijving": "Parkeren", "inEx": "IN"},
             "mutatieRegels": [{"index": 0, "tegenRekening": 45, "btwCode": "GEEN", "bedrag": 12.34, "kostenplaats": 502}]
         }),
     );
     with_kostenplaats(&fake);
     let (card, _) = talk.card("mutatie_tonen", json!({"nr": 3911})).await;
     let more = rows_of(&card, "Verder");
+    // It has a relatie although its kind takes none.
     assert!(
-        more.len() == 1 && more[0].1.contains("kostenplaats «Noord»"),
+        more.contains(&("Relatie".to_owned(), "900 «Bakkerij Jansen»".to_owned())),
         "{more:?}"
+    );
+    assert!(
+        more.len() == 2 && more[0].1.contains("kostenplaats «Noord»"),
+        "{more:?}"
+    );
+    fake.answer(
+        "GET mutatie/nr/1/model",
+        json!({"mutatie": {"nr": 1, "soort": 0}, "mutatieRegels": []}),
+    );
+    let opening = talk.call("mutatie_tonen", json!({"nr": 1})).await;
+    assert!(
+        opening.error && opening.text.contains("kan deze kaart niet tonen"),
+        "{}",
+        opening.text
     );
 }
 

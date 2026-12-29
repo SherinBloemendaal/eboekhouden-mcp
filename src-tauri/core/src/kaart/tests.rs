@@ -278,6 +278,23 @@ fn an_invoice_with_two_rates_adds_up() {
     assert!(!card["noten"].to_string().contains("komt hier niet uit"));
 }
 
+/// e-Boekhouden writes 0 for a total it does not have: then nothing is held against it.
+#[test]
+fn a_total_that_is_not_known_is_no_discount() {
+    let mut invoice = example("mail")["mail"]["invoice"].clone();
+    invoice["total"] = Value::Null;
+    let card = factuur("Noordduin Bouw", &invoice, None, None, None);
+    assert!(
+        !card["noten"].to_string().contains("komt hier niet uit"),
+        "{}",
+        card["noten"]
+    );
+    assert_eq!(list(&blocks(&card, "papier")[0]["som"]).len(), 0);
+    invoice["total"] = json!("300000");
+    let card = factuur("Noordduin Bouw", &invoice, None, None, None);
+    assert!(card["noten"].to_string().contains("komt hier niet uit"));
+}
+
 /// A discount, a part of a cent, two rates: the lines do not come to the total by what is known here, so nothing is worked out of them.
 #[test]
 fn an_invoice_that_does_not_add_up_has_only_its_total() {

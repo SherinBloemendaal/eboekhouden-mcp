@@ -269,7 +269,7 @@ impl EbMcp {
             let ids = write::relaties_van(None, None, Some(&model));
             // One that is gone by now has its number, and stops nothing.
             books.relaties = self.relatie_namen(&run, &ids, &ids).await?;
-            if write::has_kostenplaats(&model) {
+            if write::model_has_kostenplaats(&model) {
                 books.kostenplaatsen = self.mutatie_kostenplaatsen(&run, false, true).await?;
             }
             write::booked(&model, &books)?.ok_or_else(|| {
