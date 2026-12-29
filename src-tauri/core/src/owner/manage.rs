@@ -34,12 +34,7 @@ fn on_since(data: &Path) -> Result<Option<u64>, String> {
     let text = match std::fs::read(file(data)) {
         Ok(text) => text,
         Err(why) if why.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(why) => {
-            return Err(format!(
-                "De datamap {} is met deze gebruiker niet te lezen ({why}). Geef de opdracht als de gebruiker van de server.",
-                data.display()
-            ));
-        }
+        Err(why) => return Err(not_read(data, why)),
     };
     let switch = serde_json::from_slice::<Switch>(&text).ok();
     Ok(switch
@@ -94,15 +89,29 @@ pub fn status(data: &Path) -> Result<Stands, String> {
 
 /// From the next call on. Refused when a yes could not be checked: it would seem on, and Gideon would say that it is off.
 pub fn on(data: &Path) -> Result<(), String> {
+    on_with(data, &Checker::of_root().program)
+}
+
+fn on_with(data: &Path, program: &Path) -> Result<(), String> {
     // The server makes its folder, for itself alone.
-    if !data.is_dir() {
-        return Err(format!(
-            "Er is nog geen datamap in {}. Start de server eerst een keer.",
-            data.display()
-        ));
+    if let Err(why) = std::fs::metadata(data) {
+        return Err(match why.kind() {
+            std::io::ErrorKind::NotFound => format!(
+                "Er is nog geen datamap in {}. Start de server eerst een keer.",
+                data.display()
+            ),
+            _ => not_read(data, why),
+        });
     }
-    is_sure(&Checker::of_root().program)?;
+    is_sure(program)?;
     write(data)
+}
+
+fn not_read(data: &Path, why: std::io::Error) -> String {
+    format!(
+        "De datamap {} is met deze gebruiker niet te lezen ({why}). Geef de opdracht als de gebruiker van de server.",
+        data.display()
+    )
 }
 
 fn write(data: &Path) -> Result<(), String> {
@@ -228,8 +237,14 @@ mod tests {
                 .unwrap_err()
                 .contains("install-gideon")
         );
-        let program = super::apart(&dir.0).checker.program;
-        assert_eq!(program, Checker::of_root().program);
+        let real = super::apart(&dir.0);
+        assert_eq!(real.checker.program, Checker::of_root().program);
+        // As on a computer without Gideon, where the tests run.
+        assert_eq!((real.on)(), is_sure(&real.checker.program).is_ok());
+        // It is not switched on with such a program, and stays off.
+        off(&dir.0).unwrap();
+        assert!(on_with(&dir.0, &program).is_err());
+        assert_eq!(on_since(&dir.0), Ok(None));
     }
 
     /// Before the server ran once there is no folder, and none is made that others can open.
@@ -239,5 +254,15 @@ mod tests {
         let data = dir.0.join("data");
         assert!(on(&data).unwrap_err().contains("Start de server"));
         assert!(!data.exists());
+        // One of somebody else is there, and cannot be looked into.
+        std::fs::create_dir(&data).unwrap();
+        let mode = |mode| {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&dir.0, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        mode(0o000);
+        let said = on(&data).unwrap_err();
+        mode(0o700);
+        assert!(said.contains("de gebruiker van de server"), "{said}");
     }
 }

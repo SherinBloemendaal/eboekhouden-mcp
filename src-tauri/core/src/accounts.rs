@@ -556,6 +556,13 @@ impl AccountStore {
         })
     }
 
+    /// Does this when the account is in the list as it is on the disk, and lets nobody change that meanwhile. `None`: it is not.
+    pub fn if_there<T>(&self, id: Uuid, then: impl FnOnce() -> T) -> Result<Option<T>, String> {
+        let _alone = self.alone()?;
+        self.read_again()?;
+        Ok(self.get(id).is_some().then(then))
+    }
+
     fn change_one(
         &self,
         id: Uuid,

@@ -250,7 +250,8 @@ async fn carry_out(state: Arc<AppState>, taken: Taken) -> Value {
     })
     .await;
     if ended.outcome == Came::Done {
-        log::info!("the account {id:?} was taken away on a yes in Gideon, given on {device}");
+        let id = id.unwrap_or_default();
+        log::info!("the account {id} was taken away on a yes in Gideon, given on {device}");
         let _ = state.events.send(AppEvent::SessionsChanged);
         let _ = state.events.send(AppEvent::ApprovalsChanged);
     }
@@ -264,20 +265,23 @@ fn take_away(state: &AppState, id: Uuid, taken: &Taken) -> Ended {
     let (Some(yeses), Some(data)) = (state.yeses(), state.data()) else {
         return Ended::not_done("other");
     };
-    if let Err(why) = to_go(data, |ids| ids.push(id)) {
-        log::error!("{id} was not taken away, since that could not be written down: {why}");
-        return Ended::not_done("cannot_keep");
-    }
-    // Why it was not begun. Nothing as long as nobody looked, or when there was nothing against it.
+    // Why it was not begun, and whether it was.
     let mut lost = None;
     let mut begun = false;
     let gone = state.change_accounts(|accounts| {
         let gone = accounts.remove_when(id, |account| {
+            // Under the lock of the list, as whoever strikes it off: another yes to the same company could else take this one away.
+            to_go(data, |ids| ids.push(id))?;
             let held = state.approvals.hold(id);
             let still = yeses.still(taken, &says(state, taken.form(), account, &held));
             lost = in_the_way(&held).or(still.err().map(|lost| lost.word()));
             begun = lost.is_none();
-            begun.then_some(held).ok_or_else(String::new)
+            if begun {
+                return Ok(held);
+            }
+            drop(held);
+            to_go(data, |ids| ids.retain(|one| *one != id))?;
+            Err(String::new())
         });
         // It is on the disk by now, and nothing of it could begin since it was looked at.
         gone.map(|(account, held)| (account, held.refuse_all(now_ms())))
@@ -313,27 +317,30 @@ fn not_gone(
     begun: bool,
     why: &str,
 ) -> Ended {
+    if let Some(lost) = lost {
+        return Ended::not_done(lost);
+    }
+    if !begun && state.accounts.get(id).is_none() {
+        return Ended::not_done("not_there");
+    }
+    log::error!("{id} was not taken away: {why}");
     if begun {
-        log::error!("{id} was not taken away: {why}");
         // The new list can be there all the same, when only the last step of writing it failed. Then nobody knows whether it is still
         // there after the power went, so the password waits for the next start (`finish`).
         let there = state
             .read_accounts_again()
-            .map(|()| state.accounts.get(id).is_some());
+            .and_then(|()| stays(data, &state.accounts, id));
         if there != Ok(true) {
             return Ended::NOT_KNOWN;
         }
     }
-    let is_there = state.accounts.get(id).is_some();
-    // Of one that is gone a password can still have to go, by the yes before this one.
-    if is_there && let Err(why) = to_go(data, |ids| ids.retain(|one| *one != id)) {
-        log::warn!("{id} stays, and it still stands among the passwords that have to go: {why}");
-    }
-    Ended::not_done(match lost {
-        Some(lost) => lost,
-        None if is_there => "cannot_keep",
-        None => "not_there",
-    })
+    Ended::not_done("cannot_keep")
+}
+
+/// Strikes off that the password of a company has to go when it is in the list, under the lock of that. Whether it is.
+fn stays(data: &Path, accounts: &AccountStore, id: Uuid) -> Result<bool, String> {
+    let struck = accounts.if_there(id, || to_go(data, |ids| ids.retain(|one| *one != id)))?;
+    struck.map_or(Ok(false), |struck| struck.map(|()| true))
 }
 
 /// Takes the password away, and strikes it off once it is gone.
@@ -398,9 +405,10 @@ pub fn finish(data: &Path, accounts: &AccountStore) {
         }
     };
     for id in ids {
-        let done = match accounts.get(id) {
-            Some(_) => to_go(data, |ids| ids.retain(|one| *one != id)),
-            None => forget(data, id),
+        let done = match stays(data, accounts, id) {
+            Ok(true) => Ok(()),
+            Ok(false) => forget(data, id),
+            Err(why) => Err(why),
         };
         if let Err(why) = done {
             log::warn!("the password of {id}, which was taken away, is still there: {why}");

@@ -413,7 +413,10 @@ impl AppState {
     /// without. After the settings that say how a change is asked: they count for what waits.
     pub fn take_up(&self, data: &std::path::Path) {
         self.clock.open(data);
-        crate::owner::away::finish(data, &self.accounts);
+        // Only a server takes companies away so, and the app does not know its store of passwords.
+        if self.headless() {
+            crate::owner::away::finish(data, &self.accounts);
+        }
         // From here on it can be said when old contents begin to go.
         self.clock.see(now_ms());
         self.approvals.check_accounts(

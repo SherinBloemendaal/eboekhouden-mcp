@@ -431,8 +431,21 @@ async fn what_fails_halfway_is_said() {
     crate::owner::away::finish(&dir, &state.accounts);
     assert!(!open.password_is_gone());
     std::fs::rename(&elsewhere, &list).unwrap();
-    // Every start does it.
-    state.take_up(&dir);
+    // Every start of a server does it. The app with windows does not know where that keeps its passwords.
+    let starts = |server: bool| {
+        let state = AppState::new(
+            crate::accounts::AccountStore::open(&dir).unwrap(),
+            crate::ebapi::EbClient::new(&open.fake.base),
+            Arc::<crate::state::testing::FakeJar>::default(),
+        );
+        if server {
+            state.set_headless();
+        }
+        state.take_up(&dir);
+    };
+    starts(false);
+    assert!(!open.password_is_gone() && note.exists());
+    starts(true);
     assert!(open.password_is_gone() && !note.exists());
 }
 
@@ -462,6 +475,29 @@ async fn a_list_that_is_not_sure_to_be_kept_is_not_known() {
     crate::owner::away::finish(&data, &state.accounts);
     assert!(open.password_is_gone());
     std::fs::remove_dir_all(&data).unwrap();
+}
+
+/// Two yeses at one moment, of which one is to what is not so any more: it does not strike off the note of the other.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_at_once_leave_the_note() {
+    for _ in 0..12 {
+        let open = open(fake().await, true).await;
+        let (state, id) = (&open.fake.state, open.fake.account.id);
+        crate::creds::NOT_FORGOTTEN.lock().unwrap().push(id);
+        let old = open.away().await;
+        let set = |mut rights: Rights| {
+            rights.send = Level::Off;
+            Ok(rights)
+        };
+        state
+            .change_accounts(|all| all.set_rights(id, set))
+            .unwrap();
+        let new = open.away().await;
+        let (one, other) = tokio::join!(open.yes_away(&new), open.yes_away(&old));
+        assert_eq!(came(&one), ("done", Some("password_left")));
+        assert_eq!(came(&other).0, "not_done");
+        assert!(open.fake.dir.join("passwords-to-go.json").exists());
+    }
 }
 
 /// What is of another company neither stops it nor goes with it, and a note that is damaged stops nothing.
