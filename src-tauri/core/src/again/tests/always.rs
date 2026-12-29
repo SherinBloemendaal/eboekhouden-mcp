@@ -201,3 +201,41 @@ async fn a_word_in_the_chat_does_not_let_it_go() {
     );
     assert!(fake.sent().is_empty(), "{:?}", fake.sent());
 }
+
+/// To whom it mails later is not to be seen: then there is nothing to say yes to. When it stops mailing by itself there is.
+#[tokio::test]
+async fn one_that_mails_somebody_unseen_is_refused() {
+    let (fake, call) = example_with(Rights::ASK, "abonnement_wijzigen", 4).await;
+    let relatie: Vec<String> = fake
+        .answers
+        .lock()
+        .unwrap()
+        .keys()
+        .filter(|key| key.starts_with("GET relatie/"))
+        .cloned()
+        .collect();
+    for key in &relatie {
+        fake.answer(key, json!({"__status": 403}));
+    }
+    let talk = fake.talk().await;
+    let said = talk.call("abonnement_wijzigen", call.clone()).await;
+    assert!(
+        said.error && said.text.contains("aan wie is niet te laten zien"),
+        "{}",
+        said.text
+    );
+    assert!(fake.state.approvals.list().is_empty() && fake.sent().is_empty());
+    // Neither does one that is put on hold.
+    for less in [
+        json!({"automatisch": false}),
+        json!({"niet_factureren": true}),
+    ] {
+        let mut call = json!({"id": call["id"]});
+        call.as_object_mut()
+            .unwrap()
+            .extend(less.as_object().unwrap().clone());
+        let said = talk.call("abonnement_wijzigen", call).await;
+        assert!(!said.error, "{less}: {}", said.text);
+        fake.state.approvals.decide(said.id(), false, now_ms());
+    }
+}

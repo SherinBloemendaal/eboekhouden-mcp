@@ -91,7 +91,7 @@ pub fn too_long(tool: &str) -> String {
             "Dit gaat altijd over alle afschrijvingen die klaarstaan, dus kleinere delen kunnen niet. Keur het goed in het venster van de EB MCP-app, of doe het in e-Boekhouden zelf."
         }
         "abonnementen_factureren" => {
-            "Dit gaat altijd over alle abonnementen in de periode. Kies een kortere periode (venster) als dat kan. Anders: keur het goed in het venster van de EB MCP-app, of doe het in e-Boekhouden zelf."
+            "Dit gaat altijd over alle abonnementen in de periode. Neem alleen wat al verlopen is (venster verlopen) als dat er minder zijn. Anders: keur het goed in het venster van de EB MCP-app, of doe het in e-Boekhouden zelf."
         }
         "incassobestand_maken" => {
             "Dit gaat altijd over alle facturen die klaarstaan voor incasso, dus kleinere delen kunnen niet. Keur het goed in het venster van de EB MCP-app, of doe het in e-Boekhouden zelf."
@@ -197,7 +197,7 @@ pub fn parts(proposal: &Proposal, put: Put, now: u64) -> Option<Vec<String>> {
 /// Whether these lines fit in the questions beside the others of a change that sends something, however and whenever it is asked. With room for what the
 /// queue says when something became another (`Stopped`).
 pub fn fits(title: &Words, account: &str, others: &[Line], lines: &[Line]) -> bool {
-    const FOR_THE_QUEUE: usize = 800;
+    const FOR_THE_QUEUE: usize = 1_500;
     let room = crate::approvals::line("Let op", theirs("x ".repeat(FOR_THE_QUEUE / 2)));
     let proposal = Proposal {
         id: u64::from(u32::MAX),

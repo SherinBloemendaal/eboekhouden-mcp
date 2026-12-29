@@ -423,6 +423,8 @@ impl EbMcp {
                 })),
             )
             .await?;
+        // Nothing of it is in the books by that.
+        run.nothing_done();
         let nothing_in = "Er is niets ingelezen.";
         let (Some(file_id), Some(custom_id)) = (
             uploaded.get("fileId").and_then(Value::as_u64),
@@ -461,7 +463,13 @@ impl EbMcp {
                     &run.client,
                 ),
             )
-            .await?;
+            .await
+            .map_err(|halt| match halt {
+                Halt::Held(why) => {
+                    Halt::Held(format!("{}. {nothing_in}", why.trim_end_matches('.')))
+                }
+                other => other,
+            })?;
         if !job.ok() {
             let why = job
                 .error

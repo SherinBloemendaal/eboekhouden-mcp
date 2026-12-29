@@ -1,6 +1,7 @@
 //! The files e-Boekhouden makes for the bank, held against what the user said yes to. The program that makes them gets no list and gives none
 //! back, so what is in the file is the only word of what will be moved.
 
+use roxmltree::Node;
 use serde_json::{Value, json};
 
 use crate::words::theirs;
@@ -95,6 +96,28 @@ pub fn debited(record: &Value, relatie: &Value) -> Debited {
     }
 }
 
+/// The elements with this name right in it.
+fn within<'a, 'x>(node: Node<'a, 'x>, name: &'static str) -> Vec<Node<'a, 'x>> {
+    node.children()
+        .filter(|n| n.is_element() && n.tag_name().name() == name)
+        .collect()
+}
+
+/// The only one, or none.
+fn only<'a, 'x>(node: Node<'a, 'x>, name: &'static str) -> Option<Node<'a, 'x>> {
+    match within(node, name).as_slice() {
+        [one] => Some(*one),
+        _ => None,
+    }
+}
+
+/// What an element says, when it holds nothing but text.
+fn said(node: Node<'_, '_>) -> Option<String> {
+    node.children()
+        .all(|n| n.is_text())
+        .then(|| node.children().filter_map(|n| n.text()).collect())
+}
+
 /// The days a direct debit file asks the bank to collect on that are not this one (`2026-12-30`). None when it cannot be read or a batch names no day.
 pub fn other_days(bytes: &[u8], day: &str) -> Option<Vec<String>> {
     let text = String::from_utf8_lossy(bytes);
@@ -103,11 +126,13 @@ pub fn other_days(bytes: &[u8], day: &str) -> Option<Vec<String>> {
         xml.descendants()
             .filter(move |n| n.tag_name().name() == name)
     };
-    let mut days: Vec<String> = all("ReqdColltnDt")
-        .map(|n| n.text().unwrap_or_default().trim().to_owned())
-        .collect();
-    // Each batch has its own.
-    if days.is_empty() || days.len() != all("PmtInf").count() {
+    // Each batch has its own, and one. Nowhere else is there any. Behind the day a zone can stand, that says nothing here.
+    let of = |batch| {
+        let day = said(only(batch, "ReqdColltnDt")?)?;
+        Some(day.trim().chars().take(10).collect::<String>())
+    };
+    let mut days: Vec<String> = all("PmtInf").map(of).collect::<Option<_>>()?;
+    if days.is_empty() || days.len() != all("ReqdColltnDt").count() {
         return None;
     }
     days.retain(|one| one != day);
@@ -129,7 +154,6 @@ pub fn holds(
     payments: &[Payment],
 ) -> Result<(), String> {
     let as_is = order.names();
-    use roxmltree::Node;
     use std::collections::BTreeMap;
     let onleesbaar = || "EB MCP kan het bestand niet lezen om het na te kijken".to_owned();
     // An IBAN and an amount are plain ASCII in any encoding of a name beside them.
@@ -137,24 +161,6 @@ pub fn holds(
     let xml = roxmltree::Document::parse(text.trim_start_matches('\u{feff}'))
         .map_err(|_| onleesbaar())?;
     // Every element with this name directly in another one, whatever its namespace is called.
-    fn within<'a, 'x>(node: Node<'a, 'x>, name: &'static str) -> Vec<Node<'a, 'x>> {
-        node.children()
-            .filter(|n| n.is_element() && n.tag_name().name() == name)
-            .collect()
-    }
-    // The only one, or none.
-    fn only<'a, 'x>(node: Node<'a, 'x>, name: &'static str) -> Option<Node<'a, 'x>> {
-        match within(node, name).as_slice() {
-            [one] => Some(*one),
-            _ => None,
-        }
-    }
-    // What an element says, when it holds nothing but text.
-    fn said(node: Node<'_, '_>) -> Option<String> {
-        node.children()
-            .all(|n| n.is_text())
-            .then(|| node.children().filter_map(|n| n.text()).collect())
-    }
     // An account is one IBAN and nothing beside it.
     let account = |node: Node<'_, '_>, name: &'static str| -> Option<String> {
         let id = only(only(node, name)?, "Id")?;
@@ -236,13 +242,13 @@ pub fn holds(
         return Err(onleesbaar());
     }
     if let Some(contract) = contract {
-        // On the batch or on each order in it, of every batch, and always the same.
-        let has = |node: &Node<'_, '_>| {
-            node.descendants()
-                .any(|n| n.is_element() && n.tag_name().name() == "CdtrSchmeId")
+        // On the batch or on each order in it, of every batch, and always the same. Only there: what a mandate was before has one too.
+        let has = |debit: &Node<'_, '_>| {
+            let order = only(*debit, "DrctDbtTx");
+            order.is_some_and(|order| only(order, "CdtrSchmeId").is_some())
         };
         let covered = |batch: &Node<'_, '_>| {
-            !within(*batch, "CdtrSchmeId").is_empty() || within(*batch, as_is.one).iter().all(has)
+            only(*batch, "CdtrSchmeId").is_some() || within(*batch, as_is.one).iter().all(has)
         };
         if !batches.iter().all(covered) {
             return Err("niet bij elke incasso staat het incassocontract".into());
@@ -375,8 +381,12 @@ mod tests {
         let said = collects(&file(&(first.clone() + &without)), &asked).unwrap_err();
         assert!(said.contains("niet bij elke incasso"), "{said}");
         // On the debit itself instead of on its batch.
-        let there = without.replace("<MndtId>", &format!("{scheme}<MndtId>"));
-        assert_eq!(collects(&file(&(first + &there)), &asked), Ok(()));
+        let there = without.replace("</MndtRltdInf>", &format!("</MndtRltdInf>{scheme}"));
+        assert_eq!(collects(&file(&(first.clone() + &there)), &asked), Ok(()));
+        // Somewhere it says nothing of who collects.
+        let elsewhere = without.replace("<MndtId>", &format!("{scheme}<MndtId>"));
+        let said = collects(&file(&(first + &elsewhere)), &asked).unwrap_err();
+        assert!(said.contains("niet bij elke incasso"), "{said}");
     }
 
     #[test]
@@ -414,6 +424,22 @@ mod tests {
         );
         assert_eq!(days("<PmtInf/>"), None);
         assert_eq!(days(&(batch("2026-12-30", "") + "<PmtInf/>")), None);
+        // A zone behind the day is the same day.
+        assert_eq!(days(&batch("2026-12-30+01:00", "")), Some(vec![]));
+        assert_eq!(
+            days(&batch("2026-12-31Z", "")),
+            Some(vec!["2026-12-31".to_owned()])
+        );
+        // Two days in one batch and none in the other come to as many as there are batches.
+        let day = "<ReqdColltnDt>2026-12-30</ReqdColltnDt>";
+        let (two, none) = (
+            batch("2026-12-30", "").replace(day, &day.repeat(2)),
+            batch("2026-12-30", "").replace(day, ""),
+        );
+        assert_eq!(days(&(two + &none)), None);
+        // Another day beside the batches is of none of them.
+        let beside = batch("2026-12-30", "") + "<ReqdColltnDt>2027-01-02</ReqdColltnDt>";
+        assert_eq!(days(&beside), None);
         assert_eq!(other_days(b"no file", "2026-12-30"), None);
     }
 

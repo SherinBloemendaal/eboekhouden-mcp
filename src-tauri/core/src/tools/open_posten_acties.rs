@@ -16,12 +16,13 @@ mod built;
 mod tests;
 
 use built::{
-    Aanmaansjabloon, Begunstigde, BerichtActie, Kant, MAX_MET_BIJLAGE, Ontvanger, Post,
-    TWEE_POSTEN, Tegenrekening, aanmaning, accountant, afboeken, afgeboekt, antwoord_onderwerp,
-    berichten_actie, betaalbestand, betaalbestand_gemaakt, check_wanted, controle_aanvraag,
-    controle_beoordeling, field, file_pays, find_posten, ing_verzending, is_accountant, moment,
-    naar_ing, nog_zoals_voorgesteld, payments, pick_tegenrekening, relatie_ids, rows, text,
-    verrekend, verrekenen, verrekening_onbekend, verzonden,
+    Aanmaansjabloon, Begunstigde, BerichtActie, Groep, Kant, MAX_IN_EEN_KEER, MAX_MET_BIJLAGE,
+    Ontvanger, Post, TWEE_POSTEN, Tegenrekening, WasGelezen, aanmaning, accountant, afboeken,
+    afgeboekt, antwoord_onderwerp, berichten_actie, betaalbestand, betaalbestand_gemaakt,
+    check_wanted, controle_aanvraag, controle_beoordeling, field, file_pays, find_posten,
+    herinneringen_gestopt, ing_verzending, is_accountant, moment, naar_ing, niet_alle,
+    nog_zoals_voorgesteld, payments, pick_tegenrekening, relatie_ids, rows, text, verrekend,
+    verrekenen, verrekening_onbekend, verzonden,
 };
 
 /// The tools of this part that only read.
@@ -293,25 +294,18 @@ impl EbMcp {
         kant: Kant,
         relaties: Vec<u64>,
     ) -> Result<Vec<(u64, Vec<Post>)>, String> {
-        let mut open = Vec::with_capacity(relaties.len());
-        for relatie_id in relaties {
-            let rows = self
-                .opa_all_rows(
-                    run,
-                    "openpost/gridtable/openpost",
-                    &[
-                        ("soort", kant.soort().to_owned()),
-                        ("zoeken", "true".to_owned()),
-                        ("relatieId", relatie_id.to_string()),
-                    ],
-                )
-                .await?;
-            open.push((
-                relatie_id,
-                rows.iter().filter_map(Post::from_row).collect::<Vec<_>>(),
-            ));
-        }
-        Ok(open)
+        // Two at a time (ebapi.rs), in the order they were asked in.
+        let of = async |relatie_id: u64| {
+            let which = [
+                ("soort", kant.soort().to_owned()),
+                ("zoeken", "true".to_owned()),
+                ("relatieId", relatie_id.to_string()),
+            ];
+            let rows = self.opa_all_rows(run, "openpost/gridtable/openpost", &which);
+            let posts = rows.await?.iter().filter_map(Post::from_row).collect();
+            Ok::<_, String>((relatie_id, posts))
+        };
+        try_join_all(relaties.into_iter().map(of)).await
     }
 
     /// The open posten asked for, each found in the open posten of its relatie.
@@ -329,6 +323,134 @@ impl EbMcp {
         let relaties = relatie_ids(wanted.iter().map(|(_, id)| *id));
         let open = self.opa_open_van(run, kant, relaties).await?;
         find_posten(&wanted, &open)
+    }
+
+    /// Sends reminders to more relaties than can be read right before one request: group by group, each after another look at all that decides it.
+    /// A group of which anything is another than what the yes was for does not go, and neither does what comes after it.
+    async fn herinneringen_in_groepen(
+        &self,
+        run: &Run,
+        body: &Value,
+        seen: WasGelezen<'_>,
+    ) -> Result<Value, Halt> {
+        let (id, sjabloon) = seen.sjabloon;
+        let groepen: Vec<_> = seen.relaties.chunks(MAX_IN_EEN_KEER).collect();
+        let mut weg: Vec<Groep> = Vec::new();
+        for groep in &groepen {
+            let in_groep = |relatie_id: u64| groep.iter().any(|(id, _)| *id == relatie_id);
+            let mine: Vec<&Post> = seen
+                .posten
+                .iter()
+                .filter(|p| in_groep(p.relatie_id))
+                .collect();
+            let wanted: Vec<OpenPostRef> = mine
+                .iter()
+                .map(|p| OpenPostRef {
+                    factuur: p.factuur.clone(),
+                    relatie_id: p.relatie_id,
+                })
+                .collect();
+            let stopped = |why: &str, certain: bool| {
+                Halt::Error(herinneringen_gestopt(
+                    seen.posten,
+                    &groepen,
+                    &weg,
+                    why,
+                    certain,
+                ))
+            };
+            // Its relaties, what each of them has open, the text, and the request.
+            if let Err(why) = self.decides_next(run, 2 * groep.len() + 2).await {
+                return Err(stopped(&why, true));
+            }
+            let still = async {
+                let paths: Vec<String> = groep
+                    .iter()
+                    .map(|(id, _)| format!("relatie/{id}"))
+                    .collect();
+                let nu = try_join_all(paths.iter().map(|path| self.fetch(run, path, Vec::new())))
+                    .await?;
+                if let Some(((relatie_id, _), _)) =
+                    groep.iter().zip(&nu).find(|((_, was), nu)| was != nu)
+                {
+                    let post = mine.iter().find(|p| p.relatie_id == *relatie_id);
+                    let naam = post.map_or_else(Words::default, |p| theirs(&p.relatie));
+                    return Ok(Some(format!(
+                        "de gegevens van {naam} zijn intussen veranderd"
+                    )));
+                }
+                if self
+                    .fetch(run, &format!("aanmaansjabloon/{id}"), Vec::new())
+                    .await?
+                    != *sjabloon
+                {
+                    return Ok(Some("het sjabloon is intussen veranderd".to_owned()));
+                }
+                let open = self.opa_open_posten(run, Kant::Debiteuren, &wanted).await?;
+                let same = open.iter().eq(mine.iter().copied());
+                Ok::<_, String>(
+                    (!same).then(|| "wat er openstaat is intussen veranderd".to_owned()),
+                )
+            };
+            match still.await {
+                Ok(None) => {}
+                Ok(Some(why)) => return Err(stopped(&why, true)),
+                Err(why) => {
+                    return Err(stopped(&format!("niet opnieuw na te kijken: {why}"), true));
+                }
+            }
+            let mut body = body.clone();
+            body["OpenPosten"] = json!(
+                mine.iter()
+                    .map(|p| json!({"factuur": p.factuur, "relatieId": p.relatie_id}))
+                    .collect::<Vec<_>>()
+            );
+            let sent = match self
+                .change(run, "POST", "OpenPost/aanmaning", Some(&body))
+                .await
+            {
+                Ok(sent) => sent,
+                Err(halt) => {
+                    let certain = halt.nothing_happened();
+                    let halt = if certain {
+                        halt
+                    } else {
+                        run.nobody_knows(halt.text())
+                    };
+                    return Err(stopped(&halt.text(), certain));
+                }
+            };
+            let count = |key: &str| built::field(&sent, key).and_then(Value::as_u64);
+            let zonder = count("noEmail").unwrap_or(0);
+            match count("sendEmails") {
+                // Of who has no address none goes, as the words said. Of the others it says nothing.
+                Some(0) if zonder < groep.len() as u64 => {
+                    let why = "e-Boekhouden heeft geen herinnering verstuurd en gaf geen uitleg";
+                    return Err(stopped(&run.said_no(&sent, why.to_owned()).text(), true));
+                }
+                Some(verstuurd) => {
+                    if verstuurd == 0 {
+                        run.nothing_done();
+                    }
+                    weg.push(Groep { verstuurd, zonder });
+                }
+                None => {
+                    let why = "e-Boekhouden zei niet hoeveel herinneringen er zijn verstuurd";
+                    return Err(stopped(&run.nobody_knows(why.to_owned()).text(), false));
+                }
+            }
+        }
+        let sum = |of: fn(&Groep) -> u64| weg.iter().map(of).sum::<u64>();
+        let all = json!({"sendEmails": sum(|g| g.verstuurd), "noEmail": sum(|g| g.zonder)});
+        let mut done = verzonden(&all).map_err(|why| run.said_no(&all, why))?;
+        let not_all = niet_alle(seen.posten, &groepen, &weg);
+        if !not_all.is_empty() {
+            done["let_op"] = json!(not_all.join(" "));
+            // He has no tools.
+            done["voor_de_gebruiker"] =
+                json!(not_all.join(" ").replace(" (aanmaning_historie)", ""));
+        }
+        Ok(done)
     }
 
     /// Whether the signed-in user is an accountant, from `POST auth`: the check e-Boekhouden's own app makes at
@@ -390,7 +512,7 @@ const STANDS_THERE: &str = "Er is niets betaald, en de facturen staan nog open. 
 #[tool_router(router = open_posten_acties_router, vis = "pub(super)")]
 impl EbMcp {
     #[tool(
-        description = "Een herinnering of aanmaning per e-mail versturen vanuit e-Boekhouden, voor één of meer open posten van debiteuren (uit open_posten), zoals Aanmanen per e-mail op de open posten in e-Boekhouden. De tekst komt uit een aanmaansjabloon per e-mail (sjablonen met soort aanmaan; maak er een met sjabloon_toevoegen); e-Boekhouden vult de codes per relatie en factuur in en kiest zelf naar welk e-mailadres van de relatie de mail gaat. Dit verstuurt echte e-mail en is niet terug te draaien. De gebruiker moet dit altijd goedkeuren in EB MCP en ziet daar de relaties met de e-mailadressen die EB MCP van ze kent, het sjabloon met onderwerp en tekst, en de facturen met hun openstaande bedragen. Is de uitkomst onbekend, kijk dan eerst met aanmaning_historie of de herinnering al is verstuurd voordat je het opnieuw probeert. Vraagt de wijziging akkoord, dan komt er status wacht met een voorstel_id terug: de wijziging gaat door zodra de gebruiker in EB MCP goedkeurt, akkoord_status geeft later de uitkomst, en je kunt intussen verder met ander werk. Doe de aanroep dan niet opnieuw. Heeft de gebruiker wachten in de aanroep aangezet, dan blijft de aanroep eerst hooguit een paar minuten open en geeft hij de uitkomst zelf als de gebruiker in die tijd beslist.",
+        description = "Een herinnering of aanmaning per e-mail versturen vanuit e-Boekhouden, voor één of meer open posten van debiteuren (uit open_posten), zoals Aanmanen per e-mail op de open posten in e-Boekhouden. De tekst komt uit een aanmaansjabloon per e-mail (sjablonen met soort aanmaan; maak er een met sjabloon_toevoegen); e-Boekhouden vult de codes per relatie en factuur in en kiest zelf naar welk e-mailadres van de relatie de mail gaat. Dit verstuurt echte e-mail en is niet terug te draaien. De gebruiker moet dit altijd goedkeuren in EB MCP en ziet daar de relaties met de e-mailadressen die EB MCP van ze kent, het sjabloon met onderwerp en tekst, en de facturen met hun openstaande bedragen. Advies, geen grens: vraag het per aanroep voor hoogstens 25 relaties. EB MCP leest elke relatie eerst, en bij meer duurt dat langer dan een minuut, waarna sommige AI-clients de aanroep afbreken. Aan meer dan vijf relaties gaan ze in groepen, onder dat ene akkoord; stopt het onderweg, dan zegt het antwoord welke er weg zijn. Is de uitkomst onbekend, kijk dan eerst met aanmaning_historie of de herinnering al is verstuurd voordat je het opnieuw probeert. Vraagt de wijziging akkoord, dan komt er status wacht met een voorstel_id terug: de wijziging gaat door zodra de gebruiker in EB MCP goedkeurt, akkoord_status geeft later de uitkomst, en je kunt intussen verder met ander werk. Doe de aanroep dan niet opnieuw. Heeft de gebruiker wachten in de aanroep aangezet, dan blijft de aanroep eerst hooguit een paar minuten open en geeft hij de uitkomst zelf als de gebruiker in die tijd beslist.",
         annotations(
             title = "Herinnering versturen",
             read_only_hint = false,
@@ -412,6 +534,12 @@ impl EbMcp {
                 return Err(Halt::Error(format!(
                     "Met de facturen als bijlage gaan er hoogstens {MAX_MET_BIJLAGE} tegelijk: EB MCP leest elke factuur vlak voor het versturen, en e-Boekhouden laat maar een aantal vragen per minuut toe. Er is niets verstuurd. Verdeel ze over meer aanroepen, of laat facturen_als_bijlage weg."
                 )));
+            }
+            // Three reads for each relatie, or two: of many that is more than a minute has.
+            let relaties = relatie_ids(args.posten.iter().map(|p| p.relatie_id));
+            let few = relaties.len() <= MAX_IN_EEN_KEER;
+            if !few {
+                run.reads_much();
             }
             let posten = this.opa_open_posten(&run, Kant::Debiteuren, &args.posten).await?;
             // The templates the aanmaning form offers for e-mail; the first is its default.
@@ -437,13 +565,9 @@ impl EbMcp {
                 false => Vec::new(),
             };
             // e-Boekhouden takes the text, the addresses and what is open while it sends, and the request names only which. So from here on all that is
-            // read decides, and the change leaves within ten seconds of this or not at all. With many relaties the reading alone takes longer: then
-            // their addresses are read before that, and the words say so.
-            let relaties = relatie_ids(posten.iter().map(|p| p.relatie_id));
-            let few = relaties.len() <= MAX_MET_BIJLAGE;
-            if few {
-                run.deciding();
-            }
+            // read decides, and the change leaves within ten seconds of this or not at all. With many relaties the reading alone can take longer:
+            // then they go in groups, and all of it is read once more right before each group (`herinneringen_in_groepen`).
+            run.deciding();
             // Two at a time (ebapi.rs), in the order they were asked in.
             let paths: Vec<String> = relaties.iter().map(|id| format!("relatie/{id}")).collect();
             let gelezen = try_join_all(paths.iter().map(|path| this.fetch(&run, path, Vec::new()))).await?;
@@ -452,9 +576,6 @@ impl EbMcp {
                 // e-Boekhouden fills the codes of the text with what stands there.
                 run.also(&format!("de relatie {relatie_id}"), relatie);
                 ontvangers.push(Ontvanger::from_relatie(*relatie_id, relatie));
-            }
-            if !few {
-                run.deciding();
             }
             let found = this.fetch(&run, &format!("aanmaansjabloon/{id}"), Vec::new()).await?;
             let sjabloon = Aanmaansjabloon {
@@ -470,17 +591,17 @@ impl EbMcp {
                 )));
             }
             run.also("het sjabloon", &found);
-            // What is open was read before all of that, so once more.
-            if this.opa_open_posten(&run, Kant::Debiteuren, &args.posten).await? != posten {
+            // What is open was read before all of that, so once more. Of groups that is done for each.
+            if few && this.opa_open_posten(&run, Kant::Debiteuren, &args.posten).await? != posten {
                 return Err(Halt::Error(
                     "De open posten veranderden terwijl EB MCP ze las. Er is niets verstuurd; bekijk open_posten en doe de aanroep opnieuw".into(),
                 ));
             }
             // The request names only the numbers, and e-Boekhouden makes each pdf while it sends: so the invoices themselves are part of what
             // is approved, as for factuur_mailen.
-            let gelezen = try_join_all(ids.iter().map(|(id, _)| this.with_items(&run, "factuur", *id))).await?;
+            let facturen_nu = try_join_all(ids.iter().map(|(id, _)| this.with_items(&run, "factuur", *id))).await?;
             let mut facturen = Vec::with_capacity(ids.len());
-            for ((post, (_, rij)), (factuur, regels)) in posten.iter().zip(ids).zip(gelezen) {
+            for ((post, (_, rij)), (factuur, regels)) in posten.iter().zip(ids).zip(facturen_nu) {
                 if factuur["relatieId"].as_u64() != Some(post.relatie_id) {
                     return Err(Halt::Error(format!(
                         "Verkoopfactuur {} in e-Boekhouden is niet van relatie {}, dus welke pdf er meegaat is niet te laten zien. Er is niets verstuurd. Doe die in een eigen aanroep zonder facturen_als_bijlage.",
@@ -503,14 +624,21 @@ impl EbMcp {
             )?;
             if !few {
                 built.lines.push(line(
-                    "Let op",
-                    "de adressen worden na elkaar gelezen, en bij zo veel relaties duurt dat even. Verandert er een in de minuut voor het versturen, dan ziet EB MCP dat niet",
+                    "In groepen",
+                    ours!(
+                        "van hoogstens {} relaties, na elkaar. Vlak voor elke groep kijkt EB MCP de adressen, de tekst en wat er openstaat nog eens na. Is er iets veranderd, dan stopt het daar, en zegt het wat er al weg is",
+                        MAX_IN_EEN_KEER
+                    ),
                 ));
             }
             for post in &posten {
                 run.concerns("herinneren", format!("{} {}", post.relatie_id, post.factuur), &format!("factuur {} van {}", post.factuur, post.relatie));
             }
             this.approve(&run, TOOL, &built, true).await?;
+            if !few {
+                let seen = WasGelezen { posten: &posten, relaties: relaties.iter().copied().zip(&gelezen).collect(), sjabloon: (id, &found) };
+                return this.herinneringen_in_groepen(&run, &built.body, seen).await;
+            }
             let sent = this.change(&run, "POST", "OpenPost/aanmaning", Some(&built.body)).await?;
             // Only an answer that says so means nothing went out; anything else may have sent mail, and is
             // reported as unknown so nobody sends the same reminder twice.
@@ -597,7 +725,7 @@ impl EbMcp {
             let built = afboeken(kant, &posten, &tegenrekening, datum, &omschrijving, args.bedrag)?;
             this.approve(&run, TOOL, &built, true).await?;
             let answer = this.change(&run, "POST", "openpost/wegboeken", Some(&built.body)).await?;
-            afgeboekt(&answer).map_err(Halt::Error)
+            afgeboekt(&answer).map_err(|why| run.said_no(&answer, why))
         })
         .await
     }

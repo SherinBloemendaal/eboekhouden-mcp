@@ -164,14 +164,20 @@ makes e-Boekhouden refuse what changed in between, so the gap cannot be closed f
 **One rule for every tool: the 10 seconds count from the first read that decides what goes out.** Without a word of the tool that is the first read of the look at all (`Seen::first`), from the moment it has its turn. A tool says otherwise (`Run::deciding`) only after reads that decide nothing: a
 search for where something stands in a list, or a first look that a later one is held against. Of `facturen_mailen` the mails go one by one, and each invoice, the first one too, is read once more right before its own mail. What has to be read in that time goes two at a time.
 
-Three things take longer to read than that:
-- **More than four subscriptions** (`abonnementen_factureren`): the list with the amounts and dates decides, and is read last. The lines, addresses and accounts (of fifteen at most, three reads each) are compared as well and can be a minute older; its words say that. Of more than fifteen they say that it is not read.
-- **A reminder to more than five relaties** (`aanmaning_versturen`): the text and what is open are read last, the addresses before that, and its words say so. With the invoices as attachment at most five go at once, and then all of it is read in time.
-- **The files for the bank** (`betaalbestand_maken`, `incassobestand_maken`): the IBANs are read before the lists. Its words do not say that, since the file that e-Boekhouden makes is held against what was shown before anybody has it.
+**What cannot be read in that time goes in smaller parts, or not at all:**
+- **Reminders to more than five relaties** (`aanmaning_versturen`) go in groups of five, under the one yes. Right before each group its addresses, the text and what is open are read once more and held against what the yes was for. When one is another, that group and what comes after it do not go, and the outcome says which went.
+- **Subscriptions** (`abonnementen_factureren`): e-Boekhouden takes no list, it invoices all of the period. So of fifteen at most all of it is read in the ten seconds. More are refused: the list does not say whether one of them sends itself, so of none can it be said without reading it that nothing goes out.
+- **The files for the bank** (`betaalbestand_maken`, `incassobestand_maken`): the IBANs are read before the lists. The file that e-Boekhouden makes is held against what was shown before anybody has it.
+
+**What stopped halfway is told the next time.** When a part went and the rest did not (`Detail::some_done`), the same change asked anew, or one that shares something with it, says so with the words it ended with. A yes would send that part again.
+
+**Nobody says yes to an address he cannot see.** A subscription that mails (or sends itself), or that is collected, is not invoiced when this user of e-Boekhouden may not see its relatie, and neither when it mails and he may not see the e-mail templates, that say who gets a copy. A change of a subscription that sends itself is refused then as well, but for one that puts it on hold or ends that it sends itself.
+
+**Nothing is read between the comparison and the request, unless that is compared too.** `again/tests/last.rs` holds every tool to it: of each thing it reads the last answer is another one, and then nothing may leave. What a tool only takes a name or a choice from is listed there, tool by tool.
 
 The 10 seconds hold for each mail of `facturen_mailen`, not only for the first.
 
-A tool that reads a lot reads it twice, for the question and after the yes, and with a quick yes both fall in one minute of sixty calls. So the look after a yes waits up to 75 seconds for its turn (`Seen::patient`), where another read gives up after 45. That wait is not counted: the clock starts when the read has its turn. When it is the change itself that has to wait, it is looked at once more. The look before a question put again is not that patient, for somebody waits for it: when it gets no turn the question comes with what was shown, and the look after the yes finds what is another by then. The app hears meanwhile that the call goes on.
+A tool that reads a lot reads it twice, for the question and after the yes, and with a quick yes both fall in one minute of sixty calls. So the look after a yes begins when the minute has room for all the calls it took before (`EbApi::room_for`), and each group or mail of a longer change waits for its own. Its reads wait up to 75 seconds for their turn (`Seen::patient`), where another read gives up after 45. That wait is not counted: the clock starts when the read has its turn. When it is the change itself that has to wait, it is looked at once more. The look before a question put again is not that patient, for somebody waits for it: when it gets no turn the question comes with what was shown, and the look after the yes finds what is another by then. The app hears meanwhile that the call goes on.
 
 An invoice that was made in e-Boekhouden's own form has 0 as its total. The amount is taken from the list of invoices then (`EbMcp::factuur_rijen`), by the id of
 the invoice and before the reads that decide. It is only said: what is compared stays the invoice, its lines and its relatie, with the words. A list that cannot
@@ -204,8 +210,8 @@ without accents), so another spelling says nothing of where the money goes.
 
 ### A right that goes down
 
-A company's rights are looked at when a change is built, at the gate, and once more when its turn under the rate limit has come, right before its first request (`ebapi::leaving_if`). A change without a
-yes needs `auto` each time, so one that began before the user chose "vragen" does not go. After its first request a change goes on to its end: half of it is worse.
+A company's rights are looked at when a change is built, at the gate, and once more when its turn under the rate limit has come, right before every request it makes (`ebapi::leaving_if`), in the one place that all of them pass. A change without a
+yes needs `auto` each time, so one that began before the user chose "vragen" does not go. That holds for what comes after the first request as well: the second of twenty mails, the next group of reminders, the file that goes along with a booking. What went stays, and the outcome says what did and what did not.
 
 **The card can go before the question** (`Account::card_first`, for each company, off unless set). It does when the client shows cards and the card of this change has the button that has the question put (`EbMcp::card_first`); else the question comes at once, so nothing waits for a button that is not there. The
 question is then left for a press (`Approvals::leave_for_press`, kept in its file): from that moment only the answer to a question approves it, as if it was put, so no word of an agent in the chat does. The press puts a sentence of the user in the chat, the agent calls
@@ -391,7 +397,7 @@ What cannot be checked, since nothing else says it:
 Who can write in this folder can also write in the history and the account list.
 
 **What is in the files.** The arguments whole, since a masked one cannot be run again. So nothing of these files goes into a
-log, the history or an answer to an AI client; those have their masked and shortened copy, as before. The session at e-Boekhouden, the
+log, the history or an answer to an AI client; those have their masked and shortened copy. The history, the request log and every export go through one function (`hidden::kept`), a log of before it when it is read. There the words of the proposal are masked as well, what became another and what came of it too; the user reads them whole as long as it waits. The session at e-Boekhouden, the
 password of an account and the token of the server are never part of a proposal. A secret in what a client or e-Boekhouden wrote is
 known by its name (`core/src/hidden.rs`).
 
@@ -460,8 +466,8 @@ Two files hold what was in the books, and both forget (`forget_contents` in `app
 
 | | What is in it | How long | What is left |
 |---|---|---|---|
-| The history (`approvals.json.gz`) | The last 2000 changes: the words of each proposal (names, addresses, IBANs, amounts, the text of a mail), the arguments and the request without secrets, what e-Boekhouden answered, the words of a yes in the chat | 90 days after it was over | The number, the dates, the company as it is called in EB MCP, the kind of change ("Factuur mailen"), the outcome, and how it was approved |
-| The request log (`request-log.json.gz`) | The last 1000 calls: what AI clients asked and what e-Boekhouden answered, also when they only looked something up | 14 days after it began | Nothing. The counts of the Dashboard go on |
+| The history (`approvals.json.gz`) | The last 2000 changes, none of it with what is seen as a secret: the words of each proposal (names, addresses, IBANs, amounts, the text of a mail), the arguments and the request, what e-Boekhouden answered, the words of a yes in the chat | 90 days after it was over | The number, the dates, the company as it is called in EB MCP, the kind of change ("Factuur mailen"), the outcome, and how it was approved |
+| The request log (`request-log.json.gz`) | The last 1000 calls, without what is seen as a secret: what AI clients asked and what e-Boekhouden answered, also when they only looked something up | 14 days after it began | Nothing. The counts of the Dashboard go on |
 
 - The days are set in the app at Instellingen, Bewaren: 30, 90, 180 or 365 and 7, 14, 30 or 90. On a server they are `EB_MCP_HISTORY_DAYS` (30 or more) and
   `EB_MCP_REQUEST_DAYS` (1 or more). Fewer is refused at the start and never counts.

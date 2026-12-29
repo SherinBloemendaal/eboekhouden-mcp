@@ -1,7 +1,7 @@
 //! When the ten seconds begin after a yes: with the first read that decides what goes out, from the moment that read has its turn.
 
 use super::goes_out::example;
-use super::money::{SUBSCRIPTIONS, TRIED, with_subscriptions};
+use super::money::{SUBSCRIPTIONS, with_subscriptions};
 use super::reminder::{REMINDER, reminder, with_reminders};
 use super::*;
 
@@ -79,30 +79,17 @@ async fn of_a_reminder_all_that_decides_is_within_it() {
     }
 }
 
-/// Of a few subscriptions the relatie decides as well. Of more only the list, as the words say: then a slow relatie holds up nothing.
+/// Of subscriptions all that is read decides, of few and of many.
 #[tokio::test]
-async fn of_a_few_subscriptions_the_relaties_decide_too() {
-    let fake = with_subscriptions(4).await;
-    is_held(&fake, SUBSCRIPTIONS, json!({}), "GET relatie/3").await;
-    let fake = with_subscriptions(5).await;
-    is_held(&fake, SUBSCRIPTIONS, json!({}), "GET abonnement/gridtable").await;
-
-    let fake = with_subscriptions(5).await;
-    let id = fake.talk().await.call(SUBSCRIPTIONS, json!({})).await.id();
-    let fresh = Duration::from_secs(1);
-    fake.state.set_fresh(fresh);
-    let slowly = slow(&fake, "GET relatie/3", fresh * 3 / 2);
-    assert!(fake.state.approvals.decide(id, true, 1));
-    let tried = || fake.asked.lock().unwrap().iter().any(|one| one == TRIED);
-    while !tried() {
-        let status = fake.state.approvals.get(id).unwrap().record.status;
-        assert_eq!(status, Status::Running, "it did not go");
-        tokio::time::sleep(Duration::from_millis(5)).await;
+async fn of_subscriptions_all_that_is_read_decides() {
+    for (many, key) in [
+        (4, "GET relatie/3"),
+        (12, "GET relatie/3"),
+        (12, "GET abonnement/gridtable"),
+    ] {
+        let fake = with_subscriptions(many).await;
+        is_held(&fake, SUBSCRIPTIONS, json!({}), key).await;
     }
-    slowly.abort();
-    let asked = fake.asked.lock().unwrap();
-    let looks = asked.iter().filter(|one| *one == "GET relatie/3").count();
-    assert_eq!(looks, 2, "for the question and once after the yes");
 }
 
 /// The wait for a turn is not counted: what is read after it is as it is then.
@@ -156,6 +143,37 @@ async fn it_begins_when_the_read_has_its_turn() {
     assert_eq!(looks(), before + 1, "one look was enough");
 }
 
+/// After a restart nobody knows how many calls a proposal takes, and others can use up the minute: then its reads wait it out, longer than any other read.
+#[tokio::test]
+async fn after_a_yes_a_read_waits_out_the_minute() {
+    let (fake, call) = example("abonnement_verwijderen", 0).await;
+    let said = fake.talk().await.call("abonnement_verwijderen", call).await;
+    let id = said.id();
+    fake.state.approvals.forget_calls(id);
+    let minute = Duration::from_secs(6);
+    fake.state.client.minute_is(minute);
+    fake.state.client.at_most(6);
+    let account = fake.state.accounts.list()[0].id;
+    fake.answer("GET bezet", json!({}));
+    let other = async || {
+        fake.state
+            .api_get(account, "bezet", &[], None, "test")
+            .await
+    };
+    // All six of one moment, so there is no room before a whole minute later.
+    tokio::time::sleep(minute).await;
+    for _ in 0..6 {
+        other().await;
+    }
+    let start = std::time::Instant::now();
+    assert!(fake.state.approvals.decide(id, true, 1));
+    let refused = other().await;
+    assert!(!refused.ok(), "another read gives up");
+    fake.ended(id).await;
+    assert!(start.elapsed() > minute * 3 / 4, "{:?}", start.elapsed());
+    assert_eq!(fake.sent().len(), 1);
+}
+
 /// Before a question somebody waits for it: then a read does not wait a minute for its turn, and the app hears that the call still goes on.
 #[tokio::test]
 async fn the_look_before_a_question_says_that_it_goes_on() {
@@ -188,4 +206,39 @@ async fn the_look_before_a_question_says_that_it_goes_on() {
         .map(|m| m["params"]["progress"].as_f64().unwrap())
         .collect();
     assert!(told.len() >= 2, "{text}");
+}
+
+/// From the start of a call that reads much until its question is answered the app hears that it goes on, with a number that only goes up.
+#[tokio::test]
+async fn a_long_call_says_that_it_goes_on() {
+    let fake = Fake::new(Rights::ASK).await.serve(true).await;
+    let talk = fake.talk_of(json!({"elicitation": {}})).await;
+    let slowly = slow(&fake, "GET import/gridtable", Duration::from_millis(700));
+    let call = json!({"jsonrpc": "2.0", "id": 78, "method": "tools/call", "params": {
+        "name": "mutatie_toevoegen", "arguments": booking(), "_meta": {"progressToken": "p"}
+    }});
+    let mut answer = fake.post(Some(&talk.session), call).await;
+    let mut text = String::new();
+    let told = |text: &str| -> Vec<(f64, String)> {
+        let all = messages(text);
+        let notes = all
+            .iter()
+            .filter(|m| m["method"] == "notifications/progress");
+        let of = |m: &Value| {
+            let said = m["params"]["message"].as_str().unwrap().to_owned();
+            (m["params"]["progress"].as_f64().unwrap(), said)
+        };
+        notes.map(of).collect()
+    };
+    while !told(&text)
+        .iter()
+        .any(|(_, said)| said.contains("wacht op het akkoord"))
+    {
+        let chunk = answer.chunk().await.unwrap().expect("it goes on");
+        text.push_str(&String::from_utf8_lossy(&chunk));
+    }
+    slowly.abort();
+    let told = told(&text);
+    assert!(told[0].1.starts_with("EB MCP leest"), "{told:?}");
+    assert!(told.is_sorted_by(|(a, _), (b, _)| a < b), "{told:?}");
 }

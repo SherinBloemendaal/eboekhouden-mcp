@@ -60,6 +60,7 @@ impl Fake {
             sent: self.sent.clone(),
             go_on: self.go_on.clone(),
             meanwhile: self.meanwhile.clone(),
+            from: self.from.clone(),
             url: String::new(),
             http: self.http.clone(),
         }

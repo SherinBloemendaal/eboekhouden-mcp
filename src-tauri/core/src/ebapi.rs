@@ -145,6 +145,19 @@ impl EbClient {
         self
     }
 
+    /// Waits until this account has so many calls left of its minute, for what has to be read in one go. As patient as a look after a yes, and
+    /// nobody is refused by it: what comes after it waits for its turn by itself.
+    pub async fn room_for(&self, account: uuid::Uuid, calls: usize) {
+        let _ = in_lane(account, self.limiter.room(calls, CHANGE_WAIT)).await;
+    }
+
+    /// How long a minute is, for a test that has to wait for one. What waits for a turn is as patient for its part.
+    #[cfg(test)]
+    pub fn minute_is(&self, minute: Duration) {
+        let minute = minute.as_millis() as u64;
+        self.limiter.minute.store(minute, Ordering::Relaxed);
+    }
+
     /// How many a minute from now on; `PER_MINUTE` is what the program itself has.
     #[cfg(test)]
     pub fn at_most(&self, per_minute: usize) {
@@ -1541,15 +1554,26 @@ pub struct Seen {
     /// When the first call had its turn.
     pub first: std::sync::Mutex<Option<Now>>,
     /// Its reads wait out a full window for their turn.
-    pub patient: bool,
+    pub patient: std::sync::atomic::AtomicBool,
+    /// How many calls had their turn, also those that are noted nowhere else (`unnoted`).
+    pub calls: Arc<AtomicUsize>,
 }
 
 impl Seen {
+    fn is_patient(&self) -> bool {
+        self.patient.load(Ordering::Relaxed)
+    }
+
+    /// From here on its reads wait out the minute: there are more of them than fit in one.
+    pub fn waits_it_out(&self) {
+        self.patient.store(true, Ordering::Relaxed);
+    }
+
     /// For a look at a proposal. After a yes it waits for its turn. Before a question it does not: somebody sits there and waits, some clients
     /// give up after a minute, and the look after the yes comes anyway.
     pub fn of_a_look(after_a_yes: bool) -> Self {
         Self {
-            patient: after_a_yes,
+            patient: after_a_yes.into(),
             ..Self::default()
         }
     }
@@ -1566,9 +1590,11 @@ pub async fn watching<T>(seen: Arc<Seen>, run: impl Future<Output = T>) -> T {
 
 /// Runs `run` with its calls noted nowhere, and as patient as those around it.
 pub async fn unnoted<T>(run: impl Future<Output = T>) -> T {
-    let patient = SEEN.try_with(|seen| seen.patient).unwrap_or(false);
+    let around = SEEN.try_with(|seen| (seen.is_patient(), seen.calls.clone()));
+    let (patient, calls) = around.unwrap_or_default();
     let apart = Seen {
-        patient,
+        patient: patient.into(),
+        calls,
         ..Seen::default()
     };
     watching(Arc::new(apart), run).await
@@ -1577,6 +1603,7 @@ pub async fn unnoted<T>(run: impl Future<Output = T>) -> T {
 /// A call has its turn, and leaves now.
 fn has_its_turn() {
     let _ = SEEN.try_with(|seen| {
+        seen.calls.fetch_add(1, Ordering::Relaxed);
         let mut first = seen.first.lock().unwrap_or_else(|e| e.into_inner());
         first.get_or_insert_with(Now::here);
     });
@@ -1584,7 +1611,7 @@ fn has_its_turn() {
 
 /// How long a call that reads waits for its turn.
 fn read_wait() -> Duration {
-    match SEEN.try_with(|seen| seen.patient) {
+    match SEEN.try_with(|seen| seen.is_patient()) {
         Ok(true) => CHANGE_WAIT,
         _ => QUEUE_WAIT,
     }
@@ -1657,7 +1684,12 @@ pub(crate) fn may_leave() -> Result<(), String> {
 }
 
 /// Why a change did not leave: the look before it was too long ago by the time its turn came.
-pub const TOO_LATE: &str = "Er is niets verstuurd: tussen het nakijken en het versturen zat te veel tijd. EB MCP wachtte op zijn beurt bij e-Boekhouden, of de computer sliep.";
+pub const TOO_LATE: &str = "Er is niets verstuurd: tussen het nakijken en het versturen zat te veel tijd. EB MCP wachtte op zijn beurt bij e-Boekhouden, of de computer sliep. Gebeurt dit vaker, vraag dan minder tegelijk, of doe het in e-Boekhouden zelf.";
+
+/// The same for one of several, when others did go: without that nothing was sent.
+pub fn of_this_one(why: &str) -> &str {
+    why.strip_prefix("Er is niets verstuurd: ").unwrap_or(why)
+}
 
 /// Runs `calls` in the lane of `account`: its calls to e-Boekhouden count against that account's own minute and its
 /// own places at a time. Calls made outside any lane (a sign-in, which has no account's session yet) share one lane.
@@ -1669,6 +1701,8 @@ pub async fn in_lane<T>(account: uuid::Uuid, calls: impl Future<Output = T>) -> 
 /// says something about e-Boekhouden, not about one account.
 struct Limiter {
     per_minute: AtomicUsize,
+    /// In milliseconds. Another one only in tests.
+    minute: std::sync::atomic::AtomicU64,
     lanes: std::sync::Mutex<HashMap<uuid::Uuid, Arc<Lane>>>,
     state: Mutex<LimiterState>,
 }
@@ -1688,6 +1722,7 @@ impl Limiter {
     fn new() -> Self {
         Self {
             per_minute: AtomicUsize::new(PER_MINUTE),
+            minute: std::sync::atomic::AtomicU64::new(60_000),
             lanes: Default::default(),
             state: Mutex::new(LimiterState {
                 failures: 0,
@@ -1716,6 +1751,7 @@ impl Limiter {
     /// A place under the limit, or why none came free within `patience`.
     async fn acquire(&self, patience: Duration) -> Result<tokio::sync::OwnedSemaphorePermit, Busy> {
         let lane = self.lane();
+        let patience = self.of_a_minute(patience);
         if let Ok(permit) = tokio::time::timeout(patience, self.wait_for_turn(&lane)).await {
             return Ok(permit);
         }
@@ -1725,6 +1761,50 @@ impl Limiter {
             Some(until) => Busy::Paused(until - now),
             None => Busy::RateLimit,
         })
+    }
+
+    fn minute(&self) -> Duration {
+        Duration::from_millis(self.minute.load(Ordering::Relaxed))
+    }
+
+    /// The same part of a minute as it is here.
+    fn of_a_minute(&self, wait: Duration) -> Duration {
+        wait.mul_f64(self.minute().as_secs_f64() / 60.0)
+    }
+
+    /// Waits until so many calls can start at once, or all there are in a minute. Whether they can.
+    async fn room(&self, calls: usize, patience: Duration) -> bool {
+        let lane = self.lane();
+        let wait = async {
+            loop {
+                let now = TokioInstant::now();
+                let most = self.per_minute.load(Ordering::Relaxed);
+                let wait = {
+                    let mut starts = lane.starts.lock().await;
+                    self.forget_old(&mut starts, now);
+                    // So many of those of the last minute have to be over first.
+                    let over = (starts.len() + calls.min(most)).saturating_sub(most);
+                    let last = over.checked_sub(1).and_then(|at| starts.get(at));
+                    last.map(|start| self.minute().saturating_sub(now.duration_since(*start)))
+                };
+                match wait {
+                    Some(wait) => tokio::time::sleep(wait).await,
+                    None => return,
+                }
+            }
+        };
+        tokio::time::timeout(self.of_a_minute(patience), wait)
+            .await
+            .is_ok()
+    }
+
+    fn forget_old(&self, starts: &mut VecDeque<TokioInstant>, now: TokioInstant) {
+        while starts
+            .front()
+            .is_some_and(|start| now.duration_since(*start) >= self.minute())
+        {
+            starts.pop_front();
+        }
     }
 
     async fn wait_for_turn(&self, lane: &Lane) -> tokio::sync::OwnedSemaphorePermit {
@@ -1742,14 +1822,9 @@ impl Limiter {
                     state.paused_until.filter(|t| *t > now).map(|t| t - now)
                 };
                 let mut starts = lane.starts.lock().await;
-                while starts
-                    .front()
-                    .is_some_and(|t| now.duration_since(*t) >= Duration::from_secs(60))
-                {
-                    starts.pop_front();
-                }
+                self.forget_old(&mut starts, now);
                 let window = (starts.len() >= self.per_minute.load(Ordering::Relaxed))
-                    .then(|| Duration::from_secs(60) - now.duration_since(starts[0]));
+                    .then(|| self.minute() - now.duration_since(starts[0]));
                 match pause.max(window) {
                     Some(wait) => wait,
                     None => {
@@ -2116,7 +2191,7 @@ mod tests {
             assert!(read(51).await);
             tokio::time::sleep(Duration::from_secs(5)).await;
             let seen = Seen {
-                patient,
+                patient: patient.into(),
                 ..Seen::default()
             };
             let look = async {

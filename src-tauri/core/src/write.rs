@@ -3062,7 +3062,12 @@ pub fn factuur_onverwerkt(row: &Value) -> Result<String, String> {
 /// invoices that are ticked: `factuur/bulkverwerk` with this one id. `row` is the invoice's row in
 /// `factuur/normaal/gridtable`. `confirmedAction` stays false: with true e-Boekhouden also changes a mutatie
 /// that exists already for the invoice, which is not what was shown to the user.
-pub fn factuur_verwerk(id: u64, row: &Value, books: &Books) -> Result<Built, String> {
+pub fn factuur_verwerk(
+    id: u64,
+    row: &Value,
+    total: Option<Cents>,
+    books: &Books,
+) -> Result<Built, String> {
     let nummer = factuur_onverwerkt(row)?;
     let debiteuren = books.debiteuren()?;
     let mut lines = vec![line("Factuur", theirs(&nummer))];
@@ -3082,12 +3087,18 @@ pub fn factuur_verwerk(id: u64, row: &Value, books: &Books) -> Result<Built, Str
     {
         lines.push(line("Factuurdatum", dutch(datum)));
     }
-    if let Some(excl) = row.get("bedragExcl").and_then(Value::as_f64) {
+    // A 0 in the list says nothing by itself (`facts::total`).
+    let excl = row.get("bedragExcl").and_then(Value::as_f64);
+    if let Some(excl) = excl.filter(|excl| *excl != 0.0 || total == Some(Cents(0))) {
         lines.push(line("Totaal excl. btw", euro(excl)));
     }
-    if let Some(incl) = row.get("bedragIncl").and_then(Value::as_f64) {
-        lines.push(line("Totaal incl. btw", euro(incl)));
-    }
+    lines.push(line(
+        "Totaal incl. btw",
+        total.map_or_else(
+            || bedrag_of_onbekend(None),
+            |total| euro(total.0 as f64 / 100.0),
+        ),
+    ));
     lines.push(line(
         "Debiteurenrekening",
         ours!(
@@ -3104,6 +3115,21 @@ pub fn factuur_verwerk(id: u64, row: &Value, books: &Books) -> Result<Built, Str
         title: ours!("Factuur {} verwerken", theirs(&nummer)),
         lines,
     })
+}
+
+/// What the list of invoices says of this one that a booking of it hangs on.
+pub fn factuur_in_de_lijst(row: &Value) -> Value {
+    let keys = [
+        "nummer",
+        "relatie",
+        "datum",
+        "bedragExcl",
+        "bedragIncl",
+        "verwerkt",
+    ];
+    keys.iter()
+        .map(|key| ((*key).to_owned(), row[*key].clone()))
+        .collect()
 }
 
 /// What is on for an invoice, besides booking it: how it goes to the customer, and that it is collected. `None`: nothing.
@@ -3948,10 +3974,21 @@ pub fn abonnement_mailt_zelf(relatie: &Gezien, sjabloon: &Gezien, stil: bool) ->
 
 /// Who gets a copy by this template, for a subscription among many: ", kopie naar «x»".
 fn kopie_volgens(sjabloon: Option<&Value>) -> Words {
-    // A list that leaves the fields out says nothing of a copy.
-    let has = |sjabloon: &&Value| sjabloon.get("cc").is_some() || sjabloon.get("bcc").is_some();
-    let Some(sjabloon) = sjabloon.filter(has) else {
+    // A list that leaves the fields out says nothing of a copy, and one that leaves out one of them says nothing of that one.
+    let left_out = |sjabloon: &Value| -> Vec<&'static str> {
+        let missing = |(key, _): &(&str, &str)| sjabloon.get(*key).is_none();
+        [("cc", "cc"), ("bcc", "bcc")]
+            .into_iter()
+            .filter(missing)
+            .map(|(_, name)| name)
+            .collect()
+    };
+    let Some(sjabloon) = sjabloon.filter(|one| left_out(one).len() < 2) else {
         return "; wie er een kopie krijgt is niet te zien".words();
+    };
+    let unknown = match left_out(sjabloon)[..] {
+        [one] => ours!("; wie er als {} een kopie krijgt is niet te zien", one),
+        _ => Words::default(),
     };
     let copies: Vec<Words> = ["cc", "bcc"]
         .iter()
@@ -3961,11 +3998,12 @@ fn kopie_volgens(sjabloon: Option<&Value>) -> Words {
         .map(theirs)
         .collect();
     if copies.is_empty() {
-        return Words::default();
+        return unknown;
     }
     ours!(
-        ", met een kopie naar {} volgens het e-mailsjabloon",
-        Words::join(copies, " en ")
+        ", met een kopie naar {} volgens het e-mailsjabloon{}",
+        Words::join(copies, " en "),
+        unknown
     )
 }
 
@@ -4366,6 +4404,26 @@ impl Gezien {
 pub fn mailadressen(relatie: &Value) -> Words {
     let address = |key: &str| relatie[key].as_str().unwrap_or_default().trim();
     let (invoices, general) = (address("emailFactuur"), address("email"));
+    // A field that is not there says nothing of an address.
+    let missing = |key: &str| relatie.get(key).is_none();
+    match (missing("emailFactuur"), missing("email")) {
+        (false, false) => {}
+        (true, true) => {
+            return "onbekend: e-Boekhouden geeft de e-mailadressen van de relatie niet".words();
+        }
+        (true, false) => {
+            return ours!(
+                "{} algemeen; of er een ander voor facturen is, geeft e-Boekhouden niet",
+                theirs_or(general, "geen")
+            );
+        }
+        (false, true) => {
+            return ours!(
+                "{} voor facturen; het algemene geeft e-Boekhouden niet",
+                theirs_or(invoices, "geen")
+            );
+        }
+    }
     match (invoices.is_empty(), general.is_empty()) {
         (true, true) => "geen e-mailadres bij de relatie".words(),
         (true, false) => theirs(general),
@@ -4414,6 +4472,9 @@ fn incasso_van(abonnement: &Value, relatie: &Gezien) -> Result<Words, (String, S
     match debited(abonnement, seen) {
         Debited::From(iban) => Ok(theirs(iban)),
         Debited::Either { own, relatie } => Err((own, relatie)),
+        Debited::Unknown if abonnement.get("rekening").is_none() || seen.get("iban").is_none() => {
+            Ok("onbekend: e-Boekhouden geeft de rekening niet".words())
+        }
         Debited::Unknown => Ok("geen IBAN bij het abonnement of de relatie".words()),
     }
 }
@@ -4428,9 +4489,9 @@ pub struct WholeAbonnement {
 }
 
 /// The most subscriptions that are read whole: with a relatie each three reads, and seven for the lists, of the sixty a minute.
+/// Two at a time that is some 26 rounds. On 29 December 2026 half of 211 reads were answered within 95 ms and one in ten took 335 ms or more, so it takes
+/// three to four of the ten seconds.
 pub const MOST_WHOLE: usize = 15;
-/// The most of which that takes well under ten seconds.
-pub const AT_ONCE_WHOLE: usize = 4;
 
 /// The subscriptions a call would take now, or why that cannot be said.
 pub fn abonnementen_van(
@@ -4443,13 +4504,58 @@ pub fn abonnementen_van(
     if aantal == 0 {
         return Err(format!("Er zijn geen abonnementen met {}", venster.naam()));
     }
-    abonnementen_in(venster, aantal, vandaag, abonnementen)
+    let taken = abonnementen_in(venster, aantal, vandaag, abonnementen)?;
+    // e-Boekhouden takes no list: it is all of the period or nothing. Whether one of them sends itself is not in the list, so of none it can be said
+    // without reading it that nothing goes out.
+    if taken.len() > MOST_WHOLE {
+        return Err(format!(
+            "Er zijn {} abonnementen met {}, en e-Boekhouden factureert die altijd allemaal tegelijk. EB MCP kan er hoogstens {MOST_WHOLE} vlak voor het factureren nakijken: wat er op de facturen komt, en naar wie ze gaan. Er is niets gemaakt. {}.",
+            taken.len(),
+            venster.naam(),
+            match venster {
+                Venster::Verlopen => "Maak deze facturen in e-Boekhouden zelf",
+                _ =>
+                    "Neem alleen wat al verlopen is (venster verlopen) als dat er minder zijn, of maak deze facturen in e-Boekhouden zelf",
+            }
+        ));
+    }
+    Ok(taken)
+}
+
+/// Refuses when one of them goes by mail or is collected, and to whom or from whom is not to be seen: nobody can say yes to that.
+pub fn abonnementen_naar_wie(
+    taken: &[Value],
+    whole: &[WholeAbonnement],
+    sjablonen: &Gezien,
+) -> Result<(), String> {
+    for (row, whole) in taken.iter().zip(whole) {
+        let mailt = aan(&row["emailen"]) || abonnement_is_automatisch(&whole.abonnement);
+        let what = match (mailt, aan(&row["incasso"])) {
+            (true, _) => "gaat per e-mail",
+            (false, true) => "wordt geïncasseerd",
+            (false, false) => continue,
+        };
+        let why = match &whole.relatie {
+            Gezien::Afgeschermd => "deze gebruiker van e-Boekhouden mag de relatie niet zien",
+            Gezien::Weg => "de relatie is er niet meer",
+            Gezien::Daar(_) if mailt && matches!(sjablonen, Gezien::Afgeschermd) => {
+                "deze gebruiker van e-Boekhouden mag de e-mailsjablonen niet zien, dus ook niet wie er een kopie krijgt"
+            }
+            Gezien::Daar(_) => continue,
+        };
+        return Err(format!(
+            "De factuur van abonnement {} {what}, en naar wie of van wie is niet te laten zien: {why}. Er is niets gemaakt. Doe dit in e-Boekhouden zelf, of met een gebruiker die dat mag zien.",
+            row["nummer"]
+                .as_str()
+                .map_or_else(|| theirs(row["id"].to_string()), theirs)
+        ));
+    }
+    Ok(())
 }
 
 /// The argument of the hub's `create` (ebapi.rs, `hub_invoke`), as the "Facturen maken" form sends it.
 ///
-/// `taken`: what `abonnementen_van` says will be taken. `whole`: of each of them what the list does not have, or nothing when there are too many
-/// to read.
+/// `taken`: what `abonnementen_van` says will be taken. `whole`: of each of them what the list does not have.
 pub fn abonnementen_factureren(
     args: &AbonnementenFacturerenArgs,
     taken: &[Value],
@@ -4533,24 +4639,11 @@ pub fn abonnementen_factureren(
             lines.push(line("Let op", ours!("abonnement {} staat {}", which, what)));
         }
     }
-    if whole.len() > AT_ONCE_WHOLE {
-        lines.push(line(
-            "Let op",
-            "de regels, adressen en rekeningen worden na elkaar gelezen, en bij zo veel abonnementen duurt dat even. Verandert er een in de minuut voordat de facturen worden gemaakt, dan ziet EB MCP dat niet",
-        ));
-    }
-    if whole.is_empty() {
-        lines.push(line(
-            "Let op",
-            ours!("niet gelezen zijn de regels van de abonnementen, of ze zichzelf versturen, het mailadres en de rekening voor incasso: dat kan van hoogstens {}. Je akkoord geldt voor de bedragen, datums en namen hierboven; wat er op een regel staat kan intussen anders zijn", MOST_WHOLE),
-        ));
-    }
     lines.extend([
         line("Factuurdatum", dutch(datum)),
         line(
             "Boeken",
             match (boeken, !automatisch.is_empty()) {
-                (false, _) if whole.is_empty() => "nog niet, maar of er abonnementen bij zijn die op automatisch verwerken staan is niet gelezen: van zo een weet EB MCP niet of e-Boekhouden het toch doet",
                 (true, _) => "meteen als mutatie",
                 (false, false) => "nog niet",
                 (false, true) => "nog niet, maar van een abonnement dat op automatisch verwerken staat weet EB MCP niet of e-Boekhouden het toch doet",
@@ -4724,12 +4817,39 @@ mod tests {
                "nummer": "F01237", "relatie": "Studio Noord B.V.", "bedragExcl": 6762.0, "bedragIncl": 8182.02})
     }
 
+    /// A field that is not there is not an address that is not there.
+    #[test]
+    fn an_address_that_is_left_out_is_not_none() {
+        let said = |relatie: Value| mailadressen(&relatie).to_string();
+        assert_eq!(
+            said(json!({"email": "", "emailFactuur": null})),
+            "geen e-mailadres bij de relatie"
+        );
+        assert!(said(json!({"id": 3})).starts_with("onbekend"));
+        assert_eq!(
+            said(json!({"email": "info@deeik.example"})),
+            "«info@deeik.example» algemeen; of er een ander voor facturen is, geeft e-Boekhouden niet"
+        );
+        assert_eq!(
+            said(json!({"emailFactuur": ""})),
+            "geen voor facturen; het algemene geeft e-Boekhouden niet"
+        );
+        let from = |abonnement: Value, relatie: Value| {
+            incasso_van(&abonnement, &Gezien::Daar(relatie))
+                .unwrap()
+                .to_string()
+        };
+        assert!(from(json!({"rekening": ""}), json!({"iban": ""})).starts_with("geen IBAN"));
+        assert!(from(json!({}), json!({"iban": ""})).starts_with("onbekend"));
+        assert!(from(json!({"rekening": ""}), json!({})).starts_with("onbekend"));
+    }
+
     #[test]
     fn processing_an_invoice_sends_its_id_and_the_debiteuren_account_unconfirmed() {
         let page = json!({"data": [factuur_rij(Value::Null), {"id": 5, "nummer": "F00001", "verwerkt": null}]});
         let row = factuur_row(&page, 73766304).unwrap();
         assert!(factuur_row(&page, 6).is_none());
-        let built = factuur_verwerk(73766304, row, &books()).unwrap();
+        let built = factuur_verwerk(73766304, row, Some(Cents(818_202)), &books()).unwrap();
         assert_eq!(
             built.body,
             json!({"factuurIds": [73766304u64], "gbId": 26852134, "confirmedAction": false})
@@ -4762,6 +4882,7 @@ mod tests {
         let done = factuur_verwerk(
             73766304,
             &factuur_rij(json!("2026-11-24T15:02:48.563")),
+            None,
             &books(),
         )
         .unwrap_err();
@@ -4771,10 +4892,11 @@ mod tests {
             "{done}"
         );
         // A row that does not say whether it is processed is not taken for unprocessed.
-        let unknown = factuur_verwerk(1, &json!({"id": 1, "nummer": "F1"}), &books()).unwrap_err();
+        let unknown =
+            factuur_verwerk(1, &json!({"id": 1, "nummer": "F1"}), None, &books()).unwrap_err();
         assert!(unknown.contains("onbekende vorm"), "{unknown}");
         let nameless =
-            factuur_verwerk(1, &json!({"id": 1, "verwerkt": null}), &books()).unwrap_err();
+            factuur_verwerk(1, &json!({"id": 1, "verwerkt": null}), None, &books()).unwrap_err();
         assert!(nameless.contains("onbekende vorm"), "{nameless}");
     }
 
@@ -6567,18 +6689,7 @@ mod tests {
         assert_eq!(warned.len(), 2, "{warned:?}");
         assert!(warned[0].starts_with("abonnement 1 staat op automatisch"));
         assert!(warned[1].starts_with("abonnement 3 staat op incasso"));
-        // Too many to read: then the card says what the yes is not for.
-        let built = abonnementen_factureren(&args, &taken, &[], vandaag, &books()).unwrap();
-        assert!(
-            built
-                .lines
-                .iter()
-                .any(|line| line.label == "Let op" && line.value.contains("hoogstens 15"))
-        );
-        // Nor whether one of them books itself.
-        let books_itself = built.lines.iter().find(|line| line.label == "Boeken");
-        let said = books_itself.unwrap().value.to_string();
-        assert!(said.contains("is niet gelezen"), "{said}");
+        let built = abonnementen_factureren(&args, &taken, &whole, vandaag, &books()).unwrap();
         // Each of them by name, and not the one whose time has not come.
         for n in [1, 2, 3] {
             assert!(
@@ -6593,8 +6704,13 @@ mod tests {
             );
         }
         assert!(!built.lines.iter().any(|l| l.value.contains("De Eik 0")));
+        let first = built
+            .lines
+            .iter()
+            .find(|l| l.value.contains("«De Eik 1»"))
+            .unwrap();
         assert_eq!(
-            built.lines[2].value,
+            first.value,
             "13,50 excl. btw, 16,25 incl. btw, per «jaar», start 01-01-2025, prolongatiedatum 01-11-2026, relatie «De Eik 1», «Hosting 1»"
         );
         // When it is not certain which ones they are, nothing is proposed.

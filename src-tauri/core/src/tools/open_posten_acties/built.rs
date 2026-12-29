@@ -13,6 +13,123 @@ pub(super) const MAX_POSTEN: usize = 1000;
 /// The most of them with their invoices as pdf: each invoice is two reads, all of them within the ten seconds before the request leaves, and the
 /// reminder with its look takes them twice of the sixty a minute.
 pub(super) const MAX_MET_BIJLAGE: usize = 5;
+
+/// To how many relaties reminders go in one request: what decides them is read right before it, two or three reads each.
+pub(super) const MAX_IN_EEN_KEER: usize = 5;
+
+/// What a yes for reminders was given to, as it was read.
+pub(super) struct WasGelezen<'a> {
+    pub posten: &'a [Post],
+    pub relaties: Vec<(u64, &'a Value)>,
+    pub sjabloon: (u64, &'a Value),
+}
+
+/// What e-Boekhouden said of a group of reminders that it took.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Groep {
+    pub verstuurd: u64,
+    /// Without an address.
+    pub zonder: u64,
+}
+
+impl Groep {
+    /// All of so many relaties.
+    fn all(self, many: usize) -> bool {
+        self.zonder == 0 && self.verstuurd >= many as u64
+    }
+
+    fn none(self) -> bool {
+        self.verstuurd == 0
+    }
+}
+
+/// The relaties of one request, each as it was read.
+type Relaties<'a> = &'a [(u64, &'a Value)];
+
+/// The invoices of these relaties, each with whose it is: two relaties can have an invoice with one number.
+fn facturen_van(posten: &[Post], which: &[Relaties<'_>]) -> String {
+    let in_it = |id: u64| {
+        which
+            .iter()
+            .any(|group| group.iter().any(|(one, _)| *one == id))
+    };
+    let these: Vec<String> = posten
+        .iter()
+        .filter(|post| in_it(post.relatie_id))
+        .map(|post| format!("{} van {}", theirs(&post.factuur), known(&post.relatie)))
+        .collect();
+    match these.is_empty() {
+        true => "geen".to_owned(),
+        false => these.join(", "),
+    }
+}
+
+/// What did not go, or perhaps not, of the groups that e-Boekhouden took: what it said of each. It gives numbers and no names, so where those do not come to
+/// all or to none, which ones went is not known.
+pub(super) fn niet_alle(posten: &[Post], groepen: &[Relaties<'_>], weg: &[Groep]) -> Vec<String> {
+    let gone = || groepen.iter().copied().zip(weg.iter().copied());
+    let none: Vec<Relaties<'_>> = gone()
+        .filter(|(_, said)| said.none())
+        .map(|(group, _)| group)
+        .collect();
+    let mut told = Vec::new();
+    if !none.is_empty() {
+        told.push(format!(
+            "Niet verstuurd, want volgens e-Boekhouden is er geen e-mailadres: {}.",
+            facturen_van(posten, &none)
+        ));
+    }
+    for (group, said) in gone().filter(|(group, said)| !said.all(group.len()) && !said.none()) {
+        told.push(format!(
+            "Onbekend welke wel en welke niet: {}. e-Boekhouden meldt daarvan {} verstuurd en {} zonder e-mailadres; kijk in de historie van die facturen (aanmaning_historie).",
+            facturen_van(posten, &[group]),
+            said.verstuurd,
+            said.zonder
+        ));
+    }
+    told
+}
+
+/// Reminders in groups that stopped: what happened to this group, what went out before it, and what was not tried. `weg`: what e-Boekhouden said of each
+/// group before it, in their order.
+pub(super) fn herinneringen_gestopt(
+    posten: &[Post],
+    groepen: &[Relaties<'_>],
+    weg: &[Groep],
+    why: &str,
+    certain: bool,
+) -> String {
+    let why = crate::ebapi::of_this_one(why);
+    let (gone, rest) = groepen.split_at(weg.len());
+    let (here, later) = rest.split_at(rest.len().min(1));
+    let this = match certain {
+        true => format!(
+            "De herinneringen voor de facturen {} zijn niet verstuurd: {why}.",
+            facturen_van(posten, here)
+        ),
+        false => format!(
+            "De herinneringen voor de facturen {}: onbekend, mogelijk verstuurd ({why}). Kijk in e-Boekhouden in de historie van die facturen (aanmaning_historie) voordat je ze opnieuw verstuurt.",
+            facturen_van(posten, here)
+        ),
+    };
+    let whole = gone
+        .iter()
+        .zip(weg)
+        .filter(|(group, said)| said.all(group.len()));
+    let whole: Vec<Relaties<'_>> = whole.map(|(group, _)| *group).collect();
+    let mut told = vec![this];
+    // That none went is said only when that is certain: of this group, and by e-Boekhouden of each before it.
+    if !whole.is_empty() || certain && weg.iter().all(|said| said.none()) {
+        told.push(format!(
+            "Verstuurd voor de facturen: {}.",
+            facturen_van(posten, &whole)
+        ));
+    }
+    told.extend(niet_alle(posten, gone, weg));
+    told.push(format!("Niet geprobeerd: {}.", facturen_van(posten, later)));
+    told.join(" ")
+}
+
 /// The most messages one call marks as read or archives.
 pub(super) const MAX_BERICHTEN: usize = 200;
 
@@ -190,7 +307,7 @@ pub(super) fn check_wanted(wanted: &[(String, u64)]) -> Result<(), String> {
             .any(|(f, r)| r == relatie_id && f.trim().eq_ignore_ascii_case(factuur))
         {
             return Err(format!(
-                "Factuur {factuur} staat er twee keer in",
+                "Factuur {factuur} van relatie {relatie_id} staat er twee keer in",
                 factuur = theirs(factuur)
             ));
         }

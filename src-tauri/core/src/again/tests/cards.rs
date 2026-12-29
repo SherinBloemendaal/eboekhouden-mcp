@@ -801,6 +801,43 @@ async fn a_card_is_seen_where_it_was_given() {
     assert!(unseen(&talk, first).await);
 }
 
+/// It became another since its card was given: of this version nobody saw one.
+#[tokio::test]
+async fn a_card_of_an_earlier_version_is_not_seen() {
+    let (mut fake, call) = super::goes_out::example("factuur_mailen", 0).await;
+    on(&fake, true);
+    fake = fake.serve(true).await;
+    let talk = fake.talk_of(shows()).await;
+    let id = talk.call("factuur_mailen", call).await.id();
+    let one = json!({"voorstel_id": id});
+    let unseen = async || {
+        talk.call("akkoord_status", one.clone())
+            .await
+            .text
+            .contains("nog_niet_gezien")
+    };
+    talk.card("voorstel_tonen", one.clone()).await;
+    assert!(!unseen().await);
+    fake.with("GET factuur/12", "totaal", json!(900.0));
+    fake.state.approvals.look(id).unwrap().await.unwrap();
+    assert_eq!(
+        fake.state
+            .approvals
+            .get(id)
+            .unwrap()
+            .record
+            .proposal
+            .revision,
+        2
+    );
+    assert!(unseen().await);
+    // Nor when it became another while the card of the one before was made.
+    fake.state.approvals.card_shown(id, 1, Some(&talk.session));
+    assert!(unseen().await);
+    talk.card("voorstel_tonen", one.clone()).await;
+    assert!(!unseen().await);
+}
+
 /// The setting goes off while one waits for its press: then the same call puts the question, as it does without.
 #[tokio::test]
 async fn off_again_the_question_comes_at_once() {

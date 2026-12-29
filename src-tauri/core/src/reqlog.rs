@@ -43,6 +43,7 @@ use uuid::Uuid;
 
 use crate::clock::{self, DAY};
 use crate::ebapi::ApiCall;
+use crate::hidden;
 use crate::logstore;
 use crate::state::now_ms;
 
@@ -149,6 +150,37 @@ pub struct EbEntry {
     pub truncated: bool,
     /// Made by a sign-in (`auth/login`, `auth`, or the sign-in's own line): listed, never counted in the statistics.
     pub signin: bool,
+}
+
+impl Entry {
+    /// As it may be written down and go out (`hidden::kept`): in the log of this program itself as well, so nothing that writes it can forget.
+    fn kept(self) -> Entry {
+        match hidden::kept(&self) {
+            Ok(None) => self,
+            Ok(Some(masked)) => masked,
+            Err(why) => {
+                log::error!("a call with a secret was noted without its contents: {why}");
+                self.without_contents()
+            }
+        }
+    }
+
+    fn without_contents(self) -> Entry {
+        match self {
+            Entry::Mcp(one) => Entry::Mcp(McpEntry {
+                args: Value::Null,
+                error: None,
+                result: None,
+                ..one
+            }),
+            Entry::Eb(one) => Entry::Eb(EbEntry {
+                query: Vec::new(),
+                error: None,
+                response: None,
+                ..one
+            }),
+        }
+    }
 }
 
 impl EbEntry {
@@ -378,6 +410,7 @@ impl RequestLog {
     }
 
     fn push(&self, entry: Entry) {
+        let entry = entry.kept();
         {
             let mut entries = self.entries.lock().unwrap();
             entries.push_back(entry);
@@ -442,7 +475,7 @@ impl RequestLog {
         if counted_editor_redirects(&app_version) {
             saved_stats.forget_editor_redirect_errors();
         }
-        let mut interrupted = Vec::new();
+        let (mut interrupted, mut masked) = (Vec::new(), false);
         let mut restored: VecDeque<Entry> = saved
             .into_iter()
             .map(|mut entry| {
@@ -474,7 +507,14 @@ impl RequestLog {
                         Outcome::Ok | Outcome::Error | Outcome::Refused => {}
                     }
                 }
-                entry
+                // One from a version before this was masked nowhere.
+                match hidden::kept(&entry) {
+                    Ok(None) => entry,
+                    _ => {
+                        masked = true;
+                        entry.kept()
+                    }
+                }
             })
             .collect();
         while restored.len() > CAPACITY {
@@ -492,8 +532,8 @@ impl RequestLog {
         *self.entries.lock().unwrap() = restored;
         *self.next.lock().unwrap() = next.max(highest + 1).max(1);
         *self.stats.lock().unwrap() = saved_stats;
-        if !interrupted.is_empty() {
-            // The interrupted calls are errors now: the file should say so too.
+        if masked || !interrupted.is_empty() {
+            // The interrupted calls are errors now, and what was masked has to go from the file: it should say so too.
             self.changed();
         }
         count
@@ -549,8 +589,9 @@ impl RequestLog {
             version: APP_VERSION.to_owned(),
             client: client.to_owned(),
             tool: tool.to_owned(),
-            // A tool can be handed a whole layout document or a long message: the log keeps a short copy.
-            args: shorten(&args).0,
+            // A tool can be handed a whole layout document or a long message: the log keeps a short copy. Masked first: what is cut off can be the
+            // word a secret is known by.
+            args: shorten(&hidden::masked(&args)).0,
             account,
             outcome: Outcome::Running,
             duration_ms: 0,
@@ -677,8 +718,8 @@ impl RequestLog {
                 e.outcome = outcome;
                 e.duration_ms = now.saturating_sub(e.at);
                 e.bytes = result.map(|r| r.to_string().len()).unwrap_or(0);
-                e.result = result.map(|r| shorten(&without_pay_links(r)).0);
-                e.error = error;
+                e.result = result.map(|r| shorten(&hidden::masked(&without_pay_links(r))).0);
+                e.error = error.map(|error| hidden::text(&error));
                 done = Some(e.clone());
             }
         }
@@ -731,7 +772,7 @@ impl RequestLog {
         ));
         let (response, truncated) = match &call.json {
             Some(json) => {
-                let (value, cut) = shorten(&without_pay_links(json));
+                let (value, cut) = shorten(&hidden::masked(&without_pay_links(json)));
                 (Some(value), cut)
             }
             None => (None, false),
