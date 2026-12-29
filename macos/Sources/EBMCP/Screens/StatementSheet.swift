@@ -19,8 +19,7 @@ struct StatementSheet: View {
     /// The box "Terug naar", with what is typed in it: the queue has the same one, so it is open in both or in neither.
     @Binding var returning: Bool
     @Binding var remark: String
-    /// The version the remark was begun at. A change made here goes along with it, and makes it no older.
-    @Binding var written: UInt64?
+    @Binding var age: RemarkAge
     /// The answer, and the version it is for.
     let decide: (Bool, AnswerGate.Shown) -> Void
     /// The remark, and the version it is for.
@@ -54,6 +53,7 @@ struct StatementSheet: View {
     @State private var drawn = StatementTexts.page
 
     private var client: String { proposal.client }
+    private var isRemarkOld: Bool { age.isOld(at: view?.revision ?? proposal.revision) }
     /// What the answers are for: nothing as long as the lines of the sheet and the warnings of the queue are not of one version.
     private var shown: AnswerGate.Shown? {
         guard let view, AnswerGate.isWhole(sheet: view.revision, queue: proposal.revision, own: own) else { return nil }
@@ -102,7 +102,7 @@ struct StatementSheet: View {
                 .padding(.vertical, 10)
                 Divider()
             }
-            if changed || !ApprovalTexts.warnings(proposal).isEmpty {
+            if (changed && !(returning && isRemarkOld)) || !ApprovalTexts.warnings(proposal).isEmpty {
                 warnings
                 Divider()
             }
@@ -154,7 +154,8 @@ struct StatementSheet: View {
     private var warnings: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
-                if changed {
+                // The box of the remark says it itself.
+                if changed, !(returning && isRemarkOld) {
                     Text("Dit voorstel is veranderd terwijl je het bekeek. Hierboven staat hoe het nu is.").fontWeight(.semibold)
                 }
                 WarningLines(proposal: proposal)
@@ -201,7 +202,7 @@ struct StatementSheet: View {
     private var footer: some View {
         VStack(alignment: .leading, spacing: 12) {
             if returning {
-                ReturnBox(client: client, busy: busy == .giveBack, statement: true, remark: $remark, held: adding, desk: desk, changed: ApprovalTexts.isOld(written: written, now: view?.revision ?? proposal.revision), send: sendBack) {
+                ReturnBox(client: client, busy: busy == .giveBack, statement: true, remark: $remark, held: adding || saving || shown == nil, desk: desk, changed: isRemarkOld, send: sendBack) {
                     withAnimation(.easeOut(duration: 0.2)) { returning = false }
                 }
                 .transition(Motion.slide(.bottom))
@@ -221,7 +222,7 @@ struct StatementSheet: View {
                 Button {
                     guard let shown, desk.takes(shown) else { return }
                     adding = false
-                    written = shown.revision
+                    age.open(at: shown.revision)
                     withAnimation(.easeOut(duration: 0.2)) { returning = true }
                 } label: {
                     Label("Terug naar \(client)", systemImage: "arrowshape.turn.up.left")
@@ -508,7 +509,7 @@ struct StatementSheet: View {
             do {
                 let next = try await app.editStatement(proposal.id, revision: view.revision, change)
                 own = next.revision
-                if written == view.revision { written = next.revision }
+                age.ownChange(from: view.revision, to: next.revision)
                 self.view = next
                 start = Int(next.mapping.start)
                 done?()

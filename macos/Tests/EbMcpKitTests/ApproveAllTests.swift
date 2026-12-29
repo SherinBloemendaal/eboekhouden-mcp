@@ -35,11 +35,4 @@ import Testing
         let all = ApprovalTexts.report(DecideAll(decided: [1], gone: []), of: shown, approve: true)
         #expect(!all.warns && !all.text.contains("Overgeslagen"))
     }
-
-    /// A remark is about the version it was begun at, and says so when another one stands there.
-    @Test func aRemarkKnowsWhenItWasBegun() {
-        #expect(!ApprovalTexts.isOld(written: nil, now: 3), "no remark is being written")
-        #expect(!ApprovalTexts.isOld(written: 3, now: 3))
-        #expect(ApprovalTexts.isOld(written: 2, now: 3))
-    }
 }

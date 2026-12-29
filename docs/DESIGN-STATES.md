@@ -63,6 +63,7 @@ Canvas "EB MCP" in Doop. "Held beside the app" and what is not the same on purpo
 | "Akkoord, wachtrij: bestand gewijzigd sinds het voorstel" | A file with its preview; the file changed since; a chosen row while the list has the focus |
 | "Akkoord, bestand bij een voorstel: ..." | The preview loads; an image; no preview of this kind; the preview fails; the file is gone after Openen; the change waits no longer |
 | "Akkoord, wachtrij: terugsturen naar de AI-client" | The box Terug naar, Goedkeuren and Alles goedkeuren off |
+| Not drawn, pictured as `approvals-remark-low` | The same in the smallest window, after the proposal became another version while the remark was written |
 | "Akkoord, wachtrij: niets wacht" | Nothing waits |
 | "Akkoord in het kleinste venster: voorstel, en terugsturen" | The answers below each other; the box in a small window |
 | "Akkoord in het kleinste venster met drie meldingen" | The low box, its buttons in sight |
@@ -77,6 +78,8 @@ Canvas "EB MCP" in Doop. "Held beside the app" and what is not the same on purpo
 | "Afschrift controleren: regels" | The lines, one left out by a rule of the AI client |
 | "Afschrift controleren in het kleinste venster" | The narrow sheet; the box Terug naar in it |
 | "Afschrift controleren: terugsturen naar de AI-client, ..." | The box Terug naar in the wide sheet, Inlezen off |
+| Not drawn, pictured as `approvals-changed` and `approvals-changing` | The proposal became another version while the sheet was open: the line above the answers, and those dim at first |
+| Not drawn, pictured as `approvals-remark` | The same with a remark in the box, that says it itself |
 | "Afschrift controleren, Regel toevoegen: ..." | A new rule, empty; with a text; by date; by column; by amount; pairs that cancel out |
 | "Vragen, meldingen en kleine standen die nergens anders staan" | A new rule that finds nothing; Bedrag bij and Bedrag af, with nothing to fill in |
 | "Alle lege schermen en filters zonder resultaat" | No line for this choice |

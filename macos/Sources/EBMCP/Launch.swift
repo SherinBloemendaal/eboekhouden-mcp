@@ -19,9 +19,9 @@ enum Launch {
         return Screen(rawValue: arguments[index + 1])
     }
 
-    /// A part of the first screen to open on (`--pane history`), for screenshots of the demo.
+    /// Demo only: a part of the first screen to open on (`--pane history`), for screenshots.
     static var firstPane: String? {
-        guard let index = arguments.firstIndex(of: "--pane"), arguments.indices.contains(index + 1) else { return nil }
+        guard isDemo, let index = arguments.firstIndex(of: "--pane"), arguments.indices.contains(index + 1) else { return nil }
         return arguments[index + 1]
     }
 

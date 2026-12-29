@@ -670,7 +670,7 @@ pub struct Proposal {
     pub asked_at: u64,
     pub file: Option<Attachment>,
     pub statement: Option<StatementInfo>,
-    /// Which version of the proposal this is: a yes names it (`Core::approval_approve`). It goes up when a look
+    /// Which version of the proposal this is: a yes names it, and a remark that sends it back. It goes up when a look
     /// finds something else in e-Boekhouden, and with every change on the sheet of a statement.
     pub revision: u64,
     /// Until when it waits for the user.
