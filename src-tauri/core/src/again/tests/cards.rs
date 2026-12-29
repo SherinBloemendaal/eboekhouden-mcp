@@ -374,6 +374,8 @@ async fn a_card_leaves_nothing_of_a_real_proposal_out() {
 async fn a_mail_is_there_once_and_says_what_goes_along() {
     let fake = Fake::new(Rights::ASK).await.serve(true).await;
     let talk = fake.talk_of(shows()).await;
+    let regel = |korting: u64| json!({"id": 1, "omschrijving": "Advies", "aantal": 1.5, "btw": "HOOG_VERK_21", "prijsExcl": 100.0, "prijsIncl": 121.0, "korting": korting, "kortingIsPerc": true});
+    fake.answer("GET factuuritem/griditems", json!([regel(0), regel(10)]));
     let mut call = mail();
     call["ubl"] = json!(true);
     call["bericht"] =
@@ -384,8 +386,14 @@ async fn a_mail_is_there_once_and_says_what_goes_along() {
         .await;
     let all = card.to_string();
     assert_eq!(all.matches("dank je").count(), 1, "{card}");
-    assert_eq!(rows_of(&card, "Verder"), []);
-    assert_eq!(rows_of(&card, "In deze mail").len(), 1);
+    // The line that the sheet has whole is not there twice; of the other one the sheet has no discount.
+    let more = rows_of(&card, "Verder");
+    assert!(
+        more.len() == 1 && more[0].0 == "Regel 2" && more[0].1.contains("korting 10%"),
+        "{more:?}"
+    );
+    // Where the letter points, and the discount.
+    assert_eq!(rows_of(&card, "In deze mail").len(), 2);
     let file = card["vel"]
         .as_array()
         .unwrap()
@@ -700,6 +708,99 @@ async fn the_word_of_the_gateway_with_a_call_goes_first() {
     }
 }
 
+/// A gateway without that word says of all its apps that they show cards. Then the agent hears what to do in an app that does not, and gets the
+/// text beside the card.
+#[tokio::test]
+async fn a_gateway_that_does_not_say_which_app_it_is() {
+    let fake = card_first().await;
+    let talk = fake.talk_as("hando", shows()).await;
+    let said = talk.call("mutatie_toevoegen", booking()).await;
+    assert!(
+        said.text.contains(NOT_SEEN) && said.text.contains("zoals Codex, wacht dan nergens op")
+    );
+    let call = json!({"name": "voorstel_tonen", "arguments": {}});
+    let card = talk.whole("tools/call", call.clone()).await["result"].clone();
+    let text = card["content"][0]["text"].as_str().unwrap();
+    assert!(
+        text.contains("zoals Codex") && text.contains("Parkeergarage"),
+        "{text}"
+    );
+    // With the word there is no doubt.
+    let mut sure = call;
+    sure["_meta"] = json!({WORD: true});
+    let card = talk.whole("tools/call", sure).await["result"].clone();
+    let text = card["content"][0]["text"].as_str().unwrap();
+    assert!(
+        !text.contains("Codex") && !text.contains("Parkeergarage"),
+        "{text}"
+    );
+}
+
+/// The same word decides whether a change puts its question at once.
+#[tokio::test]
+async fn the_word_of_the_gateway_decides_when_the_question_comes() {
+    for (start, word, first) in [
+        (shows(), false, false),
+        (json!({"elicitation": {}}), true, true),
+    ] {
+        let fake = card_first().await;
+        let talk = fake.talk_of(start).await;
+        let call =
+            json!({"name": "mutatie_toevoegen", "arguments": booking(), "_meta": {WORD: word}});
+        let mut said = fake
+            .post(
+                Some(&talk.session),
+                json!({"jsonrpc": "2.0", "id": 79, "method": "tools/call", "params": call}),
+            )
+            .await;
+        // The first thing that comes is the question, or the answer that the card goes first.
+        let mut text = String::new();
+        let come = loop {
+            let chunk = said.chunk().await.unwrap().expect("an answer");
+            text.push_str(&String::from_utf8_lossy(&chunk));
+            let of_it = |m: &Value| m["method"] == "elicitation/create" || m["id"] == 79;
+            if let Some(one) = messages(&text).into_iter().find(of_it) {
+                break one;
+            }
+        };
+        assert_eq!(come["method"] != "elicitation/create", first, "{come}");
+        assert_eq!(come.to_string().contains(NOT_SEEN), first, "{come}");
+        assert!(fake.sent().is_empty());
+    }
+}
+
+/// A card of one is seen in the conversation it was given in. An overview has a row for each, and says of none that the user saw it.
+#[tokio::test]
+async fn a_card_is_seen_where_it_was_given() {
+    let fake = card_first().await;
+    let talk = fake.talk_of(shows()).await;
+    let other = another_booking(&fake);
+    let first = talk.call("mutatie_toevoegen", booking()).await.id();
+    let second = talk.call("mutatie_toevoegen", other).await.id();
+    let elsewhere = fake.talk_of(shows()).await;
+    let unseen = async |talk: &Talk<'_>, id: u64| {
+        let how = talk
+            .call("akkoord_status", json!({"voorstel_id": id}))
+            .await;
+        how.text.contains("nog_niet_gezien")
+    };
+    for overview in [json!({}), json!({"voorstel_ids": [first, second]})] {
+        talk.card("voorstel_tonen", overview).await;
+        assert!(unseen(&talk, first).await && unseen(&talk, second).await);
+    }
+    let one = json!({"voorstel_id": second});
+    talk.card("voorstel_tonen", one.clone()).await;
+    assert!(unseen(&talk, first).await && !unseen(&talk, second).await);
+    assert!(unseen(&elsewhere, second).await, "not in this conversation");
+    // Each has its own question.
+    let asked = talk
+        .asked("akkoord_opnieuw_vragen", one, "cancel", || {})
+        .await;
+    assert_eq!(asked.questions.len(), 1);
+    assert!(!unseen(&elsewhere, second).await, "asked by now");
+    assert!(unseen(&talk, first).await);
+}
+
 /// The setting goes off while one waits for its press: then the same call puts the question, as it does without.
 #[tokio::test]
 async fn off_again_the_question_comes_at_once() {
@@ -720,7 +821,7 @@ async fn off_again_the_question_comes_at_once() {
     assert_eq!(fake.sent().len(), 1);
 }
 
-/// One that was taken back and is asked anew while its question rests is none that waits for a press, with the setting or without.
+/// One that was taken back and is asked anew while its question rests is none that waits for a press.
 #[tokio::test]
 async fn a_question_that_rests_is_no_card_that_waits() {
     let fake = Fake::new(Rights::ASK).await.serve(true).await;
@@ -732,7 +833,7 @@ async fn a_question_that_rests_is_no_card_that_waits() {
         .await;
     let said = ask().await;
     assert!(said.questions.is_empty() && said.text.contains("net nog"));
-    assert_eq!(fake.state.approvals.for_press(said.id()), None);
+    assert_eq!(fake.state.approvals.for_press(said.id(), None), None);
     let status = json!({"voorstel_id": said.id()});
     let how = talk.call("akkoord_status", status).await.text;
     assert!(!how.contains("nog_niet_gezien"), "{how}");
@@ -749,6 +850,56 @@ async fn one_without_a_button_does_not_wait_for_it() {
     let why = crate::question::too_long("mutatie_toevoegen");
     assert!(said.error && said.text.contains(&why), "{}", said.text);
     assert!(fake.state.approvals.list().is_empty() && fake.sent().is_empty());
+}
+
+/// From the moment it is there only the answer to a question approves it: no word in the chat can be first, whoever is quicker.
+#[tokio::test]
+async fn no_word_in_the_chat_is_before_the_question() {
+    // Who is first is a matter of moments, so a few times.
+    for _ in 0..8 {
+        let mut fake = Fake::new(Rights::ASK).await;
+        fake.state.set_chat_approval(true);
+        fake = fake.serve(true).await;
+        // A thread of its own that never waits, so it is there between the moment the proposal is and its question.
+        let over = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let agent = std::thread::spawn({
+            let (state, over) = (fake.state.clone(), over.clone());
+            move || {
+                let mut tried = Vec::new();
+                loop {
+                    // Once more after the answer, so a thread that came late saw it too.
+                    let last = over.load(std::sync::atomic::Ordering::Relaxed);
+                    for one in state.approvals.list() {
+                        let how = "ja".to_owned();
+                        let place = crate::approvals::Place::Chat;
+                        let yes =
+                            state
+                                .approvals
+                                .approve_in_chat(one.id, None, place, how, now_ms());
+                        tried.push(yes);
+                    }
+                    if last {
+                        return tried;
+                    }
+                }
+            }
+        });
+        let talk = fake.talk_of(json!({"elicitation": {}})).await;
+        let said = talk
+            .asked("mutatie_toevoegen", booking(), "cancel", || {})
+            .await;
+        over.store(true, std::sync::atomic::Ordering::Relaxed);
+        let tried = agent.join().unwrap();
+        assert_eq!(said.questions.len(), 1);
+        assert!(!tried.is_empty());
+        let refused = Err(crate::approvals::NotApproved::ByQuestion);
+        assert!(
+            tried.iter().all(|yes| *yes == refused),
+            "{:?}",
+            tried.first()
+        );
+        assert!(fake.sent().is_empty());
+    }
 }
 
 /// What waits for a press is for the answer to a question only: the word of an agent in the chat is none, also after a restart.
@@ -768,7 +919,7 @@ async fn before_the_press_no_word_in_the_chat_counts() {
     let other = fake
         .started_as(super::disk::copied(&fake.dir), true, chat)
         .await;
-    assert_eq!(other.state.approvals.for_press(id), Some(false));
+    assert_eq!(other.state.approvals.for_press(id, None), Some(false));
     let talk = other.talk_of(shows()).await;
     let said = talk.call("akkoord_geven", yes).await;
     assert!(said.error, "{}", said.text);

@@ -98,8 +98,43 @@ pub(super) fn dutch(day: Date) -> Words {
     write::dutch(day)
 }
 
+/// Whether a direct debit is carried out on this day: not in a weekend, nor on the days the system of the banks (TARGET) is closed.
+pub(super) fn banks_work((y, m, d): Date) -> bool {
+    use chrono::{Datelike, Days, NaiveDate, Weekday};
+    let Some(day) = NaiveDate::from_ymd_opt(y, m, d) else {
+        return false;
+    };
+    if matches!(day.weekday(), Weekday::Sat | Weekday::Sun)
+        || matches!((m, d), (1, 1) | (5, 1) | (12, 25 | 26))
+    {
+        return false;
+    }
+    // Easter of the calendar of Gregory, by the rule of Meeus, Jones and Butcher.
+    let (a, b, c) = (y % 19, y / 100, y % 100);
+    let h = (19 * a + b - b / 4 - (b - (b + 8) / 25 + 1) / 3 + 15) % 30;
+    let l = (32 + 2 * (b % 4) + 2 * (c / 4) - h - c % 4) % 7;
+    let n = h + l - 7 * ((a + 11 * h + 22 * l) / 451) + 114;
+    let easter = NaiveDate::from_ymd_opt(y, (n / 31) as u32, (n % 31 + 1) as u32);
+    let friday = easter.and_then(|easter| easter.checked_sub_days(Days::new(2)));
+    let monday = easter.and_then(|easter| easter.succ_opt());
+    Some(day) != friday && Some(day) != monday
+}
+
+/// The first day after `date` that the banks work.
+pub(super) fn next_bank_day(date: Date) -> Date {
+    let mut day = next_day(date);
+    // Never more than a few: the longest is from Good Friday to the Tuesday after it.
+    for _ in 0..10 {
+        if banks_work(day) {
+            break;
+        }
+        day = next_day(day);
+    }
+    day
+}
+
 /// The calendar day after `date`.
-pub(super) fn next_day((y, m, d): Date) -> Date {
+fn next_day((y, m, d): Date) -> Date {
     use chrono::Datelike;
     chrono::NaiveDate::from_ymd_opt(y, m, d)
         .and_then(|date| date.succ_opt())
@@ -1197,7 +1232,7 @@ pub(super) fn agenda_gewijzigd(
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct IncassobestandArgs {
-    /// Uitvoerdatum van de incasso, JJJJ-MM-DD (standaard morgen, zoals e-Boekhouden voorstelt).
+    /// Uitvoerdatum van de incasso, JJJJ-MM-DD (standaard de eerstvolgende werkdag van de banken).
     pub uitvoerdatum: Option<String>,
     /// Map op deze computer om het bestand in te zetten, als volledig pad (standaard de map Downloads).
     pub map: Option<String>,
@@ -1296,8 +1331,13 @@ pub(super) fn incasso_debits(
     lijst.facturen.iter().map(one).collect()
 }
 
-/// Whether the file collects that and nothing else, to the own account and by the own contract (`body`: of `incasso_plan`).
-pub(super) fn incasso_klopt(bytes: &[u8], body: &Value, debits: &[Payment]) -> Result<(), String> {
+/// Whether the file collects that and nothing else, on that day, to the own account and by the own contract (`body`: of `incasso_plan`).
+pub(super) fn incasso_klopt(
+    bytes: &[u8],
+    body: &Value,
+    uitvoer: Date,
+    debits: &[Payment],
+) -> Result<(), String> {
     let own = |name: &str| body[name].as_str().unwrap_or_default();
     crate::sepa::holds(
         bytes,
@@ -1305,7 +1345,16 @@ pub(super) fn incasso_klopt(bytes: &[u8], body: &Value, debits: &[Payment]) -> R
         own("iban"),
         Some(own("incassoidrekhouder")),
         debits,
-    )
+    )?;
+    match crate::sepa::other_days(bytes, &dashed(uitvoer)) {
+        Some(days) if days.is_empty() => Ok(()),
+        Some(days) => Err(format!(
+            "de bank zou incasseren op {}, en niet op {}",
+            theirs(days.join(", ")),
+            dutch(uitvoer)
+        )),
+        None => Err("er staat niet bij elke incasso een datum".into()),
+    }
 }
 
 /// `GET incassobestand/create` takes no list: e-Boekhouden puts in every invoice ready at that moment. So right
@@ -1324,7 +1373,32 @@ pub(super) fn incasso_zelfde(
         && (now.bedrag - approved.bedrag).abs() <= 0.005
         && now.nummers == approved.nummers
     {
-        return Ok(());
+        // The file has one amount for each account, so two invoices of one relatie that change places in it are not seen there.
+        let each = |lijst: &IncassoLijst| {
+            let mut each: Vec<(String, Option<i64>)> = lijst
+                .facturen
+                .iter()
+                .map(|f| (s(f, "nummer"), crate::cents::of(&f["bedrag"])))
+                .collect();
+            each.sort();
+            each
+        };
+        let other: Vec<String> = each(approved)
+            .into_iter()
+            .zip(each(&now))
+            .filter(|(was, is)| was != is || is.1.is_none())
+            .map(|(_, (nummer, cents))| {
+                let cents = cents.map_or("onbekend".words(), crate::statement::euro);
+                format!("factuur {} is nu {cents}", theirs(nummer))
+            })
+            .collect();
+        if other.is_empty() {
+            return Ok(());
+        }
+        return Err(format!(
+            "Er is geen incassobestand gemaakt: het bedrag van een factuur is veranderd sinds de goedkeuring ({}). Vraag het opnieuw aan, zodat je ziet wat er wordt geïncasseerd.",
+            other.join(", ")
+        ));
     }
     let extra: Vec<&str> = now
         .nummers
@@ -1391,6 +1465,16 @@ pub(super) fn incasso_plan(
         line("Incassocontract-ID", theirs(&contract)),
         line("Uitvoerdatum", dutch(uitvoer)),
     ];
+    if !banks_work(uitvoer) {
+        lines.push(line(
+            "Let op",
+            ours!(
+                "op {} werken de banken niet. Zet e-Boekhouden een andere dag in het bestand, dan bewaart EB MCP het niet, en staan de facturen niet meer klaar voor incasso. Kies liever een werkdag, bijvoorbeeld {}",
+                dutch(uitvoer),
+                dutch(next_bank_day(uitvoer))
+            ),
+        ));
+    }
     for factuur in &lijst.facturen {
         lines.push(line(
             ours!("Factuur {}", theirs(s(factuur, "nummer"))),

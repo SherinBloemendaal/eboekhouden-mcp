@@ -428,6 +428,34 @@ impl EbMcp {
                     Halt::Error("Deze administratie heeft geen aanmaansjabloon per e-mail; maak er een met sjabloon_toevoegen (soort aanmaan)".into())
                 })?,
             };
+            // Where the invoices stand in the list can take many pages, and decides nothing: so it comes first.
+            let ids = match bijlage {
+                true => {
+                    let wanted: Vec<(String, u64)> = posten.iter().map(|p| (p.factuur.clone(), p.relatie_id)).collect();
+                    this.factuur_ids(&run, &wanted).await?
+                }
+                false => Vec::new(),
+            };
+            // e-Boekhouden takes the text, the addresses and what is open while it sends, and the request names only which. So from here on all that is
+            // read decides, and the change leaves within ten seconds of this or not at all. With many relaties the reading alone takes longer: then
+            // their addresses are read before that, and the words say so.
+            let relaties = relatie_ids(posten.iter().map(|p| p.relatie_id));
+            let few = relaties.len() <= MAX_MET_BIJLAGE;
+            if few {
+                run.deciding();
+            }
+            // Two at a time (ebapi.rs), in the order they were asked in.
+            let paths: Vec<String> = relaties.iter().map(|id| format!("relatie/{id}")).collect();
+            let gelezen = try_join_all(paths.iter().map(|path| this.fetch(&run, path, Vec::new()))).await?;
+            let mut ontvangers = Vec::with_capacity(relaties.len());
+            for (relatie_id, relatie) in relaties.iter().zip(&gelezen) {
+                // e-Boekhouden fills the codes of the text with what stands there.
+                run.also(&format!("de relatie {relatie_id}"), relatie);
+                ontvangers.push(Ontvanger::from_relatie(*relatie_id, relatie));
+            }
+            if !few {
+                run.deciding();
+            }
             let found = this.fetch(&run, &format!("aanmaansjabloon/{id}"), Vec::new()).await?;
             let sjabloon = Aanmaansjabloon {
                 id,
@@ -441,25 +469,8 @@ impl EbMcp {
                     sjabloon.naam
                 )));
             }
-            let relaties = relatie_ids(posten.iter().map(|p| p.relatie_id));
-            let mut ontvangers = Vec::with_capacity(relaties.len());
-            for relatie_id in relaties {
-                let relatie = this.fetch(&run, &format!("relatie/{relatie_id}"), Vec::new()).await?;
-                // e-Boekhouden fills the codes of the text with what stands there.
-                run.also(&format!("de relatie {relatie_id}"), &relatie);
-                ontvangers.push(Ontvanger::from_relatie(relatie_id, &relatie));
-            }
             run.also("het sjabloon", &found);
-            let ids = match bijlage {
-                true => {
-                    let wanted: Vec<(String, u64)> = posten.iter().map(|p| (p.factuur.clone(), p.relatie_id)).collect();
-                    this.factuur_ids(&run, &wanted).await?
-                }
-                false => Vec::new(),
-            };
-            // What is open was read before every one of the relaties, so once more at the end. From here on it decides: the change leaves within
-            // ten seconds of this, or not at all.
-            run.deciding();
+            // What is open was read before all of that, so once more.
             if this.opa_open_posten(&run, Kant::Debiteuren, &args.posten).await? != posten {
                 return Err(Halt::Error(
                     "De open posten veranderden terwijl EB MCP ze las. Er is niets verstuurd; bekijk open_posten en doe de aanroep opnieuw".into(),
@@ -467,9 +478,9 @@ impl EbMcp {
             }
             // The request names only the numbers, and e-Boekhouden makes each pdf while it sends: so the invoices themselves are part of what
             // is approved, as for factuur_mailen.
+            let gelezen = try_join_all(ids.iter().map(|(id, _)| this.with_items(&run, "factuur", *id))).await?;
             let mut facturen = Vec::with_capacity(ids.len());
-            for (post, (id, rij)) in posten.iter().zip(ids) {
-                let (factuur, regels) = this.with_items(&run, "factuur", id).await?;
+            for ((post, (_, rij)), (factuur, regels)) in posten.iter().zip(ids).zip(gelezen) {
                 if factuur["relatieId"].as_u64() != Some(post.relatie_id) {
                     return Err(Halt::Error(format!(
                         "Verkoopfactuur {} in e-Boekhouden is niet van relatie {}, dus welke pdf er meegaat is niet te laten zien. Er is niets verstuurd. Doe die in een eigen aanroep zonder facturen_als_bijlage.",
@@ -483,13 +494,19 @@ impl EbMcp {
                 // The list was read to find them, so it can say a total that the invoice has not.
                 facturen.push((json!({"factuur": factuur, "regels": regels}), rij));
             }
-            let built = aanmaning(
+            let mut built = aanmaning(
                 &posten,
                 &ontvangers,
                 &sjabloon,
                 args.kopie_naar.as_deref(),
                 bijlage.then_some(&facturen[..]),
             )?;
+            if !few {
+                built.lines.push(line(
+                    "Let op",
+                    "de adressen worden na elkaar gelezen, en bij zo veel relaties duurt dat even. Verandert er een in de minuut voor het versturen, dan ziet EB MCP dat niet",
+                ));
+            }
             for post in &posten {
                 run.concerns("herinneren", format!("{} {}", post.relatie_id, post.factuur), &format!("factuur {} van {}", post.factuur, post.relatie));
             }

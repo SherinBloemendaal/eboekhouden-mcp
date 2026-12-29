@@ -742,8 +742,8 @@ async fn the_total_beside_a_bank_line() {
     }
 }
 
-/// A secret that stands only in the facts, or in the word of the client for its work: the proposal is not written, and the history has
-/// neither. What the owner looks at still has the invoice as it is.
+/// A secret on a line of an invoice, or in the word of the client for its work: the proposal is not written, and the facts have
+/// neither, also in the history. The user still reads the line as it goes out.
 #[tokio::test]
 async fn a_secret_in_the_facts_stays_out_of_the_files() {
     let fake = Fake::new(Rights::ASK).await.serve(false).await;
@@ -756,17 +756,27 @@ async fn a_secret_in_the_facts_stays_out_of_the_files() {
     let talk = fake.talk().await;
     let id = talk.call("factuur_mailen", call).await.id();
     assert!(fake.state.approvals.unkept(id));
-    let kept = |id| format!("{:?}", fake.state.approvals.get(id).unwrap());
+    // Beside the words, that the history keeps as the user read them (docs/APPROVAL.md).
+    let beside = |state: &AppState, id| {
+        let mut detail = state.approvals.get(id).unwrap();
+        let said = std::mem::take(&mut detail.record.proposal.lines);
+        let line = said.iter().find(|line| line.label == "Regel 1").unwrap();
+        assert!(line.value.contains("Zomer-2026"), "{}", line.value);
+        format!("{detail:?}")
+    };
     let nowhere = |text: &str| !text.contains("Zomer-2026") && !text.contains("Winter-2027");
-    assert!(nowhere(&kept(id)));
-    assert!(kept(id).contains("Beheer"), "the rest of it is there");
+    assert!(nowhere(&beside(&fake.state, id)));
+    assert!(
+        beside(&fake.state, id).contains("Beheer"),
+        "the rest of it is there"
+    );
     // Also after another look, and when it is over.
     fake.state.approvals.look(id).unwrap().await.unwrap();
-    assert!(nowhere(&kept(id)));
+    assert!(nowhere(&beside(&fake.state, id)));
     assert!(fake.state.approvals.decide(id, false, now_ms()));
     fake.state.approvals.save().unwrap();
     let again = fake.killed_and_started().await;
-    let history = format!("{:?}", again.state.approvals.get(id).unwrap());
+    let history = beside(&again.state, id);
     assert!(nowhere(&history) && history.contains("Beheer"), "{history}");
 
     // One that waits is compared with all of it.

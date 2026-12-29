@@ -890,6 +890,20 @@ fn told_above(label: &str, one: &Value) -> Option<Vec<String>> {
         let noted = list(&mail["notes"])
             .iter()
             .any(|note| note["label"] == label);
+        // As `listed::item` says it. With a discount it says more than the sheet, and then it stands below.
+        if let Some(at) = nth("Regel") {
+            let (invoice, vat) = (&mail["invoice"], " excl. btw");
+            let line = &invoice["lines"][at];
+            let same = invoice["with_vat"] == false && line.is_object();
+            return same.then(|| {
+                let many = text(&line["quantity"]).replace('.', ",");
+                let price = cents(&line["price"])?;
+                Some(vec![format!(
+                    "{many} x voor {price} per stuk{vat}: {}",
+                    text(&line["text"])
+                )])
+            })?;
+        }
         return match label {
             // It stands with the mail (`mail`).
             FILE => Some(

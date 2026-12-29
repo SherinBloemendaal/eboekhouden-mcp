@@ -158,6 +158,23 @@ async fn whose_subscription_it_is_has_to_be_known() {
             assert!(told.starts_with("onbekend") && told.contains(why), "{told}");
         }
     }
+    // A template without these fields says nothing of them, and an empty one is empty.
+    let (fake, call) = example("abonnement_wijzigen", 4).await;
+    let mut bare = fake.answers.lock().unwrap()["GET EmailSjabloonAb/5"].clone();
+    for key in ["vanNaam", "vanEmail", "cc", "bcc", "subject"] {
+        bare.as_object_mut().unwrap().remove(key);
+    }
+    fake.answer("GET EmailSjabloonAb/5", bare);
+    let (_, said) = fake.says("abonnement_wijzigen", call).await;
+    for (label, value) in [
+        ("Van", "onbekend <onbekend>"),
+        ("Cc", "onbekend"),
+        ("Bcc", "onbekend"),
+        ("Onderwerp", "onbekend"),
+    ] {
+        let label = format!("{label} volgens het e-mailsjabloon");
+        assert_eq!(of(&said, &label), Some(value), "{label}");
+    }
     // It becomes another one's while it is read.
     let (fake, call) = example("abonnement_wijzigen", 4).await;
     let mut other = fake.answers.lock().unwrap()["GET abonnement/71"].clone();
@@ -320,22 +337,49 @@ async fn an_invoice_says_what_is_on_for_it() {
     }
 }
 
-/// A list that never ends is not gone through for ever.
+/// The list of invoices is gone through to its end, however long, and not for ever when e-Boekhouden gives the same page again.
 #[tokio::test]
-async fn the_list_of_invoices_is_gone_through_so_far() {
-    let (fake, _) = example("factuur_verwerken", 0).await;
-    let page: Vec<Value> = (1..=2000).map(|id| json!([id])).collect();
-    let mut page = grid(&["id"], json!(page));
-    page["rowCount"] = json!(10_000_000);
-    fake.answer("GET factuur/normaal/gridtable", page);
-    let call = json!({"id": 9_999_999});
+async fn the_list_of_invoices_is_gone_through_to_its_end() {
+    const LIST: &str = "GET factuur/normaal/gridtable";
+    let (fake, call) = example("factuur_verwerken", 0).await;
+    let real = fake.answers.lock().unwrap()[LIST].clone();
+    let columns = real["colMetadata"].as_array().unwrap().len();
+    let page = |from: u64, rows: u64| {
+        let mut page = real.clone();
+        let row = |id: u64| {
+            let mut row = vec![Value::Null; columns];
+            row[0] = json!(id);
+            json!(row)
+        };
+        page["data"] = (from..from + rows).map(row).collect();
+        page["rowCount"] = json!(42_001);
+        page
+    };
+    // Twenty-one full pages before the one with the invoice, that is more than forty thousand.
+    fake.answer(LIST, page(100_000, 2_000));
+    for at in 1..21 {
+        let from = 100_000 + at * 2_000;
+        fake.answer(&format!("{LIST} +{}", at * 2_000), page(from, 2_000));
+    }
+    let mut last = real.clone();
+    last["rowCount"] = json!(42_001);
+    fake.answer(&format!("{LIST} +42000"), last);
+    let (id, _) = fake.says("factuur_verwerken", call.clone()).await;
+    assert!(id > 0);
+    // The search comes first; what decides is read after it, and the page is the only one that is read again.
+    let asked = fake.asked.lock().unwrap().clone();
+    let at = |key: &str| asked.iter().rposition(|one| one == key).unwrap();
+    assert!(at(&format!("{LIST} +40000")) < at("GET factuur/12"));
+    assert_eq!(asked.iter().filter(|key| *key == LIST).count(), 1);
+
+    let (fake, call) = example("factuur_verwerken", 0).await;
+    fake.answer(LIST, page(100_000, 2_000));
     let said = fake.talk().await.call("factuur_verwerken", call).await;
-    assert!(said.error && said.text.contains("te lang"), "{}", said.text);
-    let asked = fake.asked.lock().unwrap();
-    let pages = asked
-        .iter()
-        .filter(|key| *key == "GET factuur/normaal/gridtable");
-    assert_eq!(pages.count(), 20);
+    assert!(
+        said.error && said.text.contains("steeds dezelfde bladzijde"),
+        "{}",
+        said.text
+    );
 }
 
 /// What is taken away, and whose it was. A total that is not there is not nothing.
@@ -374,4 +418,61 @@ async fn what_is_taken_away_says_whose_it_is() {
     let (fake, call) = example("offerte_toevoegen", 0).await;
     let (_, said) = fake.says("offerte_toevoegen", call).await;
     assert!(of(&said, "Relatie").unwrap().contains(" «"));
+}
+
+/// The question of one mail says every line of the invoice, and where they do not fit from which line on.
+#[tokio::test]
+async fn one_mail_says_what_is_on_the_invoice() {
+    let (fake, call) = example("factuur_mailen", 0).await;
+    let (_, said) = fake.says("factuur_mailen", call).await;
+    assert_eq!(
+        of(&said, "Regel 1"),
+        Some("1 x voor 100,00 per stuk: «Advies»")
+    );
+    let (fake, call) = example("factuur_mailen", 0).await;
+    let many: Vec<Value> = (1..=300)
+        .map(|n| json!({"id": n, "aantal": 1, "prijsExcl": 10.0, "omschrijving": format!("Uren van week {n} {}", "x".repeat(60))}))
+        .collect();
+    fake.answer("GET factuuritem/griditems 12", json!(many));
+    let (_, said) = fake.says("factuur_mailen", call).await;
+    let shown = said
+        .iter()
+        .filter(|(label, _)| label.starts_with("Regel "))
+        .count();
+    let left = of(&said, "Let op").unwrap();
+    assert!((40..150).contains(&shown), "{shown}");
+    assert!(
+        left.contains(&format!("{shown} van de 300"))
+            && left.contains(&format!("regel {} t/m 300", shown + 1)),
+        "{left}"
+    );
+}
+
+/// The letter and the lines of the invoice share the questions: a long letter leaves less room, and does not stop the mail.
+#[tokio::test]
+async fn a_long_letter_and_a_long_invoice_go_together() {
+    let mut before = usize::MAX;
+    for letter in [100, 6_000, 8_000] {
+        let (mut fake, mut call) = example("factuur_mailen", 0).await;
+        fake = fake.serve(true).await;
+        let many: Vec<Value> = (1..=100)
+            .map(|n| json!({"id": n, "aantal": 1, "prijsExcl": 10.0, "omschrijving": format!("Uren van week {n} {}", "x".repeat(60))}))
+            .collect();
+        fake.answer("GET factuuritem/griditems 12", json!(many));
+        call["bericht"] = json!("woord ".repeat(letter / 6));
+        let talk = fake.talk_of(json!({"elicitation": {}})).await;
+        let said = talk.asked("factuur_mailen", call, "accept", || {}).await;
+        assert!(!said.error, "{letter}: {}", said.text);
+        let all = said.questions.concat();
+        let shown = (1..=100)
+            .filter(|n| all.contains(&format!("Regel {n}: ")))
+            .count();
+        assert!(shown < before && shown > 0, "{letter}: {shown}");
+        assert!(
+            all.contains(&format!("hier staan {shown} van de 100 regels")),
+            "{letter}: {shown}"
+        );
+        assert_eq!(fake.sent().len(), 1, "{letter}: {:?}", fake.sent());
+        before = shown;
+    }
 }

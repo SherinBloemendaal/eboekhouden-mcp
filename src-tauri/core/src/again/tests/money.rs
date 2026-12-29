@@ -62,6 +62,11 @@ async fn with_debits() -> (Fake, std::path::PathBuf) {
     (fake, folder)
 }
 
+/// Asks for the day that stands in the file of `debits`.
+fn on_the_day(folder: &std::path::Path) -> Value {
+    json!({"map": folder, "uitvoerdatum": "2099-12-30"})
+}
+
 fn files(folder: &std::path::Path) -> usize {
     std::fs::read_dir(folder).unwrap().count()
 }
@@ -73,7 +78,7 @@ async fn another_account_to_collect_from_is_asked_anew() {
     let id = fake
         .talk()
         .await
-        .call(COLLECT, json!({"map": folder}))
+        .call(COLLECT, on_the_day(&folder))
         .await
         .id();
     fake.answer(
@@ -129,7 +134,7 @@ async fn a_file_that_collects_something_else_is_not_kept() {
         let id = fake
             .talk()
             .await
-            .call(COLLECT, json!({"map": folder}))
+            .call(COLLECT, on_the_day(&folder))
             .await
             .id();
         assert!(fake.state.approvals.decide(id, true, 1));
@@ -244,9 +249,9 @@ async fn another_rate_is_asked_anew() {
     }
 }
 
-const SUBSCRIPTIONS: &str = "abonnementen_factureren";
+pub(super) const SUBSCRIPTIONS: &str = "abonnementen_factureren";
 /// Where the request of it begins. The stand-in has no hub, so it goes no further, and that it was tried is enough.
-const TRIED: &str = "POST hub/factuur/abonnementenfactureren/negotiate";
+pub(super) const TRIED: &str = "POST hub/factuur/abonnementenfactureren/negotiate";
 
 fn subscriptions(many: u64) -> Value {
     let one = |id: u64| {
@@ -292,7 +297,7 @@ fn subscriptions(many: u64) -> Value {
     )
 }
 
-async fn with_subscriptions(many: u64) -> Fake {
+pub(super) async fn with_subscriptions(many: u64) -> Fake {
     let fake = super::facts::with_btw(Rights::ASK).await;
     let mut ledgers = fake.answers.lock().unwrap()["GET grootboekrekening/gridtable"].clone();
     ledgers["data"].as_array_mut().unwrap().push(json!([
@@ -381,7 +386,7 @@ async fn the_words_say_what_decides_the_money() {
     let id = fake
         .talk()
         .await
-        .call(COLLECT, json!({"map": folder}))
+        .call(COLLECT, on_the_day(&folder))
         .await
         .id();
     let said = words(&fake, id);
@@ -443,11 +448,7 @@ async fn more_than_can_be_read_is_said() {
             json!(many),
         ),
     );
-    let said = fake
-        .talk()
-        .await
-        .call(COLLECT, json!({"map": folder}))
-        .await;
+    let said = fake.talk().await.call(COLLECT, on_the_day(&folder)).await;
     assert!(
         said.error && said.text.contains("hoogstens 20"),
         "{}",
@@ -528,11 +529,7 @@ async fn a_debit_of_nobody_knows_whom_is_not_made() {
     ] {
         let (fake, folder) = with_debits().await;
         fake.answer(key, value);
-        let said = fake
-            .talk()
-            .await
-            .call(COLLECT, json!({"map": folder}))
-            .await;
+        let said = fake.talk().await.call(COLLECT, on_the_day(&folder)).await;
         assert!(
             said.error && said.text.contains(says),
             "{says}: {}",
@@ -558,11 +555,7 @@ async fn a_list_that_changes_while_it_is_read_is_not_shown() {
             ]),
         ),
     );
-    let said = fake
-        .talk()
-        .await
-        .call(COLLECT, json!({"map": folder}))
-        .await;
+    let said = fake.talk().await.call(COLLECT, on_the_day(&folder)).await;
     assert!(
         said.error && said.text.contains("veranderden terwijl"),
         "{}",
@@ -583,23 +576,123 @@ async fn the_account_can_stand_with_the_invoice() {
         "GET factuur/13",
         json!({"id": 13, "nummer": "F00013", "relatieId": 4, "totaal": 60.5, "rekening": "NL02 ABNA 0123 4567 89"}),
     );
-    let call = json!({"map": folder, "uitvoerdatum": "2099-12-29"});
+    let call = json!({"map": folder, "uitvoerdatum": "2099-12-30"});
     let id = fake.talk().await.call(COLLECT, call).await.id();
     assert!(fake.state.approvals.decide(id, true, 1));
     let ended = fake.ended(id).await;
     assert_eq!(ended.status, Status::Done);
     assert_eq!(files(&folder), 1);
-    // The file is of a day later than was shown.
-    let told = fake
-        .talk()
-        .await
-        .call("akkoord_status", json!({"voorstel_id": id}))
-        .await;
+}
+
+/// The file has the bank collect on another day than was shown: it is not kept, and the user reads why in what came of the change.
+#[tokio::test]
+async fn a_file_of_another_day_is_not_kept() {
+    for (made, why) in [
+        (
+            debits(OWN, CONTRACT, &[(EIK, "121.00"), (OOST, "60.50")]),
+            "zou incasseren op «2099-12-30», en niet op 29-12-2099",
+        ),
+        (
+            debits(OWN, CONTRACT, &[(EIK, "121.00"), (OOST, "60.50")])
+                .replace("<ReqdColltnDt>2099-12-30</ReqdColltnDt>", ""),
+            "niet bij elke incasso een datum",
+        ),
+    ] {
+        let (fake, folder) = with_debits().await;
+        fake.answer(
+            "GET incassobestand/download/incasso.xml",
+            json!({"__raw": made}),
+        );
+        let call = json!({"map": folder, "uitvoerdatum": "2099-12-29"});
+        let id = fake.talk().await.call(COLLECT, call).await.id();
+        assert!(fake.state.approvals.decide(id, true, 1));
+        let ended = fake.ended(id).await;
+        assert_eq!(ended.status, Status::Failed);
+        let said = format!("{:?}", ended.error);
+        assert!(
+            said.contains(why) && said.contains("niet opgeslagen"),
+            "{said}"
+        );
+        assert_eq!(files(&folder), 0);
+    }
+}
+
+/// A user who may not see the relaties: of subscriptions that is said, and a debit file is not made, with the reason.
+#[tokio::test]
+async fn who_may_not_see_the_relaties_hears_that() {
+    let fake = with_subscriptions(2).await;
+    fake.answer("GET relatie/3", json!({"__status": 403}));
+    let id = fake.talk().await.call(SUBSCRIPTIONS, json!({})).await.id();
+    let lines = fake.state.approvals.get(id).unwrap().record.proposal.lines;
+    for label in ["Mail van abonnement 1", "Incasso van abonnement 1"] {
+        let line = lines.iter().find(|line| line.label == label);
+        let said = line.unwrap().value.to_string();
+        assert!(
+            said.contains("onbekend: deze gebruiker mag de relatie niet zien"),
+            "{said}"
+        );
+    }
+    let (fake, folder) = with_debits().await;
+    fake.answer("GET relatie/4", json!({"__status": 403}));
+    let said = fake.talk().await.call(COLLECT, on_the_day(&folder)).await;
     assert!(
-        told.text.contains("2099-12-30") && told.text.contains("en niet 29-12-2099"),
+        said.error && said.text.contains("mag de relaties niet zien"),
         "{}",
-        told.text
+        said.text
     );
+}
+
+/// The most subscriptions there can be, each of another relatie, with as many calls a minute as the program itself may.
+async fn the_most() -> Fake {
+    let fake = with_subscriptions(15).await;
+    for id in 1..=15 {
+        let relatie = 100 + id;
+        fake.answer(&format!("GET abonnement/{id}"), json!({"id": id, "relatieId": relatie, "nummer": format!("Hosting {id}"), "inEx": "EX", "emailSjabloonId": 5}));
+        fake.answer(
+            &format!("GET relatie/{relatie}"),
+            json!({"id": relatie, "bedrijf": "De Eik", "email": "info@deeik.example", "iban": EIK}),
+        );
+    }
+    fake.state.client.at_most(crate::ebapi::PER_MINUTE);
+    fake
+}
+
+/// By hand, since it takes a minute: a yes at once. The look reads all of it again in the same minute.
+#[tokio::test]
+#[ignore = "takes a minute"]
+async fn the_most_and_a_yes_at_once() {
+    let fake = the_most().await;
+    let start = std::time::Instant::now();
+    let id = fake.talk().await.call(SUBSCRIPTIONS, json!({})).await.id();
+    let asked = start.elapsed();
+    assert!(fake.state.approvals.decide(id, true, 1));
+    let tried = || fake.asked.lock().unwrap().iter().any(|one| one == TRIED);
+    while !tried() {
+        assert!(start.elapsed() < Duration::from_secs(120), "it never went");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    println!("asked after {asked:?}, went after {:?}", start.elapsed());
+    assert!(start.elapsed() > Duration::from_secs(50), "it had to wait");
+}
+
+/// By hand as well: the question put again at once comes before an app gives up on the call.
+#[tokio::test]
+#[ignore = "takes a minute"]
+async fn the_most_and_the_question_at_once() {
+    let fake = the_most().await.serve(true).await;
+    let talk = fake.talk_of(json!({"elicitation": {}})).await;
+    let id = talk
+        .asked(SUBSCRIPTIONS, json!({}), "cancel", || {})
+        .await
+        .id();
+    let start = std::time::Instant::now();
+    let again = json!({"voorstel_id": id});
+    let said = talk
+        .asked("akkoord_opnieuw_vragen", again, "cancel", || {})
+        .await;
+    println!("the question came after {:?}", start.elapsed());
+    assert_eq!(said.questions.len(), 1, "{}", said.text);
+    assert!(start.elapsed() < Duration::from_secs(50));
 }
 
 /// The most there can be, each of another relatie: it fits in what a minute has.
@@ -644,4 +737,17 @@ async fn hours_without_a_price_have_no_total() {
         said("Totaal volgens tarief"),
         "onbekend, zonder btw: 2 uur en 10 km"
     );
+}
+
+/// Of a few subscriptions all that is read decides, so the clock starts before the first of them. Of more the list decides, and the words say that
+/// the rest is a little older.
+#[tokio::test]
+async fn many_subscriptions_are_a_little_older() {
+    for (many, older) in [(4, false), (5, true)] {
+        let fake = with_subscriptions(many).await;
+        let id = fake.talk().await.call(SUBSCRIPTIONS, json!({})).await.id();
+        let lines = fake.state.approvals.get(id).unwrap().record.proposal.lines;
+        let said = |line: &crate::approvals::Line| line.value.contains("na elkaar gelezen");
+        assert_eq!(lines.iter().any(said), older, "{many}");
+    }
 }

@@ -846,6 +846,9 @@ pub struct Again {
     pub source: Option<Source>,
     /// Whose sign-in it is asked for (`proposals::identity`).
     pub identity: String,
+    /// The client puts it to the user in a question, at once or after a press on its card: known from the start, so that no word in the chat is
+    /// ever first (`Waiting::by_question`).
+    pub by_question: bool,
 }
 
 /// Why a change that needs no approval may not simply run.
@@ -1419,6 +1422,8 @@ pub enum NotApproved {
     Gone,
     /// It is not any more what the yes was for: this is its revision now.
     Changed(u64),
+    /// Only the answer to a question approves it, and this was a word in the chat.
+    ByQuestion,
 }
 
 /// Why `withdraw` did nothing.
@@ -1501,8 +1506,8 @@ struct Waiting {
     for_press: bool,
     /// How often its question was put to the user.
     asked: u32,
-    /// A card of it was given to an app that draws them. Not kept: after a restart it is not known any more.
-    shown: bool,
+    /// In which conversations a card of it alone was given to an app that draws them. Not kept: after a restart it is not known any more.
+    shown: BTreeSet<Option<String>>,
     identity: String,
     /// The SHA-256 of the file it takes along.
     file_hash: Option<String>,
@@ -1764,7 +1769,7 @@ impl Waiting {
             by_question: saved.by_question,
             for_press: saved.for_press,
             asked: saved.asked,
-            shown: false,
+            shown: BTreeSet::new(),
             identity: saved.identity,
             unkept: None,
         })
@@ -2456,10 +2461,10 @@ impl Approvals {
                 chat: Now::here().within(CHAT_APPROVAL_MAX),
                 left: false,
                 file_hash: kept.source.as_ref().map(|s| hex(&s.bytes)),
-                by_question: false,
+                by_question: again.by_question,
                 for_press: false,
                 asked: 0,
-                shown: false,
+                shown: BTreeSet::new(),
                 identity: again.identity,
                 kept,
                 file,
@@ -3396,21 +3401,19 @@ impl Approvals {
         }
     }
 
-    /// A card of these was given to an app that draws them.
-    pub fn card_shown(&self, ids: &[u64]) {
-        let mut inner = self.lock();
-        for id in ids {
-            if let Some(waiting) = inner.pending.get_mut(id) {
-                waiting.shown = true;
-            }
+    /// A card of this one alone was given in this conversation, to an app that draws them.
+    pub fn card_shown(&self, id: u64, conversation: Option<&str>) {
+        if let Some(waiting) = self.lock().pending.get_mut(&id) {
+            waiting.shown.insert(conversation.map(str::to_owned));
         }
     }
 
-    /// Whether its question waits for a press on its card, and when it does whether a card was given, as far as is known.
-    pub fn for_press(&self, id: u64) -> Option<bool> {
+    /// Whether its question waits for a press on its card, and when it does whether that was given in this conversation, as far as is known.
+    pub fn for_press(&self, id: u64, conversation: Option<&str>) -> Option<bool> {
         let inner = self.lock();
         let waiting = inner.pending.get(&id)?;
-        waiting.for_press.then_some(waiting.shown)
+        let here = conversation.map(str::to_owned);
+        waiting.for_press.then(|| waiting.shown.contains(&here))
     }
 
     /// Whether only an answer to a question approves it: one was put by an AI client, or is left for a press on its card.
@@ -3742,6 +3745,10 @@ impl Approvals {
         let Some(waiting) = inner.pending.get(&id) else {
             return Err(NotApproved::Gone);
         };
+        // Here, under the lock that takes the yes: the question can have been put since the caller looked.
+        if waiting.by_question && yes.place == Place::Chat {
+            return Err(NotApproved::ByQuestion);
+        }
         let detail = inner.records.iter().find(|d| d.record.proposal.id == id);
         let is_now = detail.map_or(1, |d| d.record.proposal.revision);
         if revision.map_or(waiting.differed, |seen| seen != is_now) {

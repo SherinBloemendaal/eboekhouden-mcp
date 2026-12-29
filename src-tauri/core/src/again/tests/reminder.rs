@@ -3,7 +3,7 @@
 
 use super::*;
 
-const REMINDER: &str = "aanmaning_versturen";
+pub(super) const REMINDER: &str = "aanmaning_versturen";
 
 fn open_posts(numbers: &[&str]) -> Value {
     let row = |number: &&str| json!([number, 7, "Bakkerij Jansen", 121.0, 121.0, "01-10-2026"]);
@@ -50,7 +50,7 @@ fn lines(price: f64, discount: u64) -> Value {
     json!([{"id": 1, "omschrijving": "Brood", "aantal": 1, "btw": "HOOG_VERK_21", "prijsExcl": price, "korting": discount, "kortingIsPerc": true}])
 }
 
-async fn with_reminders(numbers: &[&str]) -> Fake {
+pub(super) async fn with_reminders(numbers: &[&str]) -> Fake {
     let fake = Fake::new(Rights::ASK).await.serve(false).await;
     fake.answer("GET openpost/gridtable/openpost", open_posts(numbers));
     fake.answer(
@@ -84,7 +84,7 @@ async fn with_reminders(numbers: &[&str]) -> Fake {
     fake
 }
 
-fn reminder(numbers: &[&str], along: bool) -> Value {
+pub(super) fn reminder(numbers: &[&str], along: bool) -> Value {
     let post = |number: &&str| json!({"factuur": number, "relatie_id": 7});
     json!({"posten": numbers.iter().map(post).collect::<Vec<_>>(), "facturen_als_bijlage": along})
 }
@@ -291,13 +291,16 @@ async fn the_invoices_are_read_right_before_it_goes() {
         .iter()
         .position(|one| one == "POST OpenPost/aanmaning")
         .unwrap();
+    // The invoices two at a time, so in no order of their own.
+    let mut last = asked[end - 4..end].to_vec();
+    last.sort();
+    assert_eq!(asked[end - 5], "GET openpost/gridtable/openpost");
     assert_eq!(
-        asked[end - 5..end],
+        last,
         [
-            "GET openpost/gridtable/openpost",
             "GET factuur/21",
-            "GET factuuritem/griditems 21",
             "GET factuur/22",
+            "GET factuuritem/griditems 21",
             "GET factuuritem/griditems 22",
         ]
     );
@@ -371,4 +374,34 @@ async fn the_total_of_a_pdf_can_come_from_the_list() {
         .find(|line| line.label == "Pdf van factuur «F001»");
     let said = pdf.unwrap().value.to_string();
     assert!(said.contains("totaal 345,67"), "{said}");
+}
+
+/// Where the invoices stand can take many pages to find. The text, the address and what is open are read after that, right before it goes.
+#[tokio::test]
+async fn what_decides_is_read_after_the_search() {
+    let fake = with_reminders(&["F001", "F002"]).await;
+    let call = reminder(&["F001", "F002"], true);
+    let id = fake.talk().await.call(REMINDER, call).await.id();
+    fake.asked.lock().unwrap().clear();
+    assert!(fake.state.approvals.decide(id, true, 1));
+    assert_eq!(fake.ended(id).await.status, Status::Done);
+    let asked = fake.asked.lock().unwrap().clone();
+    let first = |key: &str| asked.iter().position(|one| one == key).unwrap();
+    let search = asked
+        .iter()
+        .rposition(|one| one == "GET factuur/normaal/gridtable")
+        .unwrap();
+    for key in [
+        "GET relatie/7",
+        "GET aanmaansjabloon/5",
+        "GET factuur/21",
+        "GET factuuritem/griditems 22",
+    ] {
+        assert!(search < first(key), "{key}: {asked:?}");
+    }
+    let open = asked
+        .iter()
+        .rposition(|one| one == "GET openpost/gridtable/openpost")
+        .unwrap();
+    assert!(search < open, "{asked:?}");
 }
