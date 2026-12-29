@@ -100,7 +100,8 @@ A relatie is an id **and** a name: two can have the same name, and an agent can 
 
 **A tool hands them in** with `run.facts(..)` before `approve`, as it does with `run.attach` and `run.also`. `Built` stays as it is: its 109 places need
 nothing. `approve` puts them in `Shown`, so they are compared after the yes with everything else and stand in the file of the proposal. **What Gideon shows is
-therefore what is held against the second look.** Five places have to know it, and the compiler points out none of them:
+therefore what is held against the second look,** but for `about` and `what`: those are words of ours for the rest, and a proposal that waits from
+before a version with other words is still the same one. Five places have to know it, and the compiler points out none of them:
 
 | `differs` | Names them, before it says that only the order is another |
 |---|---|
@@ -112,7 +113,9 @@ therefore what is held against the second look.** Five places have to know it, a
 `Known` does not count the facts. `Detail` keeps them for the history, and they go with the other contents after 90 days: `without_contents` names each field, so it has to be thought of.
 
 **Which tools.** `mutatie_toevoegen` and `mutatie_wijzigen` (a booking), `factuur_mailen` (a mail, with `totaal` of the invoice), `factuur_verwerken` (who and how much, from the row it
-reads already), `factuur_toevoegen`, `factuur_wijzigen` and `factuur_crediteren` (who). Everything else keeps its words. `for_good` follows from the kind: everything but `change`.
+reads already), `factuur_toevoegen`, `factuur_wijzigen` and `factuur_crediteren` (who), and `relatie_wijzigen` (who, and in `what` what changes of it: "Nieuw IBAN, eindigt op 0002"). Everything else keeps its words.
+**`what` of a payment** is "Betaalde factuur" or "Betaling van een klant", and says how many when there are more (`Soort::in_a_list`): the word of e-Boekhouden, "Factuurbetaling verstuurd", sounds
+as if money goes out by the yes. It stays in the words of the proposal. In `about` a name that two relaties have stands once; each payment has its own relatie, with its number. `for_good` follows from the kind: everything but `change`.
 
 **The name of a relatie** is read (`GET relatie/{id}`) for each relatie in the request, and stands in the words as well: "812 «Houthandel De Eik»", since those are
 what the question in the client shows today.

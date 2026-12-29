@@ -39,6 +39,7 @@ use uuid::Uuid;
 
 use crate::approvals::{Booked, Differs, Job, Looked, Shown, Stopped, Turn, Why, Work};
 use crate::ebapi::{TOO_LATE, Unread};
+use crate::facts::Facts;
 use crate::state::{AppEvent, AppState, now_ms};
 use crate::statement::Statement;
 use crate::tools::EbMcp;
@@ -357,11 +358,20 @@ pub(crate) fn differs(was: &Shown, now: &Shown) -> Vec<Differs> {
     if found.is_empty() {
         leaves(&"Het verzoek".words(), &was.body, &now.body, &mut found);
     }
-    // The facts, which are made of the same: only what an app draws of them. One from before there were any has none to differ from.
+    // The facts, which are made of the same: only what an app draws of them. One from before there were any has none to differ from. Its
+    // name and its kind are words of ours for what is compared above: a proposal that waits from before a version that says them
+    // otherwise is still the same one.
     if found.is_empty()
         && let (Some(was), Some(now)) = (&was.facts, &now.facts)
     {
-        let value = |facts| serde_json::to_value(facts).unwrap_or_default();
+        let value = |facts: &Facts| {
+            let but_the_words = Facts {
+                about: None,
+                what: None,
+                ..facts.clone()
+            };
+            serde_json::to_value(but_the_words).unwrap_or_default()
+        };
         leaves(&"De gegevens".words(), &value(was), &value(now), &mut found);
     }
     // The order of the lines is all that is left.

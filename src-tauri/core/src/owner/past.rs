@@ -157,7 +157,7 @@ async fn last(state: &AppState, asked: Asked, client: &str) -> Option<(bool, Vec
         json!({
             "mutation": row.number,
             "day": row.day,
-            "what": asked.soort.naam(),
+            "what": asked.soort.in_a_list(),
             "total": row.total.to_string(),
             "ledgers": ledgers,
         })

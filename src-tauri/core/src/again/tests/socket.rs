@@ -272,9 +272,9 @@ async fn proposals_have_the_shapes_of_the_contract() {
         json!([]),
         "that it is sent for good is no warning"
     );
-    // No more is known than its title. Gideon says it once, and knows it by this.
-    assert_eq!(words["what"], "Relatie wijzigen: «Houthandel De Eik»");
-    assert_eq!(words["about"], "Relatie wijzigen: Houthandel De Eik");
+    // Whose it is, and what changes of it.
+    assert_eq!(words["about"], "Houthandel De Eik");
+    assert_eq!(words["what"], "Nieuw telefoonnummer");
     let theirs = example("proposal-words");
     let what = theirs["what"].as_str().unwrap().replace(['«', '»'], "");
     assert_eq!(theirs["about"], what, "the same there");

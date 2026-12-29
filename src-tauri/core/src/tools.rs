@@ -5083,6 +5083,75 @@ fn geen_relatie(id: u64) -> String {
     )
 }
 
+/// What changes of a relatie, for a list: the first thing by its name, and how many more. Where money goes comes first, then who it is and
+/// where. `changed`: the API's key of each field that is another one, and its new value. Of an IBAN no more than its end, and that only
+/// when it is one: anybody can have written it.
+fn what_changes(changed: &[(&'static str, String)]) -> Option<String> {
+    const PLACE: [&str; 3] = ["adres", "postcode", "plaats"];
+    let is_place = |key: &str| PLACE.contains(&key);
+    let mut all: Vec<(u8, String)> = Vec::new();
+    for (key, value) in changed.iter().filter(|(key, _)| !is_place(key)) {
+        let (order, new, gone) = match *key {
+            "iban" => (0, "Nieuw IBAN", "IBAN"),
+            "bedrijf" => (1, "Nieuwe naam", "Naam"),
+            "code" => (3, "Nieuwe code", "Code"),
+            "kvk" => (3, "Nieuw KvK-nummer", "KvK-nummer"),
+            "contactpersoon" => (3, "Nieuwe contactpersoon", "Contactpersoon"),
+            "aanhef" => (3, "Nieuwe aanhef", "Aanhef"),
+            "land" => (3, "Nieuw land", "Land"),
+            "telefoonnummer" => (3, "Nieuw telefoonnummer", "Telefoonnummer"),
+            "mobielnummer" => (3, "Nieuw mobiel nummer", "Mobiel nummer"),
+            "email" => (3, "Nieuw e-mailadres", "E-mailadres"),
+            "emailFactuur" => (
+                3,
+                "Nieuw e-mailadres voor facturen",
+                "E-mailadres voor facturen",
+            ),
+            "emailHerinnering" => (
+                3,
+                "Nieuw e-mailadres voor herinneringen",
+                "E-mailadres voor herinneringen",
+            ),
+            "site" => (3, "Nieuwe website", "Website"),
+            "bic" => (3, "Nieuw BIC", "BIC"),
+            "btwNr" => (3, "Nieuw btw-nummer", "Btw-nummer"),
+            "soort" | "bp" => (3, "Andere soort", "Soort"),
+            "notitie" => (3, "Nieuwe notitie", "Notitie"),
+            _ => (3, "Iets anders gewijzigd", "Iets"),
+        };
+        let number: String = value.chars().filter(|c| !c.is_whitespace()).collect();
+        let number = number.to_ascii_uppercase();
+        all.push((
+            order,
+            if value.is_empty() {
+                format!("{gone} weggehaald")
+            } else if *key == "iban" && mijn_gegevens::iban_ok(&number) {
+                format!("{new}, eindigt op {}", &number[number.len() - 4..])
+            } else {
+                new.to_owned()
+            },
+        ));
+    }
+    // The street, the postcode and the town are one address.
+    let mut place = changed.iter().filter(|(key, _)| is_place(key)).peekable();
+    if place.peek().is_some() {
+        let is_gone = place.all(|(_, value)| value.is_empty());
+        let says = if is_gone {
+            "Adres weggehaald"
+        } else {
+            "Nieuw adres"
+        };
+        all.push((2, says.to_owned()));
+    }
+    all.sort_by_key(|(order, _)| *order);
+    let (_, first) = all.first()?;
+    Some(match all.len() - 1 {
+        0 => first.clone(),
+        1 => format!("{first} en 1 andere wijziging"),
+        more => format!("{first} en {more} andere wijzigingen"),
+    })
+}
+
 /// How a relatie is called: its company, or the person when it has none.
 fn relatie_naam(relatie: &Value) -> Option<String> {
     ["bedrijf", "contactpersoon"]
@@ -9159,11 +9228,13 @@ impl EbMcp {
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_owned();
+                let about = relatie_naam(&relatie);
                 let object = relatie.as_object_mut().ok_or_else(|| {
                     Halt::Error("e-Boekhouden gaf deze relatie in een onbekende vorm terug".into())
                 })?;
                 let mut lines = vec![line("Relatie", theirs(&naam))];
                 let mut sensitive = false;
+                let mut changed = Vec::new();
                 for (key, label, value, decides) in args.velden.given()? {
                     let before = object
                         .get(key)
@@ -9178,11 +9249,13 @@ impl EbMcp {
                     lines.push(line(ours!("{} wordt", label), theirs(&value)));
                     lines.extend(wrong_iban(key, &value));
                     object.insert(key.into(), json!(value));
+                    changed.push((key, value));
                 }
                 if let Some(particulier) = args.velden.particulier {
                     let bp = if particulier { "P" } else { "B" };
                     if object.get("bp").and_then(Value::as_str) != Some(bp) {
                         object.insert("bp".into(), json!(bp));
+                        changed.push(("bp", bp.to_owned()));
                         lines.push(line(
                             "Soort wordt",
                             if particulier {
@@ -9203,6 +9276,11 @@ impl EbMcp {
                     title: ours!("Relatie wijzigen: {}", theirs(&naam)),
                     lines,
                 };
+                run.facts(Some(Facts {
+                    about,
+                    what: what_changes(&changed),
+                    ..Facts::default()
+                }));
                 this.approve(&run, TOOL, &built, sensitive).await?;
                 this.change_done(&run, "PUT", "relatie/model", Some(&built.body))
                     .await
@@ -9481,6 +9559,86 @@ impl ServerHandler for EbMcp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Where money goes comes first, and of what somebody typed for an IBAN nothing is said that is none.
+    #[test]
+    fn what_changes_of_a_relatie_is_said_in_a_few_words() {
+        let iban = ("iban", "NL91 abna 0417 1643 00");
+        for (changed, says) in [
+            (vec![iban], "Nieuw IBAN, eindigt op 4300"),
+            (vec![("iban", "NL91ABNA0417164301")], "Nieuw IBAN"),
+            (vec![("iban", "bel 0612345678")], "Nieuw IBAN"),
+            (vec![("iban", "\u{e9}\u{e9}")], "Nieuw IBAN"),
+            (vec![("iban", "")], "IBAN weggehaald"),
+            (
+                vec![("bedrijf", "De Es"), iban],
+                "Nieuw IBAN, eindigt op 4300 en 1 andere wijziging",
+            ),
+            (
+                vec![
+                    ("telefoonnummer", "050"),
+                    ("plaats", "Groningen"),
+                    ("bedrijf", "De Es"),
+                ],
+                "Nieuwe naam en 2 andere wijzigingen",
+            ),
+            (
+                vec![
+                    ("adres", "Zaagweg 1"),
+                    ("postcode", "9700 AA"),
+                    ("plaats", ""),
+                ],
+                "Nieuw adres",
+            ),
+            (vec![("adres", ""), ("plaats", "")], "Adres weggehaald"),
+            (
+                vec![("email", ""), ("bp", "P")],
+                "E-mailadres weggehaald en 1 andere wijziging",
+            ),
+        ] {
+            let changed: Vec<_> = changed
+                .into_iter()
+                .map(|(key, value)| (key, value.to_owned()))
+                .collect();
+            assert_eq!(what_changes(&changed).as_deref(), Some(says));
+        }
+        assert_eq!(what_changes(&[]), None);
+    }
+
+    /// Every field has words of its own.
+    #[test]
+    fn every_field_of_a_relatie_is_named() {
+        let all = |value: &str| {
+            let text = Some(value.to_owned());
+            RelatieVelden {
+                bedrijf: text.clone(),
+                code: text.clone(),
+                kvk: text.clone(),
+                contactpersoon: text.clone(),
+                aanhef: text.clone(),
+                adres: text.clone(),
+                postcode: text.clone(),
+                plaats: text.clone(),
+                land: text.clone(),
+                telefoon: text.clone(),
+                mobiel: text.clone(),
+                email: Some("a@b.nl".into()),
+                email_factuur: Some("a@b.nl".into()),
+                email_herinnering: Some("a@b.nl".into()),
+                website: text.clone(),
+                iban: text.clone(),
+                bic: text.clone(),
+                btw_nr: text.clone(),
+                soort: text.clone(),
+                notitie: text,
+                particulier: None,
+            }
+        };
+        for (key, _, value, _) in all("x").given().unwrap() {
+            let says = what_changes(&[(key, value)]).unwrap();
+            assert!(!says.contains("Iets"), "{key}: {says}");
+        }
+    }
 
     /// A change that `approve` never let go is held back at the gate, whatever tool forgot to ask.
     #[tokio::test]

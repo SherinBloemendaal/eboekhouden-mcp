@@ -461,6 +461,16 @@ impl Soort {
         }
     }
 
+    /// What a mutation is, for somebody who reads it in a list: e-Boekhouden calls a payment that is in the bank already "verstuurd", as
+    /// if money would go out by it. Only for `Facts::what` and what stands beside it: everywhere else it is called as e-Boekhouden does.
+    pub fn in_a_list(self) -> &'static str {
+        match self {
+            Self::FactuurbetalingOntvangen => "Betaling van een klant",
+            Self::FactuurbetalingVerstuurd => "Betaalde factuur",
+            _ => self.naam(),
+        }
+    }
+
     fn is_factuur(self) -> bool {
         matches!(self, Self::FactuurOntvangen | Self::FactuurVerstuurd)
     }
@@ -1555,12 +1565,28 @@ pub fn booking_facts(body: &Value, books: &Books, bankregel: Option<&Bankregel>)
         }),
         None => None,
     };
+    // Two relations can have one name, and that is one name to who reads it. Each payment says whose it is.
+    let mut others: Vec<Option<&str>> = Vec::new();
+    for one in paid.iter().skip(1).map(|one| one.name.as_deref()) {
+        if one != paid[0].name.as_deref() && !others.contains(&one) {
+            others.push(one);
+        }
+    }
+    let what = match soort {
+        Soort::FactuurbetalingVerstuurd if payments.len() > 1 => {
+            format!("{} betaalde facturen", payments.len())
+        }
+        Soort::FactuurbetalingOntvangen if !others.is_empty() => {
+            format!("Betaling van {} klanten", others.len() + 1)
+        }
+        _ => soort.in_a_list().to_owned(),
+    };
     let about = match (&relation, &paid[..]) {
         (Some(relation), _) => relation.name.clone(),
-        (None, [first, rest @ ..]) => first
-            .name
-            .as_ref()
-            .map(|name| format!("{name} en {} andere", rest.len())),
+        (None, [first, ..]) => first.name.as_ref().map(|name| match others.len() {
+            0 => name.clone(),
+            more => format!("{name} en {more} andere"),
+        }),
         (None, []) => bank
             .as_ref()
             .map(|bank| bank.text.clone())
@@ -1569,7 +1595,7 @@ pub fn booking_facts(body: &Value, books: &Books, bankregel: Option<&Bankregel>)
     };
     Some(Facts {
         about,
-        what: Some(soort.naam().to_owned()),
+        what: Some(what),
         total: total.map(Cents),
         booking: Some(facts::Booking {
             day: dashed(date_of(&mutatie["datum"])?),

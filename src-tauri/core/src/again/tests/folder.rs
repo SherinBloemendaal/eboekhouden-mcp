@@ -167,6 +167,38 @@ async fn a_file_that_is_forged_all_through_sends_nothing() {
     }
 }
 
+/// A payment that waits since before a version that names it otherwise: its yes is enough. When what it pays is another amount by now it is
+/// not, whatever words are in the file.
+#[tokio::test]
+async fn one_that_waits_in_other_words_needs_no_second_yes() {
+    let fake = super::facts::with_btw(Rights::ASK).await;
+    let call = json!({
+        "soort": "factuurbetaling_verstuurd", "datum": "2026-12-22", "rekening": "1010",
+        "betalingen": [{"relatie_id": 812, "factuur": "HE-26-4417", "bedrag": 1284.29}]
+    });
+    let id = fake.talk().await.call("mutatie_toevoegen", call).await.id();
+    for (total, version) in [("128429", 1), ("128400", 2)] {
+        let dir = copied(&fake.dir);
+        rewritten(&dir, id, 1, |saved| {
+            let facts = &mut saved["waiting"]["shown"]["facts"];
+            assert_eq!(facts["what"], "Betaalde factuur");
+            facts["what"] = json!("Factuurbetaling verstuurd");
+            facts["about"] = json!("De Eik");
+            facts["total"] = json!(total);
+            saved["waiting"]["seen"] = saved["waiting"]["shown"].clone();
+        });
+        let again = fake.started_from(dir).await;
+        assert!(again.state.approvals.decide(id, true, now_ms()));
+        if version == 1 {
+            assert_eq!(again.ended(id).await.status, Status::Done);
+        } else {
+            assert_eq!(waits_again(&again.state, id).await.revision, 2);
+        }
+        // Both are at the same e-Boekhouden: only the first one went.
+        assert_eq!(again.sent().len(), 1);
+    }
+}
+
 /// A copy of a proposal: under another number it is not what its name says, and with that number in it as well there would be
 /// two of the same change.
 #[tokio::test]

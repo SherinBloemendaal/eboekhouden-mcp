@@ -266,6 +266,7 @@ async fn a_payment_of_several_as_facts() {
     let id = fake.talk().await.call("mutatie_toevoegen", call).await.id();
     let facts = facts(&fake, id);
     assert_eq!(facts["about"], "Houthandel De Eik en 1 andere");
+    assert_eq!(facts["what"], "2 betaalde facturen");
     assert_eq!(facts["total"], "178429");
     let booking = &facts["booking"];
     assert_eq!(
@@ -280,6 +281,60 @@ async fn a_payment_of_several_as_facts() {
         booking["bank"],
         json!({"id": 780, "day": "2026-12-21", "amount": "-178429", "text": "HOUTHANDEL DE EIK 4417 4390"})
     );
+}
+
+/// One payment for two invoices of relaties with one name: that is one name. And a customer who paid is no invoice that was sent.
+#[tokio::test]
+async fn a_name_that_is_there_twice_is_named_once() {
+    for (soort, second, name, about, what) in [
+        (
+            "factuurbetaling_verstuurd",
+            900,
+            "Houthandel De Eik",
+            "Houthandel De Eik",
+            "2 betaalde facturen",
+        ),
+        (
+            "factuurbetaling_verstuurd",
+            812,
+            "",
+            "Houthandel De Eik",
+            "2 betaalde facturen",
+        ),
+        (
+            "factuurbetaling_ontvangen",
+            812,
+            "",
+            "Houthandel De Eik",
+            "Betaling van een klant",
+        ),
+        (
+            "factuurbetaling_ontvangen",
+            900,
+            "Bakkerij Jansen",
+            "Houthandel De Eik en 1 andere",
+            "Betaling van 2 klanten",
+        ),
+    ] {
+        let fake = with_btw(Rights::ASK).await;
+        if second == 900 {
+            fake.answer("GET relatie/900", json!({"id": 900, "bedrijf": name}));
+        }
+        let call = json!({
+            "soort": soort, "datum": "2026-12-22", "rekening": "1010",
+            "betalingen": [{"relatie_id": 812, "factuur": "HE-26-4417", "bedrag": 1284.29}, {"relatie_id": second, "factuur": "HE-26-4390", "bedrag": 500}]
+        });
+        let id = fake.talk().await.call("mutatie_toevoegen", call).await.id();
+        let facts = facts(&fake, id);
+        assert_eq!(
+            (&facts["about"], &facts["what"]),
+            (&json!(about), &json!(what)),
+            "{soort} {second}"
+        );
+        // In what is agreed to it is called as e-Boekhouden does.
+        let words = words(&fake, id).join("\n");
+        assert!(words.contains("Factuurbetaling"), "{words}");
+    }
 }
 
 /// An amount of an old mutatie that is no whole number of cents: words, and no facts that would have to round it.
@@ -903,6 +958,54 @@ async fn facts_that_differ_are_another_version() {
     assert_eq!(found[0].label, "De gegevens, total");
     let none = crate::approvals::Shown::default();
     assert!(super::super::differs(&none, &shown(100)).is_empty());
+}
+
+/// A proposal that waits from before another version says it in other words is the same one: its lines, its amounts and whose they are
+/// say whether something changed.
+#[tokio::test]
+async fn other_words_for_the_same_facts_are_no_other_version() {
+    let shown = |about: &str, what: &str, relation: &str, total: i64| crate::approvals::Shown {
+        facts: Some(crate::facts::Facts {
+            about: Some(about.into()),
+            what: Some(what.into()),
+            total: Some(crate::facts::Cents(total)),
+            mail: None,
+            booking: Some(crate::facts::Booking {
+                relation: Some(crate::facts::Relation {
+                    id: 812,
+                    name: Some(relation.into()),
+                }),
+                day: "2026-12-22".into(),
+                term_days: None,
+                invoice: None,
+                account: crate::facts::Ledger {
+                    code: "1010".into(),
+                    name: "Bank".into(),
+                },
+                text: None,
+                with_vat: true,
+                lines: Vec::new(),
+                payments: Vec::new(),
+                vat: None,
+                bank: None,
+            }),
+        }),
+        ..Default::default()
+    };
+    let before = shown(
+        "De Eik en 1 andere",
+        "Factuurbetaling verstuurd",
+        "De Eik",
+        100,
+    );
+    let now = shown("De Eik", "Betaalde factuur", "De Eik", 100);
+    assert!(super::super::differs(&before, &now).is_empty());
+    for other in [
+        shown("De Eik", "Betaalde factuur", "De Eik", 200),
+        shown("De Eik", "Betaalde factuur", "De Es", 100),
+    ] {
+        assert_eq!(super::super::differs(&before, &other).len(), 1);
+    }
 }
 
 /// After as many days as the user keeps things, what it was about and what the client called it are gone.
