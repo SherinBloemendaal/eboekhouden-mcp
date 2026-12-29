@@ -2735,6 +2735,7 @@ mod tests {
         let id = waiting_id(&text);
         let said = state.approvals.give_back(
             id,
+            1,
             "Dit hoort op 1820",
             |remark, statement| {
                 format!(
@@ -2744,7 +2745,7 @@ mod tests {
             },
             crate::state::now_ms(),
         );
-        assert_eq!(said, Some(true));
+        assert_eq!(said, Ok(()));
         let record = settled(&state, id).await;
         assert_eq!(record.status, crate::approvals::Status::Returned);
         assert_eq!(record.remark.as_deref(), Some("Dit hoort op 1820"));

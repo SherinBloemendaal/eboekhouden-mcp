@@ -1412,7 +1412,7 @@ pub struct Job {
     pub turn: Turn,
 }
 
-/// Why a yes did not count.
+/// Why a yes did not count, or a remark did not go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NotApproved {
     /// It does not wait (any more), or nothing here can carry it out.
@@ -4435,21 +4435,28 @@ impl Approvals {
         Ok(())
     }
 
-    /// The user sends a waiting proposal back to the AI client with `remark`. `answer` makes the text the
-    /// client gets from the remark and, for a statement, the sheet as it stands. `None` when the proposal is
-    /// not waiting any more.
+    /// The user sends a waiting proposal back to the AI client with `remark`. `revision`: the one that stood on the screen when he sent
+    /// it; to another one it does not go. `answer` makes the text the client gets from the remark and, for a statement, the sheet as it
+    /// stands.
     pub fn give_back(
         &self,
         id: u64,
+        revision: u64,
         remark: &str,
         answer: impl FnOnce(&str, Option<&Statement>) -> String,
         now: u64,
-    ) -> Option<bool> {
+    ) -> Result<(), NotApproved> {
         let mut inner = self.lock();
         if !inner.pending.contains_key(&id) {
-            return None;
+            return Err(NotApproved::Gone);
         }
-        Some(self.return_it(&mut inner, id, Place::Window, remark, answer, now))
+        let is_now = Self::revision_of(&inner, id);
+        if revision != is_now {
+            return Err(NotApproved::Changed(is_now));
+        }
+        self.return_it(&mut inner, id, Place::Window, remark, answer, now)
+            .then_some(())
+            .ok_or(NotApproved::Gone)
     }
 
     fn return_it(
@@ -7167,6 +7174,7 @@ mod tests {
         );
         let said = approvals.give_back(
             proposal.id,
+            1,
             "De bakker is privé",
             |remark, statement| {
                 format!(
@@ -7176,7 +7184,7 @@ mod tests {
             },
             5,
         );
-        assert_eq!(said, Some(true));
+        assert_eq!(said, Ok(()));
         assert_eq!(
             heard.ended().as_deref(),
             Some("terug: De bakker is privé; rekening \"1820\"")
@@ -7195,8 +7203,8 @@ mod tests {
         assert_eq!(approvals.statement(proposal.id), None);
         // It does not wait any more: not again, and not approved after all.
         assert_eq!(
-            approvals.give_back(proposal.id, "nog eens", |_, _| String::new(), 6),
-            None
+            approvals.give_back(proposal.id, 1, "nog eens", |_, _| String::new(), 6),
+            Err(NotApproved::Gone)
         );
         assert!(!approvals.decide(proposal.id, true, 7));
         // `finish` leaves a record that went back alone.

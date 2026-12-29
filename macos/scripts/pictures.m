@@ -26,7 +26,8 @@ static NSWindow *chosen(void) {
 static void size(int left) {
     NSWindow *window = chosen();
     NSRect screen = NSScreen.screens.firstObject.visibleFrame;
-    NSRect frame = NSMakeRect(NSMinX(screen), NSMaxY(screen) - 760, 1200, 760);
+    NSSize wanted = NSSizeFromString(@(getenv("EB_MCP_PICTURE_SIZE") ?: "{1200, 760}"));
+    NSRect frame = NSMakeRect(NSMinX(screen), NSMaxY(screen) - wanted.height, wanted.width, wanted.height);
     if (window && !NSEqualRects(window.frame, frame)) [window setFrame:frame display:YES];
     if (left > 0) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 50), dispatch_get_main_queue(), ^{ size(left - 1); });
 }
