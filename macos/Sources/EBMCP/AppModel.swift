@@ -277,18 +277,17 @@ final class AppModel {
     }
 
     /// Approves or refuses one proposal; EB MCP then runs it in e-Boekhouden by itself.
-    /// A yes is for the proposal as it was shown (`revision`): one that changed meanwhile is not approved.
-    func decide(_ proposal: Proposal, approve: Bool) async throws {
+    /// A yes is for the proposal as it was shown, in that version: one that changed meanwhile is not approved.
+    func decide(_ shown: AnswerGate.Shown, approve: Bool) async throws {
         let core = core
-        let (id, revision) = (proposal.id, proposal.revision)
+        defer { reload() }
         try await Task.detached {
             if approve {
-                try core.approvalApprove(id: id, revision: revision)
+                try core.approvalApprove(id: shown.id, revision: shown.revision)
             } else {
-                try core.approvalDecide(id: id, approve: false)
+                try core.approvalRefuse(id: shown.id)
             }
         }.value
-        reload()
     }
 
     /// Answers the proposals that were on screen, and only those.
@@ -296,7 +295,7 @@ final class AppModel {
         let core = core
         let shown = proposals.map { ShownProposal(id: $0.id, revision: $0.revision) }
         let result = await Task.detached {
-            approve ? core.approvalsApproveAll(shown: shown) : core.approvalsDecideAll(ids: shown.map(\.id), approve: false)
+            approve ? core.approvalsApproveAll(shown: shown) : core.approvalsRefuseAll(ids: shown.map(\.id))
         }.value
         reload()
         return result
@@ -315,10 +314,10 @@ final class AppModel {
         return try await Task.detached { try core.approvalStatement(id: id) }.value
     }
 
-    /// One change on that sheet; the proposal in the queue follows, so its button counts the same lines.
-    func editStatement(_ id: UInt64, _ edit: StatementEdit) async throws -> StatementView {
+    /// One change on that sheet, as it was shown in `revision`; the proposal in the queue follows, so its button counts the same lines.
+    func editStatement(_ id: UInt64, revision: UInt64, _ edit: StatementEdit) async throws -> StatementView {
         let core = core
-        let view = try await Task.detached { try core.approvalStatementEdit(id: id, edit: edit) }.value
+        let view = try await Task.detached { try core.approvalStatementEdit(id: id, revision: revision, edit: edit) }.value
         reload()
         return view
     }

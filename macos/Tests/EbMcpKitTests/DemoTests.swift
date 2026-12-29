@@ -75,7 +75,7 @@ import Testing
         #expect(throws: EbError.NotInDemo) { try core.approvalFile(id: 41) }
         await #expect(throws: OpListError.self) { try await core.opItems() }
         // Changes do nothing and answer as done.
-        #expect(throws: Never.self) { try core.approvalDecide(id: 41, approve: true) }
+        #expect(throws: Never.self) { try core.approvalApprove(id: 41, revision: 1) }
         #expect(core.approvalsList().count == 5)
     }
 

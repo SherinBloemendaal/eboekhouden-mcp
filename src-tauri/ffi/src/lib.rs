@@ -486,18 +486,19 @@ impl EbMcp {
         }
     }
 
-    /// Goedkeuren or Weigeren. Only an approval lets the change go to e-Boekhouden.
-    pub fn approval_decide(&self, id: u64, approve: bool) -> Result<(), EbError> {
+    /// Weigeren.
+    pub fn approval_refuse(&self, id: u64) -> Result<(), EbError> {
         match &self.backend {
-            Backend::Live(live) => Ok(live.service.approval_decide(id, approve, None)?),
+            Backend::Live(live) => Ok(live.service.approval_refuse(id)?),
             Backend::Demo(demo) => demo.scene.map_or(Ok(()), DemoScene::change),
         }
     }
 
-    /// Goedkeuren of the proposal as it was shown in `revision` (`Proposal::revision`).
+    /// Goedkeuren of the proposal as it was shown in `revision` (`Proposal::revision`, and of a statement
+    /// `StatementView::revision`). Only this and Alles goedkeuren let a change go to e-Boekhouden, and neither goes without a version.
     pub fn approval_approve(&self, id: u64, revision: u64) -> Result<(), EbError> {
         match &self.backend {
-            Backend::Live(live) => Ok(live.service.approval_decide(id, true, Some(revision))?),
+            Backend::Live(live) => Ok(live.service.approval_approve(id, revision)?),
             Backend::Demo(demo) => demo.scene.map_or(Ok(()), DemoScene::change),
         }
     }
@@ -518,28 +519,26 @@ impl EbMcp {
         }
     }
 
-    /// One change on that sheet; the proposal follows.
+    /// One change on that sheet, as it was shown in `revision` (`StatementView::revision`); the proposal follows.
     pub fn approval_statement_edit(
         &self,
         id: u64,
+        revision: u64,
         edit: StatementEdit,
     ) -> Result<StatementView, EbError> {
         match &self.backend {
             Backend::Live(live) => Ok(live
                 .service
-                .approval_statement_edit(id, edit.try_into()?)?
+                .approval_statement_edit(id, revision, edit.try_into()?)?
                 .into()),
-            Backend::Demo(demo) => demo.statement_edit(id, edit.try_into()?),
+            Backend::Demo(demo) => demo.statement_edit(id, revision, edit.try_into()?),
         }
     }
 
-    /// One answer for exactly these proposals, the ones the user saw.
-    pub fn approvals_decide_all(&self, ids: Vec<u64>, approve: bool) -> DecideAll {
+    /// Alles weigeren: exactly these proposals, the ones the user saw.
+    pub fn approvals_refuse_all(&self, ids: Vec<u64>) -> DecideAll {
         match &self.backend {
-            Backend::Live(live) => {
-                let shown: Vec<(u64, Option<u64>)> = ids.iter().map(|id| (*id, None)).collect();
-                live.service.approvals_decide_all(&shown, approve).into()
-            }
+            Backend::Live(live) => live.service.approvals_refuse_all(&ids).into(),
             Backend::Demo(_) => DecideAll {
                 decided: ids,
                 gone: Vec::new(),
@@ -551,9 +550,8 @@ impl EbMcp {
     pub fn approvals_approve_all(&self, shown: Vec<ShownProposal>) -> DecideAll {
         match &self.backend {
             Backend::Live(live) => {
-                let shown: Vec<(u64, Option<u64>)> =
-                    shown.iter().map(|p| (p.id, Some(p.revision))).collect();
-                live.service.approvals_decide_all(&shown, true).into()
+                let shown: Vec<(u64, u64)> = shown.iter().map(|p| (p.id, p.revision)).collect();
+                live.service.approvals_approve_all(&shown).into()
             }
             Backend::Demo(_) => DecideAll {
                 decided: shown.iter().map(|p| p.id).collect(),

@@ -2634,6 +2634,7 @@ mod tests {
             .approvals
             .statement_edit(
                 id,
+                1,
                 crate::statement::Edit::Tick {
                     lines: vec![2],
                     included: false,
@@ -2646,6 +2647,7 @@ mod tests {
             .approvals
             .statement_edit(
                 id,
+                sheet.revision,
                 crate::statement::Edit::Tick {
                     lines: vec![3],
                     included: true,

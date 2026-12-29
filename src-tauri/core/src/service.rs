@@ -575,32 +575,23 @@ impl Service {
         self.state.approvals.list()
     }
 
-    /// The user's answer to one of them. Only Goedkeuren (`approve`) lets the request go to e-Boekhouden, and
-    /// only after a look whether it is still what was shown (again.rs). `revision`: the one the user saw. Without
-    /// it a yes counts only for a proposal no look ever found different.
-    pub fn approval_decide(
-        &self,
-        id: u64,
-        approve: bool,
-        revision: Option<u64>,
-    ) -> Result<(), String> {
-        let now = state::now_ms();
+    /// Goedkeuren of one of them. Only this lets the request go to e-Boekhouden, and only after a look whether it is
+    /// still what was shown (again.rs). `revision`: the one that stood on the screen. Another one waits by now: nothing goes.
+    pub fn approval_approve(&self, id: u64, revision: u64) -> Result<(), String> {
         let approvals = &self.state.approvals;
-        let answered = match revision {
-            Some(revision) if approve => approvals.approve_shown(id, revision, now),
-            _ if approvals.decide(id, approve, now) => Ok(()),
-            _ => Err(match approvals.get(id) {
-                Some(d) if d.record.status == approvals::Status::Waiting => {
-                    approvals::NotApproved::Changed(d.record.proposal.revision)
-                }
-                _ => approvals::NotApproved::Gone,
-            }),
-        };
+        let answered = approvals.approve_shown(id, revision, state::now_ms());
         let _ = self.state.events.send(AppEvent::ApprovalsChanged);
         answered.map_err(|why| match why {
             approvals::NotApproved::Gone => NOT_WAITING.into(),
             approvals::NotApproved::Changed(_) => CHANGED_MEANWHILE.into(),
         })
+    }
+
+    /// Weigeren of one of them.
+    pub fn approval_refuse(&self, id: u64) -> Result<(), String> {
+        let refused = self.state.approvals.refuse(id, state::now_ms());
+        let _ = self.state.events.send(AppEvent::ApprovalsChanged);
+        refused.then_some(()).ok_or_else(|| NOT_WAITING.into())
     }
 
     /// Akkoord, "Terug naar de AI-client": the user sends a waiting proposal back with a remark instead of
@@ -632,32 +623,38 @@ impl Service {
     }
 
     /// One change on that sheet: the columns, the start line, the account, a rule, a tick. The proposal follows,
-    /// so what is approved is what the sheet shows.
+    /// so what is approved is what the sheet shows. `revision`: the one of the sheet it was made on.
     pub fn approval_statement_edit(
         &self,
         id: u64,
+        revision: u64,
         edit: statement::Edit,
     ) -> Result<statement::View, String> {
         let view = self
             .state
             .approvals
-            .statement_edit(id, edit)
+            .statement_edit(id, revision, edit)
             .ok_or_else(|| NO_STATEMENT.to_owned())??;
         let _ = self.state.events.send(AppEvent::ApprovalsChanged);
         Ok(view)
     }
 
-    /// One answer for several proposals: exactly the ones the user saw, each with its revision, so one that came
-    /// up or changed meanwhile is never approved unseen. Says which were answered now and which were not.
-    pub fn approvals_decide_all(
-        &self,
-        shown: &[(u64, Option<u64>)],
-        approve: bool,
-    ) -> approvals::DecideAll {
-        let done = self
-            .state
-            .approvals
-            .decide_all_shown(shown, approve, state::now_ms());
+    /// Alles goedkeuren: exactly the proposals the user saw, each with the revision that was shown, so one that came up or changed
+    /// meanwhile is never approved unseen. Says which were approved now and which were not.
+    pub fn approvals_approve_all(&self, shown: &[(u64, u64)]) -> approvals::DecideAll {
+        let shown: Vec<_> = shown.iter().map(|(id, seen)| (*id, Some(*seen))).collect();
+        self.answer_all(&shown, true)
+    }
+
+    /// Alles weigeren: exactly the proposals the user saw.
+    pub fn approvals_refuse_all(&self, ids: &[u64]) -> approvals::DecideAll {
+        let shown: Vec<_> = ids.iter().map(|id| (*id, None)).collect();
+        self.answer_all(&shown, false)
+    }
+
+    fn answer_all(&self, shown: &[(u64, Option<u64>)], approve: bool) -> approvals::DecideAll {
+        let approvals = &self.state.approvals;
+        let done = approvals.decide_all_shown(shown, approve, state::now_ms());
         let _ = self.state.events.send(AppEvent::ApprovalsChanged);
         done
     }

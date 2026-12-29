@@ -266,6 +266,8 @@ company**, also when a level was only said once more: when the owner takes a rig
 - **Files** (`within.rs`). `EB_MCP_FILES` was a folder of the daily user, whose user the server was as well. With a user of its own it is one that both use, so an agent writes in it beside the server, and could turn a folder on the way into a link to the data folder between the look at a path and the use of it: that would send `secrets.json` to
   e-Boekhouden as an attachment. So what counts is where the file is that was opened, as the system says of the open file. The shared folder is not in the data folder or above it.
 - `GET /status` names `gideon` among the ways to a yes.
+- **Before it goes on, for a yes to more than one booking** (decided 29 December 2026, for the page of a group in Gideon; "What is still to be decided" in `docs/BOOKS.md` of gideon-app): a box that was
+  unticked stays so, also after opening something else and coming back, and the page says how many of the group cannot be undone (`for_good` says it of each).
 - **Not built:** that `account rights` refuses to raise a level. It writes in the data folder, so with a user of its own only root and the server itself can give it, and root is who has to be able to.
 
 It is built and stays off ("As which user it runs" above says why).

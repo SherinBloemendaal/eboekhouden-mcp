@@ -155,8 +155,18 @@ public enum ApprovalTexts {
         count == 1 ? "1 wijziging" : "\(count) wijzigingen"
     }
 
-    /// What Alles goedkeuren or Alles weigeren did.
-    public static func report(_ result: DecideAll, approve: Bool) -> (warns: Bool, text: String) {
+    /// What VoiceOver says when another proposal, or another version of it, comes to stand above the answers.
+    public static func cameToStand(_ proposal: Proposal, before: AnswerGate.Shown?) -> String {
+        before?.id == proposal.id
+            ? "Voorstel \(proposal.id) is intussen veranderd. Lees het opnieuw."
+            : "Nu staat hier voorstel \(proposal.id): \(proposal.title)"
+    }
+
+    /// What Alles goedkeuren or Alles weigeren did with `proposals`, and which of them were left. `arrived`: how many came in while the
+    /// question stood open, and were not in it.
+    public static func report(
+        _ result: DecideAll, of proposals: [Proposal] = [], arrived: Int = 0, approve: Bool
+    ) -> (warns: Bool, text: String) {
         var parts: [String] = []
         let done = result.decided.count
         let gone = result.gone.count
@@ -165,6 +175,14 @@ public enum ApprovalTexts {
         }
         if gone > 0 {
             parts.append("\(gone == 1 ? "1 wijziging was" : "\(gone) wijzigingen waren") al beantwoord, vervallen of intussen veranderd en \(gone == 1 ? "is" : "zijn") overgeslagen.")
+            let left = proposals.filter { result.gone.contains($0.id) }
+            if !left.isEmpty {
+                let named = left.prefix(5).map { "\($0.id) (\($0.title))" }.joined(separator: ", ")
+                parts.append("Overgeslagen: \(named)\(left.count > 5 ? " en nog \(left.count - 5)" : "").")
+            }
+        }
+        if arrived > 0 {
+            parts.append("\(arrived == 1 ? "1 nieuwe wijziging zat" : "\(arrived) nieuwe wijzigingen zaten") er niet bij en \(arrived == 1 ? "wacht" : "wachten") nog.")
         }
         return (gone > 0, parts.joined(separator: " "))
     }

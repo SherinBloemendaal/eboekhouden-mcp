@@ -17,6 +17,11 @@ The code: `core/src/approvals.rs` (the queue and the history), `core/src/again.r
 5. When EB MCP cannot look (nobody signed in, no answer, e-Boekhouden busy) nothing is sent either. The proposal waits
    as it was, and that yes is used up: nothing is ever sent later by itself.
 
+**Every way of saying yes carries that version**, and it is the one that was shown when the answer began: in the app of the proposal, of the sheet of a statement and of each change
+in Alles goedkeuren; in the question of an AI client of what stands in it; from Gideon with the text and a mark of the rest. In the chat it may be left out, and then a yes counts only for a proposal that
+never became another version. The app cannot give one without it: `approval_approve` asks for it, and the app and the core are one program, so there is no older app to do otherwise. The server cannot see what
+stood on a screen a moment before a click. That is why the app takes no press that began before the proposal was in sight for longer than a double click (`macos/Sources/EbMcpKit/AnswerGate.swift`).
+
 A company's changes run one after the other, in the order of their yeses. A yes is one of its own: only that yes runs the
 change, and only while it is the one that has the proposal running. A look without a yes (`akkoord_opnieuw_vragen`) changes
 only a proposal that still waits, in the version it looked at; when the user says yes meanwhile, the look counts for nothing

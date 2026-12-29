@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use eb_mcp_core::menubar;
 use eb_mcp_core::statement::{self, By, SkipArg};
@@ -577,6 +578,8 @@ pub struct Demo {
     pub scene: Option<DemoScene>,
     /// The statement of proposal 45, changed by the sheet as the live one is.
     statement: Mutex<statement::Statement>,
+    /// Which version of the proposal the sheet shows.
+    sheet_revision: AtomicU64,
     /// The accounts, changed by the demo's sign-in.
     accounts: Mutex<Vec<AccountView>>,
     /// The sign-ins since the demo started, newest first, as Instellingen › Diagnose lists them.
@@ -645,6 +648,7 @@ impl Demo {
         Self {
             scene: None,
             statement: Mutex::new(sheet),
+            sheet_revision: 1.into(),
             accounts: Mutex::new(accounts),
             traces: Mutex::new(Vec::new()),
             settings: Settings {
@@ -707,6 +711,7 @@ impl Demo {
             .map(|mut proposal| {
                 if proposal.id == STATEMENT_ID {
                     proposal.statement = Some(info.clone().into());
+                    proposal.revision = self.sheet_revision.load(Ordering::Relaxed);
                 }
                 proposal
             })
@@ -726,21 +731,28 @@ impl Demo {
                 message: format!("Voorstel {id} leest geen afschrift in."),
             });
         }
-        Ok(self.sheet().view().into())
+        let mut view = self.sheet().view();
+        view.revision = self.sheet_revision.load(Ordering::Relaxed);
+        Ok(view.into())
     }
 
-    /// One change on that sheet, applied by the core's statement code.
+    /// One change on that sheet, applied by the core's statement code. Each makes another version, as it does live.
     pub fn statement_edit(
         &self,
         id: u64,
+        revision: u64,
         edit: statement::Edit,
     ) -> Result<StatementView, crate::EbError> {
-        self.statement(id)?;
-        let mut sheet = self.sheet();
-        sheet
+        if self.statement(id)?.revision != revision {
+            return Err(crate::EbError::Failed {
+                message: "Dit voorstel is intussen veranderd; je wijziging is niet gedaan.".into(),
+            });
+        }
+        self.sheet()
             .apply(edit)
             .map_err(|message| crate::EbError::Failed { message })?;
-        Ok(sheet.view().into())
+        self.sheet_revision.fetch_add(1, Ordering::Relaxed);
+        self.statement(id)
     }
 
     pub fn accounts(&self) -> Vec<AccountView> {
@@ -918,7 +930,7 @@ impl Demo {
 
     /// Newest first and without bodies, as the live log lists it.
     pub fn log_list(&self) -> Vec<LogEntry> {
-        if self.log_cleared.load(std::sync::atomic::Ordering::Relaxed) {
+        if self.log_cleared.load(Ordering::Relaxed) {
             return Vec::new();
         }
         self.log
@@ -1791,13 +1803,17 @@ mod tests {
         let view = demo
             .statement_edit(
                 STATEMENT_ID,
+                view.revision,
                 statement::Edit::Tick {
                     lines: vec![view.rows[1].line as usize],
                     included: false,
                 },
             )
             .unwrap();
-        assert_eq!(view.totals.included, 12);
+        assert_eq!((view.totals.included, view.revision), (12, 2));
+        // On the sheet as it was before that, nothing is changed any more.
+        let late = demo.statement_edit(STATEMENT_ID, 1, statement::Edit::ClearTicks);
+        assert!(late.is_err());
         // The queue says what the sheet says.
         let proposal = demo
             .queue()
@@ -1805,6 +1821,7 @@ mod tests {
             .find(|p| p.id == STATEMENT_ID)
             .unwrap();
         assert_eq!(proposal.statement.unwrap().included, 12);
+        assert_eq!(proposal.revision, 2);
     }
 
     #[test]
