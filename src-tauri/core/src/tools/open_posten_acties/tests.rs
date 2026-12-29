@@ -105,8 +105,14 @@ fn a_reminder_names_template_recipients_and_amounts() {
         &sjabloon(),
         Some(" boekhouding@studio.example "),
         Some(&[
-            json!({"factuur": {"nummer": "F001", "totaal": 121.0, "datum": {"day": 1, "month": 9, "year": 2026}}, "regels": []}),
-            json!({"factuur": {"nummer": "F002", "totaal": 0}, "regels": [{"korting": 10}]}),
+            (
+                json!({"factuur": {"nummer": "F001", "totaal": 121.0, "datum": {"day": 1, "month": 9, "year": 2026}}, "regels": []}),
+                json!({"id": 1, "bedragIncl": 999}),
+            ),
+            (
+                json!({"factuur": {"nummer": "F002", "totaal": 0}, "regels": [{"korting": 10}]}),
+                json!({"id": 2}),
+            ),
         ]),
     )
     .unwrap();
@@ -172,6 +178,22 @@ fn a_reminder_names_template_recipients_and_amounts() {
     );
     assert!(label(&built, "Gevolg").unwrap().contains("echte e-mail"));
 
+    // The list has the total that the invoice has not.
+    let listed = aanmaning(
+        &posten[..1],
+        &[ontvanger(7, "", "a@b.nl")],
+        &sjabloon(),
+        None,
+        Some(&[(
+            json!({"factuur": {"nummer": "F001", "totaal": 0}, "regels": []}),
+            json!({"id": 1, "bedragIncl": 88.5}),
+        )]),
+    )
+    .unwrap();
+    assert_eq!(
+        label(&listed, "Pdf van factuur «F001»"),
+        Some("«Bakkerij Jansen», totaal 88,50")
+    );
     let one = aanmaning(
         &posten[..1],
         &[ontvanger(7, "", "info@jansen.example")],

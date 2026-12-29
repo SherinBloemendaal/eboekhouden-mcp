@@ -171,6 +171,11 @@ as it takes to read them all. A reminder that takes the invoices along reads eac
 
 The 10 seconds hold for each mail of `facturen_mailen`, not only for the first.
 
+An invoice that was made in e-Boekhouden's own form has 0 as its total. The amount is taken from the list of invoices then (`EbMcp::factuur_rijen`), by the id of
+the invoice and before the reads that decide. It is only said: what is compared stays the invoice, its lines and its relatie, with the words. A list that cannot
+be read leaves it "onbekend", and is the one read that may fail after a yes without holding it back. When an amount was shown and the list fails then, it is asked
+anew: what is known became something else.
+
 **Who gets it stands in the words, also when nobody is asked later.** A change of a subscription that sends its own invoices says so, with the
 addresses of the relatie and the sender, copies and subject of its e-mail template, and its yes counts for those: when the invoices go out nobody is asked.
 Which of two addresses e-Boekhouden takes then, and that it uses the copies of the template, is not seen: the words say where each comes from. A user who may

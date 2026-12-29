@@ -225,7 +225,8 @@ impl EbMcp {
             Ok(whole) => whole,
             Err(message) => return Ok(self.fail(run, message)),
         };
-        let invoice = facts::invoice(&whole);
+        let row = self.factuur_rij(&run, &whole["factuur"], args.id).await;
+        let invoice = facts::invoice(&whole, row.as_ref());
         let to = relatie_naam(&whole["relatie"]);
         let from = run.account.administration.clone();
         let company = run.account.label.clone();

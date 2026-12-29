@@ -468,7 +468,7 @@ impl EbMcp {
             // The request names only the numbers, and e-Boekhouden makes each pdf while it sends: so the invoices themselves are part of what
             // is approved, as for factuur_mailen.
             let mut facturen = Vec::with_capacity(ids.len());
-            for (post, id) in posten.iter().zip(ids) {
+            for (post, (id, rij)) in posten.iter().zip(ids) {
                 let (factuur, regels) = this.with_items(&run, "factuur", id).await?;
                 if factuur["relatieId"].as_u64() != Some(post.relatie_id) {
                     return Err(Halt::Error(format!(
@@ -480,7 +480,8 @@ impl EbMcp {
                 // Two relaties can have an invoice with one number.
                 run.also(&format!("de factuur van {} van relatie {}", post.factuur, post.relatie_id), &factuur);
                 run.also(&format!("de factuurregels van {} van relatie {}", post.factuur, post.relatie_id), &regels);
-                facturen.push(json!({"factuur": factuur, "regels": regels}));
+                // The list was read to find them, so it can say a total that the invoice has not.
+                facturen.push((json!({"factuur": factuur, "regels": regels}), rij));
             }
             let built = aanmaning(
                 &posten,

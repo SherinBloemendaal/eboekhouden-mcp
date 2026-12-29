@@ -882,6 +882,7 @@ fn puts_hours_on_the_invoice_its_number_names() {
     );
     let invoice = crate::facts::invoice(
         &json!({"factuur": {"nummer": "F00012", "totaal": 121.0}, "regels": []}),
+        None,
     );
     let lijst = vec![rij(7, Some(10), "Website", "Ontwerp", 2.0)];
     let built = uren_bij_factuur(

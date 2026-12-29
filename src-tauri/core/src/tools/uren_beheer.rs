@@ -1416,13 +1416,14 @@ impl EbMcp {
                     .get("factuurId")
                     .and_then(Value::as_u64)
                     .unwrap_or(0);
-                let factuur_relatie = this
+                let eerst = this
                     .uren_record(
                         &run,
                         &format!("factuur/{factuur_id}"),
                         &format!("Factuur {nummer}"),
                     )
-                    .await?
+                    .await?;
+                let factuur_relatie = eerst
                     .get("relatieId")
                     .and_then(Value::as_u64)
                     .filter(|r| *r != 0)
@@ -1453,6 +1454,7 @@ impl EbMcp {
                 )?;
                 let records: Vec<Value> = uren.iter().map(|(_, u)| u.clone()).collect();
                 let projecten = this.uren_project_relaties(&run, &records).await?;
+                let rij = this.factuur_rij(&run, &eerst, factuur_id).await;
                 // Last what decides the amounts: the price of each hour stands in this list alone, and the invoice gets more on it.
                 run.deciding();
                 let lijst = this.uren_alle_rijen(&run, &filters).await?;
@@ -1463,7 +1465,7 @@ impl EbMcp {
                     &uren,
                     &lijst,
                     &projecten,
-                    &crate::facts::invoice(&json!({"factuur": nu, "regels": regels})),
+                    &crate::facts::invoice(&json!({"factuur": nu, "regels": regels}), rij.as_ref()),
                 )?;
                 run.also("de gevonden factuur", &factuur);
                 run.also("de factuur", &nu);

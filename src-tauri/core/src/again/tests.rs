@@ -65,6 +65,8 @@ mod reminder;
 mod socket;
 /// The server and the app as they really start.
 mod starts;
+/// The total of an invoice that has none itself.
+mod total;
 /// Each way of a yes is for the version that was shown.
 mod which;
 /// The yes of the owner over that socket, and the stop.
@@ -245,7 +247,16 @@ impl Fake {
                         {
                             format!("{method} {path} {id}")
                         }
-                        _ => format!("{method} {path}"),
+                        // Further in a list, when the test has another answer for that.
+                        _ => {
+                            let query = uri.query().unwrap_or_default();
+                            let offset = query.split('&').find_map(|q| q.strip_prefix("offset="));
+                            let further = format!("{method} {path} +{}", offset.unwrap_or("0"));
+                            match answers.lock().unwrap().contains_key(&further) {
+                                true => further,
+                                false => format!("{method} {path}"),
+                            }
+                        }
                     };
                     asked.lock().unwrap().push(key.clone());
                     if method != Method::GET {

@@ -141,8 +141,8 @@ pub struct InvoiceLine {
     pub vat: String,
 }
 
-/// An invoice from what `EbMcp::whole_invoice` read.
-pub fn invoice(whole: &Value) -> Invoice {
+/// An invoice from what `EbMcp::whole_invoice` read. `row`: what the list of invoices has of it (`EbMcp::factuur_rijen`), when that was read.
+pub fn invoice(whole: &Value, row: Option<&Value>) -> Invoice {
     let (factuur, regels) = (&whole["factuur"], &whole["regels"]);
     let with_vat = factuur["inEx"].as_str() == Some("IN");
     let text = |value: &Value| value.as_str().unwrap_or_default().trim().to_owned();
@@ -167,14 +167,51 @@ pub fn invoice(whole: &Value) -> Invoice {
             .as_u64()
             .and_then(|days| u32::try_from(days).ok()),
         with_vat,
-        total: total_of(factuur),
+        total: total(factuur, regels, row),
         lines,
     }
 }
 
-/// What an invoice comes to. e-Boekhouden's own form writes 0 there, so a 0 says nothing.
+/// What an invoice itself says it comes to. e-Boekhouden's own form writes 0 there, so a 0 says nothing.
 pub fn total_of(factuur: &Value) -> Option<Cents> {
     Cents::of(&factuur["totaal"]).filter(|total| total.0 != 0)
+}
+
+/// What an invoice comes to: what it says itself, else what the list says. It is never worked out here, but for lines that come to nothing. A 0
+/// in the list beside lines that cost something is no amount: then it is not known.
+pub fn total(factuur: &Value, regels: &Value, row: Option<&Value>) -> Option<Cents> {
+    if let Some(total) = total_of(factuur) {
+        return Some(total);
+    }
+    let nothing = come_to_nothing(regels);
+    match row.and_then(|row| Cents::of(&row["bedragIncl"])) {
+        Some(Cents(0)) => (nothing != Some(false)).then_some(Cents(0)),
+        Some(total) => Some(total),
+        None => (nothing == Some(true)).then_some(Cents(0)),
+    }
+}
+
+/// Whether the lines take each other away or cost nothing. `None`: there are none, or one of them cannot be read.
+fn come_to_nothing(regels: &Value) -> Option<bool> {
+    let rows = regels.as_array().filter(|rows| !rows.is_empty())?;
+    let number = |regel: &Value, key: &str| regel[key].as_f64().unwrap_or(0.0);
+    // The price with btw says nothing and the one without does: it costs something, and how much is not known.
+    if rows.iter().any(|regel| {
+        number(regel, "prijsIncl") == 0.0
+            && number(regel, "prijsExcl") * number(regel, "aantal") != 0.0
+    }) {
+        return Some(false);
+    }
+    let one = |regel: &Value| -> Option<f64> {
+        let price = regel["prijsIncl"].as_f64()?;
+        let much = regel["aantal"].as_f64()? * price;
+        if much == 0.0 {
+            return Some(0.0);
+        }
+        Some(much * (1.0 - crate::listed::percentage(regel)? / 100.0))
+    };
+    let sum: Option<f64> = rows.iter().map(one).sum();
+    sum.map(|sum| sum.abs() < 1e-6)
 }
 
 /// The btw codes by the name e-Boekhouden's screens give them; another one by its code.
@@ -346,7 +383,7 @@ mod tests {
                 {"aantal": 1.5, "btw": "VERL_VERK", "omschrijving": "Uur", "prijsExcl": 0.4132, "prijsIncl": 0.5}
             ]
         });
-        let made = invoice(&whole);
+        let made = invoice(&whole, None);
         assert_eq!(
             (made.day.as_deref(), made.term_days),
             (Some("2026-11-11"), Some(14))
@@ -366,6 +403,6 @@ mod tests {
         );
         let mut empty = whole;
         empty["factuur"]["totaal"] = json!(0);
-        assert_eq!(invoice(&empty).total, None);
+        assert_eq!(invoice(&empty, None).total, None);
     }
 }

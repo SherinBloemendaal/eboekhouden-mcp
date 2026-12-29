@@ -3,7 +3,7 @@
 use super::*;
 
 /// The stand-in with the answers of an example call (`hostile/tools.json`), and that call.
-async fn example(tool: &str, nth: usize) -> (Fake, Value) {
+pub(super) async fn example(tool: &str, nth: usize) -> (Fake, Value) {
     let all: Value = serde_json::from_str(include_str!("../../hostile/tools.json")).unwrap();
     let one = &all[tool][nth];
     let fake = Fake::new(Rights::ASK).await.serve(false).await;
@@ -22,20 +22,20 @@ async fn example(tool: &str, nth: usize) -> (Fake, Value) {
 
 impl Fake {
     /// Asks with this call, and gives what it says, a label and a value each.
-    async fn says(&self, tool: &str, call: Value) -> (u64, Vec<(String, String)>) {
+    pub(super) async fn says(&self, tool: &str, call: Value) -> (u64, Vec<(String, String)>) {
         let id = self.talk().await.call(tool, call).await.id();
         let lines = self.state.approvals.get(id).unwrap().record.proposal.lines;
         let said = |line: &crate::approvals::Line| (line.label.to_string(), line.value.to_string());
         (id, lines.iter().map(said).collect())
     }
 
-    fn with(&self, key: &str, field: &str, value: Value) {
+    pub(super) fn with(&self, key: &str, field: &str, value: Value) {
         let mut answers = self.answers.lock().unwrap();
         answers.get_mut(key).expect(key)[field] = value;
     }
 }
 
-fn of<'a>(lines: &'a [(String, String)], label: &str) -> Option<&'a str> {
+pub(super) fn of<'a>(lines: &'a [(String, String)], label: &str) -> Option<&'a str> {
     let line = lines.iter().find(|(is, _)| is == label);
     line.map(|(_, value)| value.as_str())
 }

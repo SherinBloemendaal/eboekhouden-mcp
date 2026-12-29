@@ -114,7 +114,7 @@ impl EbMcp {
         let mut relaties: HashMap<u64, Value> = HashMap::new();
         let mut found = HashMap::new();
         for (nummer, ids) in nummers.into_iter().zip(ids) {
-            let which = ids.into_iter().collect::<Vec<_>>();
+            let which = ids.into_keys().collect::<Vec<_>>();
             let [id] = which[..] else {
                 return Err(format!(
                     "Bij factuur {} vindt EB MCP {} verkoopfacturen in e-Boekhouden, dus van wie er wordt geïncasseerd is niet te laten zien. Er is geen incassobestand gemaakt.",
@@ -758,9 +758,12 @@ impl EbMcp {
             let relatie_id = id_of(&factuur, "relatieId").unwrap_or(0);
             let relatie = this.fetch(&run, &format!("relatie/{relatie_id}"), Vec::new()).await?;
             let verstuurd = this.fetch(&run, &format!("factuur/haspeppolverzending/{}", args.id), Vec::new()).await?;
-            let mut built = peppol_plan(args.id, &factuur, &relatie, &verstuurd)?;
+            let peppol_id = peppol_id(&factuur, &relatie, &verstuurd)?;
+            let row = this.factuur_rij(&run, &factuur, args.id).await;
             // The request names only the id of the invoice: the invoice itself is part of what is approved.
             let whole = this.whole_invoice(&run, args.id).await?;
+            let total = crate::facts::total(&whole["factuur"], &whole["regels"], row.as_ref());
+            let mut built = peppol_plan(args.id, &factuur, total, &relatie, &peppol_id);
             run.also_factuur("", &whole);
             built.lines.extend(crate::listed::lines(&whole["regels"]));
             this.approve(&run, TOOL, &built, true).await?;
@@ -834,16 +837,22 @@ impl EbMcp {
                     zonder.join(", ")
                 )));
             }
-            let mut built = facturen_mail_built(&ontvangers, args.ubl.unwrap_or(false))?;
+            berichten_passen(&ontvangers)?;
+            let zonder_totaal: Vec<u64> = ontvangers.iter().filter(|o| o.totaal.is_none()).map(|o| o.factuur_id).collect();
+            let rijen = this.factuur_rijen(&run, &zonder_totaal).await;
             // As factuur_mailen: the invoices themselves are part of what is approved.
             let mut facturen = Vec::new();
-            for o in &ontvangers {
+            let mut regels = Vec::new();
+            for o in &mut ontvangers {
                 run.concerns(MAILS_INVOICE, o.factuur_id, &format!("factuur {}", o.nummer));
                 let factuur = this.whole_invoice(&run, o.factuur_id).await?;
                 run.also_factuur(&format!(" van {}", o.nummer), &factuur);
-                built.lines.push(line(ours!("Regels van factuur {}", theirs(&o.nummer)), crate::listed::items(&factuur["regels"])));
+                o.totaal = crate::facts::total(&factuur["factuur"], &factuur["regels"], rijen.get(&o.factuur_id));
+                regels.push(line(ours!("Regels van factuur {}", theirs(&o.nummer)), crate::listed::items(&factuur["regels"])));
                 facturen.push(factuur);
             }
+            let mut built = facturen_mail_built(&ontvangers, args.ubl.unwrap_or(false))?;
+            built.lines.extend(regels);
             this.approve(&run, TOOL, &built, true).await?;
             for (at, mail) in rows(&built.body["mails"]).iter().enumerate() {
                 // The mails go one by one, after all of the invoices were read: so each invoice is read once more

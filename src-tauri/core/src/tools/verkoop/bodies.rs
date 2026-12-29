@@ -1453,15 +1453,13 @@ pub struct PeppolVersturenArgs {
     pub account: Option<String>,
 }
 
-/// One invoice over Peppol, as the invoice list's "P" does (`app-factuur-versturen-peppol`): `POST peppol/send`
-/// with the invoice's id as the body. The list offers it only when the relatie has a Peppol ID and the invoice
-/// was not sent before (`factuur/haspeppolverzending/{id}`); an invoice goes over Peppol once.
-pub(super) fn peppol_plan(
-    id: u64,
+/// The Peppol ID an invoice goes to. The invoice list offers it only when the relatie has one and the invoice was not sent before
+/// (`factuur/haspeppolverzending/{id}`): an invoice goes over Peppol once.
+pub(super) fn peppol_id(
     factuur: &Value,
     relatie: &Value,
     verstuurd: &Value,
-) -> Result<Built, String> {
+) -> Result<String, String> {
     let nummer = s(factuur, "nummer");
     if verstuurd.as_bool() == Some(true) {
         return Err(format!(
@@ -1469,14 +1467,26 @@ pub(super) fn peppol_plan(
             nummer = theirs(&nummer)
         ));
     }
-    let bedrijf = known(s(relatie, "bedrijf"));
-    let peppol_id = filled(relatie, "peppolId").ok_or_else(|| {
+    filled(relatie, "peppolId").ok_or_else(|| {
         format!(
             "Relatie {} heeft geen Peppol-ID; zonder kan de factuur niet via Peppol",
-            bedrijf
+            known(s(relatie, "bedrijf"))
         )
-    })?;
-    Ok(Built {
+    })
+}
+
+/// One invoice over Peppol, as the invoice list's "P" does (`app-factuur-versturen-peppol`): `POST peppol/send`
+/// with the invoice's id as the body.
+pub(super) fn peppol_plan(
+    id: u64,
+    factuur: &Value,
+    total: Option<Cents>,
+    relatie: &Value,
+    peppol_id: &str,
+) -> Built {
+    let nummer = s(factuur, "nummer");
+    let bedrijf = known(s(relatie, "bedrijf"));
+    Built {
         body: json!(id),
         title: ours!(
             "Factuur {} via Peppol versturen naar {}",
@@ -1487,18 +1497,15 @@ pub(super) fn peppol_plan(
             line("Factuur", theirs(&nummer)),
             line(
                 "Aan",
-                ours!("{} (Peppol-ID {})", bedrijf, theirs(&peppol_id)),
+                ours!("{} (Peppol-ID {})", bedrijf, theirs(peppol_id)),
             ),
-            line(
-                "Totaal incl. btw",
-                write::totaal_of_onbekend(factuur, "totaal"),
-            ),
+            line("Totaal incl. btw", write::bedrag_of_onbekend(total)),
             line(
                 "Gevolg",
                 "de factuur gaat via het Peppol-netwerk naar de klant; dat kan maar één keer en is niet terug te draaien",
             ),
         ],
-    })
+    }
 }
 
 // ---------------------------------------------------------------- facturen mailen en afdrukken
@@ -1571,6 +1578,14 @@ fn onderwerp_of(m: &FactuurMail) -> String {
     m.onderwerp.clone()
 }
 
+/// Said before the invoices themselves are read: that takes three calls for each.
+pub(super) fn berichten_passen(ontvangers: &[Ontvanger]) -> Result<(), String> {
+    ontvangers.iter().try_for_each(|o| {
+        crate::mail_text::fits(o.mail.bericht.len())
+            .map_err(|e| format!("Factuur {}: {e}", theirs(&o.nummer)))
+    })
+}
+
 /// Every mail of a bulk send, each the body `POST factuur/mail` takes for one invoice (the request factuur_mailen
 /// sends), under `mails` in the order they go out. The approval shows each invoice's recipient, subject and
 /// message as they will be sent; what all mails share is shown once.
@@ -1579,12 +1594,8 @@ pub(super) fn facturen_mail_built(ontvangers: &[Ontvanger], ubl: bool) -> Result
         .iter()
         .map(|o| factuur_mail_body(&o.mail, ubl, o.factuur_id))
         .collect();
-    // Each message is read once, and one that is the same for all mails once in all. None is, when one is too much.
+    // Each message is read once, and one that is the same for all mails once in all. None is, when one is too much (`berichten_passen`).
     let mut read: std::collections::HashMap<&str, crate::mail_text::Message> = Default::default();
-    for o in ontvangers {
-        crate::mail_text::fits(o.mail.bericht.len())
-            .map_err(|e| format!("Factuur {}: {e}", theirs(&o.nummer)))?;
-    }
     for o in ontvangers {
         if !read.contains_key(o.mail.bericht.as_str()) {
             read.insert(&o.mail.bericht, crate::mail_text::read(&o.mail.bericht)?);
