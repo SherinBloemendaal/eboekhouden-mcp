@@ -328,6 +328,12 @@ async fn another_line_of_a_subscription_is_asked_anew() {
             json!([{"id": 2, "omschrijving": "Iets heel anders", "aantal": 1, "btw": "HOOG_VERK_21", "prijsExcl": 12.5, "prijsIncl": 15.13}]),
             "Iets heel anders",
         ),
+        // In no words of the line, and the invoice comes to something else by it.
+        (
+            "GET factuuritem/griditems 2",
+            json!([{"id": 2, "omschrijving": "Hosting van de website", "aantal": 1, "btw": "LAAG_VERK_9", "prijsExcl": 12.5, "prijsIncl": 15.13}]),
+            "LAAG_VERK_9",
+        ),
         (
             "GET relatie/3",
             json!({"id": 3, "bedrijf": "Houthandel De Eik", "email": "info@deeik.example", "iban": OOST}),
