@@ -565,6 +565,27 @@ fn what_others_wrote_is_shown_for_what_it_is() {
     }
 }
 
+/// What was booked before can come between a look and a press: the proposal is the same. Anything of the proposal itself is another.
+#[test]
+fn what_was_booked_before_makes_it_no_other_proposal() {
+    let one = example("booking");
+    let seen = |one: &Value| card(one, &CHAT)["gezien"].clone();
+    let mut without = one.clone();
+    without["before"] = Value::Null;
+    assert_ne!(card(&one, &CHAT)["vel"], card(&without, &CHAT)["vel"]);
+    assert_eq!(seen(&one), seen(&without));
+    for (at, now) in [
+        ("/version", json!(2)),
+        ("/total", json!("1")),
+        ("/booking/text", json!("Iets anders")),
+        ("/state", json!("done")),
+    ] {
+        let mut other = one.clone();
+        *other.pointer_mut(at).unwrap() = now;
+        assert_ne!(seen(&one), seen(&other), "{at}");
+    }
+}
+
 // ------------------------------------------------------------------------------------------ how big it is
 
 /// As long as anybody could make it, in letters of several bytes that JSON makes longer still: it fits, it says that something is left
@@ -953,11 +974,20 @@ fn the_cards_of_the_examples_are_as_kept() {
         made = made.replace(&moment(&time).unwrap(), &there);
     }
     let mut made: Value = serde_json::from_str(&made).unwrap();
-    // Made of the times too.
-    made.as_object_mut()
-        .unwrap()
-        .values_mut()
-        .for_each(|card| card["gezien"] = json!("een woord over wat er staat"));
+    // Made of the times too, also in each card of a list.
+    fn seen_anywhere(value: &mut Value) {
+        match value {
+            Value::Object(map) => {
+                if let Some(seen) = map.get_mut("gezien") {
+                    *seen = json!("een woord over wat er staat");
+                }
+                map.values_mut().for_each(seen_anywhere);
+            }
+            Value::Array(all) => all.iter_mut().for_each(seen_anywhere),
+            _ => {}
+        }
+    }
+    seen_anywhere(&mut made);
     let made = serde_json::to_string_pretty(&made).unwrap() + "\n";
     if std::env::var_os("EB_MCP_WRITE_CARDS").is_some() {
         std::fs::write(&file, &made).unwrap();

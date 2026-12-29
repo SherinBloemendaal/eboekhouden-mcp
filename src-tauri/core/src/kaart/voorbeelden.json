@@ -943,7 +943,7 @@
     "kaarten": [
       {
         "kaart": {
-          "gezien": "30d42a6bdb111b5f19e801e8604ff55fd2ab3e04171a44b73f9e9121165245c6",
+          "gezien": "een woord over wat er staat",
           "knop": {
             "onder": "Je krijgt één vraag met alle gegevens. Pas na je ja wordt er geboekt.",
             "tekst": "Boeken in de chat",
@@ -1106,7 +1106,7 @@
       },
       {
         "kaart": {
-          "gezien": "06c7fc1dd3757e28b424a03773db74a79baa0b688810df79a0d28a203299cfdf",
+          "gezien": "een woord over wat er staat",
           "knop": {
             "onder": "Je krijgt één vraag met alle gegevens. Pas na je ja wordt er geboekt.",
             "tekst": "Boeken in de chat",
@@ -1227,7 +1227,7 @@
       },
       {
         "kaart": {
-          "gezien": "e88a14e7f1e9d3c1ba2a21c521c9743eecc6b9985b814e2f70fdc2055a9c6dc0",
+          "gezien": "een woord over wat er staat",
           "knop": null,
           "kop": [
             {
