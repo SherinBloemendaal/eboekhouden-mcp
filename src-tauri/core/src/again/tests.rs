@@ -48,6 +48,8 @@ mod twice;
 mod away;
 /// The cards in the chat, as an app gets them.
 mod cards;
+/// A discount on what is sent.
+mod discount;
 mod kept;
 /// The answers and the looks that come from Gideon.
 mod owner;

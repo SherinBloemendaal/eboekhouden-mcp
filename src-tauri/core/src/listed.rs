@@ -3,6 +3,7 @@
 
 use serde_json::Value;
 
+use crate::approvals::{Line, line};
 use crate::statement::Date;
 use crate::statement::euro;
 use crate::tools::parse_date;
@@ -186,6 +187,60 @@ pub fn korting(item: &Value) -> Words {
     }
 }
 
+/// The discounts on the lines of an invoice, for a proposal that sends it: its own lines are in no words there, and without this they do not
+/// come to the total and nothing says why. Lines with the same one are said together. `of`: which invoice, when there are more.
+pub fn discounts(regels: &Value, of: &Words) -> Vec<Line> {
+    let rows = regels.as_array().map_or(&[][..], Vec::as_slice);
+    let mut same: Vec<(Words, Vec<usize>)> = Vec::new();
+    for (at, item) in rows.iter().enumerate() {
+        let Some(much) = discount(item) else { continue };
+        match same.iter_mut().find(|(other, _)| **other == *much) {
+            Some((_, places)) => places.push(at + 1),
+            None => same.push((much, vec![at + 1])),
+        }
+    }
+    let said = |(much, places): (Words, Vec<usize>)| {
+        // Never with a comma: an answer turns a label around there (`Words::from_the_inside_out`).
+        let mut runs: Vec<(usize, usize)> = Vec::new();
+        for at in &places {
+            match runs.last_mut() {
+                Some((_, last)) if *last + 1 == *at => *last = *at,
+                _ => runs.push((*at, *at)),
+            }
+        }
+        let run = |(first, last): (usize, usize)| match last - first {
+            0 => ours!("{}", first),
+            1 => ours!("{} en {}", first, last),
+            _ => ours!("{} t/m {}", first, last),
+        };
+        let which = Words::join(runs.into_iter().map(run).collect::<Vec<_>>(), " en ");
+        let at = ours!("regel{} {}", if places.len() > 1 { "s" } else { "" }, which);
+        line(ours!("Korting op {}{}", at, of), much)
+    };
+    same.into_iter().map(said).collect()
+}
+
+/// "10%" or "15,00". `None` when there is none. What is no number is said as e-Boekhouden has it.
+fn discount(item: &Value) -> Option<Words> {
+    let much = match &item["korting"] {
+        Value::Null => return None,
+        Value::Number(much) => much.as_f64(),
+        Value::String(text) if text.trim().is_empty() => return None,
+        Value::String(text) => text.trim().replace(',', ".").parse().ok(),
+        _ => None,
+    };
+    match much {
+        Some(0.0) => None,
+        Some(much) if in_percent(item) => Some(ours!("{}%", crate::write::quantity(much))),
+        // With every decimal it has: never rounded in silence.
+        Some(much) => Some(crate::write::price(much)),
+        None => Some(match &item["korting"] {
+            Value::String(text) => theirs(text),
+            other => theirs(other.to_string()),
+        }),
+    }
+}
+
 /// Refuses when e-Boekhouden counts another number of them than EB MCP can name: what it does then is not what the
 /// user would read.
 pub fn all_named(what: &str, counted: u64, named: usize) -> Result<(), String> {
@@ -232,6 +287,52 @@ pub fn day((y, m, d): Date) -> i64 {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn says_each_discount_with_its_line() {
+        let regels = json!([
+            {"korting": 10}, {"korting": 0}, {"korting": 15, "kortingIsPerc": false}, {}, {"korting": "  "}, {"korting": "2.5", "kortingIsPerc": 1},
+            {"korting": "op verzoek"}, {"korting": null}, {"korting": "0"}, {"korting": -5, "kortingIsPerc": "false"}, {"korting": true},
+            {"korting": 10.0}, {"korting": "7,5"}, {"korting": 0.125, "kortingIsPerc": false}, {"korting": "10"},
+        ]);
+        let said: Vec<(String, String)> = discounts(&regels, &Words::default())
+            .into_iter()
+            .map(|line| (line.label.to_string(), line.value.to_string()))
+            .collect();
+        let is = [
+            ("regels 1 en 12 en 15", "10%"),
+            ("regel 3", "15,00"),
+            ("regel 6", "2,5%"),
+            ("regel 7", "«op verzoek»"),
+            ("regel 10", "-5,00"),
+            ("regel 11", "«true»"),
+            ("regel 13", "7,5%"),
+            ("regel 14", "0,125"),
+        ];
+        assert_eq!(
+            said,
+            is.map(|(at, much)| (format!("Korting op {at}"), much.to_owned()))
+        );
+        let ten = |places: &[usize]| -> String {
+            let regels: Value = (1..=9)
+                .map(|at| json!({"korting": if places.contains(&at) { 10 } else { 0 }}))
+                .collect();
+            let said = discounts(&regels, &Words::default());
+            assert_eq!(said.len(), 1);
+            said[0].label.to_string()
+        };
+        for (places, is) in [
+            (&[1, 2][..], "regels 1 en 2"),
+            (&[1, 2, 3], "regels 1 t/m 3"),
+            (&[1, 2, 4], "regels 1 en 2 en 4"),
+            (&[1, 3, 4, 5, 9], "regels 1 en 3 t/m 5 en 9"),
+        ] {
+            assert_eq!(ten(places), format!("Korting op {is}"));
+        }
+        for none in [json!([]), json!(null), json!({"korting": 10})] {
+            assert!(discounts(&none, &Words::default()).is_empty());
+        }
+    }
 
     #[test]
     fn says_every_column_of_a_row() {

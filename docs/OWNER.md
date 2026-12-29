@@ -234,7 +234,7 @@ begins, and for a booking in the step in which its first request leaves. Set bac
 
 **`booking`**, for each of one or more proposals (10 at most: one takes about five calls, there are 60 a minute, and a statement lives five minutes).
 
-1. `prepare` takes the proposals, each with its version and `shown`. `about` has for each its company, kind and version, what it is about with its total, the warnings, all words, the name and SHA-256 of its file, and the lines of an invoice that is mailed, since only those stand in no word. Each has a `mark` of its own: over the arguments it is run with again, the request and what the tool named
+1. `prepare` takes the proposals, each with its version and `shown`. `about` has for each its company, kind and version, what it is about with its total, the warnings, all words, the name and SHA-256 of its file, and the lines of an invoice that is mailed, since only those stand in no word (their discounts do). Each has a `mark` of its own: over the arguments it is run with again, the request and what the tool named
    (`Shown`), which no person can read. It reads nothing at e-Boekhouden. What does not fit in a statement gets none: nothing is cut.
 2. `confirm`: once the check is good the ticket is gone. Then the statement is made anew under the lock of the queue. A proposal that is not the same any more is left out as `not_done`, `changed`, and **the others go**. (An earlier plan had all or nothing.)
 3. Each that goes gets its yes for its version, under that same lock, and from there on it is the road of every yes: the tool runs again, and only the same goes out. What turns out to be different at e-Boekhouden waits again by itself, and is `changed` as well.
