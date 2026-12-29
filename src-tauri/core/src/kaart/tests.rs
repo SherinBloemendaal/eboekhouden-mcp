@@ -27,9 +27,11 @@ fn example(name: &str) -> Value {
     );
     let mut one: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
     // The labels the tools give these two.
+    let mut payments = 0;
     for line in one["words"].as_array_mut().unwrap() {
         if line["label"] == "Betaalt" {
-            line["label"] = json!("Betaling 1");
+            payments += 1;
+            line["label"] = json!(format!("Betaling {payments}"));
         }
         if line["value"]
             .as_str()
@@ -249,6 +251,33 @@ fn a_mail_has_its_letter_and_the_invoice() {
     assert_eq!(card["knop"]["tekst"], "Versturen in de chat");
 }
 
+/// Only the plain btw is shortened: one that is shifted or of another country has a percentage in its name as well.
+#[test]
+fn a_btw_that_is_not_plain_has_its_whole_name() {
+    for (name, is) in [
+        ("BTW hoog 21%", "21%"),
+        ("Btw laag 9%", "9%"),
+        ("Geen btw", "geen"),
+        ("BTW verlegd 21%", "BTW verlegd 21%"),
+        ("Leveringen buiten de EU 0%", "Leveringen buiten de EU 0%"),
+        ("btw hoog (oud) 19%", "btw hoog (oud) 19%"),
+    ] {
+        assert_eq!(vat(name), is);
+    }
+}
+
+#[test]
+fn an_invoice_with_two_rates_adds_up() {
+    let mut invoice = example("mail")["mail"]["invoice"].clone();
+    invoice["lines"][1]["vat"] = json!("Btw laag 9%");
+    // 2.470,00 with 21% and 380,00 with 9%.
+    invoice["total"] = json!("340290");
+    let card = factuur("Noordduin Bouw", &invoice, None, None, None);
+    let paper = blocks(&card, "papier")[0];
+    assert_eq!(beside(&paper["som"], "Btw"), Some("€ 552,90"));
+    assert!(!card["noten"].to_string().contains("komt hier niet uit"));
+}
+
 /// A discount, a part of a cent, two rates: the lines do not come to the total by what is known here, so nothing is worked out of them.
 #[test]
 fn an_invoice_that_does_not_add_up_has_only_its_total() {
@@ -304,7 +333,7 @@ fn a_change_of_only_words_is_a_list() {
     let card = card(&example("words"), &CHAT);
     let facts = blocks(&card, "feiten")[0];
     assert_eq!(
-        facts["titel"],
+        blocks(&card, "boven")[0]["titel"],
         "Relatie wijzigen: Steigerverhuur Hoog en Droog"
     );
     assert_eq!(list(&facts["rijen"]).len(), 2, "{facts}");
@@ -529,7 +558,10 @@ fn the_worst_that_can_be_still_fits() {
     let mut largest = 0;
     let mut fits = |card: &Value, what: &str| {
         let bytes = card.to_string().len();
-        assert!(bytes < 200_000, "{what}: {bytes}");
+        assert!(bytes < 130_000, "{what}: {bytes}");
+        // An app without pages gets the text beside it.
+        let text = json!(as_text(card)).to_string().len();
+        assert!(bytes + text < 195_000, "{what}: {bytes} and {text}");
         assert!(
             card["noten"].to_string().contains("niet alles")
                 || card["noten"].to_string().contains("Nog "),
@@ -594,7 +626,7 @@ fn the_worst_that_can_be_still_fits() {
     let lines: Vec<BankLine> = (0..500).map(line).collect();
     fits(
         &with_again(
-            bankregels("Studio Noord", &lines, Some(9_000), None),
+            bankregels("Studio Noord", &lines, Some(9_000), None, false),
             &CHAT,
             "bankregels_tonen",
             json!({}),
@@ -634,7 +666,6 @@ fn several_are_one_list_that_opens_each() {
     for (row, one) in rows.iter().zip(&all) {
         let mut alone = voorstel(one, &CHAT);
         fit(&mut alone);
-        alone["gezien"] = json!(seen(&alone));
         assert_eq!(row["kaart"], alone, "the same as by itself");
     }
     assert_eq!(
@@ -677,6 +708,7 @@ fn bank_lines_stand_by_day_with_how_it_goes() {
         &lines,
         Some(12),
         Some("NL00 VOOR 0000 0000 01"),
+        false,
     );
     assert_eq!(
         beside(&card["kop"], "Bankregels"),
@@ -702,7 +734,11 @@ fn bank_lines_stand_by_day_with_how_it_goes() {
         (&Value::Null, &json!("Verwerken mislukt"))
     );
     assert_eq!(
-        blocks(&bankregels("Studio Noord", &[], Some(0), None), "tekst").len(),
+        blocks(
+            &bankregels("Studio Noord", &[], Some(0), None, false),
+            "tekst"
+        )
+        .len(),
         1
     );
 }
@@ -727,7 +763,7 @@ fn without_a_page_the_card_is_words() {
             .any(|part| at.contains(part));
             if !not_said || at == ".vel.titel" {
                 assert!(
-                    words.contains(text.trim()),
+                    words.contains(readable::below(&text).trim()),
                     "{name} {at}: {text}\n---\n{words}"
                 );
             }
@@ -864,6 +900,7 @@ fn the_cards_of_the_examples_are_as_kept() {
         &lines,
         Some(12),
         Some("NL00 VOOR 0000 0000 01"),
+        false,
     );
     now.insert(
         "bank-lines".into(),

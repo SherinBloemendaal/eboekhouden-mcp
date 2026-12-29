@@ -131,22 +131,31 @@ impl EbMcp {
             more = ids.len().saturating_sub(MOST_ASKED);
             ids.truncate(MOST_ASKED);
             if ids.is_empty() {
-                return Ok(CallToolResult::success(vec![ContentBlock::text(
-                    "Er wacht niets op akkoord.",
-                )]));
+                let place = self.place();
+                let card = kaart::with_again(kaart::niets(), &place, "voorstel_tonen", json!({}));
+                let names = json!({"voorstellen": []});
+                return Ok(Self::card(
+                    &context,
+                    card,
+                    kaart::NOTHING_WAITS.into(),
+                    names,
+                ));
             }
         }
         if let [id] = ids[..]
             && !all_that_waits
         {
             // What is only so for one: what was booked before. It is read once for each proposal, without signing in.
-            let known = self
-                .state
-                .approvals
-                .whole(id)
-                .is_some_and(|whole| !self.state.pasts.of(&whole).is_null());
-            if !known {
-                let _ = tokio::time::timeout(PAST_WAIT, past::read(&self.state, id)).await;
+            let unknown = self.state.approvals.whole(id).is_some_and(|whole| {
+                whole.record.status == crate::approvals::Status::Waiting
+                    && self.state.pasts.of(&whole).is_null()
+            });
+            if unknown {
+                let _ = tokio::time::timeout(
+                    PAST_WAIT,
+                    past::read(&self.state, id, &client_name(&context)),
+                )
+                .await;
             }
         }
         let ways = shapes::Ways::of(&self.state);
@@ -260,15 +269,23 @@ impl EbMcp {
             let ids = write::relaties_van(None, None, Some(&model));
             // One that is gone by now has its number, and stops nothing.
             books.relaties = self.relatie_namen(&run, &ids, &ids).await?;
-            write::booking_facts(&model, &books, None).ok_or_else(|| {
-                format!("Mutatie {} heeft een bedrag met delen van een cent of een soort die deze kaart niet kent. Lees haar met de tool mutatie.", args.nr)
+            if write::has_kostenplaats(&model) {
+                books.kostenplaatsen = self.mutatie_kostenplaatsen(&run, false, true).await?;
+            }
+            write::booked(&model, &books)?.ok_or_else(|| {
+                format!("Mutatie {} heeft een bedrag met delen van een cent, en dat zou deze kaart afronden. Lees haar met de tool mutatie.", args.nr)
             })
         };
-        let facts = match read.await {
-            Ok(facts) => facts,
+        let (facts, lines) = match read.await {
+            Ok(booked) => booked,
             Err(message) => return Ok(self.fail(run, message)),
         };
-        let card = kaart::mutatie(&run.account.label, args.nr, &shapes::told(&facts));
+        let mut facts = shapes::told(&facts);
+        facts["words"] = lines
+            .iter()
+            .map(|line| json!({"label": line.label, "value": line.value}))
+            .collect();
+        let card = kaart::mutatie(&run.account.label, args.nr, &facts);
         let place = self.place();
         let again = json!({"nr": args.nr, "account": run.account.id});
         let card = kaart::with_again(card, &place, TOOL, again);
@@ -346,6 +363,10 @@ impl EbMcp {
             &lines,
             page["rowCount"].as_u64(),
             account.map(String::as_str),
+            [&args.van, &args.tot, &args.omschrijving]
+                .iter()
+                .any(|one| one.is_some())
+                || args.offset.is_some_and(|offset| offset > 0),
         );
         let place = self.place();
         let mut again = serde_json::to_value(&args).unwrap_or_default();

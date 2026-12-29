@@ -744,7 +744,7 @@
     window.setTimeout(function () { done(failed, null); }, late);
     request('tools/call', { name: given.opnieuw.tool, arguments: thing(given.opnieuw.argumenten) || {} }).then(function (answer) {
       var card = cardOf(answer);
-      if (card) done(came, card); else done(failed, { says: words(answer) });
+      if (card) done(came, card); else done(failed, { says: words(answer), answered: true });
     }, function (error) { done(failed, error); });
   }
 
@@ -777,7 +777,16 @@
       say(now, 'Dit is intussen veranderd. Bekijk eerst hoe het nu is.', true);
       giveBack(now, true);
       resize();
-    }, function () { toTheChat(place); });
+    }, function (error) {
+      /* No answer in time, or an app that does not let it through: the server looks once more before it asks. But an
+         answer without a card is one: what stood here is not there any more. */
+      if (!error || !error.answered) { toTheChat(place); return; }
+      place.asked = true;
+      buttons();
+      say(place, 'Dit is niet meer na te kijken, en er is niets gevraagd' + (error.says ? ': ' + error.says : '.'), true);
+      giveBack(place, true);
+      resize();
+    });
   }
 
   /* Put the sentence of this card in the chat, once. It is never the yes itself: the agent calls the

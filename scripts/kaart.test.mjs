@@ -356,13 +356,11 @@ test('the button goes when the new card has none', async () => {
   assert.equal(page.messages.length, 0)
 })
 
-test('a look before a press that fails or takes too long does not hold it up', async () => {
-  for (const how of ['error', 'isError', 'late', 'no card']) {
+test('a look before a press that does not get through or takes too long does not hold it up', async () => {
+  for (const how of ['error', 'late']) {
     const page = await shown()
     page.el('do').click()
     if (how === 'error') await page.fail(page.calls[0], 'no')
-    if (how === 'isError') await page.answer(page.calls[0], { ...answerOf(booking({ gezien: 'z' })), isError: true })
-    if (how === 'no card') await page.answer(page.calls[0], { content: [] })
     if (how === 'late') {
       await page.pass(9999)
       assert.equal(page.messages.length, 0)
@@ -372,6 +370,20 @@ test('a look before a press that fails or takes too long does not hold it up', a
     }
     assert.deepEqual(page.messages, ['Boek voorstel 4417.'], how)
     assert.notEqual(page.status, CHANGED)
+  }
+})
+
+test('an answer without a card stops a press: what stood there is not there any more', async () => {
+  const gone = { isError: true, content: [{ type: 'text', text: 'Voorstel 4417 is er niet.' }] }
+  for (const [answer, why] of [[gone, ': Voorstel 4417 is er niet.'], [{ content: [] }, '.']]) {
+    const page = await shown()
+    page.el('do').focus()
+    page.el('do').click()
+    await page.answer(page.calls[0], answer)
+    assert.equal(page.messages.length, 0)
+    assert.equal(page.status, `Dit is niet meer na te kijken, en er is niets gevraagd${why}`)
+    assert.equal(page.el('do').disabled, true)
+    assert.equal(page.document.activeElement, page.el('status'))
   }
 })
 

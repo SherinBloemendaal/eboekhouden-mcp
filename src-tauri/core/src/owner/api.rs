@@ -565,7 +565,7 @@ async fn look(State(state): State<Arc<AppState>>, id: Id, RawQuery(given): RawQu
             Err(_) => return Err(not_looked(Unread::Busy)),
         }
         // In what is left of the same time. When that is over the proposal is there without it.
-        let _ = tokio::time::timeout_at(until, past::read(&state, id)).await;
+        let _ = tokio::time::timeout_at(until, past::read(&state, id, past::OWNER)).await;
         let one = now(&state, id).ok_or_else(Refused::no_proposal)?;
         Ok(json!({"proposal": one}))
     };

@@ -20,8 +20,11 @@ pub const URI: &str = "ui://eb-mcp/kaart.html";
 /// Where the answer of a tool has the card: under `_meta`, the part that is not for a model.
 pub const META: &str = "eb-mcp/kaart";
 
-/// The most bytes a card has. An app refuses an answer of more than 262,144, and the text beside it and what is around it come on top.
-const MOST: usize = 180_000;
+/// The most bytes a card has, and its text beside it for an app without pages. An app refuses an answer of more than 262,144, and what is
+/// around the two comes on top.
+const MOST: usize = 120_000;
+
+const MOST_TEXT: usize = 60_000;
 
 /// The most rows of one table or list, and the most cards in one.
 const ROWS: usize = 150;
@@ -171,22 +174,17 @@ fn ledger(one: &Value) -> String {
         .to_owned()
 }
 
-/// "21%" of "BTW hoog 21%", and the name as it is when it holds no one percentage.
+/// "21%" of "BTW hoog 21%", and any other name whole: one that is shifted, or of another country, has a percentage in its name as well.
 fn vat(name: &str) -> String {
-    let percentage: Vec<&str> = name
-        .split_whitespace()
-        .filter(|word| word.ends_with('%'))
-        .collect();
-    match percentage[..] {
-        [one]
-            if one.len() > 1
-                && one[..one.len() - 1]
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || b == b',') =>
-        {
-            one.to_owned()
+    let small = name.to_lowercase();
+    let plain = ["btw hoog ", "btw laag "]
+        .iter()
+        .find_map(|kind| small.strip_prefix(kind));
+    match plain.and_then(|rest| rest.strip_suffix('%')) {
+        Some(rate) if !rate.is_empty() && rate.bytes().all(|b| b.is_ascii_digit()) => {
+            format!("{rate}%")
         }
-        _ if name.eq_ignore_ascii_case("geen btw") || name == "GEEN" => "geen".into(),
+        _ if small == "geen btw" || small == "geen" => "geen".into(),
         _ => name.to_owned(),
     }
 }
@@ -259,7 +257,9 @@ fn seen(card: &Value) -> String {
 /// How the page reads the same card again. `gezien` is a word over all that is shown, so that it can tell whether something changed.
 pub fn with_again(mut card: Value, place: &Place, tool: &str, arguments: Value) -> Value {
     fit(&mut card);
-    card["gezien"] = json!(seen(&card));
+    if card["gezien"].is_null() {
+        card["gezien"] = json!(seen(&card));
+    }
     card["opnieuw"] = json!({"tool": format!("{}{tool}", place.prefix), "argumenten": arguments});
     card
 }
@@ -411,8 +411,34 @@ fn standing(one: &Value) -> String {
     format!("{}{version}, {is}", one["id"].as_str().unwrap_or_default())
 }
 
+/// Our own words of a line, which begin small there, as they begin a sentence.
+fn sentence_of(text: &str) -> String {
+    let mut all = text.chars();
+    all.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(all).collect()
+    })
+}
+
+/// Without the marks around what somebody else wrote.
+fn bare(text: &str) -> String {
+    text.replace(['\u{ab}', '\u{bb}'], "")
+}
+
 /// One proposal, as `owner::shapes::proposal` gives it.
 pub fn voorstel(one: &Value, place: &Place) -> Value {
+    let mut card = drawn(one, place);
+    // What was booked before stands beside the proposal and can come later: it makes it no other one.
+    let mut alone = one.clone();
+    if let Some(alone) = alone.as_object_mut() {
+        alone.insert("before".into(), Value::Null);
+    }
+    let mut alone = drawn(&alone, place);
+    fit(&mut alone);
+    card["gezien"] = json!(seen(&alone));
+    card
+}
+
+fn drawn(one: &Value, place: &Place) -> Value {
     let doing = doing(one);
     let mut card = Card {
         title: format!("Voorstel {}", one["id"].as_str().unwrap_or_default()),
@@ -443,44 +469,25 @@ pub fn voorstel(one: &Value, place: &Place) -> Value {
     for warns in list(&one["warnings"]) {
         card.sheet.push(warning(
             "Let op",
-            warns["text"].as_str().unwrap_or_default(),
+            sentence_of(warns["text"].as_str().unwrap_or_default()),
             Vec::new(),
         ));
     }
-    let known: &[&str] = if one["mail"].is_object() {
+    if one["mail"].is_object() {
         mail(&one["mail"], one, &mut card);
-        &[
-            "Aan",
-            "Van",
-            "Cc",
-            "Bcc",
-            "Onderwerp",
-            "Tekst",
-            "Link",
-            "Bijlage",
-            "Gevolg",
-            "Totaal van de factuur",
-        ]
     } else if one["booking"].is_object() {
         booking(&one["booking"], one, &mut card);
-        &[
-            "Soort",
-            "Datum",
-            "Rekening",
-            "Relatie",
-            "Factuur",
-            "Betalingstermijn",
-            "Omschrijving",
-            "Bedragen",
-            "Btw",
-            "Totaal",
-            "Bijlage",
-            "Bankregel",
-        ]
-    } else {
-        &[]
-    };
-    words(one, known, &mut card);
+    } else if !empty {
+        let (about, what) = (text_of(one, "about"), text_of(one, "what"));
+        let under: Vec<&str> = what
+            .into_iter()
+            .filter(|what| Some(bare(what)) != about.map(bare))
+            .collect();
+        card.sheet.push(json!({
+            "soort": "boven", "titel": about.or(what), "onder": under, "rechts": money(&one["total"]),
+        }));
+    }
+    words(one, &mut card);
     if let Some(paper) = one["paper"].as_object() {
         let (name, bytes) = (
             paper["name"].as_str().unwrap_or_default(),
@@ -556,8 +563,20 @@ fn booking(booking: &Value, one: &Value, card: &mut Card) {
                 format!("Factuur {invoice} van {on}, betalen binnen {days} dagen")
             }
             (Some(invoice), None) => format!("Factuur {invoice} van {on}"),
-            (None, _) => format!("Van {on}"),
+            (None, Some(days)) => format!("Van {on}, betalen binnen {days} dagen"),
+            (None, None) => format!("Van {on}"),
         },
+    );
+    // Two relaties can have one name. Each payment has its own.
+    if list(&booking["payments"]).is_empty()
+        && let Some(id) = text_of(&booking["relation"], "id")
+    {
+        under.push(format!("Relatie {id}"));
+    }
+    under.extend(
+        text_of(one, "what")
+            .filter(|what| what.starts_with("Mutatie "))
+            .map(str::to_owned),
     );
     under.extend(
         text_of(booking, "text")
@@ -697,19 +716,36 @@ fn mail(mail: &Value, one: &Value, card: &mut Card) {
         card.sheet
             .push(json!({"soort": "feiten", "titel": "In deze mail", "rijen": notes}));
     }
-    card.sheet.push(paper(
+    // In the words of the tool: they say whether an UBL goes along.
+    let files = list(&one["words"])
+        .iter()
+        .filter(|line| line["label"] == FILE);
+    card.sheet.extend(files.map(|line| json!({"soort": "bestand", "tekst": sentence_of(&bare(line["value"].as_str().unwrap_or_default()))})));
+    let (paper, adds_up) = paper(
         &mail["invoice"],
         text_of(one, "about"),
         text_of(&mail["from"], "name"),
-    ));
+    );
+    card.sheet.push(paper);
+    card.notes.extend((!adds_up).then(does_not_add_up));
     card.notes.push(note(
         "Dit verstuurt een echte e-mail en is niet terug te draaien.",
         true,
     ));
 }
 
-/// An invoice as a sheet of paper, from `facts::Invoice`.
-fn paper(invoice: &Value, to: Option<&str>, from: Option<&str>) -> Value {
+/// The label of what goes along with a mail.
+const FILE: &str = "Bijlage";
+
+fn does_not_add_up() -> Value {
+    note(
+        "Aantal keer prijs komt hier niet uit op het totaal, bijvoorbeeld door een korting. In de pdf staat het precies.",
+        true,
+    )
+}
+
+/// An invoice as a sheet of paper, from `facts::Invoice`, and whether its lines come to its total as far as can be told here.
+fn paper(invoice: &Value, to: Option<&str>, from: Option<&str>) -> (Value, bool) {
     let cents = |value: &Value| value.as_str().and_then(|cents| cents.parse::<i64>().ok());
     let with_vat = invoice["with_vat"] == true;
     let mut facts = Vec::new();
@@ -735,28 +771,35 @@ fn paper(invoice: &Value, to: Option<&str>, from: Option<&str>) -> Value {
         .map(|line| vat(line["vat"].as_str().unwrap_or_default()))
         .collect();
     let total = cents(&invoice["total"]);
-    let rate = names
-        .first()
-        .filter(|first| names.iter().all(|name| name == *first));
-    let rate = rate.and_then(|rate| {
-        if rate == "geen" {
-            Some(0)
-        } else {
-            rate.strip_suffix('%')?.parse::<i64>().ok()
-        }
-    });
-    let holds = match (sum, total, rate) {
-        (Some(sum), Some(total), Some(rate)) if !with_vat => {
-            crate::facts::vat_on(&[(sum, rate)]).and_then(|vat| sum.checked_add(vat)) == Some(total)
-        }
-        (Some(sum), Some(total), _) if with_vat => sum == total,
-        _ => false,
+    // Each rate that is known by its name. The btw is what `vat_on` is sure of, whatever way e-Boekhouden rounds.
+    let rates: Option<Vec<(i64, i64)>> = of
+        .iter()
+        .zip(&names)
+        .map(|(of, name)| {
+            let rate = match name.as_str() {
+                "geen" => 0,
+                name => name.strip_suffix('%')?.parse().ok()?,
+            };
+            Some(((*of)?, rate))
+        })
+        .collect();
+    let with_btw = |sum: i64| sum.checked_add(crate::facts::vat_on(rates.as_deref()?)?);
+    let comes_to = match with_vat {
+        true => sum,
+        false => sum.and_then(with_btw),
     };
+    let holds = comes_to.is_some() && comes_to == total;
     let mut sums = Vec::new();
     if let (true, false, Some(sum), Some(total)) = (holds, with_vat, sum, total) {
         sums.push(fact("Excl. btw", amount(sum)));
         if total != sum {
-            sums.push(fact(&format!("Btw {}", names[0]), amount(total - sum)));
+            let one_rate = names.iter().all(|name| *name == names[0]);
+            let label = if one_rate {
+                format!("Btw {}", names[0])
+            } else {
+                "Btw".to_owned()
+            };
+            sums.push(fact(&label, amount(total - sum)));
         }
     }
     sums.extend(
@@ -793,10 +836,11 @@ fn paper(invoice: &Value, to: Option<&str>, from: Option<&str>) -> Value {
         || "Factuur zonder nummer".to_owned(),
         |number| format!("Factuur {number}"),
     );
-    json!({
+    let paper = json!({
         "soort": "papier", "titel": number, "van": from, "feiten": facts,
         "tabel": {"kolommen": columns, "rijen": rows}, "som": sums, "onder": [],
-    })
+    });
+    (paper, comes_to.is_none() || holds)
 }
 
 /// A quantity as e-Boekhouden has it ("1.5") times whole cents, when that is a whole number of cents.
@@ -820,21 +864,138 @@ fn times(quantity: &str, cents: i64) -> Option<i64> {
     (product % scale == 0).then(|| minus * product / scale)
 }
 
-/// The lines of the proposal that nothing above says: all of them when no more is known than words. "IBAN was" and "IBAN wordt" are one row.
-fn words(one: &Value, known: &[&str], card: &mut Card) {
+/// What a line of the words is when the card shows all of it: as the tool writes it (`Mutatie::lines` in write.rs, `factuur_mailen`).
+/// `None` for a line of which the card has nothing of its own.
+fn told_above(label: &str, one: &Value) -> Option<Vec<String>> {
+    let cents = |value: &Value| {
+        let cents = value.as_str()?.parse::<i64>().ok()?;
+        Some(euro(cents).to_string())
+    };
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    let dutch = |value: &Value| {
+        let date = chrono::NaiveDate::parse_from_str(value.as_str()?, "%Y-%m-%d").ok()?;
+        Some(date.format("%d-%m-%Y").to_string())
+    };
+    let who = |who: &Value| format!("{} {}", text(&who["id"]), text(&who["name"]));
+    let nth = |name: &str| {
+        let number = label.strip_prefix(name)?.strip_prefix(' ')?;
+        number.parse::<usize>().ok()?.checked_sub(1)
+    };
+    let mail = &one["mail"];
+    if mail.is_object() {
+        let whole = |who: &Value| format!("{} <{}>", text(&who["name"]), text(&who["address"]));
+        let to = |name: &str| vec![text(&mail[name]["address"]), whole(&mail[name])];
+        let noted = list(&mail["notes"])
+            .iter()
+            .any(|note| note["label"] == label);
+        return match label {
+            // It stands with the mail (`mail`).
+            FILE => Some(
+                list(&one["words"])
+                    .iter()
+                    .filter(|line| line["label"] == FILE)
+                    .map(|line| text(&line["value"]))
+                    .collect(),
+            ),
+            "Van" => Some(to("from")),
+            "Aan" => Some(to("to")),
+            "Cc" => Some(to("cc")),
+            "Bcc" => Some(to("bcc")),
+            "Onderwerp" => Some(vec![text(&mail["subject"])]),
+            "Bericht" | "Tekst" => Some(vec![text(&mail["text"])]),
+            "Gevolg" => Some(vec![
+                "dit verstuurt echte e-mail en is niet terug te draaien".into(),
+            ]),
+            "Totaal van de factuur" => Some(vec![cents(&mail["invoice"]["total"])?]),
+            _ if noted => {
+                let notes = list(&mail["notes"])
+                    .iter()
+                    .filter(|note| note["label"] == label);
+                Some(notes.map(|note| text(&note["value"])).collect())
+            }
+            _ => None,
+        };
+    }
+    let booking = &one["booking"];
+    if !booking.is_object() {
+        return None;
+    }
+    if let Some(at) = nth("Regel") {
+        let line = &booking["lines"][at];
+        let start = format!(
+            "{} op {}, btw {}",
+            cents(&line["amount"])?,
+            ledger(&line["ledger"]),
+            text(&line["vat"])
+        );
+        let of_line = text_of(line, "text").map(|text| format!("{start}, omschrijving: {text}"));
+        // The card shows the text of a line, so a line that leaves it out says less.
+        return Some([Some(start), of_line].into_iter().flatten().collect());
+    }
+    if let Some(at) = nth("Betaling") {
+        let paid = &booking["payments"][at];
+        return Some(vec![format!(
+            "{} van relatie {}, factuur {}",
+            cents(&paid["amount"])?,
+            who(&paid["relation"]),
+            text(&paid["invoice"])
+        )]);
+    }
+    let bank = &booking["bank"];
+    let edits = text(&one["what"]).starts_with("Mutatie ");
+    Some(vec![match label {
+        // What is done says it, but not of one that is changed.
+        "Soort" if !edits => text(&one["what"]),
+        "Datum" => dutch(&booking["day"])?,
+        "Rekening" => ledger(&booking["account"]),
+        "Relatie" if list(&booking["payments"]).is_empty() => who(&booking["relation"]),
+        "Factuur" => text(&booking["invoice"]),
+        "Betalingstermijn" => format!("{} dagen", booking["term_days"].as_u64()?),
+        "Omschrijving" => text(&booking["text"]),
+        "Bedragen" => (if booking["with_vat"] == true {
+            "incl. btw"
+        } else {
+            "excl. btw"
+        })
+        .into(),
+        "Btw" => cents(&booking["vat"]).unwrap_or_else(|| "rekent e-Boekhouden uit".into()),
+        "Totaal" => cents(&one["total"])?,
+        // Its name and size stand there, with what happens to it.
+        "Bijlage" => {
+            let name = one["paper"]["name"].as_str()?;
+            let said = list(&one["words"])
+                .iter()
+                .find(|line| line["label"] == label);
+            said.map(|line| text(&line["value"]))
+                .filter(|said| bare(said).starts_with(name))?
+        }
+        "Bankregel" => format!(
+            "deze boeking verwerkt hem: {} van {} (id {}): {}",
+            cents(&bank["amount"])?,
+            dutch(&bank["day"])?,
+            text(&bank["id"]),
+            text(&bank["text"])
+        ),
+        _ => return None,
+    }])
+}
+
+/// The lines of the proposal that the card does not show already: all of them when no more is known than words. A line goes only when the card
+/// has the whole of it, so whatever a tool adds to one is there. "IBAN was" and "IBAN wordt" are one row.
+fn words(one: &Value, card: &mut Card) {
     let lines = list(&one["words"]);
     let label = |line: &Value| line["label"].as_str().unwrap_or_default().to_owned();
-    let numbered = |label: &str, name: &str| {
-        let number = label
-            .strip_prefix(name)
-            .and_then(|rest| rest.strip_prefix(' '));
-        number
-            .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+    // The marks and quotes, how an amount is grouped and where a line breaks are no difference.
+    let plain = |text: &str| {
+        let text = bare(text).replace(['.', '"'], "");
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
     };
-    let structured = one["booking"].is_object() || one["mail"].is_object();
-    let is_known = |label: &str| {
-        known.contains(&label)
-            || structured && (numbered(label, "Regel") || numbered(label, "Betaling"))
+    let is_above = |line: &Value| {
+        let value = plain(line["value"].as_str().unwrap_or_default());
+        told_above(&label(line), one).is_some_and(|told| {
+            told.iter()
+                .any(|told| plain(told) == value || plain(&readable::safe(told)) == value)
+        })
     };
     let was = |name: &str| {
         let is = format!("{name} was");
@@ -862,7 +1023,7 @@ fn words(one: &Value, known: &[&str], card: &mut Card) {
         }
         let was = was(base);
         // A warning stands above already, with the same words.
-        if is_known(&name) && was.is_none() || warned.contains(&&line["value"]) {
+        if is_above(line) && was.is_none() || warned.contains(&&line["value"]) {
             continue;
         }
         let shown = if was.is_some() { base } else { &name };
@@ -871,10 +1032,8 @@ fn words(one: &Value, known: &[&str], card: &mut Card) {
     if rows.is_empty() {
         return;
     }
-    let title = match structured {
-        true => json!("Verder"),
-        false => json!(text_of(one, "about")),
-    };
+    let structured = one["booking"].is_object() || one["mail"].is_object();
+    let title = structured.then_some("Verder");
     card.sheet
         .push(json!({"soort": "feiten", "titel": title, "rijen": rows}));
 }
@@ -1004,6 +1163,28 @@ fn sentence(prefix: &str, id: &str, version: u64, ways: &[&str]) -> Option<Strin
     })
 }
 
+/// For a row of a list. The card in it has the whole of it.
+fn short(text: &str) -> String {
+    match text.char_indices().nth(160) {
+        Some((at, _)) => format!("{}…", &text[..at]),
+        None => text.to_owned(),
+    }
+}
+
+/// What is done, in a few words: ours where the card knows the kind, and else those of the tool.
+fn did(one: &Value) -> String {
+    let what = text_of(one, "what").map(bare);
+    let ours = one["mail"].is_object()
+        || one["booking"].is_object()
+            && !what
+                .as_deref()
+                .is_some_and(|what| what.starts_with("Mutatie "));
+    match what {
+        Some(what) if !ours => what,
+        _ => doing(one).what.to_lowercase(),
+    }
+}
+
 /// Several proposals: one card with a row for each, that opens the card of that one. `more`: how many there are besides.
 pub fn voorstellen(all: &[Value], more: usize, place: &Place) -> Value {
     let cards: Vec<Value> = all
@@ -1012,8 +1193,6 @@ pub fn voorstellen(all: &[Value], more: usize, place: &Place) -> Value {
         .map(|one| {
             let mut card = voorstel(one, place);
             fit(&mut card);
-            // A press on this one looks at this one alone.
-            card["gezien"] = json!(seen(&card));
             let stand = match (one["state"].as_str(), one["stopped"].is_object()) {
                 (Some("waiting"), true) => "Wacht, let op",
                 (Some("waiting"), false) if !list(&one["warnings"]).is_empty() => "Wacht, let op",
@@ -1025,7 +1204,8 @@ pub fn voorstellen(all: &[Value], more: usize, place: &Place) -> Value {
                 _ => "Wacht niet meer",
             };
             json!({
-                "kop": one["about"], "onder": format!("Voorstel {}, {}", one["id"].as_str().unwrap_or_default(), doing(one).what.to_lowercase()),
+                "kop": short(one["about"].as_str().unwrap_or_default()),
+                "onder": format!("Voorstel {}, {}", one["id"].as_str().unwrap_or_default(), short(&did(one))),
                 "rechts": money(&one["total"]), "stand": stand, "kaart": card,
             })
         })
@@ -1100,6 +1280,18 @@ pub fn voorstellen(all: &[Value], more: usize, place: &Place) -> Value {
     done
 }
 
+/// Nothing waits. A card as well, so that a page that looks again sees that what it showed is over.
+pub fn niets() -> Value {
+    let card = Card {
+        title: "Voorstellen".into(),
+        sheet: vec![json!({"soort": "tekst", "tekst": NOTHING_WAITS, "zacht": true})],
+        ..Card::default()
+    };
+    card.done()
+}
+
+pub const NOTHING_WAITS: &str = "Er wacht niets op akkoord.";
+
 // ---------------------------------------------------------------------------------------------- what is in the books
 
 /// An invoice that exists. `invoice`: `facts::Invoice` as the shapes tell it.
@@ -1123,12 +1315,15 @@ pub fn factuur(
         };
         fact("Stand", is)
     }));
-    card.sheet.push(paper(invoice, to, from));
+    let (paper, adds_up) = paper(invoice, to, from);
+    card.sheet.push(paper);
+    card.notes.extend((!adds_up).then(does_not_add_up));
     card.notes.push(note("De factuur is hier getekend uit de gegevens van e-Boekhouden. De pdf heeft jullie eigen opmaak.", false));
     card.done()
 }
 
-/// A booking that exists. `booking`, `total`, `what`: `Facts` as the shapes tell them.
+/// A booking that exists. `booking`, `total`, `what`: `Facts` as the shapes tell them, with `words` as a proposal has them: what is in those
+/// alone is shown as well, such as the kostenplaats of a line.
 pub fn mutatie(company: &str, number: u64, facts: &Value) -> Value {
     let mut card = Card {
         title: format!("Mutatie {number}"),
@@ -1140,6 +1335,7 @@ pub fn mutatie(company: &str, number: u64, facts: &Value) -> Value {
     card.head
         .push(fact("Soort", facts["what"].as_str().unwrap_or_default()));
     booking(&facts["booking"], facts, &mut card);
+    words(facts, &mut card);
     // What e-Boekhouden made of it stands in its own screens: this is worked out from the lines.
     for one in &mut card.notes {
         if one["tekst"]
@@ -1168,12 +1364,13 @@ pub struct BankLine {
     pub proposal: Option<u64>,
 }
 
-/// `total`: how many there are at e-Boekhouden with the same question.
+/// `total`: how many there are at e-Boekhouden with the same question. `asked`: it was for a part of them, by day, text or place.
 pub fn bankregels(
     company: &str,
     lines: &[BankLine],
     total: Option<u64>,
     account: Option<&str>,
+    asked: bool,
 ) -> Value {
     let mut card = Card {
         title: "Bankregels".into(),
@@ -1210,7 +1407,7 @@ pub fn bankregels(
         }
     }
     if days.is_empty() {
-        card.sheet.push(json!({"soort": "tekst", "tekst": "Er zijn geen bankregels die nog verwerkt moeten worden.", "zacht": true}));
+        card.sheet.push(json!({"soort": "tekst", "tekst": if asked { "Geen bankregels gevonden bij deze vraag. Er kunnen er meer zijn." } else { "Er zijn geen bankregels die nog verwerkt moeten worden." }, "zacht": true}));
     } else {
         let days: Vec<Value> = days
             .into_iter()
@@ -1225,24 +1422,46 @@ pub fn bankregels(
 
 /// The card as text, for an app that shows no pages.
 pub fn as_text(card: &Value) -> String {
+    let mut text = all_as_text(card);
+    if json!(text).to_string().len() > MOST_TEXT {
+        // In JSON a character is at most twice its bytes here: the text has no character that is written by its number.
+        let mut end = MOST_TEXT / 2;
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+        text.push_str("\n\nDit is niet alles: de rest past niet in dit antwoord.");
+    }
+    text
+}
+
+/// What somebody else wrote can have more lines: each further one has a mark, so that none reads as a row of the card.
+fn lines_of(value: &Value) -> String {
+    readable::below(value.as_str().unwrap_or_default())
+}
+
+fn all_as_text(card: &Value) -> String {
     let mut out: Vec<String> = Vec::new();
-    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    let text = lines_of;
     fn facts(rows: &Value, out: &mut Vec<String>) {
         for row in list(rows) {
-            let was = text_of(row, "was").map_or_else(String::new, |was| format!(" (was {was})"));
+            let was = text_of(row, "was").map_or_else(String::new, |was| {
+                format!(" (was {})", readable::below(was))
+            });
             out.push(format!(
                 "{}: {}{was}",
-                row["label"].as_str().unwrap_or_default(),
-                row["waarde"].as_str().unwrap_or_default()
+                lines_of(&row["label"]),
+                lines_of(&row["waarde"])
             ));
         }
     }
     fn table(table: &Value, out: &mut Vec<String>) {
         for row in list(&table["rijen"]).iter().chain(list(&table["voet"])) {
             let cells = list(&row["cellen"]).iter().map(|cell| {
-                let small =
-                    text_of(cell, "klein").map_or_else(String::new, |small| format!(" ({small})"));
-                format!("{}{small}", cell["tekst"].as_str().unwrap_or_default())
+                let small = text_of(cell, "klein").map_or_else(String::new, |small| {
+                    format!(" ({})", readable::below(small))
+                });
+                format!("{}{small}", lines_of(&cell["tekst"]))
             });
             out.push(format!(
                 "- {}",

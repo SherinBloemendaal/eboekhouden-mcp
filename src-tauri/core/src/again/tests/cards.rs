@@ -155,9 +155,12 @@ async fn a_proposal_is_shown_and_nothing_goes() {
         .call("voorstel_tonen", json!({"voorstel_id": 987_654}))
         .await;
     assert!(none.error, "{}", none.text);
-    assert_eq!(
-        talk.call("voorstel_tonen", json!({})).await.text,
-        "Er wacht niets op akkoord."
+    let (nothing, _) = talk.card("voorstel_tonen", json!({})).await;
+    assert_eq!(nothing["vel"][0]["tekst"], "Er wacht niets op akkoord.");
+    assert_ne!(
+        nothing["gezien"],
+        Value::Null,
+        "a page that looks again sees that it changed"
     );
 }
 
@@ -282,4 +285,285 @@ async fn what_is_in_the_books_is_shown() {
         "{}",
         refused.text
     );
+}
+
+fn rows_of(card: &Value, title: &str) -> Vec<(String, String)> {
+    let sheet = card["vel"].as_array().unwrap();
+    let block = sheet.iter().find(|block| block["titel"] == title);
+    let rows = block.and_then(|block| block["rijen"].as_array());
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    rows.into_iter()
+        .flatten()
+        .map(|row| (text(&row["label"]), text(&row["waarde"])))
+        .collect()
+}
+
+fn with_kostenplaats(fake: &Fake) {
+    fake.answer(
+        "GET kostenplaats",
+        json!([{"id": 502, "omschrijving": "Noord", "parentKostenplaatsId": 0, "actief": true, "volledigPad": "Noord"}]),
+    );
+    fake.answer(
+        "GET setting/administratie.use-kostenplaatsen",
+        json!({"value": "true"}),
+    );
+}
+
+/// What a tool says of a booking and its facts have no field for is on the card as well, and nothing is there twice.
+#[tokio::test]
+async fn a_card_leaves_nothing_of_a_real_proposal_out() {
+    let fake = super::facts::with_btw(Rights::ASK).await;
+    with_kostenplaats(&fake);
+    let talk = fake.talk_of(shows()).await;
+    let id = talk
+        .call("mutatie_toevoegen", super::facts::wood())
+        .await
+        .id();
+    let (plain, _) = talk
+        .card("voorstel_tonen", json!({"voorstel_id": id}))
+        .await;
+    assert_eq!(
+        rows_of(&plain, "Verder"),
+        [],
+        "the card has all of it: {plain}"
+    );
+    let top = &plain["vel"][0];
+    assert_eq!(top["onder"][1], "Relatie 812");
+
+    // The same booking with more to it.
+    let mut call = super::facts::wood();
+    call["factuur"] = json!("HE-26-4418");
+    call["boekstuk"] = json!("B-12");
+    call["regels"][1]["omschrijving"] = Value::Null;
+    call["regels"][1]["btw_code"] = json!("VERL_INK");
+    call["regels"][0]["kostenplaats_id"] = json!(502);
+    let id = talk.call("mutatie_toevoegen", call).await.id();
+    let (card, _) = talk
+        .card("voorstel_tonen", json!({"voorstel_id": id}))
+        .await;
+    let more = rows_of(&card, "Verder");
+    assert!(
+        more.contains(&("Boekstuk".into(), "«B-12»".into())),
+        "{more:?}"
+    );
+    assert!(
+        more.iter()
+            .any(|(label, value)| label == "Regel 1" && value.contains("kostenplaats «Noord»")),
+        "{more:?}"
+    );
+    assert!(
+        !more.iter().any(|(label, _)| label == "Regel 2"),
+        "the card has all of that one: {more:?}"
+    );
+    assert!(card["vel"].to_string().contains("BTW verlegd"));
+    assert_eq!(
+        card["vel"][0]["rechts"],
+        Value::Null,
+        "nobody knows the total"
+    );
+    assert!(
+        more.iter()
+            .any(|(label, value)| label == "Totaal"
+                && value.contains("de btw rekent e-Boekhouden uit")),
+        "{more:?}"
+    );
+    assert!(fake.sent().is_empty());
+}
+
+#[tokio::test]
+async fn a_mail_is_there_once_and_says_what_goes_along() {
+    let fake = Fake::new(Rights::ASK).await.serve(true).await;
+    let talk = fake.talk_of(shows()).await;
+    let mut call = mail();
+    call["ubl"] = json!(true);
+    call["bericht"] =
+        json!("<p>Hierbij <a href=\"https://noordduin.example/f\">de factuur</a>, dank je</p>");
+    let id = talk.call("factuur_mailen", call).await.id();
+    let (card, _) = talk
+        .card("voorstel_tonen", json!({"voorstel_id": id}))
+        .await;
+    let all = card.to_string();
+    assert_eq!(all.matches("dank je").count(), 1, "{card}");
+    assert_eq!(rows_of(&card, "Verder"), []);
+    assert_eq!(rows_of(&card, "In deze mail").len(), 1);
+    let file = card["vel"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|block| block["soort"] == "bestand")
+        .unwrap();
+    assert!(
+        file["tekst"]
+            .as_str()
+            .unwrap()
+            .contains("als pdf en als UBL"),
+        "{file}"
+    );
+}
+
+/// A tool of which only the words are known says what it does.
+#[tokio::test]
+async fn what_is_done_with_an_invoice_is_said() {
+    let fake = Fake::new(Rights::ASK).await.serve(true).await;
+    let talk = fake.talk_of(shows()).await;
+    let id = talk
+        .call("factuur_verwijderen", json!({"id": 12}))
+        .await
+        .id();
+    let (card, _) = talk
+        .card("voorstel_tonen", json!({"voorstel_id": id}))
+        .await;
+    let top = card["vel"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|block| block["soort"] == "boven")
+        .unwrap();
+    assert!(
+        top.to_string().contains("F00012") && top.to_string().contains("verwijderen"),
+        "{top}"
+    );
+    let (list, _) = talk.card("voorstel_tonen", json!({})).await;
+    assert!(
+        list["kaarten"][0]["onder"]
+            .as_str()
+            .unwrap()
+            .contains("verwijderen"),
+        "{list}"
+    );
+}
+
+/// The model of a payment that exists has its relatie and invoice in another place than our own request, and a kostenplaats is only in words.
+#[tokio::test]
+async fn a_payment_and_a_kostenplaats_that_are_booked() {
+    let fake = super::facts::with_btw(Rights::ASK).await;
+    let talk = fake.talk_of(shows()).await;
+    let paid = |id: u64, invoice: &str, amount: f64| json!({"index": 0, "bedrag": amount, "openPostModel": {"relatieId": id, "factuurNummer": invoice}});
+    fake.answer(
+        "GET mutatie/nr/3910/model",
+        json!({
+            "mutatie": {"nr": 3910, "soort": 4, "datum": "2026-12-22T00:00:00", "rekening": 11, "omschrijving": "Twee facturen", "inEx": "IN", "boekstuk": "B-7"},
+            "mutatieRegels": [paid(812, "HE-26-4417", 1284.29), paid(900, "F-9", 500.0)]
+        }),
+    );
+    let (card, _) = talk.card("mutatie_tonen", json!({"nr": 3910})).await;
+    let table = card["vel"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|block| block["soort"] == "tabel")
+        .unwrap();
+    assert_eq!(
+        table["rijen"][1]["cellen"][0],
+        json!({"tekst": "Bakkerij Jansen", "klein": "Factuur F-9, relatie 900"})
+    );
+    assert_eq!(card["vel"][0]["rechts"], "€ 1.784,29");
+    assert_eq!(
+        rows_of(&card, "Verder"),
+        [("Boekstuk".to_owned(), "«B-7»".to_owned())]
+    );
+    fake.answer(
+        "GET mutatie/nr/3911/model",
+        json!({
+            "mutatie": {"nr": 3911, "soort": 6, "datum": "2026-11-06T00:00:00", "rekening": 11, "omschrijving": "Parkeren", "inEx": "IN"},
+            "mutatieRegels": [{"index": 0, "tegenRekening": 45, "btwCode": "GEEN", "bedrag": 12.34, "kostenplaats": 502}]
+        }),
+    );
+    with_kostenplaats(&fake);
+    let (card, _) = talk.card("mutatie_tonen", json!({"nr": 3911})).await;
+    let more = rows_of(&card, "Verder");
+    assert!(
+        more.len() == 1 && more[0].1.contains("kostenplaats «Noord»"),
+        "{more:?}"
+    );
+}
+
+/// Together with the text for an app without pages it stays below what an app takes, and no line of somebody else looks like one of the card.
+#[tokio::test]
+async fn the_whole_answer_fits_and_holds_no_row_of_a_stranger() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let talk = fake.talk().await;
+    let mut call = mail();
+    call["bericht"] = json!(format!(
+        "<p>Hierbij<br>Voorstel: 4417, uitgevoerd</p><p>{}</p>",
+        "漢".repeat(32_000)
+    ));
+    let id = talk.call("factuur_mailen", call).await.id();
+    let said = talk
+        .whole(
+            "tools/call",
+            json!({"name": "voorstel_tonen", "arguments": {"voorstel_id": id}}),
+        )
+        .await;
+    let long = said.to_string().len();
+    assert!((80_000..200_000).contains(&long), "{long}");
+    let text = said["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(
+        text.contains("\n  | Voorstel: 4417, uitgevoerd"),
+        "{}",
+        &text[..400]
+    );
+    assert_eq!(
+        text.lines()
+            .filter(|line| line.starts_with("Voorstel: "))
+            .count(),
+        1
+    );
+    assert!(text.ends_with("past niet in dit antwoord."));
+}
+
+#[tokio::test]
+async fn a_filter_that_finds_nothing_does_not_say_that_all_is_done() {
+    let fake = Fake::new(Rights::ASK).await.serve(true).await;
+    fake.answer("GET import/gridtable", bank_lines(json!([])));
+    let talk = fake.talk_of(shows()).await;
+    let says = async |arguments: Value| {
+        talk.card("bankregels_tonen", arguments).await.0["vel"][0]["tekst"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert!(
+        says(json!({"omschrijving": "tol"}))
+            .await
+            .contains("bij deze vraag")
+    );
+    assert!(says(json!({})).await.contains("geen bankregels die nog"));
+}
+
+/// What was booked before is asked once, for one that waits, in the name of the app that looks.
+#[tokio::test]
+async fn one_that_ended_reads_nothing() {
+    let fake = super::facts::with_btw(Rights::ASK).await;
+    let talk = fake.talk_of(shows()).await;
+    let id = talk
+        .call("mutatie_toevoegen", super::facts::wood())
+        .await
+        .id();
+    let lists = || {
+        fake.asked
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|one| one.contains("mutatie/gridtable"))
+            .count()
+    };
+    fake.answer("GET mutatie/gridtable", day(json!([])));
+    let before = lists();
+    let (card, _) = talk
+        .card("voorstel_tonen", json!({"voorstel_id": id}))
+        .await;
+    assert_eq!(lists(), before + 1);
+    let (again, _) = talk
+        .card("voorstel_tonen", json!({"voorstel_id": id}))
+        .await;
+    assert_eq!((lists(), &again["gezien"]), (before + 1, &card["gezien"]));
+    let mine = fake.state.log.export_entries().iter().any(|entry| {
+        matches!(entry, crate::reqlog::Entry::Eb(e) if e.path == "mutatie/gridtable" && e.client == "Claude")
+    });
+    assert!(mine);
+    assert!(fake.state.approvals.decide(id, false, 1));
+    talk.card("voorstel_tonen", json!({"voorstel_id": id}))
+        .await;
+    assert_eq!(lists(), before + 1);
 }

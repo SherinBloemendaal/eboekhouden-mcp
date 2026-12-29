@@ -369,6 +369,7 @@
       {
         "onder": [
           "Factuur HE-26-4417 van 17 december 2026, betalen binnen 30 dagen",
+          "Relatie 812",
           "Hout voor de schutting aan de Zaagweg"
         ],
         "rechts": "€ 1.284,29",
@@ -585,6 +586,10 @@
         ],
         "soort": "feiten",
         "titel": "In deze mail"
+      },
+      {
+        "soort": "bestand",
+        "tekst": "Factuur 2026-0141 als pdf, van 22-12-2026, betalen binnen 30 dagen"
       },
       {
         "feiten": [
@@ -938,7 +943,7 @@
     "kaarten": [
       {
         "kaart": {
-          "gezien": "5a3ef09db42ae845a4089ce6f95f0f5cc1df682269ea7c16e8358b98a939b3b7",
+          "gezien": "30d42a6bdb111b5f19e801e8604ff55fd2ab3e04171a44b73f9e9121165245c6",
           "knop": {
             "onder": "Je krijgt één vraag met alle gegevens. Pas na je ja wordt er geboekt.",
             "tekst": "Boeken in de chat",
@@ -970,6 +975,7 @@
             {
               "onder": [
                 "Factuur HE-26-4417 van 17 december 2026, betalen binnen 30 dagen",
+                "Relatie 812",
                 "Hout voor de schutting aan de Zaagweg"
               ],
               "rechts": "€ 1.284,29",
@@ -1100,7 +1106,7 @@
       },
       {
         "kaart": {
-          "gezien": "e8729390fadc92ae9b829c0a33c5517f311f96adc127b2a7728a05d5d3f58807",
+          "gezien": "06c7fc1dd3757e28b424a03773db74a79baa0b688810df79a0d28a203299cfdf",
           "knop": {
             "onder": "Je krijgt één vraag met alle gegevens. Pas na je ja wordt er geboekt.",
             "tekst": "Boeken in de chat",
@@ -1133,7 +1139,7 @@
             {
               "rijen": [],
               "soort": "let_op",
-              "tekst": "eerst moet voorstel 4417 geboekt zijn, dat is factuur «HE-26-4417»",
+              "tekst": "Eerst moet voorstel 4417 geboekt zijn, dat is factuur «HE-26-4417»",
               "titel": "Let op"
             },
             {
@@ -1436,6 +1442,10 @@
         "titel": "In deze mail"
       },
       {
+        "soort": "bestand",
+        "tekst": "Factuur 2026-0141 als pdf, van 22-12-2026, betalen binnen 30 dagen"
+      },
+      {
         "feiten": [
           {
             "label": "Voor",
@@ -1566,6 +1576,7 @@
       {
         "onder": [
           "Factuur HE-26-4417 van 17 december 2026, betalen binnen 30 dagen",
+          "Relatie 812",
           "Hout voor de schutting aan de Zaagweg"
         ],
         "rechts": "€ 1.284,29",
@@ -1718,7 +1729,8 @@
       },
       {
         "onder": [
-          "Factuur KH-9981 van 20 december 2026, betalen binnen 14 dagen"
+          "Factuur KH-9981 van 20 december 2026, betalen binnen 14 dagen",
+          "Relatie 655"
         ],
         "rechts": null,
         "soort": "boven",
@@ -1818,7 +1830,7 @@
       {
         "rijen": [],
         "soort": "let_op",
-        "tekst": "eerst moet voorstel 4417 geboekt zijn, dat is factuur «HE-26-4417»",
+        "tekst": "Eerst moet voorstel 4417 geboekt zijn, dat is factuur «HE-26-4417»",
         "titel": "Let op"
       },
       {
@@ -2087,6 +2099,12 @@
         "titel": "Let op"
       },
       {
+        "onder": [],
+        "rechts": null,
+        "soort": "boven",
+        "titel": "Relatie wijzigen: Steigerverhuur Hoog en Droog"
+      },
+      {
         "rijen": [
           {
             "label": "Relatie",
@@ -2100,7 +2118,7 @@
           }
         ],
         "soort": "feiten",
-        "titel": "Relatie wijzigen: Steigerverhuur Hoog en Droog"
+        "titel": null
       }
     ],
     "vorm": 1

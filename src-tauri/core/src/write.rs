@@ -1451,6 +1451,22 @@ fn plain_btw(books: &Books, code: &str, soort: Soort) -> Option<i64> {
     (is && soort.btw_code(code) == code).then_some(percentage)
 }
 
+/// The facts of a mutatie that exists, and its lines in words, from the model e-Boekhouden gives. The two as of a proposal to book it.
+pub fn booked(model: &Value, books: &Books) -> Result<Option<(Facts, Vec<Line>)>, String> {
+    let mutatie = Mutatie::from_model(model)?;
+    let facts = booking_facts(&mutatie.body(None, None), books, None);
+    Ok(facts.map(|facts| (facts, mutatie.lines(books, None, false))))
+}
+
+/// Whether a line of it has a kostenplaats, whose name has to be looked up.
+pub fn has_kostenplaats(model: &Value) -> bool {
+    let rows = model["mutatieRegels"].as_array();
+    rows.is_some_and(|rows| {
+        rows.iter()
+            .any(|row| row["kostenplaats"].as_u64().is_some_and(|id| id > 0))
+    })
+}
+
 /// The facts of a booking, from its request and nothing else, with the names of what it names looked up. `None` when an amount in it
 /// is no whole number of cents, or it is no booking.
 pub fn booking_facts(body: &Value, books: &Books, bankregel: Option<&Bankregel>) -> Option<Facts> {
