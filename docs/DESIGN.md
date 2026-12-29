@@ -27,6 +27,7 @@ Only invented data stands on the canvas, the same as in the demo: De Korenbloem,
 | `--show-panel` | The panel of the menu bar in a window |
 | `--first-week` | The banner of the first week |
 | `--updated` | As after an update: every account signed out, and the banner that says so. With a number behind it only that many are, from the first on |
+| `--changes` | With `--pane statement`: the proposal becomes another version while its sheet is open. With `often` behind it that goes on, so the answers stay dim |
 | `--scene empty` | Nothing yet: no accounts, calls or changes, no client linked |
 | `--scene quiet` | All is well: every account signed in, nothing waits, a week of traffic. 1Password is locked |
 | `--scene trouble` | What can go wrong does: the server is off, a session ended, sign-ins fail or wait, files of clients are broken, nothing can be saved, 1Password is missing |
@@ -100,6 +101,15 @@ The Windows app has stopped (28 December 2026). Its drawings stay on the canvas 
 - A sheet is never larger than its window: it takes the size of its drawing, less where the window has less. The statement sheet then sets its search field on a
   line of its own, and the reason a line is left out below the description. All rows are of one height there, and in a wide sheet as well: a tick, or a rule that is being made,
   never brings another line under the next click.
+- **The answers wait when something else comes to stand above them** (`AnswerGate`, `PressLog`, `AnswerDesk`). After an answer the next proposal takes the place of the one before, with its
+  buttons in the same spot. Goedkeuren, Inlezen, Weigeren and "Terug naar" are then dim for a little longer than the double click the user set in macOS, and take no press that
+  began before that: not the second half of a double click, not a key that is held, not a button that went down for the one before. The same goes for another version of a proposal,
+  for the question of Alles goedkeuren, where Return approves, for Alles weigeren when the list changed, and for what a sheet covered. What changes while the window is hidden, or
+  while another program is in front, waits until it is in sight. What was read before asks no new wait then. Clicks in a row count as one, that began with the first. VoiceOver says what came to stand there. Nothing on the page
+  moves by it. A change the user makes in the sheet himself asks no wait.
+- The statement sheet reads itself again when its proposal becomes another version, and says so right above the answers, with what the proposal warns of: there it moves no line of
+  the list. What is being typed stays, and when a change came too late it says that it was not done. What went wrong stands there as well. What it shows has a version of
+  its own, and a yes on it and a change made in it are for that one.
 - The list of Alles goedkeuren shows a sign at its lower edge as long as there is more below.
 - Under about 1,150 points wide the table of Accounts has the password below the administration and the rights below the name, so the session and the buttons
   never have to be scrolled to.

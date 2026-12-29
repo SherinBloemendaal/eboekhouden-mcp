@@ -70,6 +70,11 @@ struct QueuePane: View {
     @State private var remark = ""
     /// The statement whose sheet "Afschrift controleren" is open.
     @State private var checking: UInt64?
+    /// The answers below the chosen proposal wait a moment when another one comes to stand there.
+    @State private var desk = AnswerDesk()
+    /// Alles weigeren waits as well when the list became another one. `turn` counts how often it did.
+    @State private var listDesk = AnswerDesk()
+    @State private var turn: UInt64 = 0
 
     enum Busy { case approve, refuse, giveBack }
 
@@ -87,6 +92,7 @@ struct QueuePane: View {
 
     private var queue: [Proposal] { app.approvals }
     private var chosen: Proposal? { queue.first { $0.id == current } }
+    private var wholeList: AnswerGate.Shown { .init(id: 0, revision: turn) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -115,8 +121,9 @@ struct QueuePane: View {
                         if let chosen {
                             ProposalDetail(
                                 app: app, proposal: chosen, position: (queue.firstIndex { $0.id == chosen.id } ?? 0) + 1,
-                                busy: busy[chosen.id], locked: bulk != nil, covered: checking != nil, returning: $returning, remark: $remark,
-                                decide: { decide(chosen, approve: $0) }, giveBack: { giveBack(chosen, remark: $0) },
+                                busy: busy[chosen.id], locked: bulk != nil, covered: checking != nil, desk: desk,
+                                returning: $returning, remark: $remark,
+                                decide: { if desk.takes(chosen.shown) { decide(chosen, chosen.shown, approve: $0) } }, giveBack: { giveBack(chosen, remark: $0) },
                                 checkLines: { checking = chosen.id }
                             )
                             .id(chosen.id)
@@ -138,11 +145,13 @@ struct QueuePane: View {
         .animation(.easeOut(duration: 0.2), value: Banners.key(app))
         .toolbar {
             if !queue.isEmpty {
+                // As it is drawn here, and not as it is by the time of the click.
+                let shown = queue
                 ToolbarItemGroup {
-                    Button(role: .destructive) { refuseAll() } label: { BusyLabel(title: "Alles weigeren", busy: bulk == .refuse, inToolbar: true) }
-                        .disabled(bulk != nil)
+                    Button(role: .destructive) { refuseAll(shown) } label: { BusyLabel(title: "Alles weigeren", busy: bulk == .refuse, inToolbar: true) }
+                        .answers(listDesk, unless: bulk != nil)
                     // Its question approves on Return, the one that is being sent back as well: not while that is written.
-                    Button { askApproveAll() } label: { BusyLabel(title: "Alles goedkeuren (\(queue.count))", busy: bulk == .approve, inToolbar: true) }
+                    Button { askApproveAll(shown) } label: { BusyLabel(title: "Alles goedkeuren (\(queue.count))", busy: bulk == .approve, inToolbar: true) }
                         .disabled(bulk != nil || returning != nil)
                 }
             }
@@ -164,15 +173,30 @@ struct QueuePane: View {
             if let proposal = queue.first(where: { $0.id == checking }) {
                 StatementSheet(
                     app: app, proposal: proposal, busy: busy[proposal.id],
-                    failure: feedback?.tone == .bad ? feedback?.text : nil,
+                    failure: Binding(get: { feedback?.tone == .bad ? feedback?.text : nil }, set: { if $0 == nil, feedback?.tone == .bad { feedback = nil } }),
                     returning: Binding(get: { returning == proposal.id }, set: { returning = $0 ? proposal.id : nil }), remark: $remark,
-                    decide: { decide(proposal, approve: $0) },
+                    decide: { decide(proposal, $1, approve: $0) },
                     giveBack: { giveBack(proposal, remark: $0) },
                     close: { checking = nil }
                 )
             }
         }
         .onChange(of: current) { returning = nil }
+        .onChange(of: chosen?.shown, initial: true) { was, now in
+            // Under the sheet of a statement it is the sheet that tells.
+            desk.show(now, says: checking == nil ? chosen.map { ApprovalTexts.cameToStand($0, before: was) } : nil)
+        }
+        .onChange(of: queue.map(\.shown), initial: true) {
+            turn += 1
+            listDesk.show(wholeList)
+        }
+        // What the sheet covered, or the question of Alles goedkeuren, is in sight only from now on.
+        .onChange(of: checking == nil && confirming == nil) { _, uncovered in
+            guard uncovered else { return }
+            desk.again()
+            listDesk.again()
+        }
+        .inSight(for: desk, listDesk)
         // Each box begins empty.
         .onChange(of: returning) { _, now in if now != nil { remark = "" } }
         .onChange(of: app.openApproval, initial: true) { openAsked() }
@@ -217,13 +241,14 @@ struct QueuePane: View {
         .accessibilityLabel("Wachtrij")
     }
 
-    private func decide(_ proposal: Proposal, approve: Bool) {
+    /// The answer to `proposal` as it stood on the screen: `shown`.
+    private func decide(_ proposal: Proposal, _ shown: AnswerGate.Shown, approve: Bool) {
         guard busy[proposal.id] == nil, bulk == nil else { return }
         busy[proposal.id] = approve ? .approve : .refuse
         feedback = nil
         Task {
             do {
-                try await app.decide(proposal, approve: approve)
+                try await app.decide(shown, approve: approve)
             } catch {
                 feedback = (.bad, "\(proposal.title): \(message(of: error))")
             }
@@ -248,9 +273,9 @@ struct QueuePane: View {
         }
     }
 
-    private func askApproveAll() {
-        guard !queue.isEmpty, bulk == nil, returning == nil else { return }
-        confirming = Pending(proposals: queue, signedOut: queue.filter { app.signedOut.contains($0.accountId) }.map(\.account))
+    private func askApproveAll(_ shown: [Proposal]) {
+        guard !shown.isEmpty, bulk == nil, returning == nil else { return }
+        confirming = Pending(proposals: shown, signedOut: shown.filter { app.signedOut.contains($0.accountId) }.map(\.account))
     }
 
     private func approveAll(_ pending: Pending) {
@@ -259,21 +284,21 @@ struct QueuePane: View {
         feedback = nil
         Task {
             let result = await app.decideAll(pending.proposals, approve: true)
-            let report = ApprovalTexts.report(result, approve: true)
+            let arrived = queue.filter { !pending.ids.contains($0.id) }.count
+            let report = ApprovalTexts.report(result, of: pending.proposals, arrived: arrived, approve: true)
             bulk = nil
             confirming = nil
             withAnimation { feedback = (report.warns ? .warn : .ok, report.text) }
         }
     }
 
-    private func refuseAll() {
-        let shown = queue
-        guard !shown.isEmpty, bulk == nil else { return }
+    private func refuseAll(_ shown: [Proposal]) {
+        guard !shown.isEmpty, bulk == nil, listDesk.takes(wholeList) else { return }
         bulk = .refuse
         feedback = nil
         Task {
             let result = await app.decideAll(shown, approve: false)
-            let report = ApprovalTexts.report(result, approve: false)
+            let report = ApprovalTexts.report(result, of: shown, approve: false)
             feedback = (report.warns ? .warn : .ok, report.text)
             bulk = nil
         }
@@ -348,6 +373,7 @@ private struct ProposalDetail: View {
     let locked: Bool
     /// The statement sheet lies over it and shows the box; here only its buttons follow.
     let covered: Bool
+    let desk: AnswerDesk
     @Binding var returning: UInt64?
     @Binding var remark: String
     let decide: (Bool) -> Void
@@ -469,18 +495,21 @@ private struct ProposalDetail: View {
 
     @ViewBuilder private var answers: some View {
         Button(role: .destructive) { decide(false) } label: { BusyLabel(title: "Weigeren", busy: busy == .refuse) }
-            .disabled(busy != nil || locked)
-        Button { withAnimation(.easeOut(duration: 0.2)) { returning = proposal.id } } label: {
+            .answers(desk, unless: busy != nil || locked)
+        Button {
+            guard desk.takes(proposal.shown) else { return }
+            withAnimation(.easeOut(duration: 0.2)) { returning = proposal.id }
+        } label: {
             Label("Terug naar \(proposal.client)", systemImage: "arrowshape.turn.up.left")
         }
-        .disabled(busy != nil || locked || returning == proposal.id)
+        .answers(desk, unless: busy != nil || locked || returning == proposal.id)
         Button { decide(true) } label: {
             BusyLabel(title: proposal.statement.map { "Inlezen (\($0.included))" } ?? "Goedkeuren", busy: busy == .approve)
         }
         // No keyboard shortcut: Return must never approve, least of all a change that cannot be undone.
         .buttonStyle(.borderedProminent)
         .tint(proposal.danger && proposal.statement == nil ? .red : nil)
-        .disabled(busy != nil || locked || returning == proposal.id)
+        .answers(desk, unless: busy != nil || locked || returning == proposal.id)
     }
 }
 
@@ -993,6 +1022,9 @@ private struct ApproveAllSheet: View {
     @State private var sheetHeight: CGFloat = 0
     @State private var rowsHeight: CGFloat = 0
     @State private var more = false
+    /// Return approves here. The press that opened the question, or a key that is still down, does not.
+    @State private var desk = AnswerDesk()
+    private static let question = AnswerGate.Shown(id: 0, revision: 0)
     private var rowsLimit: CGFloat {
         sheetHeight == 0 ? 300 : min(300, max(96, SheetRoom.height(.infinity, in: window) - (sheetHeight - rowsHeight)))
     }
@@ -1027,20 +1059,22 @@ private struct ApproveAllSheet: View {
                 Group {
                     // One button looks like the default, and that is the one Return presses.
                     if pending.careful, pending.danger == 0 {
-                        Button(action: approve) { BusyLabel(title: "Goedkeuren", busy: busy) }
+                        Button(action: answer) { BusyLabel(title: "Goedkeuren", busy: busy) }
                     } else {
-                        Button(action: approve) { BusyLabel(title: "Goedkeuren", busy: busy) }
+                        Button(action: answer) { BusyLabel(title: "Goedkeuren", busy: busy) }
                             .buttonStyle(.borderedProminent)
                             .tint(pending.danger > 0 ? .red : .accentColor)
                             .keyboardShortcut(pending.careful ? nil : .defaultAction)
                     }
                 }
-                .disabled(busy)
+                .answers(desk, unless: busy)
                 .accessibilityValue(busy ? "Bezig" : "")
             }
             .padding(16)
         }
         .frame(width: 520)
+        .onAppear { desk.show(Self.question) }
+        .inSight(for: desk)
         .onGeometryChange(for: CGFloat.self, of: \.size.height) { sheetHeight = $0 }
         // Escape cancels too when Annuleren holds Return. The exit command only reaches the sheet while something in it has the
         // focus; the hidden cancel button takes Escape always.
@@ -1055,6 +1089,10 @@ private struct ApproveAllSheet: View {
             }
         }
         .interactiveDismissDisabled(busy)
+    }
+
+    private func answer() {
+        if desk.takes(Self.question) { approve() }
     }
 
     private var rows: some View {

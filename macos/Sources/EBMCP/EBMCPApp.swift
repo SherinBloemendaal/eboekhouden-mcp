@@ -80,6 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         SingleInstance.listen { MainWindow.show() }
+        Presses.start()
         Notifier.shared.start(app: app)
         Updater.shared.start(app: app)
         if !Launch.isDemo { LoginItem.takeOverFromTauri() }

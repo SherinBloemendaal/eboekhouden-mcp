@@ -107,6 +107,7 @@ final class AppModel {
             panelSignins.insert(groenrijk.account.id)
             signIn(groenrijk.account.id)
         }
+        if let changes = Launch.changes { Task { [weak self] in await self?.changeStatement(changes) } }
         clock = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(30))
@@ -119,6 +120,20 @@ final class AppModel {
     }
 
     var isDemo: Bool { core.isDemo() }
+
+    /// `--demo --changes`: not by the sheet, so it comes under it as a change of a client does.
+    private func changeStatement(_ changes: Launch.Changes) async {
+        var included = false
+        // The sheet has to be open and read by then.
+        try? await Task.sleep(for: .seconds(2))
+        while let statement = approvals.first(where: { $0.statement != nil }) {
+            _ = try? core.approvalStatementEdit(id: statement.id, revision: statement.revision, edit: .tick(lines: [2], included: included))
+            reload()
+            guard changes == .often else { return }
+            included.toggle()
+            try? await Task.sleep(for: .seconds(0.4))
+        }
+    }
 
     var activeSessions: [AccountView] {
         accounts.filter { $0.session.map { !$0.expired } ?? false }
@@ -277,18 +292,17 @@ final class AppModel {
     }
 
     /// Approves or refuses one proposal; EB MCP then runs it in e-Boekhouden by itself.
-    /// A yes is for the proposal as it was shown (`revision`): one that changed meanwhile is not approved.
-    func decide(_ proposal: Proposal, approve: Bool) async throws {
+    /// A yes is for the proposal as it was shown, in that version: one that changed meanwhile is not approved.
+    func decide(_ shown: AnswerGate.Shown, approve: Bool) async throws {
         let core = core
-        let (id, revision) = (proposal.id, proposal.revision)
+        defer { reload() }
         try await Task.detached {
             if approve {
-                try core.approvalApprove(id: id, revision: revision)
+                try core.approvalApprove(id: shown.id, revision: shown.revision)
             } else {
-                try core.approvalDecide(id: id, approve: false)
+                try core.approvalRefuse(id: shown.id)
             }
         }.value
-        reload()
     }
 
     /// Answers the proposals that were on screen, and only those.
@@ -296,7 +310,7 @@ final class AppModel {
         let core = core
         let shown = proposals.map { ShownProposal(id: $0.id, revision: $0.revision) }
         let result = await Task.detached {
-            approve ? core.approvalsApproveAll(shown: shown) : core.approvalsDecideAll(ids: shown.map(\.id), approve: false)
+            approve ? core.approvalsApproveAll(shown: shown) : core.approvalsRefuseAll(ids: shown.map(\.id))
         }.value
         reload()
         return result
@@ -315,10 +329,10 @@ final class AppModel {
         return try await Task.detached { try core.approvalStatement(id: id) }.value
     }
 
-    /// One change on that sheet; the proposal in the queue follows, so its button counts the same lines.
-    func editStatement(_ id: UInt64, _ edit: StatementEdit) async throws -> StatementView {
+    /// One change on that sheet, as it was shown in `revision`; the proposal in the queue follows, so its button counts the same lines.
+    func editStatement(_ id: UInt64, revision: UInt64, _ edit: StatementEdit) async throws -> StatementView {
         let core = core
-        let view = try await Task.detached { try core.approvalStatementEdit(id: id, edit: edit) }.value
+        let view = try await Task.detached { try core.approvalStatementEdit(id: id, revision: revision, edit: edit) }.value
         reload()
         return view
     }

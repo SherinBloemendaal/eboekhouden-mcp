@@ -81,6 +81,9 @@ pub const FORMAT: u32 = 1;
 /// The format of the lines of an export.
 const EXPORT_FORMAT: u32 = 1;
 
+/// What the sheet of a statement says when a change was made on it as it was before.
+const SHEET_CHANGED: &str = "Dit voorstel is intussen veranderd; je wijziging is niet gedaan. Kijk wat er nu staat en doe haar dan opnieuw.";
+
 /// Why nothing was changed, in the words the AI client and the user read.
 pub const REFUSED_BY_USER: &str =
     "De gebruiker heeft dit geweigerd in EB MCP. Er is niets gewijzigd.";
@@ -3706,17 +3709,24 @@ impl Approvals {
         Ok(())
     }
 
-    /// The user's answer. `false` when the proposal is not waiting any more, or is not what it was when it was
-    /// put up (`approve_shown` takes a yes for what it is now).
+    /// An answer for a test, which knows what waits: a yes without the version it is for. No window can give one.
+    #[cfg(test)]
     pub fn decide(&self, id: u64, approve: bool, now: u64) -> bool {
-        let mut inner = self.lock();
-        if approve {
-            self.approve(&mut inner, id, None, Yes::window(false), now)
-                .is_ok()
-        } else {
-            inner.pending.contains_key(&id)
-                && self.close(&mut inner, id, Answer::No(Place::Window), now, false)
+        match approve {
+            true => {
+                let mut inner = self.lock();
+                self.approve(&mut inner, id, None, Yes::window(false), now)
+                    .is_ok()
+            }
+            false => self.refuse(id, now),
         }
+    }
+
+    /// The user's no. `false` when the proposal is not waiting any more. It needs no version: nothing goes by it.
+    pub fn refuse(&self, id: u64, now: u64) -> bool {
+        let mut inner = self.lock();
+        inner.pending.contains_key(&id)
+            && self.close(&mut inner, id, Answer::No(Place::Window), now, false)
     }
 
     /// A yes to the proposal as it was shown in `revision`.
@@ -4325,15 +4335,15 @@ impl Approvals {
         }
     }
 
-    /// The same answer for exactly the proposals in `ids`, the ones the user saw. A proposal that came up
-    /// meanwhile is not among them and keeps waiting.
+    /// The same answer for exactly the proposals in `ids`, for a test: a yes without the versions it is for.
+    #[cfg(test)]
     pub fn decide_all(&self, ids: &[u64], approve: bool, now: u64) -> DecideAll {
         let shown: Vec<(u64, Option<u64>)> = ids.iter().map(|id| (*id, None)).collect();
         self.decide_all_shown(&shown, approve, now)
     }
 
-    /// As `decide_all`, each with the revision the user saw. One that is another by now goes on waiting and
-    /// counts as gone.
+    /// The same answer for exactly these proposals, each with the revision the user saw. A proposal that came up meanwhile is not among
+    /// them and keeps waiting. One that is another by now goes on waiting as well, and counts as gone.
     pub fn decide_all_shown(
         &self,
         shown: &[(u64, Option<u64>)],
@@ -4430,11 +4440,16 @@ impl Approvals {
     pub fn statement_edit(
         &self,
         id: u64,
+        revision: u64,
         edit: crate::statement::Edit,
     ) -> Option<Result<crate::statement::View, String>> {
         let mut inner = self.lock();
+        let is_now = Self::revision_of(&inner, id);
         let waiting = inner.pending.get_mut(&id)?;
         let statement = waiting.statement.as_mut()?;
+        if revision != is_now {
+            return Some(Err(SHEET_CHANGED.to_owned()));
+        }
         if let Err(message) = statement.apply(edit) {
             return Some(Err(message));
         }
@@ -7019,6 +7034,7 @@ mod tests {
         let edited = approvals
             .statement_edit(
                 proposal.id,
+                1,
                 Edit::AddRule {
                     test: Test::Contains {
                         text: "betaling".into(),
@@ -7048,10 +7064,17 @@ mod tests {
         );
         // An edit that is refused changes nothing.
         let refused = approvals
-            .statement_edit(proposal.id, Edit::Ledger { index: 5 })
+            .statement_edit(proposal.id, 2, Edit::Ledger { index: 5 })
             .unwrap();
         assert!(refused.is_err());
-        assert_eq!(approvals.statement_edit(plain.id, Edit::ClearTicks), None);
+        assert_eq!(
+            approvals.statement_edit(plain.id, 1, Edit::ClearTicks),
+            None
+        );
+        // Nor does one made on the sheet as it was before: a line or an account can be another one by now.
+        let late = approvals.statement_edit(proposal.id, 1, Edit::ClearTicks);
+        assert_eq!(late, Some(Err(SHEET_CHANGED.to_owned())));
+        assert_eq!(approvals.statement(proposal.id).unwrap().revision, 2);
 
         assert!(approvals.decide(proposal.id, true, 2));
         let yes = Turn::Yes(1);
@@ -7063,7 +7086,7 @@ mod tests {
         // Answered: the sheet has nothing to show or change any more.
         assert_eq!(approvals.statement(proposal.id), None);
         assert_eq!(
-            approvals.statement_edit(proposal.id, Edit::ClearTicks),
+            approvals.statement_edit(proposal.id, 2, Edit::ClearTicks),
             None
         );
         assert_eq!(

@@ -23,4 +23,16 @@ import Testing
         #expect(ApprovalTexts.namedInAll(queue, most: 8).map(\.id) == Array(2...11))
         #expect(ApprovalTexts.namedInAll([proposal(1), proposal(2)], most: 8).map(\.id) == [1, 2])
     }
+
+    /// The outcome names what was left, and says that something came in meanwhile.
+    @Test func theOutcomeSaysWhatWasLeft() {
+        let shown = (1...8).map { proposal($0) }
+        let some = ApprovalTexts.report(DecideAll(decided: [1, 3], gone: [2]), of: shown, arrived: 1, approve: true)
+        #expect(some.warns)
+        #expect(some.text.contains("Overgeslagen: 2 (Mutatie 2).") && some.text.contains("1 nieuwe wijziging zat er niet bij en wacht nog."))
+        let many = ApprovalTexts.report(DecideAll(decided: [], gone: Array(1...8)), of: shown, approve: true)
+        #expect(many.text.contains("5 (Mutatie 5) en nog 3."))
+        let all = ApprovalTexts.report(DecideAll(decided: [1], gone: []), of: shown, approve: true)
+        #expect(!all.warns && !all.text.contains("Overgeslagen"))
+    }
 }
