@@ -157,3 +157,31 @@ async fn the_sheet_of_a_statement_has_the_version_it_shows() {
     assert_eq!(next.revision, 3);
     assert_eq!(approvals.approve_shown(id, 3, now_ms()), Ok(()));
 }
+
+/// A remark is about what stood on the screen as well: to another version it does not go, and the agent hears nothing of it.
+#[tokio::test]
+async fn a_remark_is_for_the_version_that_was_shown() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let id = fake
+        .talk()
+        .await
+        .call("mutatie_toevoegen", booking())
+        .await
+        .id();
+    another_line(&fake);
+    fake.state.approvals.look(id).unwrap().await.unwrap();
+    assert_eq!(version(&fake, id), 2);
+    let give_back = |revision| {
+        let approvals = &fake.state.approvals;
+        let answer = |remark: &str, _: Option<&crate::statement::Statement>| remark.to_owned();
+        approvals.give_back(id, revision, "Regel 1 klopt niet", answer, now_ms())
+    };
+    assert_eq!(give_back(1), Err(crate::approvals::NotApproved::Changed(2)));
+    assert_eq!(fake.status(id), Status::Waiting);
+    assert_eq!(give_back(2), Ok(()));
+    let record = fake.state.approvals.get(id).unwrap().record;
+    assert_eq!(record.status, Status::Returned);
+    assert_eq!(record.remark.as_deref(), Some("Regel 1 klopt niet"));
+    assert_eq!(give_back(2), Err(crate::approvals::NotApproved::Gone));
+    assert!(fake.sent().is_empty());
+}

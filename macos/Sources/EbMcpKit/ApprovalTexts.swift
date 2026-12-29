@@ -162,6 +162,9 @@ public enum ApprovalTexts {
             : "Nu staat hier voorstel \(proposal.id): \(proposal.title)"
     }
 
+    /// Above a remark for the AI client that was begun at an earlier version of the proposal than the one that stands there now.
+    public static let changedMeanwhile = "Dit voorstel is veranderd sinds je begon te schrijven. Klopt je opmerking nog?"
+
     /// What Alles goedkeuren or Alles weigeren did with `proposals`, and which of them were left. `arrived`: how many came in while the
     /// question stood open, and were not in it.
     public static func report(

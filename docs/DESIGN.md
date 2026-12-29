@@ -23,11 +23,11 @@ Only invented data stands on the canvas, the same as in the demo: De Korenbloem,
 | Argument | What it shows |
 |---|---|
 | `--screen dashboard`, `accounts`, `approvals`, `requests` or `connect` | The screen it opens on |
-| `--pane history`, `statement`, `settings`, `toasts`, `signin`, `wait` or `answer` | A part of a screen: Geschiedenis, the statement sheet, Instellingen, the messages at the top right, a sign-in, a call that waits, an answer of e-Boekhouden |
+| `--pane history`, `statement`, `remark`, `statement-remark`, `settings`, `toasts`, `signin`, `wait` or `answer` | A part of a screen: Geschiedenis, the statement sheet, a remark on that proposal in the queue, one on the sheet, Instellingen, the messages at the top right, a sign-in, a call that waits, an answer of e-Boekhouden |
 | `--show-panel` | The panel of the menu bar in a window |
 | `--first-week` | The banner of the first week |
 | `--updated` | As after an update: every account signed out, and the banner that says so. With a number behind it only that many are, from the first on |
-| `--changes` | With `--pane statement`: the proposal becomes another version while its sheet is open. With `often` behind it that goes on, so the answers stay dim |
+| `--changes` | With one of the three panes of the statement: the proposal becomes another version while its sheet is open. With `often` behind it that goes on, so the answers stay dim |
 | `--scene empty` | Nothing yet: no accounts, calls or changes, no client linked |
 | `--scene quiet` | All is well: every account signed in, nothing waits, a week of traffic. 1Password is locked |
 | `--scene trouble` | What can go wrong does: the server is off, a session ended, sign-ins fail or wait, files of clients are broken, nothing can be saved, 1Password is missing |
@@ -113,6 +113,8 @@ The Windows app has stopped (28 December 2026). Its drawings stay on the canvas 
 - The list of Alles goedkeuren shows a sign at its lower edge as long as there is more below.
 - Under about 1,150 points wide the table of Accounts has the password below the administration and the rights below the name, so the session and the buttons
   never have to be scrolled to.
+- **A remark is for the version it is sent on** (`RemarkAge`). When the proposal became another one since it was begun, the box says so at its top, where it never scrolls away, and "Stuur naar" waits as the other answers do. The core refuses a remark for an older version, and the text stays. A change made in the statement sheet itself goes
+  along with the remark, and asks nothing.
 - The buttons of "Terug naar" are always in sight. In a low window the box stands closer together, and its field has the lines that fit.
 - "e-Boekhouden" is written with a hyphen that does not break wherever a text of ours can wrap (`Words.whole`).
 - The quiet grey of small text is the secondary colour of macOS, about 4 to 1 in the light look and 6 to 1 in the dark one. It is lighter than 4.5 to 1

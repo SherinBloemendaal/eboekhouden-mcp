@@ -68,6 +68,7 @@ struct QueuePane: View {
     /// The proposal whose box "Terug naar" is open, here or in the statement sheet, and what is typed in it.
     @State private var returning: UInt64?
     @State private var remark = ""
+    @State private var age = RemarkAge()
     /// The statement whose sheet "Afschrift controleren" is open.
     @State private var checking: UInt64?
     /// The answers below the chosen proposal wait a moment when another one comes to stand there.
@@ -122,8 +123,8 @@ struct QueuePane: View {
                             ProposalDetail(
                                 app: app, proposal: chosen, position: (queue.firstIndex { $0.id == chosen.id } ?? 0) + 1,
                                 busy: busy[chosen.id], locked: bulk != nil, covered: checking != nil, desk: desk,
-                                returning: $returning, remark: $remark,
-                                decide: { if desk.takes(chosen.shown) { decide(chosen, chosen.shown, approve: $0) } }, giveBack: { giveBack(chosen, remark: $0) },
+                                returning: $returning, remark: $remark, age: age,
+                                decide: { if desk.takes(chosen.shown) { decide(chosen, chosen.shown, approve: $0) } }, giveBack: { if desk.takes(chosen.shown) { giveBack(chosen, chosen.shown, remark: $0) } },
                                 checkLines: { checking = chosen.id }
                             )
                             .id(chosen.id)
@@ -163,10 +164,19 @@ struct QueuePane: View {
             if let returning, !next.contains(returning) { self.returning = nil }
         }
         .onAppear {
-            // `--pane statement` opens the demo's statement on its sheet, for screenshots.
-            if Launch.firstPane == "statement", let statement = queue.first(where: { $0.statement != nil }) {
+            // `--pane statement` opens the demo's statement on its sheet, for screenshots. `--pane remark` has a remark on it, and
+            // `--pane statement-remark` one on the sheet.
+            if let pane = Launch.firstPane, ["statement", "remark", "statement-remark"].contains(pane), let statement = queue.first(where: { $0.statement != nil }) {
                 current = statement.id
-                checking = statement.id
+                if pane != "remark" { checking = statement.id }
+                guard pane != "statement" else { return }
+                Task {
+                    // After the choice above, that closes a box.
+                    try? await Task.sleep(for: .milliseconds(500))
+                    returning = statement.id
+                    try? await Task.sleep(for: .milliseconds(100))
+                    remark = "Regel 2 hoort bij een andere bankrekening."
+                }
             }
         }
         .sheet(isPresented: Binding(get: { checking != nil }, set: { if !$0 { checking = nil } })) {
@@ -174,9 +184,9 @@ struct QueuePane: View {
                 StatementSheet(
                     app: app, proposal: proposal, busy: busy[proposal.id],
                     failure: Binding(get: { feedback?.tone == .bad ? feedback?.text : nil }, set: { if $0 == nil, feedback?.tone == .bad { feedback = nil } }),
-                    returning: Binding(get: { returning == proposal.id }, set: { returning = $0 ? proposal.id : nil }), remark: $remark,
+                    returning: Binding(get: { returning == proposal.id }, set: { returning = $0 ? proposal.id : nil }), remark: $remark, age: $age,
                     decide: { decide(proposal, $1, approve: $0) },
-                    giveBack: { giveBack(proposal, remark: $0) },
+                    giveBack: { giveBack(proposal, $1, remark: $0) },
                     close: { checking = nil }
                 )
             }
@@ -184,6 +194,7 @@ struct QueuePane: View {
         .onChange(of: current) { returning = nil }
         .onChange(of: chosen?.shown, initial: true) { was, now in
             // Under the sheet of a statement it is the sheet that tells.
+            if let now, returning == now.id { age.another(now.revision, typed: !remark.isEmpty) }
             desk.show(now, says: checking == nil ? chosen.map { ApprovalTexts.cameToStand($0, before: was) } : nil)
         }
         .onChange(of: queue.map(\.shown), initial: true) {
@@ -198,7 +209,17 @@ struct QueuePane: View {
         }
         .inSight(for: desk, listDesk)
         // Each box begins empty.
-        .onChange(of: returning) { _, now in if now != nil { remark = "" } }
+        .onChange(of: returning) { _, now in
+            guard let now else { return age.close() }
+            remark = ""
+            // The sheet opened it itself, for it can be a step ahead.
+            if let proposal = queue.first(where: { $0.id == now }) { age.open(at: proposal.revision) }
+        }
+        // Wiped, it is about nothing any more: what comes next is about what stands there now.
+        .onChange(of: remark.isEmpty) { _, wiped in
+            guard wiped, let proposal = queue.first(where: { $0.id == returning }) else { return }
+            age.another(proposal.revision, typed: false)
+        }
         .onChange(of: app.openApproval, initial: true) { openAsked() }
         .onChange(of: checking) { _, sheet in
             guard sheet == nil else { return }
@@ -256,13 +277,14 @@ struct QueuePane: View {
         }
     }
 
-    private func giveBack(_ proposal: Proposal, remark: String) {
+    /// `shown`: the version the remark is sent for.
+    private func giveBack(_ proposal: Proposal, _ shown: AnswerGate.Shown, remark: String) {
         guard busy[proposal.id] == nil, bulk == nil else { return }
         busy[proposal.id] = .giveBack
         feedback = nil
         Task {
             do {
-                try await app.giveBack(proposal.id, remark: remark)
+                try await app.giveBack(shown, remark: remark)
                 // Meanwhile the box of another change can have been opened.
                 if returning == proposal.id { returning = nil }
                 feedback = (.ok, "Voorstel \(proposal.id) is teruggestuurd naar \(proposal.client) met je opmerking. Er is niets gewijzigd in e-Boekhouden.")
@@ -376,6 +398,7 @@ private struct ProposalDetail: View {
     let desk: AnswerDesk
     @Binding var returning: UInt64?
     @Binding var remark: String
+    let age: RemarkAge
     let decide: (Bool) -> Void
     let giveBack: (String) -> Void
     let checkLines: () -> Void
@@ -452,7 +475,8 @@ private struct ProposalDetail: View {
         VStack(alignment: .leading, spacing: 0) {
             if showsBox {
                 ReturnBox(
-                    client: proposal.client, busy: busy == .giveBack, room: room, remark: $remark, send: giveBack
+                    client: proposal.client, busy: busy == .giveBack, room: room, remark: $remark, desk: desk,
+                    changed: age.isOld(at: proposal.revision), send: giveBack
                 ) { returning = nil }
                 .padding(.horizontal, 16)
                 .padding(.top, low ? 8 : 16)
@@ -574,21 +598,33 @@ struct ReturnBox: View {
     @Binding var remark: String
     /// Something lies over it that takes the keys: Cmd+Return is not for this one then.
     var held = false
+    /// It is an answer as the others: not to something that only just came to stand there.
+    let desk: AnswerDesk
+    /// The proposal became another version since the remark was begun.
+    let changed: Bool
     let send: (String) -> Void
     let cancel: () -> Void
     @State private var askedHeight: CGFloat = 120
     @FocusState private var focused: Bool
 
     static func isLow(_ room: CGFloat) -> Bool { room < 166 }
-    private var low: Bool { Self.isLow(room) }
+    private var low: Bool { Self.isLow(left) }
+    /// What is left of the room below the note that the proposal changed. That one never scrolls away.
+    private var left: CGFloat { changed ? room - noteHeight - 8 : room }
+    @State private var noteHeight: CGFloat = 0
     private let ring: CGFloat = 4
     private var spacing: CGFloat { low ? 4 : 8 }
     /// How many lines of the remark fit, up to six. What is around them is 96 points high in a low box, which has 12 more for
     /// the space it leaves out, and 114 in any other.
-    private var lines: Int { Int(min(6, max(1, (room - (low ? 84 : 114)) / 16))) }
+    private var lines: Int { Int(min(6, max(1, (left - (low ? 84 : 114)) / 16))) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: spacing) {
+            if changed {
+                Text(ApprovalTexts.changedMeanwhile).fontWeight(.semibold).statusText(.warn)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: CGFloat.self, of: \.size.height) { noteHeight = $0 }
+            }
             if room.isFinite {
                 ScrollView {
                     asked
@@ -669,7 +705,7 @@ struct ReturnBox: View {
         }
         .buttonStyle(.borderedProminent)
         .keyboardShortcut(.return, modifiers: .command)
-        .disabled(busy || held || remark.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        .answers(desk, unless: busy || held || remark.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     private var promise: some View {
