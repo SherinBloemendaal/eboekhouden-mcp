@@ -17,7 +17,7 @@
 //!   the Keychain on macOS, so no password sits in a file there, and `secrets.json` in the data folder
 //!   elsewhere, for its user only.
 //! - `EB_MCP_PASSWORDS`: `sleutelhanger` or `bestand`, where `account password` keeps a password (`password_store`). For a user that never
-//!   logs in on a Mac: he has no Keychain, so there it is `bestand`. Elsewhere it is always the file.
+//!   logs in on a Mac: there is no Keychain then, so there it is `bestand`. Elsewhere it is always the file.
 //! - `EB_MCP_LISTEN` (default `127.0.0.1:47821`) and `EB_MCP_HOSTS` (default `eb-mcp,localhost,127.0.0.1`): the
 //!   address to bind and the Host names a request may use, comma-separated, without a port. The default takes
 //!   requests of this computer only; a container has to bind every address to be reached at all, so the image
@@ -579,7 +579,7 @@ pub async fn run(mut config: Config, accounts: AccountStore) -> Result<(), Strin
     state.open_yeses(&config.data, config.checker());
     if config.owner_approval && !matches!(crate::owner::door::door(&config.data), Ok(Some(_))) {
         log::warn!(
-            "alleen een akkoord van de eigenaar telt, maar de socket voor Gideon staat uit: wat er wacht ziet hij nergens (service socket on)"
+            "alleen een akkoord van de eigenaar telt, maar de socket voor Gideon staat uit: wat er wacht is nergens te zien (service socket on)"
         );
     }
     if state.stop_mark().is_none() {
