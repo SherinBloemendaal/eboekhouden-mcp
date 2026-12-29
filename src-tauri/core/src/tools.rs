@@ -7561,6 +7561,7 @@ impl EbMcp {
                 "Totaal van de factuur",
                 invoice.total.map_or("onbekend: e-Boekhouden geeft geen bedrag".words(), |total| crate::statement::euro(total.0)),
             ));
+            lines.extend(crate::listed::discounts(&whole["regels"], &Words::default()));
             lines.extend(letter.iter().cloned());
             let built = Built {
                 body: factuur_mail_body(&mail, ubl, args.id),
