@@ -161,6 +161,27 @@ pub fn item(item: &Value) -> Words {
     ours!("{} x{}{}: {}", many, price, korting(item), what)
 }
 
+/// The lines of one of several invoices or subscriptions, in one.
+pub fn items(regels: &Value) -> Words {
+    match regels.as_array() {
+        None => "onbekend".words(),
+        Some(none) if none.is_empty() => "geen".words(),
+        Some(regels) => Words::join(regels.iter().map(item), "; "),
+    }
+}
+
+/// The lines of the one thing a proposal is about, each on its own.
+pub fn lines(regels: &Value) -> Vec<Line> {
+    match regels.as_array() {
+        Some(regels) if !regels.is_empty() => regels
+            .iter()
+            .enumerate()
+            .map(|(at, regel)| line(ours!("Regel {}", at + 1), item(regel)))
+            .collect(),
+        _ => vec![line("Regels", items(regels))],
+    }
+}
+
 /// Whether the discount on a line is a part of it, and no amount.
 pub fn in_percent(item: &Value) -> bool {
     match &item["kortingIsPerc"] {
@@ -173,23 +194,12 @@ pub fn in_percent(item: &Value) -> bool {
 
 /// The discount on a line, as it goes along: ", korting 10%".
 pub fn korting(item: &Value) -> Words {
-    let sign = if in_percent(item) { "%" } else { "" };
-    match &item["korting"] {
-        Value::Null => Words::default(),
-        Value::String(none) if none.trim().is_empty() => Words::default(),
-        Value::Number(none) if none.as_f64() == Some(0.0) => Words::default(),
-        Value::Number(some) => {
-            let some = some.as_f64().unwrap_or_default();
-            ours!(", korting {}{}", crate::write::quantity(some), sign)
-        }
-        Value::String(some) => ours!(", korting {}", theirs(some)),
-        other => ours!(", korting {}", theirs(other.to_string())),
-    }
+    discount(item).map_or_else(Words::default, |much| ours!(", korting {}", much))
 }
 
-/// The discounts on the lines of an invoice, for a proposal that sends it: its own lines are in no words there, and without this they do not
-/// come to the total and nothing says why. Lines with the same one are said together. `of`: which invoice, when there are more.
-pub fn discounts(regels: &Value, of: &Words) -> Vec<Line> {
+/// The discounts on the lines of an invoice, for a mail of one: its lines stand beside the words there (`facts::Invoice`), without their
+/// discount, and do not come to the total then. Lines with the same one are said together.
+pub fn discounts(regels: &Value) -> Vec<Line> {
     let rows = regels.as_array().map_or(&[][..], Vec::as_slice);
     let mut same: Vec<(Words, Vec<usize>)> = Vec::new();
     for (at, item) in rows.iter().enumerate() {
@@ -215,7 +225,7 @@ pub fn discounts(regels: &Value, of: &Words) -> Vec<Line> {
         };
         let which = Words::join(runs.into_iter().map(run).collect::<Vec<_>>(), " en ");
         let at = ours!("regel{} {}", if places.len() > 1 { "s" } else { "" }, which);
-        line(ours!("Korting op {}{}", at, of), much)
+        line(ours!("Korting op {}", at), much)
     };
     same.into_iter().map(said).collect()
 }
@@ -299,7 +309,7 @@ mod tests {
             {"korting": "op verzoek"}, {"korting": null}, {"korting": "0"}, {"korting": -5, "kortingIsPerc": "false"}, {"korting": true},
             {"korting": 10.0}, {"korting": "7,5"}, {"korting": 0.125, "kortingIsPerc": false}, {"korting": "10"},
         ]);
-        let said: Vec<(String, String)> = discounts(&regels, &Words::default())
+        let said: Vec<(String, String)> = discounts(&regels)
             .into_iter()
             .map(|line| (line.label.to_string(), line.value.to_string()))
             .collect();
@@ -321,7 +331,7 @@ mod tests {
             let regels: Value = (1..=9)
                 .map(|at| json!({"korting": if places.contains(&at) { 10 } else { 0 }}))
                 .collect();
-            let said = discounts(&regels, &Words::default());
+            let said = discounts(&regels);
             assert_eq!(said.len(), 1);
             said[0].label.to_string()
         };
@@ -334,7 +344,7 @@ mod tests {
             assert_eq!(ten(places), format!("Korting op {is}"));
         }
         for none in [json!([]), json!(null), json!({"korting": 10})] {
-            assert!(discounts(&none, &Words::default()).is_empty());
+            assert!(discounts(&none).is_empty());
         }
     }
 
@@ -403,7 +413,7 @@ mod tests {
             ),
             (
                 json!({"korting": 2.5, "kortingIsPerc": false}),
-                "2 x voor 50,00 per stuk excl. btw, korting 2,5: «Kwh»",
+                "2 x voor 50,00 per stuk excl. btw, korting 2,50: «Kwh»",
             ),
             (
                 json!({"korting": 0}),

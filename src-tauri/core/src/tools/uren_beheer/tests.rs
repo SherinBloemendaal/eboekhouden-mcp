@@ -775,8 +775,15 @@ fn groups_hours_per_relatie_the_way_the_screen_invoices_them() {
     assert_eq!(jansen.uur_ids, vec![1, 2, 3]);
     assert_eq!(jansen.factuurregels, 2);
     assert!((jansen.uren - 4.5).abs() < 1e-9);
-    assert!((jansen.bedrag - (4.5 * 80.0 + 30.0 * 0.23)).abs() < 1e-9);
+    assert!((jansen.bedrag.unwrap() - (4.5 * 80.0 + 30.0 * 0.23)).abs() < 1e-9);
     assert_eq!(groepen[1].relatie, "Slagerij Smit");
+    let mut unknown = rij(9, Some(10), "Website", "Ontwerp", 2.0);
+    unknown["uurtarief"] = Value::Null;
+    let (without, _) = per_relatie(&[unknown], &projecten_rel());
+    assert_eq!(
+        groepen_json(&without)[0]["bedragVolgensTarief"],
+        json!(null)
+    );
     let shown = groepen_json(&groepen);
     assert_eq!(shown[0]["bedragVolgensTarief"], 366.9);
     assert_eq!(shown[1]["uurIds"], json!([4]));

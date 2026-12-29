@@ -133,14 +133,9 @@ async fn what_goes_along_is_said() {
         said("Pdf van factuur «F002»"),
         "«Bakkerij Jansen», totaal 121,00, van 01-09-2026"
     );
-    assert_eq!(said("Korting op regel 1 van factuur «F002»"), "10%");
-    assert_eq!(
-        words
-            .iter()
-            .filter(|line| line.label.contains("Korting"))
-            .count(),
-        1
-    );
+    assert!(!said("Regels van factuur «F001»").contains("korting"));
+    let second = said("Regels van factuur «F002»");
+    assert!(second.contains("korting 10%"), "{second}");
     assert!(fake.state.approvals.decide(id, true, 1));
     assert_eq!(fake.ended(id).await.status, Status::Done);
     let sent = fake.sent();

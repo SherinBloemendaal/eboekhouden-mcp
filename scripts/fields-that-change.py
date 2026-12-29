@@ -7,11 +7,13 @@ twice, a few minutes apart, and says which fields were not the same.
 
     scripts/fields-that-change.py --invoice 12345 --env-file ~/.eb-mcp/server.env --account "Test B.V."
 
-With `--reminder 5` it looks at that template for reminders by e-mail too (`aanmaning_versturen` compares it whole).
+With `--reminder 5` it looks at that template for reminders by e-mail too (`aanmaning_versturen` compares it whole). `--subscription`, `--quote`
+and `--mail-template` do the same for those, and `--hours` for the settings by which hours are invoiced: a yes counts for each of them.
 
 It asks an EB MCP that runs already (0.9.1 or later), with the token in its settings file, and only calls tools that
-read: `factuur`, `relatie`, `sjabloon` (of a reminder only) and `bankregels` (one page of the unprocessed bank lines, for the same question about
-booking one). It asks for no sign-in: when the account is not signed in it says so and stops. (An EB MCP whose session
+read: `factuur`, `relatie`, `bankregels` (one page of the unprocessed bank lines, for the same question about booking one), and of what is asked
+for `sjabloon` (of a reminder only), `abonnement`, `offerte`, `emailsjablonen` and
+`uren_factuurinstellingen`. An e-mail template is looked at as it stands in the list: no tool reads one alone. It asks for no sign-in: when the account is not signed in it says so and stops. (An EB MCP whose session
 expired signs in again by itself on any read, once in ten minutes, and so also on these.) It prints names of fields and
 nothing else: no value, no number, no name of a customer, no text of an error, and it writes no file.
 
@@ -26,7 +28,7 @@ import sys
 import time
 import urllib.request
 
-READS = ("factuur", "relatie", "bankregels", "sjabloon")
+READS = ("factuur", "relatie", "bankregels", "sjabloon", "abonnement", "offerte", "emailsjablonen", "uren_factuurinstellingen")
 NOT_READ = "niet gelezen"
 
 
@@ -113,13 +115,27 @@ def differing(was, now, way):
     return {way}
 
 
-def look(server, invoice, account, reminder=None):
-    named = {"account": account} if account else {}
-    whole = server.read("factuur", {"id": invoice, **named})
+def look(server, given):
+    named = {"account": given.account} if given.account else {}
+    whole = server.read("factuur", {"id": given.invoice, **named})
     found = {"factuur": whole["factuur"], "factuurregels": whole["regels"]}
     found["relatie"] = server.read("relatie", {"id": whole["factuur"]["relatieId"], **named})
     # Only of this kind: of another one the tool opens the editor of e-Boekhouden.
-    found["aanmaansjabloon"] = server.read("sjabloon", {"soort": "aanmaan", "id": reminder, **named})["sjabloon"] if reminder else None
+    if given.reminder:
+        found["aanmaansjabloon"] = server.read("sjabloon", {"soort": "aanmaan", "id": given.reminder, **named})["sjabloon"]
+    if given.subscription:
+        found["abonnement"] = server.read("abonnement", {"id": given.subscription, **named})
+    if given.quote:
+        quote = server.read("offerte", {"id": given.quote, **named})
+        found["offerte"] = {"offerte": quote["offerte"], "regels": quote["regels"]}
+    if given.mail_template:
+        found["emailsjabloon"] = next((one for one in server.read("emailsjablonen", named) if one["id"] == given.mail_template), None)
+    if given.hours:
+        found["factuurinstellingen"] = server.read("uren_factuurinstellingen", named)["instellingen"]
+    for part in ("aanmaansjabloon", "emailsjabloon", "factuurinstellingen"):
+        # What is not there would be the same twice.
+        if part in found and not found[part]:
+            raise CannotRead(f"{part}: {NOT_READ}")
     rows = server.read("bankregels", {"limit": 50, **named})
     rows = rows.get("data", []) if isinstance(rows, dict) else rows
     found["bankregel"] = {str(row.get("id")): row for row in rows if isinstance(row, dict)}
@@ -128,7 +144,7 @@ def look(server, invoice, account, reminder=None):
 
 def compare(was, now):
     found = set()
-    for part in ("factuur", "factuurregels", "relatie", "aanmaansjabloon"):
+    for part in was.keys() - {"bankregel"}:
         found |= differing(was[part], now[part], part)
     # Lines that came or went are not the question; the ones that were there both times are.
     for line in was["bankregel"].keys() & now["bankregel"].keys():
@@ -140,6 +156,10 @@ def main(arguments=None, wait=time.sleep):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--invoice", type=int, required=True, help="het id uit facturen, niet het factuurnummer")
     parser.add_argument("--reminder", type=int, help="het id van een aanmaansjabloon per e-mail, om dat ook te vergelijken")
+    parser.add_argument("--subscription", type=int, help="het id van een abonnement, om dat ook te vergelijken")
+    parser.add_argument("--quote", type=int, help="het id van een offerte, om die ook te vergelijken")
+    parser.add_argument("--mail-template", type=int, help="het id van een e-mailsjabloon, om dat ook te vergelijken")
+    parser.add_argument("--hours", action="store_true", help="ook de factuurinstellingen voor uren vergelijken")
     parser.add_argument("--env-file", required=True, help="het instellingenbestand van de dienst")
     parser.add_argument("--account", help="de naam in EB MCP; nodig bij meer dan een account")
     parser.add_argument("--minutes", type=float, default=5, help="hoe lang ertussen zit (5)")
@@ -151,11 +171,11 @@ def main(arguments=None, wait=time.sleep):
             raise CannotRead("er staat geen EB_MCP_TOKEN in het instellingenbestand")
         listen = env.get("EB_MCP_LISTEN", "127.0.0.1:47821").replace("0.0.0.0", "127.0.0.1")
         server = Server(f"http://{listen}/mcp", token)
-        was = look(server, given.invoice, given.account, given.reminder)
+        was = look(server, given)
         both = len(was["bankregel"])
         print(f"Gelezen. Over {given.minutes:g} minuten nog een keer.", flush=True)
         wait(given.minutes * 60)
-        now = look(server, given.invoice, given.account, given.reminder)
+        now = look(server, given)
     except CannotRead as why:
         print(f"Niet vergeleken: {why}")
         return 2

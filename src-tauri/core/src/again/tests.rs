@@ -50,6 +50,8 @@ mod away;
 mod cards;
 /// A discount on what is sent.
 mod discount;
+/// What goes out, and to whom, stands in the words.
+mod goes_out;
 mod kept;
 /// Where money moves, or an invoice gets another amount.
 mod money;

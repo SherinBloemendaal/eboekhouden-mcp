@@ -37,7 +37,7 @@ use crate::reqlog::Outcome;
 use crate::state::{AppEvent, AppState, NotStarted, now_ms};
 use crate::until::{Now, Until};
 use crate::words::{self, Said, Words, figures, theirs, theirs_or};
-use crate::write::{self, Books, Built};
+use crate::write::{self, Books, Built, Gezien};
 
 mod afschrift;
 mod artikelen;
@@ -3204,6 +3204,32 @@ impl EbMcp {
         }
     }
 
+    /// What something else points to, for the user to read what it is. That it is not there or not to be seen is no error of its own.
+    async fn gezien(&self, run: &Run, path: &str) -> Result<Gezien, String> {
+        let call = self
+            .state
+            .api_get(run.account.id, path, &[], Some(run.id), &run.client)
+            .await;
+        if call.status == 403 {
+            return Ok(Gezien::Afgeschermd);
+        }
+        // Mostly an empty answer (204), seen live.
+        if call.status == 404 || (call.ok() && call.json.is_none()) {
+            return Ok(Gezien::Weg);
+        }
+        match call.error {
+            Some(error) => Err(error),
+            None => Ok(Gezien::Daar(call.json.unwrap_or(Value::Null))),
+        }
+    }
+
+    /// Whose this is, for a change that takes it away: a relatie that is gone or not to be seen has its number.
+    async fn relatie_van(&self, run: &Run, record: &Value) -> Result<Words, String> {
+        let id = record["relatieId"].as_u64().unwrap_or(0);
+        let namen = self.relatie_namen(run, &[id], &[id]).await?;
+        Ok(write::relatie_label(id, namen.get(&id)))
+    }
+
     /// The names of these relaties, for the user to read. Read before what decides the next request (`Run::deciding`). `old`: those
     /// that what is there already names. One of them that is gone is no reason to stop; any other has to be there, since e-Boekhouden
     /// answers a booking for one that is not with a bare 500, and then nobody knows what came of it. A company whose relaties this
@@ -3220,33 +3246,10 @@ impl EbMcp {
             return Ok(namen);
         }
         for id in ids {
-            let call = self
-                .state
-                .api_get(
-                    run.account.id,
-                    &format!("relatie/{id}"),
-                    &[],
-                    Some(run.id),
-                    &run.client,
-                )
-                .await;
-            if call.status == 403 {
-                continue;
-            }
-            // Mostly an empty answer (204), seen live.
-            if call.status == 404 || (call.ok() && call.json.is_none()) {
-                if old.contains(id) {
-                    continue;
-                }
-                return Err(format!(
-                    "Relatie {id} bestaat niet in deze administratie: zoek haar op met relaties. Er is niets gewijzigd."
-                ));
-            }
-            if let Some(error) = call.error {
-                return Err(error);
-            }
-            if let Some(naam) = relatie_naam(&call.json.unwrap_or(Value::Null)) {
-                namen.insert(*id, naam);
+            match self.gezien(run, &format!("relatie/{id}")).await? {
+                Gezien::Daar(relatie) => namen.extend(relatie_naam(&relatie).map(|n| (*id, n))),
+                Gezien::Weg if !old.contains(id) => return Err(geen_relatie(*id)),
+                Gezien::Weg | Gezien::Afgeschermd => {}
             }
         }
         Ok(namen)
@@ -4226,6 +4229,37 @@ impl EbMcp {
         invoice_template_name(&templates, id).map(Some)
     }
 
+    /// The lines of a subscription that sends its own invoices (`write::abonnement_mailt_met`), with its relatie and the template in what is
+    /// approved. Puts the name of the relatie in `books`.
+    async fn abonnement_mailt(
+        &self,
+        run: &Run,
+        books: &mut Books,
+        relatie_id: u64,
+        nieuw: bool,
+        sjabloon: Option<u64>,
+        stil: bool,
+    ) -> Result<Vec<Line>, String> {
+        let relatie = self.gezien(run, &format!("relatie/{relatie_id}")).await?;
+        if nieuw && matches!(relatie, Gezien::Weg) {
+            return Err(geen_relatie(relatie_id));
+        }
+        let naam = relatie.daar().and_then(relatie_naam);
+        books.relaties.extend(naam.map(|naam| (relatie_id, naam)));
+        let Some(sjabloon) = sjabloon else {
+            return Ok(Vec::new());
+        };
+        let sjabloon = self
+            .gezien(run, &format!("EmailSjabloonAb/{sjabloon}"))
+            .await?;
+        for (name, seen) in [("de relatie", &relatie), ("het e-mailsjabloon", &sjabloon)] {
+            if let Some(record) = seen.daar() {
+                run.also(name, record);
+            }
+        }
+        Ok(write::abonnement_mailt_zelf(&relatie, &sjabloon, stil))
+    }
+
     /// What a new invoice takes from the administration: its next number, its sjabloon and whether it books at once.
     async fn factuur_context(&self, run: &Run) -> Result<write::FactuurContext, String> {
         let nummer = self
@@ -4391,8 +4425,10 @@ impl EbMcp {
         mut seen: impl FnMut(&Value) -> bool,
     ) -> Result<(), String> {
         const PAGE: u64 = 2000;
+        /// 40.000 invoices, for a third of the calls of a minute.
+        const PAGES: u32 = 20;
         let mut offset = 0;
-        loop {
+        for _ in 0..PAGES {
             let query = vec![
                 ("offset".to_owned(), offset.to_string()),
                 ("limit".to_owned(), PAGE.to_string()),
@@ -4408,6 +4444,29 @@ impl EbMcp {
                 return Ok(());
             }
         }
+        Err("De lijst met verkoopfacturen is te lang om na te kijken; er is niets gewijzigd".into())
+    }
+
+    /// The row with this id in a list, page by page until it is there.
+    async fn row_of(&self, run: &Run, path: &str, id: u64) -> Result<Option<Value>, String> {
+        const PAGES: u32 = 10;
+        let is = |row: &&Value| match &row["id"] {
+            Value::String(text) => text.trim().parse() == Ok(id),
+            other => other.as_u64() == Some(id),
+        };
+        for page in 0..PAGES {
+            let query = grid(Some(MAX_ROWS), Some(page * MAX_ROWS))?;
+            let list = named_rows(self.fetch(run, path, query).await?);
+            let rows = list["data"].as_array().or(list.as_array());
+            let rows = rows.map_or(&[][..], Vec::as_slice);
+            if let Some(row) = rows.iter().find(is) {
+                return Ok(Some(row.clone()));
+            }
+            if rows.len() < MAX_ROWS as usize {
+                break;
+            }
+        }
+        Ok(None)
     }
 
     /// Every row of a list, page by page, as named rows.
@@ -4656,6 +4715,12 @@ fn wrong_iban(key: &str, value: &str) -> Option<Line> {
             "dit IBAN klopt niet: de controlecijfers passen niet bij de rest van het nummer",
         )
     })
+}
+
+fn geen_relatie(id: u64) -> String {
+    format!(
+        "Relatie {id} bestaat niet in deze administratie: zoek haar op met relaties. Er is niets gewijzigd."
+    )
 }
 
 /// How a relatie is called: its company, or the person when it has none.
@@ -6932,8 +6997,9 @@ impl EbMcp {
                 let sjablonen = this.factuur_sjablonen(&run, args.sjabloon_id).await?;
                 run.deciding();
                 let (now, items) = this.with_items(&run, "factuur", args.id).await?;
-                let built =
+                let mut built =
                     write::factuur_gewijzigd(&args, &now, &items, &books, sjablonen.as_ref())?;
+                built.lines.extend(write::factuur_klaar(&now));
                 run.facts(Some(Facts {
                     about: books.relatie_van(&now),
                     what: Some(built.title.to_string()),
@@ -6973,27 +7039,23 @@ impl EbMcp {
             args,
             "Factuur verwijderd",
             move |this, run, args| async move {
+                run.deciding();
                 let (now, items) = this.with_items(&run, "factuur", args.id).await?;
                 let nummer = now
                     .get("nummer")
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_owned();
+                let relatie = this.relatie_van(&run, &now).await?;
                 let built = Built {
                     body: Value::Null,
                     title: ours!("Factuur {} verwijderen", theirs(&nummer)),
                     lines: vec![
                         line("Factuur", theirs(&nummer)),
-                        line(
-                            "Relatie",
-                            ours!(
-                                "id {}",
-                                now.get("relatieId").and_then(Value::as_u64).unwrap_or(0)
-                            ),
-                        ),
+                        line("Relatie", relatie),
                         line(
                             "Totaal incl. btw",
-                            write::euro(now.get("totaal").and_then(Value::as_f64).unwrap_or(0.0)),
+                            write::totaal_of_onbekend(&now, "totaal"),
                         ),
                         line(
                             "Gevolg",
@@ -7086,7 +7148,7 @@ impl EbMcp {
             move |this, run, args| async move {
                 let row = this.factuur_row(&run, args.id).await?;
                 let books = this.books(&run).await?;
-                let built = write::factuur_verwerk(args.id, &row, &books)?;
+                let mut built = write::factuur_verwerk(args.id, &row, &books)?;
                 run.facts(Some(Facts {
                     about: row["relatie"]
                         .as_str()
@@ -7100,6 +7162,7 @@ impl EbMcp {
                 let (factuur, regels) = this.with_items(&run, "factuur", args.id).await?;
                 run.also("de factuur", &factuur);
                 run.also("de factuurregels", &regels);
+                built.lines.extend(write::factuur_klaar(&factuur));
                 this.approve(&run, TOOL, &built, false).await?;
                 // The invoice may have been processed while the proposal waited: look again before it goes out.
                 let nummer = write::factuur_onverwerkt(&this.factuur_row(&run, args.id).await?)?;
@@ -7202,18 +7265,32 @@ impl EbMcp {
             args,
             "Abonnement toegevoegd; data.id is het id",
             move |this, run, args| async move {
-                let books = this.books(&run).await?;
+                let mut books = this.books(&run).await?;
                 let factuur_context = this.factuur_context(&run).await?;
                 let email_naam = this
                     .abonnement_email_naam(&run, args.email_sjabloon_id)
                     .await?;
-                let built = write::abonnement_nieuw(
+                let met =
+                    write::abonnement_mailt_met(args.automatisch, args.email_sjabloon_id, None);
+                run.deciding();
+                let mailt = this
+                    .abonnement_mailt(
+                        &run,
+                        &mut books,
+                        args.relatie_id,
+                        true,
+                        met,
+                        args.niet_factureren == Some(true),
+                    )
+                    .await?;
+                let mut built = write::abonnement_nieuw(
                     &args,
                     factuur_context.sjabloon_id,
                     email_naam.as_deref(),
                     today(),
                     &books,
                 )?;
+                built.lines.extend(mailt);
                 let mails = write::abonnement_gaat_zelf_mailen(args.automatisch, None);
                 this.approve(&run, TOOL, &built, mails).await?;
                 this.change(&run, "POST", "abonnement/model", Some(&built.body))
@@ -7247,15 +7324,32 @@ impl EbMcp {
             args,
             "Abonnement gewijzigd",
             move |this, run, args| async move {
-                let (now, items) = this.with_items(&run, "abonnement", args.id).await?;
-                let extra = this
-                    .fetch(&run, &format!("factuurextra/{}", args.id), Vec::new())
+                let first = this
+                    .fetch(&run, &format!("abonnement/{}", args.id), Vec::new())
                     .await?;
-                let books = this.books(&run).await?;
+                let mut books = this.books(&run).await?;
                 let email_naam = this
                     .abonnement_email_naam(&run, args.email_sjabloon_id)
                     .await?;
-                let built = write::abonnement_gewijzigd(
+                let met = write::abonnement_mailt_met(
+                    args.automatisch,
+                    args.email_sjabloon_id,
+                    Some(&first),
+                );
+                let relatie = first["relatieId"].as_u64().unwrap_or(0);
+                run.deciding();
+                let mailt = this
+                    .abonnement_mailt(&run, &mut books, relatie, false, met, args.niet_factureren.unwrap_or(first["geenFactuur"] == true))
+                    .await?;
+                // All of it goes back with the change, so it is read last.
+                let extra = this
+                    .fetch(&run, &format!("factuurextra/{}", args.id), Vec::new())
+                    .await?;
+                let (now, items) = this.with_items(&run, "abonnement", args.id).await?;
+                if now != first {
+                    return Err(Halt::Error("Het abonnement veranderde terwijl EB MCP het las. Er is niets gewijzigd; doe de aanroep opnieuw".into()));
+                }
+                let mut built = write::abonnement_gewijzigd(
                     &args,
                     &now,
                     &extra,
@@ -7263,6 +7357,7 @@ impl EbMcp {
                     email_naam.as_deref(),
                     &books,
                 )?;
+                built.lines.extend(mailt);
                 let mails = write::abonnement_gaat_zelf_mailen(args.automatisch, Some(&now));
                 run.also("het abonnement", &now);
                 run.also("de regels van het abonnement", &items);
@@ -7298,27 +7393,23 @@ impl EbMcp {
             args,
             "Abonnement verwijderd",
             move |this, run, args| async move {
+                run.deciding();
                 let (now, items) = this.with_items(&run, "abonnement", args.id).await?;
                 let naam = now
                     .get("nummer")
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_owned();
+                let relatie = this.relatie_van(&run, &now).await?;
                 let built = Built {
                     body: Value::Null,
                     title: ours!("Abonnement {} verwijderen", theirs(&naam)),
                     lines: vec![
                         line("Abonnement", theirs(&naam)),
-                        line(
-                            "Relatie",
-                            ours!(
-                                "id {}",
-                                now.get("relatieId").and_then(Value::as_u64).unwrap_or(0)
-                            ),
-                        ),
+                        line("Relatie", relatie),
                         line(
                             "Bedrag incl. btw",
-                            write::euro(now.get("totaal").and_then(Value::as_f64).unwrap_or(0.0)),
+                            write::totaal_of_onbekend(&now, "totaal"),
                         ),
                         line(
                             "Gevolg",
@@ -7367,6 +7458,9 @@ impl EbMcp {
             let mut whole = Vec::new();
             if taken.len() <= write::MOST_WHOLE {
                 let mut relaties: HashMap<u64, Value> = HashMap::new();
+                // All of them at once, with who gets a copy. One who may not see them hears that it is not known.
+                let sjablonen = this.gezien(&run, "emailsjabloonab").await?;
+                let mut genoemd = std::collections::HashSet::new();
                 for row in &taken {
                     let id = row["id"].as_u64().ok_or_else(|| Halt::Error("e-Boekhouden gaf een abonnement zonder id terug. Er is niets gemaakt".into()))?;
                     let (abonnement, items) = this.with_items(&run, "abonnement", id).await?;
@@ -7378,7 +7472,14 @@ impl EbMcp {
                     }
                     run.also(&format!("het abonnement {id}"), &abonnement);
                     run.also(&format!("de regels van abonnement {id}"), &items);
-                    whole.push(write::WholeAbonnement { abonnement, items, relatie: relaties[&relatie_id].clone() });
+                    let sjabloon = abonnement["emailSjabloonId"].as_u64().and_then(|id| {
+                        let all = sjablonen.daar()?.as_array()?;
+                        all.iter().find(|one| one["id"].as_u64() == Some(id)).cloned()
+                    });
+                    if let Some(sjabloon) = sjabloon.as_ref().filter(|one| genoemd.insert(one["id"].to_string())) {
+                        run.also(&format!("het e-mailsjabloon {}", sjabloon["id"]), sjabloon);
+                    }
+                    whole.push(write::WholeAbonnement { abonnement, sjabloon, items, relatie: relaties[&relatie_id].clone() });
                 }
             }
             // Which ones it takes and for how much was read before every one of them, so once more at the end.
@@ -7673,7 +7774,7 @@ impl EbMcp {
                 "Totaal van de factuur",
                 invoice.total.map_or("onbekend: e-Boekhouden geeft geen bedrag".words(), |total| crate::statement::euro(total.0)),
             ));
-            let discounts = crate::listed::discounts(&whole["regels"], &Words::default());
+            let discounts = crate::listed::discounts(&whole["regels"]);
             lines.extend(discounts.iter().cloned());
             lines.extend(letter.iter().cloned());
             // What the facts have no field for, in sight beside the letter: an app that draws them has the words behind a tap.
@@ -7764,6 +7865,8 @@ impl EbMcp {
                     line("Naam", theirs(&naam)),
                     line("Te kiezen bij", match (factuur, offerte) { (true, true) => "facturen en offertes", (true, false) => "facturen", _ => "offertes" }),
                     line("Van", ours!("{} <{}>", theirs(&van_naam), theirs(&van_email))),
+                    line("Cc", theirs_or(&cc, "geen")),
+                    line("Bcc", theirs_or(&bcc, "geen")),
                     line("Onderwerp", theirs(&subject)),
                 ], message_lines("Bericht", &body)?].concat(),
             };
@@ -7998,7 +8101,8 @@ impl EbMcp {
         const TOOL: &str = "offerte_toevoegen";
         let account = args.account.clone();
         self.write_tool(&context, TOOL, account.as_deref(), args, "Offerte toegevoegd; data.id is het id en data.nummer het offertenummer", move |this, run, args| async move {
-            let books = this.books(&run).await?;
+            let mut books = this.books(&run).await?;
+            books.relaties = this.relatie_namen(&run, &[args.relatie_id], &[]).await?;
             let nummer = this.fetch(&run, "offerte/nummer/next", Vec::new()).await?;
             let user = this.fetch(&run, "user", Vec::new()).await?;
             let sjabloon_id = match args.sjabloon_id {
@@ -8131,6 +8235,7 @@ impl EbMcp {
             args,
             "Offerte verwijderd",
             move |this, run, args| async move {
+                run.deciding();
                 let now = this
                     .fetch(&run, &format!("offerte/{}", args.id), Vec::new())
                     .await?;
@@ -8146,23 +8251,16 @@ impl EbMcp {
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_owned();
+                let relatie = this.relatie_van(&run, &now).await?;
                 let built = Built {
                     body: Value::Null,
                     title: ours!("Offerte {} verwijderen", theirs(&nummer)),
                     lines: vec![
                         line("Offerte", theirs(&nummer)),
-                        line(
-                            "Relatie",
-                            ours!(
-                                "id {}",
-                                now.get("relatieId").and_then(Value::as_u64).unwrap_or(0)
-                            ),
-                        ),
+                        line("Relatie", relatie),
                         line(
                             "Totaal incl. btw",
-                            write::euro(
-                                now.get("totaalIncl").and_then(Value::as_f64).unwrap_or(0.0),
-                            ),
+                            write::totaal_of_onbekend(&now, "totaalIncl"),
                         ),
                         line(
                             "Gevolg",
@@ -8289,6 +8387,8 @@ impl EbMcp {
                 if source.get("type").and_then(Value::as_str) != Some("E") {
                     return Err(Halt::Error("Het sjabloon om te kopiëren is een RTF-bestand; kies er een dat in de editor is gemaakt".into()));
                 }
+                // The request names only its id. The layout itself is in the editor only, and is not looked at.
+                run.also("het sjabloon dat wordt gekopieerd", &source);
                 Built {
                     body: json!({"naam": naam, "type": "E", "taal": "NL", "inactief": false, "copyFromId": from}),
                     title: ours!("{} toevoegen: {}", args.soort.naam(), theirs(&naam)),

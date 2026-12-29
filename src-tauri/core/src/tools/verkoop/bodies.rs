@@ -1491,7 +1491,7 @@ pub(super) fn peppol_plan(
             ),
             line(
                 "Totaal incl. btw",
-                write::euro(amount_of(factuur, "totaal").unwrap_or(0.0)),
+                write::totaal_of_onbekend(factuur, "totaal"),
             ),
             line(
                 "Gevolg",

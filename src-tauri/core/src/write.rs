@@ -283,10 +283,7 @@ impl Books {
 
     /// "812 Houthandel De Eik": the number first, since two can have one name.
     fn relatie_label(&self, id: u64) -> Words {
-        match self.relaties.get(&id) {
-            Some(naam) => ours!("{} {}", id, theirs(naam)),
-            None => id.words(),
-        }
+        relatie_label(id, self.relaties.get(&id))
     }
 
     /// The name of the relatie of this invoice, when that is one of those that were looked up.
@@ -3109,6 +3106,25 @@ pub fn factuur_verwerk(id: u64, row: &Value, books: &Books) -> Result<Built, Str
     })
 }
 
+/// What is on for an invoice, besides booking it: how it goes to the customer, and that it is collected. `None`: nothing.
+pub fn factuur_klaar(factuur: &Value) -> Option<Line> {
+    let on = |key: &str| {
+        factuur[key].as_bool() == Some(true) || factuur[key].as_f64().is_some_and(|is| is != 0.0)
+    };
+    let marks = [
+        ("emailen", "e-mailen"),
+        ("printen", "printen"),
+        ("versturenViaPeppol", "versturen via Peppol"),
+        ("incasso", "incasso"),
+    ];
+    let on: Vec<Words> = marks
+        .into_iter()
+        .filter(|(key, _)| on(key))
+        .map(|(_, what)| what.words())
+        .collect();
+    (!on.is_empty()).then(|| line("Staat aan op de factuur", Words::join(on, ", ")))
+}
+
 /// What `factuur/bulkverwerk` answered for one invoice: `{verwerkt, errors, invoicesWithDivergentGbid}`. An error when it was not
 /// processed, and `false` when the answer does not say it.
 pub fn factuur_verwerkt(answer: &Value, nummer: &str) -> Result<bool, String> {
@@ -3325,7 +3341,7 @@ pub fn offerte_nieuw(
     }
     offerte.insert("inEx".into(), json!(in_ex.code()));
     let mut lines = vec![
-        line("Relatie", ours!("id {}", args.relatie_id)),
+        line("Relatie", books.relatie_label(args.relatie_id)),
         line("Offertenummer", theirs(&nummer)),
         line("Datum", dutch(datum)),
         line("Vervaldatum", dutch(vervalt)),
@@ -3773,7 +3789,7 @@ pub fn abonnement_nieuw(
         "factuurExtra": extra,
     });
     let mut lines = vec![
-        line("Relatie", ours!("id {}", args.relatie_id)),
+        line("Relatie", books.relatie_label(args.relatie_id)),
         line("Naam", theirs(naam)),
         line("Factureren", args.per.naam()),
         line("Startdatum", dutch(start)),
@@ -3847,12 +3863,110 @@ pub struct AbonnementWijzigenArgs {
     pub account: Option<String>,
 }
 
-/// `email_naam` is the name of `args.email_sjabloon_id` when that is set above 0, checked by the caller against the
-/// invoice e-mail templates.
+/// Whether e-Boekhouden makes, books and mails the invoices of this subscription by itself.
 fn abonnement_is_automatisch(now: &Value) -> bool {
     now.get("autoVerwerk")
         .and_then(Value::as_bool)
         .unwrap_or(false)
+}
+
+/// The e-mail template of a subscription that sends its own invoices once this call is through; `None` when it does not. `now` is `None` for
+/// a new one.
+pub fn abonnement_mailt_met(
+    automatisch: Option<bool>,
+    sjabloon: Option<u64>,
+    now: Option<&Value>,
+) -> Option<u64> {
+    let was = now.is_some_and(abonnement_is_automatisch);
+    let has = || now?["emailSjabloonId"].as_u64();
+    automatisch
+        .unwrap_or(was)
+        .then(|| sjabloon.or_else(has))
+        .flatten()
+        .filter(|id| *id > 0)
+}
+
+/// What a change of such a subscription says: nobody is asked any more when its invoices go out, so a yes for the change is the last one there
+/// is. `stil`: it is on "Tijdelijk niet factureren" once the change is through.
+pub fn abonnement_mailt_zelf(relatie: &Gezien, sjabloon: &Gezien, stil: bool) -> Vec<Line> {
+    let mut lines = vec![
+        line(
+            "Let op",
+            if stil {
+                "dit abonnement staat op tijdelijk niet factureren. Gaat dat uit, dan factureert, verwerkt en verstuurt het zichzelf: e-Boekhouden maakt en mailt de facturen zonder dat iemand ze eerst ziet"
+            } else {
+                "dit abonnement factureert, verwerkt en verstuurt zichzelf: e-Boekhouden maakt en mailt de volgende facturen zonder dat iemand ze eerst ziet"
+            },
+        ),
+        line(
+            "Mailadres van de relatie",
+            match relatie {
+                Gezien::Daar(relatie) => mailadressen(relatie),
+                Gezien::Afgeschermd => "onbekend: deze gebruiker mag de relatie niet zien".words(),
+                Gezien::Weg => "onbekend: de relatie is er niet meer".words(),
+            },
+        ),
+    ];
+    let sjabloon = match sjabloon {
+        Gezien::Daar(sjabloon) => sjabloon,
+        Gezien::Afgeschermd | Gezien::Weg => {
+            lines.push(line(
+                "Mail volgens het e-mailsjabloon",
+                if matches!(sjabloon, Gezien::Weg) {
+                    "onbekend: het sjabloon is er niet meer"
+                } else {
+                    "onbekend: deze gebruiker mag het sjabloon niet zien, dus ook niet wie er een kopie krijgt"
+                },
+            ));
+            return lines;
+        }
+    };
+    let said = |key: &str| sjabloon[key].as_str().unwrap_or_default().trim();
+    let copy = |key: &str| match sjabloon.get(key) {
+        Some(_) => theirs_or(said(key), "geen"),
+        None => "onbekend".words(),
+    };
+    // That a mail that goes by itself takes these is as the template is meant. It is not seen, so they are said to be the template's.
+    lines.extend([
+        line(
+            "Van volgens het e-mailsjabloon",
+            ours!(
+                "{} <{}>",
+                theirs_or(said("vanNaam"), "geen naam"),
+                theirs_or(said("vanEmail"), "geen adres")
+            ),
+        ),
+        line("Cc volgens het e-mailsjabloon", copy("cc")),
+        line("Bcc volgens het e-mailsjabloon", copy("bcc")),
+        line(
+            "Onderwerp volgens het e-mailsjabloon",
+            theirs_or(said("subject"), "geen"),
+        ),
+    ]);
+    lines
+}
+
+/// Who gets a copy by this template, for a subscription among many: ", kopie naar «x»".
+fn kopie_volgens(sjabloon: Option<&Value>) -> Words {
+    // A list that leaves the fields out says nothing of a copy.
+    let has = |sjabloon: &&Value| sjabloon.get("cc").is_some() || sjabloon.get("bcc").is_some();
+    let Some(sjabloon) = sjabloon.filter(has) else {
+        return "; wie er een kopie krijgt is niet te zien".words();
+    };
+    let copies: Vec<Words> = ["cc", "bcc"]
+        .iter()
+        .filter_map(|key| sjabloon[*key].as_str())
+        .map(str::trim)
+        .filter(|address| !address.is_empty())
+        .map(theirs)
+        .collect();
+    if copies.is_empty() {
+        return Words::default();
+    }
+    ours!(
+        ", met een kopie naar {} volgens het e-mailsjabloon",
+        Words::join(copies, " en ")
+    )
 }
 
 /// Whether a call turns "Automatisch factureren, verwerken en versturen" on, for a new subscription (`now` is
@@ -3863,6 +3977,8 @@ pub fn abonnement_gaat_zelf_mailen(automatisch: Option<bool>, now: Option<&Value
     automatisch == Some(true) && !now.is_some_and(abonnement_is_automatisch)
 }
 
+/// `email_naam` is the name of `args.email_sjabloon_id` when that is set above 0, checked by the caller against the
+/// invoice e-mail templates.
 pub fn abonnement_gewijzigd(
     args: &AbonnementWijzigenArgs,
     now: &Value,
@@ -3907,6 +4023,9 @@ pub fn abonnement_gewijzigd(
         .ok_or_else(bad)?
         .to_owned();
     let mut lines = vec![line("Abonnement", theirs(&old_naam))];
+    if let Some(relatie) = now.get("relatieId").and_then(Value::as_u64) {
+        lines.push(line("Relatie", books.relatie_label(relatie)));
+    }
     let mut changed = false;
     if let Some(naam) = text(&args.naam).filter(|n| *n != old_naam) {
         if naam.chars().count() > 50 {
@@ -4205,6 +4324,40 @@ fn abonnement_gestopt(row: &Value, vandaag: Date) -> bool {
     })
 }
 
+/// Whose something is, as the user knows it: "3 «De Eik»". Without a name only the number.
+pub fn relatie_label(id: u64, naam: Option<&String>) -> Words {
+    match naam {
+        Some(naam) => ours!("{} {}", id, theirs(naam)),
+        None => id.words(),
+    }
+}
+
+/// A total as e-Boekhouden gives it, in a field of this name. It writes 0 where it has none, so a 0 says nothing.
+pub fn totaal_of_onbekend(record: &Value, key: &str) -> Words {
+    Cents::of(&record[key])
+        .filter(|total| total.0 != 0)
+        .map_or("onbekend: e-Boekhouden geeft geen bedrag".words(), |t| {
+            crate::statement::euro(t.0)
+        })
+}
+
+/// What there is to see of a record that something else points to.
+pub enum Gezien {
+    Daar(Value),
+    /// This user may not see it.
+    Afgeschermd,
+    Weg,
+}
+
+impl Gezien {
+    pub fn daar(&self) -> Option<&Value> {
+        match self {
+            Gezien::Daar(record) => Some(record),
+            Gezien::Afgeschermd | Gezien::Weg => None,
+        }
+    }
+}
+
 /// The addresses e-Boekhouden has with a relatie, for what it mails by itself: that for invoices, and the general one.
 pub fn mailadressen(relatie: &Value) -> Words {
     let address = |key: &str| relatie[key].as_str().unwrap_or_default().trim();
@@ -4212,18 +4365,26 @@ pub fn mailadressen(relatie: &Value) -> Words {
     match (invoices.is_empty(), general.is_empty()) {
         (true, true) => "geen e-mailadres bij de relatie".words(),
         (true, false) => theirs(general),
-        (false, _) => ours!("{} (voor facturen)", theirs(invoices)),
+        (false, true) => ours!("{} voor facturen", theirs(invoices)),
+        // Which of them a mail that e-Boekhouden sends by itself goes to is not seen.
+        (false, false) => ours!(
+            "{} voor facturen, {} algemeen",
+            theirs(invoices),
+            theirs(general)
+        ),
     }
 }
 
 /// What a subscription has that the list does not say: itself, its lines, and its relatie, who is mailed or collected from.
 pub struct WholeAbonnement {
     pub abonnement: Value,
+    /// Its e-mail template, when that is to be seen.
+    pub sjabloon: Option<Value>,
     pub items: Value,
     pub relatie: Value,
 }
 
-/// The most subscriptions that are read whole: with a relatie each three reads, and six for the lists, of the sixty a minute.
+/// The most subscriptions that are read whole: with a relatie each three reads, and seven for the lists, of the sixty a minute.
 pub const MOST_WHOLE: usize = 15;
 
 /// The subscriptions a call would take now, or why that cannot be said.
@@ -4271,55 +4432,64 @@ pub fn abonnementen_factureren(
         "Abonnementen",
         ours!("alle {} met {}", aantal, venster.naam()),
     )];
-    let mut automatisch = false;
+    // By their number in the words.
+    let (mut automatisch, mut twee_rekeningen) = (Vec::new(), Vec::new());
     for (at, row) in taken.iter().enumerate() {
         lines.push(line(
             ours!("Abonnement {}", at + 1),
             crate::listed::subscription(row),
         ));
         if let Some(whole) = whole.get(at) {
-            let items: Vec<Words> = whole
-                .items
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(crate::listed::item)
-                .collect();
-            let items = if items.is_empty() {
-                "geen".words()
-            } else {
-                Words::join(items, "; ")
-            };
-            lines.push(line(ours!("Regels van abonnement {}", at + 1), items));
+            lines.push(line(
+                ours!("Regels van abonnement {}", at + 1),
+                crate::listed::items(&whole.items),
+            ));
             let on = |key: &str| {
                 row[key].as_bool() == Some(true) || row[key].as_f64().is_some_and(|is| is != 0.0)
             };
             // The list has no word of this one, and its own `emailen` can be off beside it.
             let zelf = abonnement_is_automatisch(&whole.abonnement);
             if on("emailen") || zelf {
-                let to = mailadressen(&whole.relatie);
-                lines.push(line(
-                    ours!("Mail van abonnement {}", at + 1),
-                    if zelf {
-                        ours!("{}. LET OP: dit abonnement staat op automatisch factureren, verwerken en versturen", to)
-                    } else {
-                        to
-                    },
-                ));
+                let to = ours!(
+                    "{}{}",
+                    mailadressen(&whole.relatie),
+                    kopie_volgens(whole.sjabloon.as_ref())
+                );
+                lines.push(line(ours!("Mail van abonnement {}", at + 1), to));
             }
-            automatisch |= zelf;
+            if zelf {
+                automatisch.push(at + 1);
+            }
             if on("incasso") {
                 let from = match debited(&whole.abonnement, &whole.relatie) {
                     Debited::From(iban) => theirs(iban),
-                    Debited::Either { own, relatie } => ours!(
-                        "{} staat bij het abonnement en {} bij de relatie; welke van de twee e-Boekhouden neemt weet EB MCP niet",
-                        theirs(own),
-                        theirs(relatie)
-                    ),
+                    Debited::Either { own, relatie } => {
+                        twee_rekeningen.push(at + 1);
+                        ours!(
+                            "{} bij het abonnement, {} bij de relatie",
+                            theirs(own),
+                            theirs(relatie)
+                        )
+                    }
                     Debited::Unknown => "geen IBAN bij het abonnement of de relatie".words(),
                 };
                 lines.push(line(ours!("Incasso van abonnement {}", at + 1), from));
             }
+        }
+    }
+    for (which, what) in [
+        (
+            &automatisch,
+            "op automatisch factureren, verwerken en versturen: of e-Boekhouden de facturen van nu ook meteen mailt weet EB MCP niet",
+        ),
+        (
+            &twee_rekeningen,
+            "op incasso, met bij het abonnement een andere rekening dan bij de relatie: welke van de twee e-Boekhouden neemt weet EB MCP niet. Zet de goede op beide plekken: bij de relatie met relatie_wijzigen (iban), bij het abonnement in e-Boekhouden zelf",
+        ),
+    ] {
+        if !which.is_empty() {
+            let which = Words::join(which.iter().map(|at| at.words()), " en ");
+            lines.push(line("Let op", ours!("abonnement {} staat {}", which, what)));
         }
     }
     if whole.is_empty() {
@@ -4332,7 +4502,7 @@ pub fn abonnementen_factureren(
         line("Factuurdatum", dutch(datum)),
         line(
             "Boeken",
-            match (boeken, automatisch) {
+            match (boeken, !automatisch.is_empty()) {
                 (true, _) => "meteen als mutatie",
                 (false, false) => "nog niet",
                 (false, true) => "nog niet, maar van een abonnement dat op automatisch verwerken staat weet EB MCP niet of e-Boekhouden het toch doet",
@@ -6297,6 +6467,7 @@ mod tests {
         let whole: Vec<WholeAbonnement> = (1..=3)
             .map(|n| WholeAbonnement {
                 abonnement: json!({"autoVerwerk": n == 1, "rekening": if n == 3 { "NL02 ABNA 0123 4567 89" } else { "" }}),
+                sjabloon: (n != 3).then(|| json!({"cc": "", "bcc": if n == 1 { "archief@elders.example" } else { "" }})),
                 items: regel(n),
                 relatie: json!({"iban": if n == 2 { "" } else { "NL91ABNA0417164300" }, "email": "info@deeik.example", "emailFactuur": if n == 1 { "facturen@deeik.example" } else { "" }}),
             })
@@ -6326,20 +6497,28 @@ mod tests {
         );
         assert_eq!(
             said("Incasso van abonnement 3").unwrap(),
-            "«NL02ABNA0123456789» staat bij het abonnement en «NL91ABNA0417164300» bij de relatie; welke van de twee e-Boekhouden neemt weet EB MCP niet"
+            "«NL02ABNA0123456789» bij het abonnement, «NL91ABNA0417164300» bij de relatie"
         );
         // The list says of the first that mail is off, and it sends itself all the same.
         assert_eq!(
             said("Mail van abonnement 1").unwrap(),
-            "«facturen@deeik.example» (voor facturen). LET OP: dit abonnement staat op automatisch factureren, verwerken en versturen"
+            "«facturen@deeik.example» voor facturen, «info@deeik.example» algemeen, met een kopie naar «archief@elders.example» volgens het e-mailsjabloon"
         );
         assert_eq!(said("Mail van abonnement 2"), None);
         assert_eq!(
             said("Mail van abonnement 3").unwrap(),
-            "«info@deeik.example»"
+            "«info@deeik.example»; wie er een kopie krijgt is niet te zien"
         );
         assert!(said("Boeken").unwrap().starts_with("nog niet, maar"));
-        assert_eq!(said("Let op"), None);
+        let warned: Vec<String> = with_debits
+            .lines
+            .iter()
+            .filter(|line| line.label == "Let op")
+            .map(|line| line.value.to_string())
+            .collect();
+        assert_eq!(warned.len(), 2, "{warned:?}");
+        assert!(warned[0].starts_with("abonnement 1 staat op automatisch"));
+        assert!(warned[1].starts_with("abonnement 3 staat op incasso"));
         // Too many to read: then the card says what the yes is not for.
         let built = abonnementen_factureren(&args, &taken, &[], vandaag, &books()).unwrap();
         assert!(

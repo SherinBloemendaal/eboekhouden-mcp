@@ -1333,8 +1333,15 @@ impl EbMcp {
                         .unwrap_or_else(|| format!("sjabloon {id}")),
                     None => String::new(),
                 };
+                // They decide how the invoices look, whether they are booked and where they go, and were read before the hours.
+                run.deciding();
+                if this.uren_instellingen(&run).await?.1 != instellingen {
+                    return Err(Halt::Error("De factuurinstellingen voor uren veranderden terwijl EB MCP ze las. Er is niets gefactureerd; doe de aanroep opnieuw".into()));
+                }
                 let built = factureren::uren_factureren(&rows, &projecten, &instellingen, &sjabloon)?;
                 run.also("de urenregels", &json!(rows));
+                // The request has only the hours: how the invoices look and where they go is here.
+                run.also("de factuurinstellingen", &instellingen);
                 this.approve(&run, TOOL, &built, true).await?;
                 // The approval can wait for hours: the hours go out only as the user saw them.
                 let nu = this.uren_alle_rijen(&run, &filters).await?;

@@ -351,7 +351,7 @@ pub(super) fn aanmaning(
             "geen"
         },
     ));
-    // The amount of the pdf, which can be another than what is open, and the discounts on it.
+    // The amount of the pdf, which can be another than what is open, and what stands on it.
     for (post, whole) in posten.iter().zip(bijlage.unwrap_or_default()) {
         let invoice = crate::facts::invoice(whole);
         let on = crate::write::date_of(&whole["factuur"]["datum"])
@@ -370,9 +370,9 @@ pub(super) fn aanmaning(
                 on.unwrap_or_default()
             ),
         ));
-        lines.extend(crate::listed::discounts(
-            &whole["regels"],
-            &ours!(" van factuur {}", theirs(&post.factuur)),
+        lines.push(line(
+            ours!("Regels van factuur {}", theirs(&post.factuur)),
+            crate::listed::items(&whole["regels"]),
         ));
     }
     if let Some(kopie) = &kopie {
@@ -1378,6 +1378,7 @@ pub(super) fn controle_aanvraag(
 pub(super) fn controle_beoordeling(
     id: u64,
     opdracht: &Value,
+    in_lijst: Option<&Value>,
     goedkeuren: bool,
     opmerking: &str,
 ) -> Result<Built, String> {
@@ -1385,7 +1386,19 @@ pub(super) fn controle_beoordeling(
         return Err("De opmerking is langer dan 8000 tekens".into());
     }
     let periode = known(text(opdracht, "periode"));
-    let mut lines = vec![line("Periode", &periode)];
+    // Whose it is stands in no field of its own that is known here. The accountant's list may have it, so all it says of this one is told.
+    let row = in_lijst.map(|row| crate::listed::cells(row, &["id"]));
+    let row = row.filter(|row| !row.is_empty());
+    let mut lines = vec![
+        line("Opdracht", ours!("id {}", id)),
+        line(
+            "In je lijst van klanten",
+            row.unwrap_or_else(|| {
+                "onbekend: EB MCP vindt deze opdracht niet in die lijst, dus van welke klant hij is weet EB MCP niet".words()
+            }),
+        ),
+        line("Periode", &periode),
+    ];
     let datum = text(opdracht, "datum");
     if !datum.is_empty() {
         lines.push(line("Aangevraagd op", moment(&datum)));

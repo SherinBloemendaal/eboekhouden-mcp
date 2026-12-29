@@ -136,7 +136,7 @@ impl EbMcp {
                 Debited::From(iban) => iban,
                 Debited::Either { own, relatie } => {
                     return Err(format!(
-                        "Bij factuur {} staat rekening {} en bij de relatie {}. Van welke van de twee e-Boekhouden incasseert is niet te laten zien, dus er is geen incassobestand gemaakt. Zet ze gelijk, of maak het bestand in e-Boekhouden zelf.",
+                        "Bij factuur {} staat rekening {} en bij de relatie {}. Van welke van de twee e-Boekhouden incasseert is niet te laten zien, dus er is geen incassobestand gemaakt. Zet de goede op beide plekken: bij de relatie kan dat met relatie_wijzigen (iban), bij de factuur in e-Boekhouden zelf.",
                         theirs(&nummer),
                         theirs(own),
                         theirs(relatie)
@@ -203,7 +203,11 @@ impl EbMcp {
             run.also("de relatie", &relatie);
             // Only of what goes along.
             if pdf {
-                built.lines.extend(crate::listed::discounts(&regels, &Words::default()));
+                built.lines.push(line(
+                    "Totaal incl. btw",
+                    crate::write::totaal_of_onbekend(&offerte, "totaalIncl"),
+                ));
+                built.lines.extend(crate::listed::lines(&regels));
             }
             this.approve(&run, TOOL, &built, true).await?;
             let sent = this
@@ -702,7 +706,7 @@ impl EbMcp {
                         // The bank collects on the day in the file. Whether e-Boekhouden may move it is not known, and the file waits for the user.
                         let days = crate::sepa::other_days(&bytes, &dashed(uitvoer));
                         if days.as_ref().is_none_or(|days| !days.is_empty()) {
-                            let is = days.map_or_else(|| "geen datum".to_owned(), |days| theirs(days.join(", ")).to_string());
+                            let is = days.map_or_else(|| "niet overal een datum".to_owned(), |days| theirs(days.join(", ")).to_string());
                             done["let_op"] = json!(format!(
                                 "In het bestand staat {is} als dag van incasso, en niet {}. Kijk dat na voor je het bij de bank aanbiedt.",
                                 dutch(uitvoer)
@@ -758,7 +762,7 @@ impl EbMcp {
             // The request names only the id of the invoice: the invoice itself is part of what is approved.
             let whole = this.whole_invoice(&run, args.id).await?;
             run.also_factuur("", &whole);
-            built.lines.extend(crate::listed::discounts(&whole["regels"], &Words::default()));
+            built.lines.extend(crate::listed::lines(&whole["regels"]));
             this.approve(&run, TOOL, &built, true).await?;
             // An invoice goes over Peppol once: it may have gone while the approval waited.
             let verstuurd = this.fetch(&run, &format!("factuur/haspeppolverzending/{}", args.id), Vec::new()).await?;
@@ -837,7 +841,7 @@ impl EbMcp {
                 run.concerns(MAILS_INVOICE, o.factuur_id, &format!("factuur {}", o.nummer));
                 let factuur = this.whole_invoice(&run, o.factuur_id).await?;
                 run.also_factuur(&format!(" van {}", o.nummer), &factuur);
-                built.lines.extend(crate::listed::discounts(&factuur["regels"], &ours!(" van factuur {}", theirs(&o.nummer))));
+                built.lines.push(line(ours!("Regels van factuur {}", theirs(&o.nummer)), crate::listed::items(&factuur["regels"])));
                 facturen.push(factuur);
             }
             this.approve(&run, TOOL, &built, true).await?;

@@ -95,16 +95,19 @@ pub fn debited(record: &Value, relatie: &Value) -> Debited {
     }
 }
 
-/// The days a direct debit file asks the bank to collect on that are not this one (`2026-12-30`). None when it cannot be read or names no day.
+/// The days a direct debit file asks the bank to collect on that are not this one (`2026-12-30`). None when it cannot be read or a batch names no day.
 pub fn other_days(bytes: &[u8], day: &str) -> Option<Vec<String>> {
     let text = String::from_utf8_lossy(bytes);
     let xml = roxmltree::Document::parse(text.trim_start_matches('\u{feff}')).ok()?;
-    let mut days: Vec<String> = xml
-        .descendants()
-        .filter(|n| n.tag_name().name() == "ReqdColltnDt")
+    let all = |name: &'static str| {
+        xml.descendants()
+            .filter(move |n| n.tag_name().name() == name)
+    };
+    let mut days: Vec<String> = all("ReqdColltnDt")
         .map(|n| n.text().unwrap_or_default().trim().to_owned())
         .collect();
-    if days.is_empty() {
+    // Each batch has its own.
+    if days.is_empty() || days.len() != all("PmtInf").count() {
         return None;
     }
     days.retain(|one| one != day);
@@ -383,6 +386,7 @@ mod tests {
             Some(vec!["2027-01-02".to_owned()])
         );
         assert_eq!(days("<PmtInf/>"), None);
+        assert_eq!(days(&(batch("2026-12-30", "") + "<PmtInf/>")), None);
         assert_eq!(other_days(b"no file", "2026-12-30"), None);
     }
 

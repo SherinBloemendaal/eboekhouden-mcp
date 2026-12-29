@@ -147,8 +147,12 @@ not the same. It asks the real books, so it is run by the owner or with the owne
 compares invoices:
 
 ```sh
-scripts/fields-that-change.py --invoice <id from facturen> --env-file ~/.eb-mcp/server.env --account "Test B.V."
+scripts/fields-that-change.py --invoice <id from facturen> --env-file ~/.eb-mcp/server.env --account "Test B.V." \
+  --reminder <id> --subscription <id> --quote <id> --mail-template <id> --hours
 ```
+
+The second line is for the other things a yes counts for: the template of a reminder, a subscription, a quote, an e-mail template and the settings by which
+hours are invoiced. Leave out what the company does not have.
 
 ### The gap that stays
 
@@ -166,6 +170,15 @@ as it takes to read them all. A reminder that takes the invoices along reads eac
 `uren_bij_factuur` reads the prices of the hours and the invoice last. Everything else that takes several requests is looked at once, before the first.
 
 The 10 seconds hold for each mail of `facturen_mailen`, not only for the first.
+
+**Who gets it stands in the words, also when nobody is asked later.** A change of a subscription that sends its own invoices says so, with the
+addresses of the relatie and the sender, copies and subject of its e-mail template, and its yes counts for those: when the invoices go out nobody is asked.
+Which of two addresses e-Boekhouden takes then, and that it uses the copies of the template, is not seen: the words say where each comes from. A user who may
+not see the relatie or the template hears that it is not known. `controleopdracht_beoordelen` names the client from the accountant's own list, all that the
+list says of it, since which column has the name is not seen either.
+
+Mails with invoices, reminders with invoices, a quote and Peppol name every line of what goes along (`core/src/listed.rs`). One mail has the lines beside the
+words, in its facts. An invoice with very many long lines does not fit in a question of the client; on a server without a window that one has to be sent from e-Boekhouden itself.
 
 **The payment file itself is made by e-Boekhouden.** EB MCP fetches it and compares what goes to each IBAN, in whole cents, and the
 account it is paid from, with what was shown. When it is something else, or the file cannot be read, it is not
