@@ -23,6 +23,7 @@ def books():
         "factuur": {"factuur": {"id": 12, "relatieId": 3, "totaal": 1284.29, "gelezenOp": "10:00", "Jan de Vries": 1},
                     "regels": [{"prijs": 10.5, "volgorde": 1}, {"prijs": 20.5, "volgorde": 2}]},
         "relatie": {"id": 3, "bedrijf": "Houthandel De Eik", "laatstGezien": None},
+        "sjabloon": {"sjabloon": {"id": 5, "naam": "Eerste", "keren": 1}},
         "bankregels": {"data": [{"id": 7, "mutBedrag": -2.0}, {"id": 8, "mutBedrag": 5.0}]},
     }
 
@@ -55,7 +56,7 @@ class FakeServer:
         self.http = HTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=self.http.serve_forever, daemon=True).start()
 
-    def run(self, between=lambda: None):
+    def run(self, between=lambda: None, more=()):
         with tempfile.NamedTemporaryFile("w", suffix=".env") as env:
             env.write(f"# instellingen\nEB_MCP_TOKEN={TOKEN}\nEB_MCP_LISTEN=127.0.0.1:{self.http.server_port}\n")
             env.flush()
@@ -67,13 +68,21 @@ class FakeServer:
 
             with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
                 status = fields.main(
-                    ["--invoice", "12", "--env-file", env.name, "--account", "Studio Noord", "--minutes", "3"], wait)
+                    ["--invoice", "12", "--env-file", env.name, "--account", "Studio Noord", "--minutes", "3", *more], wait)
         self.http.shutdown()
         self.http.server_close()
         return status, said.getvalue(), waited
 
 
 class FieldsThatChange(unittest.TestCase):
+    def test_looks_at_the_template_of_a_reminder_when_asked(self):
+        for more, is_there in (((), False), (("--reminder", "5"), True)):
+            fake = FakeServer(books())
+            status, said, _ = fake.run(lambda: fake.books["sjabloon"]["sjabloon"].update(keren=2), more)
+            self.assertEqual((status, "aanmaansjabloon.keren" in said), (int(is_there), is_there), said)
+            asked = [arguments for name, arguments in fake.called if name == "sjabloon"]
+            self.assertEqual(asked, [{"soort": "aanmaan", "id": 5, "account": "Studio Noord"}] * 2 * is_there)
+
     def test_names_the_fields_and_never_a_value(self):
         fake = FakeServer(books())
 

@@ -103,7 +103,10 @@ fn a_reminder_names_template_recipients_and_amounts() {
         )],
         &sjabloon(),
         Some(" boekhouding@studio.example "),
-        true,
+        Some(&[
+            json!({"factuur": {"nummer": "F001", "totaal": 121.0, "datum": {"day": 1, "month": 9, "year": 2026}}, "regels": []}),
+            json!({"factuur": {"nummer": "F002", "totaal": 0}, "regels": [{"korting": 10}]}),
+        ]),
     )
     .unwrap();
     assert_eq!(
@@ -147,6 +150,18 @@ fn a_reminder_names_template_recipients_and_amounts() {
     );
     assert_eq!(label(&built, "Totaal openstaand"), Some("€ 150,00"));
     assert_eq!(
+        label(&built, "Pdf van factuur «F001»"),
+        Some("«Bakkerij Jansen», totaal 121,00, van 01-09-2026")
+    );
+    assert_eq!(
+        label(&built, "Pdf van factuur «F002»"),
+        Some("«Bakkerij Jansen», totaal onbekend: e-Boekhouden geeft geen bedrag")
+    );
+    assert_eq!(
+        label(&built, "Korting op regel 1 van factuur «F002»"),
+        Some("10%")
+    );
+    assert_eq!(
         label(&built, "Bijlage"),
         Some("de facturen als pdf; e-Boekhouden maakt die pas op het moment van versturen")
     );
@@ -161,7 +176,7 @@ fn a_reminder_names_template_recipients_and_amounts() {
         &[ontvanger(7, "", "info@jansen.example")],
         &sjabloon(),
         None,
-        false,
+        None,
     )
     .unwrap();
     assert_eq!(
@@ -176,7 +191,7 @@ fn a_reminder_names_template_recipients_and_amounts() {
 #[test]
 fn a_reminder_without_address_or_debt_is_refused() {
     let posten = [post("F001", 7, 100.0)];
-    let none = aanmaning(&posten, &[ontvanger(7, "", "")], &sjabloon(), None, false).unwrap_err();
+    let none = aanmaning(&posten, &[ontvanger(7, "", "")], &sjabloon(), None, None).unwrap_err();
     assert!(
         none.contains("Geen van deze relaties heeft een e-mailadres"),
         "{none}"
@@ -186,7 +201,7 @@ fn a_reminder_without_address_or_debt_is_refused() {
         &[ontvanger(7, "", "a@b.nl")],
         &sjabloon(),
         Some("geen adres"),
-        false,
+        None,
     )
     .unwrap_err();
     assert!(bad_copy.contains("kopie-adres"), "{bad_copy}");
@@ -195,7 +210,7 @@ fn a_reminder_without_address_or_debt_is_refused() {
         &[ontvanger(7, "", "a@b.nl")],
         &sjabloon(),
         None,
-        false,
+        None,
     )
     .unwrap_err();
     assert!(paid.contains("niet meer te ontvangen"), "{paid}");
@@ -207,7 +222,7 @@ fn a_reminder_without_address_or_debt_is_refused() {
         &[ontvanger(7, "", "a@b.nl"), other],
         &sjabloon(),
         None,
-        false,
+        None,
     )
     .unwrap();
     assert!(

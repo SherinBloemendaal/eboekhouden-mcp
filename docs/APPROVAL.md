@@ -161,7 +161,7 @@ The 10 seconds count from the first of the reads that decide (the invoice of a m
 
 Of `facturen_mailen` the mails go one by one, and each invoice, the first one too, is read once more right before its own mail.
 Of `betaalbestand_maken` and `aanmaning_versturen` the open amounts are read once more after the last relatie; with many relaties the first IBANs and addresses are as old
-as it takes to read them all. Everything else that takes several requests is looked at once, before the first.
+as it takes to read them all. A reminder that takes the invoices along reads each of them after that, and the 10 seconds count from the open amounts on. So at most five go at once. Everything else that takes several requests is looked at once, before the first.
 
 The 10 seconds hold for each mail of `facturen_mailen`, not only for the first.
 

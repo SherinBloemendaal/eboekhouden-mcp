@@ -55,6 +55,8 @@ mod kept;
 mod owner;
 /// What Gideon shows beside a proposal: where a warning leads to, how it can be approved, and what was booked before.
 mod past;
+/// The invoices that go along with a reminder.
+mod reminder;
 /// The same over the socket for the owner.
 mod socket;
 /// The server and the app as they really start.
