@@ -351,3 +351,24 @@ async fn an_invoice_on_a_later_page_is_found() {
     );
     assert!(words.contains("Pdf van factuur «F002»"), "{words}");
 }
+
+/// The list was read to find the invoices, and has the total of one that has none itself.
+#[tokio::test]
+async fn the_total_of_a_pdf_can_come_from_the_list() {
+    let fake = with_reminders(&["F001"]).await;
+    let mut answers = fake.answers.lock().unwrap().clone();
+    answers.get_mut("GET factuur/21").unwrap()["totaal"] = json!(0);
+    let list = answers.get_mut("GET factuur/normaal/gridtable").unwrap();
+    for (at, total) in [(0, 1.0), (1, 345.67), (2, 2.0)] {
+        list["data"][at][6] = json!(total);
+    }
+    *fake.answers.lock().unwrap() = answers;
+    let call = reminder(&["F001"], true);
+    let id = fake.talk().await.call(REMINDER, call).await.id();
+    let lines = fake.state.approvals.get(id).unwrap().record.proposal.lines;
+    let pdf = lines
+        .iter()
+        .find(|line| line.label == "Pdf van factuur «F001»");
+    let said = pdf.unwrap().value.to_string();
+    assert!(said.contains("totaal 345,67"), "{said}");
+}

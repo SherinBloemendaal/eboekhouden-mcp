@@ -4346,7 +4346,11 @@ impl EbMcp {
     /// The id of each invoice that is named by its number and its relatie, for a request that lets e-Boekhouden look it up, as an open post
     /// does. The list knows no relatie by its id, so where more have the number the invoice itself says whose it is. One that is not there, or
     /// that two have, is an error: what goes out cannot be said then.
-    async fn factuur_ids(&self, run: &Run, wanted: &[(String, u64)]) -> Result<Vec<u64>, String> {
+    async fn factuur_ids(
+        &self,
+        run: &Run,
+        wanted: &[(String, u64)],
+    ) -> Result<Vec<(u64, Value)>, String> {
         let numbers: Vec<&str> = wanted.iter().map(|(nummer, _)| nummer.as_str()).collect();
         let found = self.factuur_ids_of(run, &numbers).await?;
         let named = |which: &dyn Fn(usize) -> bool| -> String {
@@ -4368,7 +4372,7 @@ impl EbMcp {
         let mut ids = Vec::with_capacity(wanted.len());
         for ((nummer, relatie), all) in wanted.iter().zip(&found) {
             let mut mine = Vec::new();
-            for id in all {
+            for (id, row) in all {
                 if all.len() == 1
                     || self
                         .fetch(run, &format!("factuur/{id}"), Vec::new())
@@ -4376,11 +4380,11 @@ impl EbMcp {
                         .as_u64()
                         == Some(*relatie)
                 {
-                    mine.push(*id);
+                    mine.push((*id, row));
                 }
             }
             match mine[..] {
-                [one] => ids.push(one),
+                [(id, row)] => ids.push((id, row.clone())),
                 _ => {
                     return Err(format!(
                         "Bij factuur {} van relatie {relatie} vindt EB MCP {} verkoopfacturen in e-Boekhouden, dus welke pdf er meegaat is niet te laten zien. {ALONE}",
@@ -4393,13 +4397,13 @@ impl EbMcp {
         Ok(ids)
     }
 
-    /// The ids of the invoices with each of these numbers.
+    /// The ids of the invoices with each of these numbers, each with its row.
     async fn factuur_ids_of(
         &self,
         run: &Run,
         numbers: &[&str],
-    ) -> Result<Vec<std::collections::BTreeSet<u64>>, String> {
-        let mut found: Vec<std::collections::BTreeSet<u64>> =
+    ) -> Result<Vec<std::collections::BTreeMap<u64, Value>>, String> {
+        let mut found: Vec<std::collections::BTreeMap<u64, Value>> =
             vec![Default::default(); numbers.len()];
         self.factuur_pages(run, |page| {
             for row in page["data"].as_array().map_or(&[][..], Vec::as_slice) {
@@ -4407,7 +4411,7 @@ impl EbMcp {
                 for (nummer, ids) in numbers.iter().zip(&mut found) {
                     // As the open posten are looked up here, and it is not known how e-Boekhouden does: two that differ only in case are two.
                     if number.eq_ignore_ascii_case(nummer.trim()) {
-                        ids.extend(row["id"].as_u64());
+                        ids.extend(row["id"].as_u64().map(|id| (id, row.clone())));
                     }
                 }
             }
@@ -4424,23 +4428,16 @@ impl EbMcp {
         run: &Run,
         mut seen: impl FnMut(&Value) -> bool,
     ) -> Result<(), String> {
-        const PAGE: u64 = 2000;
         /// 40.000 invoices, for a third of the calls of a minute.
         const PAGES: u32 = 20;
         let mut offset = 0;
         for _ in 0..PAGES {
-            let query = vec![
-                ("offset".to_owned(), offset.to_string()),
-                ("limit".to_owned(), PAGE.to_string()),
-                ("orderBy".to_owned(), String::new()),
-                ("sortDirection".to_owned(), String::new()),
-            ];
-            let page = named_rows(self.fetch(run, "factuur/normaal/gridtable", query).await?);
+            let page = self.factuur_page(run, offset).await?;
             let rows = page["data"].as_array().map_or(0, Vec::len) as u64;
             offset += rows;
             // Without a count a full page can have one after it.
             let total = page["rowCount"].as_u64();
-            if seen(&page) || rows == 0 || total.map_or(rows < PAGE, |total| offset >= total) {
+            if seen(&page) || rows == 0 || total.map_or(rows < FACTUREN, |total| offset >= total) {
                 return Ok(());
             }
         }
@@ -4469,6 +4466,52 @@ impl EbMcp {
         Ok(None)
     }
 
+    async fn factuur_page(&self, run: &Run, offset: u64) -> Result<Value, String> {
+        let query = vec![
+            ("offset".to_owned(), offset.to_string()),
+            ("limit".to_owned(), FACTUREN.to_string()),
+            ("orderBy".to_owned(), String::new()),
+            ("sortDirection".to_owned(), String::new()),
+        ];
+        let page = self.fetch(run, "factuur/normaal/gridtable", query).await?;
+        Ok(named_rows(page))
+    }
+
+    /// The rows of these invoices in the list, by their id: it has a total where the invoice itself has none (`facts::total`). One call, and one
+    /// more for the end of a list that is longer: which way it is sorted is not seen, and no way to ask for another is known, so the newest
+    /// invoices are in the first or in the last of it. Of one in between, or when the list cannot be read, there is none and the total is not
+    /// known. That stops nothing. Before `Run::deciding`: it says how much an invoice is, and does not decide what goes out.
+    async fn factuur_rijen(&self, run: &Run, ids: &[u64]) -> HashMap<u64, Value> {
+        if ids.is_empty() {
+            return HashMap::new();
+        }
+        let mut found = HashMap::new();
+        let mut offset = 0;
+        loop {
+            // Watched apart: that this one cannot be read is no reason to hold back what a yes was given for (`still_as_shown`).
+            let page = crate::ebapi::watching(Arc::default(), self.factuur_page(run, offset));
+            let page = page.await.unwrap_or_default();
+            let row = |id: &u64| Some((*id, row_with_id(&page, *id)?.clone()));
+            found.extend(ids.iter().filter_map(row));
+            let last = page["rowCount"]
+                .as_u64()
+                .unwrap_or(0)
+                .saturating_sub(FACTUREN);
+            if offset > 0 || last == 0 || ids.iter().all(|id| found.contains_key(id)) {
+                return found;
+            }
+            offset = last;
+        }
+    }
+
+    /// The same for one, and only when the invoice has no total.
+    async fn factuur_rij(&self, run: &Run, factuur: &Value, id: u64) -> Option<Value> {
+        match facts::total_of(factuur) {
+            Some(_) => None,
+            None => self.factuur_rijen(run, &[id]).await.remove(&id),
+        }
+    }
+
     /// Every row of a list, page by page, as named rows.
     async fn all_rows_of(&self, run: &Run, path: &str) -> Result<Value, String> {
         /// Far more than an administration has of anything this is used for.
@@ -4495,6 +4538,9 @@ impl EbMcp {
         ))
     }
 }
+
+/// How many invoices e-Boekhouden's own page asks for at once.
+const FACTUREN: u64 = 2000;
 
 /// The row with this id in a page of named rows.
 fn row_with_id(page: &Value, id: u64) -> Option<&Value> {
@@ -7039,23 +7085,29 @@ impl EbMcp {
             args,
             "Factuur verwijderd",
             move |this, run, args| async move {
+                let first = this
+                    .fetch(&run, &format!("factuur/{}", args.id), Vec::new())
+                    .await?;
+                let van = first["relatieId"].as_u64().unwrap_or(0);
+                let namen = this.relatie_namen(&run, &[van], &[van]).await?;
+                let rij = this.factuur_rij(&run, &first, args.id).await;
                 run.deciding();
                 let (now, items) = this.with_items(&run, "factuur", args.id).await?;
+                let van = now["relatieId"].as_u64().unwrap_or(0);
                 let nummer = now
                     .get("nummer")
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_owned();
-                let relatie = this.relatie_van(&run, &now).await?;
                 let built = Built {
                     body: Value::Null,
                     title: ours!("Factuur {} verwijderen", theirs(&nummer)),
                     lines: vec![
                         line("Factuur", theirs(&nummer)),
-                        line("Relatie", relatie),
+                        line("Relatie", write::relatie_label(van, namen.get(&van))),
                         line(
                             "Totaal incl. btw",
-                            write::totaal_of_onbekend(&now, "totaal"),
+                            write::bedrag_of_onbekend(facts::total(&now, &items, rij.as_ref())),
                         ),
                         line(
                             "Gevolg",
@@ -7767,12 +7819,13 @@ impl EbMcp {
             let letter = message_lines("Bericht", &body)?;
             // The mail names only the id of the invoice, and e-Boekhouden makes the pdf while it sends. So the
             // invoice itself is part of what is approved; it is read last, right before it goes out.
+            let row = this.factuur_rij(&run, &factuur, args.id).await;
             let whole = this.whole_invoice(&run, args.id).await?;
             run.also_factuur("", &whole);
-            let invoice = facts::invoice(&whole);
+            let invoice = facts::invoice(&whole, row.as_ref());
             lines.push(line(
                 "Totaal van de factuur",
-                invoice.total.map_or("onbekend: e-Boekhouden geeft geen bedrag".words(), |total| crate::statement::euro(total.0)),
+                write::bedrag_of_onbekend(invoice.total),
             ));
             let discounts = crate::listed::discounts(&whole["regels"]);
             lines.extend(discounts.iter().cloned());

@@ -288,7 +288,7 @@ pub(super) fn aanmaning(
     ontvangers: &[Ontvanger],
     sjabloon: &Aanmaansjabloon,
     kopie: Option<&str>,
-    bijlage: Option<&[Value]>,
+    bijlage: Option<&[(Value, Value)]>,
 ) -> Result<Built, String> {
     let kopie = match kopie.map(str::trim).filter(|k| !k.is_empty()) {
         Some(kopie) if kopie.chars().count() > 200 => {
@@ -352,8 +352,8 @@ pub(super) fn aanmaning(
         },
     ));
     // The amount of the pdf, which can be another than what is open, and what stands on it.
-    for (post, whole) in posten.iter().zip(bijlage.unwrap_or_default()) {
-        let invoice = crate::facts::invoice(whole);
+    for (post, (whole, row)) in posten.iter().zip(bijlage.unwrap_or_default()) {
+        let invoice = crate::facts::invoice(whole, Some(row));
         let on = crate::write::date_of(&whole["factuur"]["datum"])
             .map(|day| ours!(", van {}", crate::write::dutch(day)));
         let total = invoice.total.map_or(

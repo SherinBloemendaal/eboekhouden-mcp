@@ -849,7 +849,8 @@ fn an_incasso_file_lists_every_invoice_and_uses_the_settings_as_they_are() {
 #[test]
 fn peppol_goes_once_and_only_to_a_relatie_with_a_peppol_id() {
     let factuur = json!({"id": 12, "nummer": "F00012", "relatieId": 3, "totaal": 121.0});
-    let built = peppol_plan(12, &factuur, &relatie(), &json!(false)).unwrap();
+    let to = peppol_id(&factuur, &relatie(), &json!(false)).unwrap();
+    let built = peppol_plan(12, &factuur, Some(Cents(12_100)), &relatie(), &to);
     assert_eq!(built.body, json!(12));
     assert_eq!(
         built.title,
@@ -861,21 +862,9 @@ fn peppol_goes_once_and_only_to_a_relatie_with_a_peppol_id() {
             .iter()
             .any(|l| l.label == "Aan" && l.value == "«Studio Noord» (Peppol-ID «0106:12345678»)")
     );
-    assert!(
-        peppol_plan(12, &factuur, &relatie(), &json!(true))
-            .unwrap_err()
-            .contains("maar één keer")
-    );
-    assert!(
-        peppol_plan(
-            12,
-            &factuur,
-            &json!({"bedrijf": "Bakkerij Oost"}),
-            &json!(false)
-        )
-        .unwrap_err()
-        .contains("geen Peppol-ID")
-    );
+    let no = |relatie: Value, sent: bool| peppol_id(&factuur, &relatie, &json!(sent)).unwrap_err();
+    assert!(no(relatie(), true).contains("maar één keer"));
+    assert!(no(json!({"bedrijf": "Bakkerij Oost"}), false).contains("geen Peppol-ID"));
 }
 
 fn eigen(

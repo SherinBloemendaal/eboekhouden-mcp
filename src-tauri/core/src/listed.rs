@@ -234,6 +234,19 @@ pub fn has_discount(item: &Value) -> bool {
     discount(item).is_some()
 }
 
+/// The discount on a line in percent, 0 when there is none. `None` when it is an amount or no number.
+pub fn percentage(item: &Value) -> Option<f64> {
+    if !has_discount(item) {
+        return Some(0.0);
+    }
+    let much = match &item["korting"] {
+        Value::Number(much) => much.as_f64(),
+        Value::String(text) => text.trim().replace(',', ".").parse().ok(),
+        _ => None,
+    };
+    much.filter(|_| in_percent(item))
+}
+
 /// "10%" or "15,00". `None` when there is none. What is no number is said as e-Boekhouden has it.
 fn discount(item: &Value) -> Option<Words> {
     let much = match &item["korting"] {

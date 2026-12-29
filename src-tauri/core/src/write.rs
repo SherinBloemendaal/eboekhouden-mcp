@@ -4334,11 +4334,14 @@ pub fn relatie_label(id: u64, naam: Option<&String>) -> Words {
 
 /// A total as e-Boekhouden gives it, in a field of this name. It writes 0 where it has none, so a 0 says nothing.
 pub fn totaal_of_onbekend(record: &Value, key: &str) -> Words {
-    Cents::of(&record[key])
-        .filter(|total| total.0 != 0)
-        .map_or("onbekend: e-Boekhouden geeft geen bedrag".words(), |t| {
-            crate::statement::euro(t.0)
-        })
+    bedrag_of_onbekend(Cents::of(&record[key]).filter(|total| total.0 != 0))
+}
+
+pub fn bedrag_of_onbekend(total: Option<Cents>) -> Words {
+    total.map_or(
+        "onbekend: e-Boekhouden geeft geen bedrag".words(),
+        |total| crate::statement::euro(total.0),
+    )
 }
 
 /// What there is to see of a record that something else points to.
