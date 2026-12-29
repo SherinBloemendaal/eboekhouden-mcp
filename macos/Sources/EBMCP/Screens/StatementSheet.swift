@@ -25,13 +25,17 @@ struct StatementSheet: View {
     let close: () -> Void
 
     @State private var view: StatementView?
+    /// Why a change made here was not done, until the next one.
     @State private var error: String?
+    /// Why the sheet could not be read, and how often the user asked to try that again.
+    @State private var unread: String?
+    @State private var tries = 0
     /// The edit on its way to the core: the controls wait, and no second edit starts.
     @State private var saving = false
     /// It became another version under the sheet, by something else than a change made here.
     @State private var changed = false
-    /// The last change here made the version that is shown now.
-    @State private var own = false
+    /// The version the last change here made.
+    @State private var own: UInt64?
     @State private var desk = AnswerDesk()
     @State private var tab: StatementTexts.Tab = .all
     @State private var query = ""
@@ -53,19 +57,16 @@ struct StatementSheet: View {
     }
     /// The version that has to be read: the first, or one that came under the sheet. Nothing while a change made here is on its way,
     /// for that makes a version as well.
-    private var unread: UInt64? {
+    private var reading: Reading? {
         guard !saving, view == nil || shown == nil else { return nil }
-        return proposal.revision
+        return Reading(revision: proposal.revision, tries: tries)
     }
+    private struct Reading: Hashable { let revision: UInt64, tries: Int }
 
     var body: some View {
         VStack(spacing: 0) {
             header
             Divider()
-            if changed || !ApprovalTexts.warnings(proposal).isEmpty {
-                warnings
-                Divider()
-            }
             ZStack {
                 if let view {
                     HStack(spacing: 0) {
@@ -74,8 +75,8 @@ struct StatementSheet: View {
                         main(view)
                     }
                     .transition(.opacity)
-                } else if let error {
-                    Note(text: error, tone: .bad).padding(20).frame(maxHeight: .infinity, alignment: .top).transition(.opacity)
+                } else if unread != nil {
+                    Color.clear.transition(.opacity)
                 } else {
                     ProgressView("Afschrift laden…").frame(maxWidth: .infinity, maxHeight: .infinity).transition(.opacity)
                 }
@@ -83,6 +84,11 @@ struct StatementSheet: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .animation(.easeOut(duration: 0.2), value: view == nil)
             Divider()
+            // Above the answers, so nothing in the list moves under a click when it comes.
+            if unread != nil || changed || !ApprovalTexts.warnings(proposal).isEmpty {
+                warnings
+                Divider()
+            }
             footer
         }
         .sheetSize(Self.size)
@@ -98,11 +104,13 @@ struct StatementSheet: View {
         .onChange(of: adding) { _, open in if !open, returning { Task { await ReturnBox.cursorToEnd(of: remark) } } }
         .onChange(of: tab) { drawn = StatementTexts.page }
         .onChange(of: query) { drawn = StatementTexts.page }
-        .task(id: unread) { if unread != nil { await read() } }
+        .task(id: reading) { if reading != nil { await read() } }
         .onChange(of: shown, initial: true) { _, now in
-            desk.show(now, own: own)
-            own = false
+            // While a change made here is on its way, the queue can be a step ahead of the sheet. There is no answer then (`shown`).
+            guard now != nil || !saving else { return }
+            desk.show(now, own: now != nil && now?.revision == own)
         }
+        .inSight(for: desk)
     }
 
     private func read() async {
@@ -112,22 +120,31 @@ struct StatementSheet: View {
             if view != nil {
                 changed = true
                 AccessibilityNotification.Announcement(ApprovalTexts.cameToStand(proposal, before: proposal.shown)).post()
-                // What was being made was for the sheet as it was: its columns can be others now.
-                adding = false
             }
             view = loaded
-            start = Int(loaded.mapping.start)
-            error = nil
+            // What he is typing stays, here and in a rule being made: it only counts once he is done with it.
+            if !startFocused { start = Int(loaded.mapping.start) }
+            unread = nil
         } catch {
-            self.error = message(of: error)
+            guard !Task.isCancelled else { return }
+            unread = message(of: error)
         }
     }
 
-    /// Above everything else, for what the proposal warns of stands on the page behind this sheet.
+    /// What the proposal warns of stands on the page behind this sheet, so it is here as well.
     private var warnings: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
-                if changed {
+                if let unread {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("Het afschrift is niet gelezen. \(unread)").fontWeight(.semibold).fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        Button("Opnieuw proberen") {
+                            self.unread = nil
+                            tries += 1
+                        }
+                    }
+                } else if changed {
                     Text("Dit voorstel is veranderd terwijl je het bekeek. Hieronder staat hoe het nu is.").fontWeight(.semibold)
                 }
                 WarningLines(proposal: proposal)
@@ -190,7 +207,7 @@ struct StatementSheet: View {
                 }
                 Spacer()
                 Button(role: .destructive) { answer(false) } label: { BusyLabel(title: "Weigeren", busy: busy == .refuse) }
-                    .answers(desk, unless: busy != nil)
+                    .answers(desk, unless: busy != nil || shown == nil)
                 Button {
                     guard let shown, desk.takes(shown) else { return }
                     adding = false
@@ -198,13 +215,13 @@ struct StatementSheet: View {
                 } label: {
                     Label("Terug naar \(client)", systemImage: "arrowshape.turn.up.left")
                 }
-                .answers(desk, unless: busy != nil || returning)
+                .answers(desk, unless: busy != nil || shown == nil || returning)
                 Button { answer(true) } label: {
                     BusyLabel(title: "Inlezen (\(view?.totals.included ?? 0))", busy: busy == .approve)
                 }
                 .buttonStyle(.borderedProminent)
                 // As Goedkeuren in the queue: who is writing what has to be done otherwise does not read it in as it is.
-                .answers(desk, unless: busy != nil || saving || returning || view == nil || view?.totals.included == 0)
+                .answers(desk, unless: busy != nil || saving || shown == nil || returning || view?.totals.included == 0)
             }
             .controlSize(.large)
         }
@@ -470,7 +487,7 @@ struct StatementSheet: View {
         Task {
             do {
                 let next = try await app.editStatement(proposal.id, revision: view.revision, change)
-                own = true
+                own = next.revision
                 self.view = next
                 start = Int(next.mapping.start)
                 done?()

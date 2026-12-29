@@ -33,6 +33,8 @@ public struct AnswerGate: Equatable, Sendable {
     public private(set) var shown: Shown?
     /// From when a press counts. Nothing as long as it is not in sight.
     public private(set) var opens: TimeInterval?
+    /// From when a press counted for the version an own change was made on.
+    private var earlier: TimeInterval?
 
     public init() {}
 
@@ -40,21 +42,30 @@ public struct AnswerGate: Equatable, Sendable {
     public static func wait(doubleClick: TimeInterval) -> TimeInterval { max(doubleClick, 0.2) + 0.25 }
 
     /// Something else is to stand there, or nothing: closed, until it is in sight. Says whether it is something else.
+    ///
+    /// `own`: it is another version by a change the user made right there, so nothing new to read. It opens once it is in
+    /// sight, and not before the one before would have.
     @discardableResult
-    public mutating func show(_ next: Shown?) -> Bool {
+    public mutating func show(_ next: Shown?, own: Bool = false) -> Bool {
         guard next != shown else { return false }
+        earlier = own && next?.id == shown?.id ? opens ?? earlier : nil
         shown = next
         opens = nil
         return true
     }
 
     /// The same is there, and was covered: closed again, until it is in sight.
-    public mutating func cover() { opens = nil }
+    public mutating func cover() { (opens, earlier) = (nil, nil) }
 
-    /// It is drawn, since `now`. `wait`: how long from then no press counts.
+    /// It went out of sight. What was open stays so, for it was seen; what was not begins again when it is back.
+    public mutating func hide(at now: TimeInterval) {
+        if !isOpen(at: now) { cover() }
+    }
+
+    /// It is drawn, since `now`. `wait`: how long from then no press counts, but for an own change.
     public mutating func seen(_ what: Shown, at now: TimeInterval, wait: TimeInterval) {
         guard what == shown, opens == nil else { return }
-        opens = now + wait
+        opens = earlier.map { max($0, now) } ?? now + wait
     }
 
     public func isOpen(at now: TimeInterval) -> Bool { opens.map { now >= $0 } ?? false }

@@ -72,6 +72,9 @@ struct QueuePane: View {
     @State private var checking: UInt64?
     /// The answers below the chosen proposal wait a moment when another one comes to stand there.
     @State private var desk = AnswerDesk()
+    /// Alles weigeren waits as well when the list became another one. `turn` counts how often it did.
+    @State private var listDesk = AnswerDesk()
+    @State private var turn: UInt64 = 0
 
     enum Busy { case approve, refuse, giveBack }
 
@@ -89,6 +92,7 @@ struct QueuePane: View {
 
     private var queue: [Proposal] { app.approvals }
     private var chosen: Proposal? { queue.first { $0.id == current } }
+    private var wholeList: AnswerGate.Shown { .init(id: 0, revision: turn) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -143,7 +147,7 @@ struct QueuePane: View {
             if !queue.isEmpty {
                 ToolbarItemGroup {
                     Button(role: .destructive) { refuseAll() } label: { BusyLabel(title: "Alles weigeren", busy: bulk == .refuse, inToolbar: true) }
-                        .disabled(bulk != nil)
+                        .answers(listDesk, unless: bulk != nil)
                     // Its question approves on Return, the one that is being sent back as well: not while that is written.
                     Button { askApproveAll() } label: { BusyLabel(title: "Alles goedkeuren (\(queue.count))", busy: bulk == .approve, inToolbar: true) }
                         .disabled(bulk != nil || returning != nil)
@@ -180,8 +184,17 @@ struct QueuePane: View {
             // Under the sheet of a statement it is the sheet that tells.
             desk.show(now, says: checking == nil ? chosen.map { ApprovalTexts.cameToStand($0, before: was) } : nil)
         }
+        .onChange(of: queue.map(\.shown), initial: true) {
+            turn += 1
+            listDesk.show(wholeList)
+        }
         // What the sheet covered, or the question of Alles goedkeuren, is in sight only from now on.
-        .onChange(of: checking == nil && confirming == nil) { _, uncovered in if uncovered { desk.again() } }
+        .onChange(of: checking == nil && confirming == nil) { _, uncovered in
+            guard uncovered else { return }
+            desk.again()
+            listDesk.again()
+        }
+        .inSight(for: desk, listDesk)
         // Each box begins empty.
         .onChange(of: returning) { _, now in if now != nil { remark = "" } }
         .onChange(of: app.openApproval, initial: true) { openAsked() }
@@ -279,7 +292,7 @@ struct QueuePane: View {
 
     private func refuseAll() {
         let shown = queue
-        guard !shown.isEmpty, bulk == nil else { return }
+        guard !shown.isEmpty, bulk == nil, listDesk.takes(wholeList) else { return }
         bulk = .refuse
         feedback = nil
         Task {
@@ -1060,6 +1073,7 @@ private struct ApproveAllSheet: View {
         }
         .frame(width: 520)
         .onAppear { desk.show(Self.question) }
+        .inSight(for: desk)
         .onGeometryChange(for: CGFloat.self, of: \.size.height) { sheetHeight = $0 }
         // Escape cancels too when Annuleren holds Return. The exit command only reaches the sheet while something in it has the
         // focus; the hidden cancel button takes Escape always.

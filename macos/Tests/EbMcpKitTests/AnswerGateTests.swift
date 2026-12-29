@@ -63,6 +63,42 @@ import Testing
         #expect(!gate.isOpen(at: 99))
     }
 
+    /// A tick on the sheet makes another version, and there is nothing new to read. It takes no wait away that was there already.
+    @Test func anOwnChangeOpensWhenTheOneBeforeWouldHave() {
+        let changed = AnswerGate.Shown(id: 1, revision: 2)
+        var gate = gate
+        gate.show(changed, own: true)
+        #expect(!gate.isOpen(at: 99), "not in sight yet")
+        var late = gate
+        gate.seen(changed, at: 10.2, wait: 1)
+        #expect(!gate.takes(changed, .pointer(down: 10.9)) && gate.takes(changed, .pointer(down: 11)))
+        late.seen(changed, at: 20, wait: 1)
+        #expect(!late.takes(changed, .pointer(down: 19.9)) && late.takes(changed, .pointer(down: 20)), "pressed for the one before")
+        // Two ticks after each other, before the first one was drawn.
+        let again = AnswerGate.Shown(id: 1, revision: 3)
+        var twice = self.gate
+        twice.show(changed, own: true)
+        twice.show(again, own: true)
+        twice.seen(again, at: 20, wait: 1)
+        #expect(twice.takes(again, .pointer(down: 20)))
+        gate.show(two, own: true)
+        gate.seen(two, at: 20, wait: 1)
+        #expect(!gate.isOpen(at: 20.9) && gate.isOpen(at: 21), "another proposal is never an own version")
+        gate.seen(two, at: 30, wait: 1)
+        #expect(gate.isOpen(at: 21), "it was in sight since the first time")
+    }
+
+    @Test func whatIsOutOfSightWaitsUnlessItWasSeen() {
+        var early = gate, late = gate
+        early.hide(at: 10.5)
+        #expect(!early.isOpen(at: 99), "it was there too short")
+        late.hide(at: 12)
+        #expect(late.isOpen(at: 12), "it was read")
+        late.show(two)
+        late.hide(at: 13)
+        #expect(!late.isOpen(at: 99), "this one came while it was hidden")
+    }
+
     @Test func itWaitsLongerThanADoubleClick() {
         for set in [0.0, 0.15, 0.5, 5] { #expect(AnswerGate.wait(doubleClick: set) > set) }
     }
