@@ -46,6 +46,8 @@ mod twice;
 
 /// Taking a company away in Gideon.
 mod away;
+/// The cards in the chat, as an app gets them.
+mod cards;
 mod kept;
 /// The answers and the looks that come from Gideon.
 mod owner;
