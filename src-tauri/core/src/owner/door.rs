@@ -278,7 +278,7 @@ fn members(gid: u32) -> Result<Vec<String>, String> {
             // A group without an entry names nobody.
             code if is_none(code) => Ok(Vec::new()),
             libc::ERANGE => Err(
-                "De groep van die gebruiker heeft te veel leden om er een van hem alleen te zijn."
+                "De groep van die gebruiker heeft te veel leden om van die gebruiker alleen te zijn."
                     .into(),
             ),
             code => Err(failed(
