@@ -15,9 +15,8 @@ import SwiftUI
     /// What stands above the answers now. `own`: it is another version by a change the user made right here, so it is what he looks at.
     /// `says`: what VoiceOver tells when something else came to stand there.
     func show(_ next: AnswerGate.Shown?, own: Bool = false, says: String? = nil) {
-        let was = gate.shown
         guard gate.show(next, own: own) else { return }
-        if let says, was != nil, next != nil, !own { AccessibilityNotification.Announcement(says).post() }
+        if let says, gate.isNews { AccessibilityNotification.Announcement(says).post() }
         // Nothing new to read after an own change.
         open(quietly: own)
     }

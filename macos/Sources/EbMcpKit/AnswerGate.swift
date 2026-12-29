@@ -35,6 +35,10 @@ public struct AnswerGate: Equatable, Sendable {
     public private(set) var opens: TimeInterval?
     /// From when a press counted for the version an own change was made on, or for this one before it went out of sight.
     private var earlier: TimeInterval?
+    /// Whether what stands there came in the place of something else, and not by a change of the user: that is to be said aloud. Between
+    /// the two there can be nothing for a moment.
+    public private(set) var isNews = false
+    private var before: Shown?
 
     public init() {}
 
@@ -51,6 +55,8 @@ public struct AnswerGate: Equatable, Sendable {
         earlier = own && next?.id == shown?.id ? opens ?? earlier : nil
         shown = next
         opens = nil
+        isNews = next != nil && before != nil && next != before && !own
+        before = next ?? before
         return true
     }
 

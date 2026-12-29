@@ -145,11 +145,13 @@ struct QueuePane: View {
         .animation(.easeOut(duration: 0.2), value: Banners.key(app))
         .toolbar {
             if !queue.isEmpty {
+                // As it is drawn here, and not as it is by the time of the click.
+                let shown = queue
                 ToolbarItemGroup {
-                    Button(role: .destructive) { refuseAll() } label: { BusyLabel(title: "Alles weigeren", busy: bulk == .refuse, inToolbar: true) }
+                    Button(role: .destructive) { refuseAll(shown) } label: { BusyLabel(title: "Alles weigeren", busy: bulk == .refuse, inToolbar: true) }
                         .answers(listDesk, unless: bulk != nil)
                     // Its question approves on Return, the one that is being sent back as well: not while that is written.
-                    Button { askApproveAll() } label: { BusyLabel(title: "Alles goedkeuren (\(queue.count))", busy: bulk == .approve, inToolbar: true) }
+                    Button { askApproveAll(shown) } label: { BusyLabel(title: "Alles goedkeuren (\(queue.count))", busy: bulk == .approve, inToolbar: true) }
                         .disabled(bulk != nil || returning != nil)
                 }
             }
@@ -271,9 +273,9 @@ struct QueuePane: View {
         }
     }
 
-    private func askApproveAll() {
-        guard !queue.isEmpty, bulk == nil, returning == nil else { return }
-        confirming = Pending(proposals: queue, signedOut: queue.filter { app.signedOut.contains($0.accountId) }.map(\.account))
+    private func askApproveAll(_ shown: [Proposal]) {
+        guard !shown.isEmpty, bulk == nil, returning == nil else { return }
+        confirming = Pending(proposals: shown, signedOut: shown.filter { app.signedOut.contains($0.accountId) }.map(\.account))
     }
 
     private func approveAll(_ pending: Pending) {
@@ -290,8 +292,7 @@ struct QueuePane: View {
         }
     }
 
-    private func refuseAll() {
-        let shown = queue
+    private func refuseAll(_ shown: [Proposal]) {
         guard !shown.isEmpty, bulk == nil, listDesk.takes(wholeList) else { return }
         bulk = .refuse
         feedback = nil

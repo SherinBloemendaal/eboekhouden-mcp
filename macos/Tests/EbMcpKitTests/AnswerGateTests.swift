@@ -109,6 +109,24 @@ import Testing
         #expect(!ticked.isOpen(at: 20.9))
     }
 
+    /// An answered proposal is gone for a moment before the next one stands there.
+    @Test func whatCameInThePlaceOfAnotherIsNews() {
+        var gate = AnswerGate()
+        gate.show(one)
+        #expect(!gate.isNews, "the first one")
+        gate.show(nil)
+        #expect(!gate.isNews, "nothing to say yet")
+        gate.show(two)
+        #expect(gate.isNews)
+        gate.show(nil)
+        gate.show(two)
+        #expect(!gate.isNews, "the same one is back")
+        gate.show(.init(id: 2, revision: 2), own: true)
+        #expect(!gate.isNews, "he did it himself")
+        gate.show(.init(id: 2, revision: 3))
+        #expect(gate.isNews)
+    }
+
     @Test func itWaitsLongerThanADoubleClick() {
         for set in [0.0, 0.15, 0.5, 5] { #expect(AnswerGate.wait(doubleClick: set) > set) }
     }

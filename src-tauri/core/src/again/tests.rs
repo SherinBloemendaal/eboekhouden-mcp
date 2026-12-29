@@ -53,8 +53,9 @@ mod past;
 mod socket;
 /// The server and the app as they really start.
 mod starts;
-/// The yes of the owner over that socket, and the stop.
+/// Each way of a yes is for the version that was shown.
 mod which;
+/// The yes of the owner over that socket, and the stop.
 mod yes;
 
 struct Fake {

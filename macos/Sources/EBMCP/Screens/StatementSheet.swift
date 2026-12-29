@@ -480,7 +480,13 @@ struct StatementSheet: View {
     }
 
     private func edit(_ change: StatementEdit, then done: (() -> Void)? = nil) {
-        guard !saving, let view, shown != nil else { return }
+        guard !saving, let view else { return }
+        guard shown != nil else {
+            // Another version waits already, and the sheet is reading it.
+            error = "Dit voorstel is intussen veranderd; je wijziging is niet gedaan. Kijk wat er nu staat en doe haar dan opnieuw."
+            start = Int(view.mapping.start)
+            return
+        }
         saving = true
         error = nil
         Task {
