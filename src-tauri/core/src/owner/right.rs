@@ -11,11 +11,10 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::api::{Refused, SetRights, answer, body, company_now, company_of, query};
-use super::tries::{How, Try};
 use super::{shapes, yeses};
 use crate::accounts::{Account, Kind, Level, Rights};
 use crate::readable;
-use crate::state::{AppEvent, AppState, now_ms};
+use crate::state::{AppEvent, AppState};
 use crate::yes::{Ended, Form, Says, Taken};
 
 pub const RIGHT: Form = Form {
@@ -84,17 +83,8 @@ pub(super) async fn prepare(
         let Prepare { draws, rights } = body(bytes)?;
         let form = yeses::prepares_with(&state, &[RIGHT], draws).await?;
         let id = company_of(&state, id)?;
-        // Of this moment, whoever changed it last: else the yes would be to something that is not so any more.
-        let reads = state.clone();
-        let read = tokio::task::spawn_blocking(move || reads.read_accounts_again()).await;
-        if let Err(why) = read.unwrap_or_else(|e| Err(e.to_string())) {
-            log::error!("the list of accounts could not be read again: {why}");
-            return Err(Refused::new(
-                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                "internal",
-                "EB MCP kan de lijst met bedrijven niet lezen.",
-            ));
-        }
+        // Else the yes would be to something that is not so any more.
+        yeses::read_again(&state).await?;
         let account = state.accounts.get(id).ok_or_else(super::api::no_company)?;
         let to: Vec<(Kind, Level)> = rights
             .levels()
@@ -143,34 +133,12 @@ pub(super) async fn confirm(
 }
 
 async fn carry_out(state: Arc<AppState>, id: Uuid, taken: Taken) -> Value {
-    let Some(tries) = state.tries().cloned() else {
-        return Ended::not_done("other").body();
-    };
-    let ticket = taken.ticket.clone();
-    let begins = Try {
-        ticket: ticket.clone(),
-        action: RIGHT.action.to_owned(),
-        device: taken.device.clone(),
-        at: now_ms() / 1000,
-        since: None,
-        ids: Vec::new(),
-        ended: None,
-    };
-    let (begun, all) = (tries.clone(), state.clone());
-    let begun = tokio::task::spawn_blocking(move || begun.begin(begins, all.believed_s())).await;
-    if let Err(why) = begun.unwrap_or_else(|e| Err(e.to_string())) {
-        log::error!("a yes was not carried out, since it could not be written down: {why}");
-        return Ended::not_done("other").body();
-    }
     let raising = state.clone();
-    let raised = tokio::task::spawn_blocking(move || raise(&raising, id, &taken)).await;
-    let ended = raised.unwrap_or(Ended::NOT_KNOWN);
+    let (ended, how) = yeses::tried(&state, taken, move |taken| raise(&raising, id, taken)).await;
     if ended == Ended::DONE {
         log::info!("agents were given more in {id} on a yes in Gideon");
         let _ = state.events.send(AppEvent::SessionsChanged);
     }
-    let how = How::one(ended);
-    super::booking::ends(tries, ticket, how.clone()).await;
     how.body()
 }
 

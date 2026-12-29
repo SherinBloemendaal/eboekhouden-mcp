@@ -656,13 +656,13 @@ fn manage(env_file: Option<PathBuf>, action: ManageAction) -> Result<i32, String
             println!("Uit: in Gideon kan niemand een bedrijf weghalen uit EB MCP.");
         }
         ManageAction::Status => {
-            let stands = manage::status(&data);
-            match (&stands.why_not, stands.on_since) {
-                (_, None) => println!("Uit. eb-mcp-server manage on zet het aan."),
-                (None, Some(_)) => println!("Aan."),
-                (Some(why), Some(_)) => println!("Aan, maar het werkt niet: {why}"),
+            let stands = manage::status(&data)?;
+            match (&stands.why_not, stands.is_on) {
+                (_, false) => println!("Uit. eb-mcp-server manage on zet het aan."),
+                (None, true) => println!("Aan."),
+                (Some(why), true) => println!("Aan, maar het werkt niet: {why}"),
             }
-            return Ok(i32::from(!stands.counts()));
+            return Ok(i32::from(!stands.is_on || stands.why_not.is_some()));
         }
     }
     Ok(0)

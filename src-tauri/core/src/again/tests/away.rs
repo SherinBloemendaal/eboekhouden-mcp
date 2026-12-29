@@ -21,7 +21,7 @@ fn checker(fake: &Fake) -> Checker {
 
 /// With the switch of the management as it is said, and no other way to a yes.
 async fn open(fake: Fake, on: bool) -> Open {
-    let apart = manage::apart_for_test(&fake.dir, checker(&fake));
+    let apart = manage::apart_with(&fake.dir, checker(&fake), |_| Ok(()));
     fake.state
         .open_yeses_for(&fake.dir, None, Some(apart), LIFE);
     if on {
@@ -388,54 +388,139 @@ async fn a_change_that_is_not_over_stops_it() {
     );
 }
 
-/// The list goes first: when it cannot be written nothing went, and a password that stays is said and goes at the next start.
+/// The list goes first: when it cannot be written nothing went, and a password that stays is said and goes at a later start.
 #[tokio::test]
 async fn what_fails_halfway_is_said() {
     let fake = fake().await;
-    let id = fake
-        .talk()
-        .await
-        .call("mutatie_toevoegen", booking())
-        .await
-        .id();
+    let talk = fake.talk().await;
+    let id = talk.call("mutatie_toevoegen", booking()).await.id();
     let open = open(fake, true).await;
     let (dir, account) = (open.fake.dir.clone(), open.fake.account.id);
-    let held = open.fake.state.accounts.alone().unwrap();
-    let statement = {
-        drop(held);
-        open.away().await
-    };
+    let note = dir.join("passwords-to-go.json");
+    let statement = open.away().await;
     let lock = open.fake.state.accounts.alone().unwrap();
-    assert_eq!(
-        came(&open.yes_away(&statement).await),
-        ("not_done", Some("cannot_keep"))
-    );
+    let said = open.yes_away(&statement).await;
     drop(lock);
-    assert!(open.is_there() && !open.password_is_gone());
+    assert_eq!(came(&said), ("not_done", Some("cannot_keep")));
+    assert!(open.is_there() && !open.password_is_gone() && !note.exists());
     assert_eq!(open.fake.status(id), Status::Waiting);
     assert_eq!(open.fake.state.sessions().len(), 1);
 
     crate::creds::NOT_FORGOTTEN.lock().unwrap().push(account);
-    let statement = open.away().await;
+    let (statement, second) = (open.away().await, open.away().await);
     let said = open.yes_away(&statement).await;
     assert_eq!(came(&said), ("done", Some("password_left")));
-    assert_eq!(
-        came(&open.get("/companies").await["last_tries"][0]),
-        ("done", Some("password_left"))
-    );
-    assert!(!open.is_there() && dir.join("passwords-to-go.json").exists());
-    let list = crate::accounts::AccountStore::open(&dir).unwrap();
-    crate::owner::away::finish(&dir, &list);
-    assert!(
-        dir.join("passwords-to-go.json").exists(),
-        "it still does not go"
-    );
-    crate::creds::NOT_FORGOTTEN
-        .lock()
-        .unwrap()
-        .retain(|one| *one != account);
-    crate::owner::away::finish(&dir, &list);
-    assert!(open.password_is_gone() && !dir.join("passwords-to-go.json").exists());
+    // The oldest first.
+    let tries = open.get("/companies").await["last_tries"].clone();
+    assert_eq!(came(&tries[0]), ("not_done", Some("cannot_keep")));
+    assert_eq!(came(&tries[1]), ("done", Some("password_left")));
+    assert!(!open.is_there() && note.exists());
+    // A second yes that was asked for before says that it is gone, and leaves that note where it is.
+    let said = open.yes_away(&second).await;
+    assert_eq!(came(&said), ("not_done", Some("not_there")));
+    assert!(note.exists());
+    let state = &open.fake.state;
+    crate::owner::away::finish(&dir, &state.accounts);
+    assert!(note.exists(), "it still does not go");
+    let mut held = crate::creds::NOT_FORGOTTEN.lock().unwrap();
+    held.retain(|one| *one != account);
+    drop(held);
+    // Without a list nobody knows which companies there are, and then no password goes.
+    let (list, elsewhere) = (dir.join("accounts.json"), dir.join("elsewhere"));
+    std::fs::rename(&list, &elsewhere).unwrap();
+    crate::owner::away::finish(&dir, &state.accounts);
+    assert!(!open.password_is_gone());
+    std::fs::rename(&elsewhere, &list).unwrap();
+    // Every start does it.
+    state.take_up(&dir);
+    assert!(open.password_is_gone() && !note.exists());
+}
+
+/// The new list stands there and only the last step of writing it failed: that is no "nothing went". Its password waits for the next start.
+#[tokio::test]
+async fn a_list_that_is_not_sure_to_be_kept_is_not_known() {
+    let fake = fake().await;
+    let list = fake.dir.clone();
+    let data = std::env::temp_dir().join(format!("ebmcp-away-{}", Uuid::new_v4()));
+    std::fs::create_dir(&data).unwrap();
+    let apart = manage::apart_with(&data, checker(&fake), |_| Ok(()));
+    fake.state.open_yeses_for(&data, None, Some(apart), LIFE);
+    manage::on_for_test(&data);
+    let open = Open::new(fake).await;
+    let statement = open.away().await;
+    // It can be written in, and not be opened to make sure of it.
+    let mode = |mode| {
+        std::fs::set_permissions(&list, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    mode(0o300);
+    let said = open.yes_away(&statement).await;
+    mode(0o700);
+    assert_eq!(came(&said), ("not_known", None));
+    assert!(!open.is_there() && !open.password_is_gone());
+    let state = &open.fake.state;
+    assert!(state.sessions().is_empty());
+    crate::owner::away::finish(&data, &state.accounts);
+    assert!(open.password_is_gone());
+    std::fs::remove_dir_all(&data).unwrap();
+}
+
+/// What is of another company neither stops it nor goes with it, and a note that is damaged stops nothing.
+#[tokio::test]
+async fn another_company_is_left_alone() {
+    let fake = fake().await;
+    let talk = fake.talk().await;
+    let unknown = talk.call("mutatie_toevoegen", booking()).await.id();
+    let waits = talk.call("factuur_mailen", mail()).await.id();
+    let open = open(fake, true).await;
+    let state = &open.fake.state;
+    open.fake.answer("POST mutatie", json!({"__cut": true}));
+    assert!(state.approvals.decide(unknown, true, now_ms()));
+    assert_eq!(open.fake.ended(unknown).await.status, Status::Unknown);
+    let other = crate::accounts::AccountInput {
+        label: "Tikfout".into(),
+        ..input(Rights::ASK)
+    };
+    let id = state.change_accounts(|all| all.add(other)).unwrap().id;
+    let note = open.fake.dir.join("passwords-to-go.json");
+    std::fs::write(&note, "[").unwrap();
+    let asked = asked(&id.to_string()).to_string();
+    let said = open.give("/manage/prepare", &asked).await;
+    assert_eq!(said.status, 200, "{}", said.json());
+    let said = said.json();
+    let statement: Value = serde_json::from_str(said["statement"].as_str().unwrap()).unwrap();
+    let changes = statement["about"]["changes"].as_array().unwrap();
+    assert!(changes.iter().all(|one| one["what"] != "proposals"));
+    assert_eq!(came(&open.yes_away(&statement).await), ("done", None));
+    assert_eq!(open.fake.status(waits), Status::Waiting);
+    assert!(open.is_there() && state.accounts.get(id).is_none());
+}
+
+/// A right that went down and up again is another one by then: the owner took something back in between.
+#[tokio::test]
+async fn a_right_that_was_taken_back_in_between_counts() {
+    let open = open(fake().await, true).await;
+    let (state, id) = (&open.fake.state, open.fake.account.id);
+    let statement = open.away().await;
+    for level in [Level::Off, Level::Ask] {
+        let set = |mut rights: Rights| {
+            rights.send = level;
+            Ok(rights)
+        };
+        state
+            .change_accounts(|all| all.set_rights(id, set))
+            .unwrap();
+    }
+    let said = open.yes_away(&statement).await;
+    assert_eq!(came(&said), ("not_done", Some("changed")));
+}
+
+/// The server gives its yeses a check for the management, with the switch of its own folder.
+#[tokio::test]
+async fn the_server_has_the_switch() {
+    let fake = fake().await;
+    fake.state.open_yeses(&fake.dir, None);
+    let yeses = fake.state.yeses().unwrap();
+    assert!(yeses.has_apart() && !yeses.manages());
 }
 
 /// It stopped before the list was written: the company is there, and so is its password.

@@ -277,26 +277,23 @@ fn all_companies(state: &AppState) -> Vec<Value> {
 }
 
 async fn companies(State(state): State<Arc<AppState>>, RawQuery(given): RawQuery) -> Response {
-    answer(query(given.as_deref(), []).map(|[]| {
-        json!({
+    let companies = async {
+        let [] = query(given.as_deref(), [])?;
+        Ok(json!({
             "companies": all_companies(&state),
-            "takes_away": state.yeses().is_some_and(|yeses| yeses.manages()),
+            "takes_away": yeses::off(&state, |yeses| yeses.manages()).await.unwrap_or(false),
             "last_tries": last_tries(&state),
-        })
-    }))
+        }))
+    };
+    answer(companies.await)
 }
 
-/// What came of the yeses to a company, beside the list: to more in it and to taking it away, the newest first. `None` when that cannot
-/// be told.
+/// What came of the yeses to a company, to more in it and to taking it away, beside the list. `None` when that cannot be told.
 fn last_tries(state: &AppState) -> Option<Vec<Value>> {
-    let Some(tries) = state.tries() else {
-        return Some(Vec::new());
-    };
-    let of = |form: crate::yes::Form| tries.last(form.action, state.believed_s());
-    let mut all = of(right::RIGHT)?;
-    all.extend(of(crate::yes::MANAGE)?);
-    all.sort_by(|one, other| other["at"].as_str().cmp(&one["at"].as_str()));
-    Some(all)
+    let actions = [right::RIGHT.action, crate::yes::MANAGE.action];
+    state.tries().map_or(Some(Vec::new()), |tries| {
+        tries.last(&actions, state.believed_s())
+    })
 }
 
 /// The company of a path.

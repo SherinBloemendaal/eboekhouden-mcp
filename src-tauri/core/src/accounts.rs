@@ -358,6 +358,11 @@ impl AccountStore {
         }
     }
 
+    /// Whether there is a file with the list: one without is empty as well.
+    pub fn is_on_disk(&self) -> bool {
+        self.path.is_file()
+    }
+
     pub fn list(&self) -> Vec<Account> {
         self.accounts.lock().unwrap().clone()
     }
@@ -707,6 +712,25 @@ mod tests {
             op_vault: None,
             rights: Rights::OFF,
         }
+    }
+
+    /// What `when` gave comes back only when the list is on the disk: a lock in it holds that long.
+    #[test]
+    fn what_holds_it_holds_until_it_is_written() {
+        struct Holds(PathBuf, String);
+        impl Drop for Holds {
+            fn drop(&mut self) {
+                let list = fs::read_to_string(&self.0).unwrap();
+                assert!(!list.contains(&self.1), "it was let go of too soon");
+            }
+        }
+        let dir = dir();
+        let store = AccountStore::open(&dir).unwrap();
+        let id = store.add(system("Atelier Zuid")).unwrap().id;
+        let holds = |_: &Account| Ok(Holds(dir.join("accounts.json"), id.to_string()));
+        let (gone, _holds) = store.remove_when(id, holds).unwrap();
+        assert_eq!(gone.id, id);
+        assert!(store.remove_when(id, |_| Ok(())).is_err());
     }
 
     #[test]

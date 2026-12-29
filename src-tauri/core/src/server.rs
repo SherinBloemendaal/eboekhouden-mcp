@@ -569,7 +569,6 @@ pub async fn run(mut config: Config, accounts: AccountStore) -> Result<(), Strin
     state.set_stays(stays);
     // Without one there is nothing to check a yes of the owner with, so none is taken.
     state.open_yeses(&config.data, config.checker());
-    crate::owner::away::finish(&config.data, &state.accounts);
     if config.owner_approval && !matches!(crate::owner::door::door(&config.data), Ok(Some(_))) {
         log::warn!(
             "alleen een akkoord van de eigenaar telt, maar de socket voor Gideon staat uit: wat er wacht ziet hij nergens (service socket on)"

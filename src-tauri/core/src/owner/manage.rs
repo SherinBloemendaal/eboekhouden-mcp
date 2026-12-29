@@ -29,74 +29,104 @@ fn file(data: &Path) -> PathBuf {
     data.join(FILE)
 }
 
-/// Since when it is on. A file that cannot be read, or is of another form, is off.
-fn on_since(data: &Path) -> Option<u64> {
-    let text = std::fs::read(file(data)).ok()?;
-    let switch: Switch = serde_json::from_slice(&text).ok()?;
-    (switch.format == FORMAT).then_some(switch.on_since)
+/// Since when it is on. A file that is not exactly of this program is off, and `Err` is one that cannot be read at all.
+fn on_since(data: &Path) -> Result<Option<u64>, String> {
+    let text = match std::fs::read(file(data)) {
+        Ok(text) => text,
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(why) => {
+            return Err(format!(
+                "De datamap {} is met deze gebruiker niet te lezen ({why}). Geef de opdracht als de gebruiker van de server.",
+                data.display()
+            ));
+        }
+    };
+    let switch = serde_json::from_slice::<Switch>(&text).ok();
+    Ok(switch
+        .filter(|switch| switch.format == FORMAT)
+        .map(|switch| switch.on_since))
+}
+
+/// Whether a yes can be checked with this program: it is there, and nobody but root can change it.
+fn is_sure(program: &Path) -> Result<(), String> {
+    if !program.exists() {
+        return Err(format!(
+            "Het programma dat het wachtwoord nakijkt staat niet op deze computer ({}). Het hoort bij Gideon: zet dat eerst neer met install-gideon.",
+            program.display()
+        ));
+    }
+    ground::of_root(program)
 }
 
 /// The check of a yes to the management, for the server that works in this folder: with the program of root, as long as nobody else can
 /// change that.
 pub(crate) fn apart(data: &Path) -> Apart {
-    let checker = Checker::of_root();
+    apart_with(data, Checker::of_root(), is_sure)
+}
+
+/// The same with another program, and another word on whether it can be trusted: a test has no root.
+pub(crate) fn apart_with(
+    data: &Path,
+    checker: Checker,
+    is_sure: impl Fn(&Path) -> Result<(), String> + Send + Sync + 'static,
+) -> Apart {
     let (data, program) = (data.to_owned(), checker.program.clone());
     Apart {
         checker,
-        on: Box::new(move || on_since(&data).is_some() && ground::of_root(&program).is_ok()),
+        on: Box::new(move || {
+            on_since(&data).is_ok_and(|since| since.is_some()) && is_sure(&program).is_ok()
+        }),
     }
 }
 
 /// How it stands, and why it does not count when it is on and does not.
 pub struct Stands {
-    pub on_since: Option<u64>,
+    pub is_on: bool,
     pub why_not: Option<String>,
 }
 
-impl Stands {
-    pub fn counts(&self) -> bool {
-        self.on_since.is_some() && self.why_not.is_none()
-    }
-}
-
-pub fn status(data: &Path) -> Stands {
-    Stands {
-        on_since: on_since(data),
-        why_not: ground::of_root(&Checker::of_root().program).err(),
-    }
+pub fn status(data: &Path) -> Result<Stands, String> {
+    Ok(Stands {
+        is_on: on_since(data)?.is_some(),
+        why_not: is_sure(&Checker::of_root().program).err(),
+    })
 }
 
 /// From the next call on. Refused when a yes could not be checked: it would seem on, and Gideon would say that it is off.
 pub fn on(data: &Path) -> Result<(), String> {
-    ground::of_root(&Checker::of_root().program)?;
+    // The server makes its folder, for itself alone.
+    if !data.is_dir() {
+        return Err(format!(
+            "Er is nog geen datamap in {}. Start de server eerst een keer.",
+            data.display()
+        ));
+    }
+    is_sure(&Checker::of_root().program)?;
     write(data)
 }
 
 fn write(data: &Path) -> Result<(), String> {
     let switch = Switch {
         format: FORMAT,
-        on_since: on_since(data).unwrap_or_else(|| crate::state::now_ms() / 1000),
+        on_since: on_since(data)?.unwrap_or_else(|| crate::state::now_ms() / 1000),
     };
     let text = serde_json::to_vec_pretty(&switch).map_err(|e| e.to_string())?;
-    crate::logstore::write_private(&file(data), &text).map_err(|e| e.to_string())
+    crate::logstore::write_private(&file(data), &text).map_err(|why| not_kept(data, why))
 }
 
 /// Also when it was off, or the file is damaged.
 pub fn off(data: &Path) -> Result<(), String> {
     match std::fs::remove_file(file(data)) {
-        Err(why) if why.kind() != std::io::ErrorKind::NotFound => Err(why.to_string()),
+        Err(why) if why.kind() != std::io::ErrorKind::NotFound => Err(not_kept(data, why)),
         _ => Ok(()),
     }
 }
 
-/// The switch of a test, with a program that is not of root.
-#[cfg(test)]
-pub(crate) fn apart_for_test(data: &Path, checker: Checker) -> Apart {
-    let data = data.to_owned();
-    Apart {
-        checker,
-        on: Box::new(move || on_since(&data).is_some()),
-    }
+fn not_kept(data: &Path, why: std::io::Error) -> String {
+    format!(
+        "Dit is niet op te schrijven in de datamap {}: {why}. Er is niets gewijzigd.",
+        data.display()
+    )
 }
 
 #[cfg(test)]
@@ -129,15 +159,17 @@ mod tests {
     fn it_is_off_until_it_is_switched_on() {
         let dir = Folder::new();
         let data = &dir.0;
-        assert!(on_since(data).is_none() && !status(data).counts());
+        let since = || on_since(data).unwrap();
+        assert!(since().is_none() && !status(data).unwrap().is_on);
         off(data).unwrap();
         write(data).unwrap();
-        let since = on_since(data).unwrap();
+        let first = since();
+        assert!(first.is_some());
         // Once more is no other moment.
         write(data).unwrap();
-        assert_eq!(on_since(data), Some(since));
+        assert_eq!(since(), first);
         off(data).unwrap();
-        assert!(on_since(data).is_none());
+        assert!(since().is_none());
     }
 
     /// Whatever is not exactly what this program wrote is off.
@@ -154,8 +186,58 @@ mod tests {
             r#"{"format": 1, "on_since": 1, "for": "booking"}"#,
         ] {
             std::fs::write(file(&dir.0), text).unwrap();
-            assert!(on_since(&dir.0).is_none(), "{text}");
+            assert_eq!(on_since(&dir.0), Ok(None), "{text}");
         }
         off(&dir.0).unwrap();
+    }
+
+    /// As the server has it: both the switch and a program nobody else can change, looked at for each call.
+    #[test]
+    fn it_counts_only_with_both() {
+        let dir = Folder::new();
+        let program = dir.0.join("gideon-yes");
+        let checker = || Checker {
+            program: program.clone(),
+            ..Checker::of_root()
+        };
+        let trusted = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let word = trusted.clone();
+        let apart = apart_with(&dir.0, checker(), move |_| {
+            let trusted = word.load(std::sync::atomic::Ordering::SeqCst);
+            trusted.then_some(()).ok_or_else(String::new)
+        });
+        assert!(!(apart.on)(), "not typed yet");
+        write(&dir.0).unwrap();
+        assert!((apart.on)());
+        trusted.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert!(!(apart.on)(), "somebody else can change the program by now");
+        trusted.store(true, std::sync::atomic::Ordering::SeqCst);
+        off(&dir.0).unwrap();
+        assert!(!(apart.on)());
+
+        // With the look of the server itself: a program of a user is no such program, and one that is not there neither.
+        write(&dir.0).unwrap();
+        for there in [false, true] {
+            if there {
+                std::fs::write(&program, "#!/bin/sh\n").unwrap();
+            }
+            assert!(!(apart_with(&dir.0, checker(), is_sure).on)(), "{there}");
+        }
+        assert!(
+            is_sure(&dir.0.join("none"))
+                .unwrap_err()
+                .contains("install-gideon")
+        );
+        let program = super::apart(&dir.0).checker.program;
+        assert_eq!(program, Checker::of_root().program);
+    }
+
+    /// Before the server ran once there is no folder, and none is made that others can open.
+    #[test]
+    fn it_makes_no_folder() {
+        let dir = Folder::new();
+        let data = dir.0.join("data");
+        assert!(on(&data).unwrap_err().contains("Start de server"));
+        assert!(!data.exists());
     }
 }

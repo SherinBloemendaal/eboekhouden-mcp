@@ -295,15 +295,17 @@ impl Tries {
         }
     }
 
-    /// Those of an action, the oldest first, as the contract has them. `None` when some of them may be missing: a yes that is not there
+    /// Those of these actions, the oldest first, as the contract has them. `None` when some of them may be missing: a yes that is not there
     /// did nothing, and that cannot be said then. `believed` as for `begin`.
-    pub fn last(&self, action: &str, believed: Option<u64>) -> Option<Vec<Value>> {
+    pub fn last(&self, actions: &[&str], believed: Option<u64>) -> Option<Vec<Value>> {
         let lost = |file: &Path| some_lost(file, believed);
         if self.closed || self.file.as_deref().is_some_and(lost) {
             return None;
         }
         let all = self.lock();
-        let of = all.iter().filter(|one| one.action == action);
+        let of = all
+            .iter()
+            .filter(|one| actions.contains(&one.action.as_str()));
         Some(of.map(Try::body).collect())
     }
 }
@@ -363,7 +365,7 @@ mod tests {
         let jumped = clock.see(start + 2 * DAY + STEP - HOUR);
         let jumped = jumped.expect("it is believed at once") / 1000;
         tries.begin(one(jumped, None), Some(jumped)).unwrap();
-        assert_eq!(tries.last("booking", Some(jumped)).unwrap().len(), 2);
+        assert_eq!(tries.last(&["booking"], Some(jumped)).unwrap().len(), 2);
     }
 
     /// Of a file that was set aside the days count from the first time that can be believed as well. Until they are over nobody says that a yes
@@ -381,7 +383,7 @@ mod tests {
             file: Some(dir.join(FILE)),
             ..Tries::default()
         };
-        let known = |believed| tries.last("booking", believed).is_some();
+        let known = |believed| tries.last(&["booking"], believed).is_some();
         assert!(!known(None));
         assert!(behind.exists(), "without a time its days do not begin");
         assert!(!known(Some(now)));
@@ -418,7 +420,7 @@ mod tests {
             tries.begin(other, Some(at)).unwrap();
         }
         let there = || -> Vec<u64> {
-            let all = tries.last("booking", None).unwrap();
+            let all = tries.last(&["booking"], None).unwrap();
             let at = |one: &Value| one["ticket"].as_str().unwrap().parse::<u64>().unwrap() - now;
             all.iter().map(at).collect()
         };
@@ -429,7 +431,7 @@ mod tests {
             assert_eq!(there(), without(gone, next + 1));
         }
         assert_eq!(
-            tries.last("right", None).unwrap().len(),
+            tries.last(&["right"], None).unwrap().len(),
             1,
             "each action has its own"
         );
@@ -454,14 +456,14 @@ mod tests {
             tries.begin(one(now + n, None), Some(now + n)).unwrap();
             tries.end(&(now + n).to_string(), How::one(Ended::not_done("changed")));
         }
-        let before = tries.last("booking", None);
+        let before = tries.last(&["booking"], None);
         std::fs::remove_file(&file).unwrap();
         std::fs::create_dir(&file).unwrap();
         assert!(tries.begin(one(now + 50, None), Some(now + 50)).is_err());
-        assert_eq!(tries.last("booking", None), before);
+        assert_eq!(tries.last(&["booking"], None), before);
         std::fs::remove_dir(&file).unwrap();
         tries.begin(one(now + 50, None), Some(now + 50)).unwrap();
-        assert_eq!(tries.last("booking", None).unwrap().len(), 50);
+        assert_eq!(tries.last(&["booking"], None).unwrap().len(), 50);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -579,6 +579,12 @@ impl Yeses {
         self.checker.is_some()
     }
 
+    /// Whether it was given a check for the management at all.
+    #[cfg(test)]
+    pub fn has_apart(&self) -> bool {
+        self.apart.is_some()
+    }
+
     /// The same for [`MANAGE`] alone: whether its switch is on and it can be checked.
     pub fn manages(&self) -> bool {
         self.checker_of(MANAGE.action).is_some()

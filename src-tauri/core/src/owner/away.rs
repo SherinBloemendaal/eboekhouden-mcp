@@ -17,7 +17,6 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use super::api::{Refused, answer, body, query};
-use super::tries::{How, Try};
 use super::{shapes, yeses};
 use crate::accounts::{Account, AccountStore, Kind, Level};
 use crate::approvals::Held;
@@ -181,17 +180,7 @@ pub(super) async fn prepare(
         if !is_away(&changes) || !secrets.is_empty() {
             return Err(only_away());
         }
-        // Of this moment, whoever changed it last.
-        let reads = state.clone();
-        let read = tokio::task::spawn_blocking(move || reads.read_accounts_again()).await;
-        if let Err(why) = read.unwrap_or_else(|e| Err(e.to_string())) {
-            log::error!("the list of accounts could not be read again: {why}");
-            return Err(Refused::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "internal",
-                "EB MCP kan de lijst met bedrijven niet lezen.",
-            ));
-        }
+        yeses::read_again(&state).await?;
         let id = Uuid::parse_str(&of.id).ok();
         let account = id.and_then(|id| state.accounts.get(id)).ok_or_else(|| {
             Refused::new(
@@ -251,48 +240,23 @@ pub(super) async fn less(RawQuery(given): RawQuery, bytes: Body) -> Response {
 }
 
 async fn carry_out(state: Arc<AppState>, taken: Taken) -> Value {
-    let id = taken.about()["of"]["id"].as_str().map(str::to_owned);
-    let how = carried_out(state, taken, id.as_deref()).await;
-    let mut body = how.body();
-    body["thing"] = json!(id);
-    body
-}
-
-async fn carried_out(state: Arc<AppState>, taken: Taken, id: Option<&str>) -> How {
-    let other = || How::one(Ended::not_done("other"));
-    let (Some(tries), Some(id)) = (
-        state.tries().cloned(),
-        id.and_then(|id| Uuid::parse_str(id).ok()),
-    ) else {
-        return other();
-    };
-    let ticket = taken.ticket.clone();
-    let begins = Try {
-        ticket: ticket.clone(),
-        action: MANAGE.action.to_owned(),
-        device: taken.device.clone(),
-        at: now_ms() / 1000,
-        since: None,
-        ids: Vec::new(),
-        ended: None,
-    };
-    let (begun, all) = (tries.clone(), state.clone());
-    let begun = tokio::task::spawn_blocking(move || begun.begin(begins, all.believed_s())).await;
-    if let Err(why) = begun.unwrap_or_else(|e| Err(e.to_string())) {
-        log::error!("a yes was not carried out, since it could not be written down: {why}");
-        return other();
-    }
+    let id = taken.about()["of"]["id"]
+        .as_str()
+        .and_then(|id| Uuid::parse_str(id).ok());
     let (taking, device) = (state.clone(), taken.device.clone());
-    let ended = tokio::task::spawn_blocking(move || take_away(&taking, id, &taken)).await;
-    let ended = ended.unwrap_or(Ended::NOT_KNOWN);
+    let (ended, how) = yeses::tried(&state, taken, move |taken| match id {
+        Some(id) => take_away(&taking, id, taken),
+        None => Ended::not_done("other"),
+    })
+    .await;
     if ended.outcome == Came::Done {
-        log::info!("the account {id} was taken away on a yes in Gideon, given on {device}");
+        log::info!("the account {id:?} was taken away on a yes in Gideon, given on {device}");
         let _ = state.events.send(AppEvent::SessionsChanged);
         let _ = state.events.send(AppEvent::ApprovalsChanged);
     }
-    let how = How::one(ended);
-    super::booking::ends(tries, ticket, how.clone()).await;
-    how
+    let mut body = how.body();
+    body["thing"] = json!(id);
+    body
 }
 
 /// Takes it away when under both locks, of the list and of the proposals, everything still is as it was said and the yes still is one.
@@ -304,36 +268,23 @@ fn take_away(state: &AppState, id: Uuid, taken: &Taken) -> Ended {
         log::error!("{id} was not taken away, since that could not be written down: {why}");
         return Ended::not_done("cannot_keep");
     }
+    // Why it was not begun. Nothing as long as nobody looked, or when there was nothing against it.
     let mut lost = None;
+    let mut begun = false;
     let gone = state.change_accounts(|accounts| {
         let gone = accounts.remove_when(id, |account| {
             let held = state.approvals.hold(id);
             let still = yeses.still(taken, &says(state, taken.form(), account, &held));
-            let why = in_the_way(&held).or(still.err().map(|lost| lost.word()));
-            match why {
-                Some(why) => {
-                    lost = Some(why);
-                    Err(String::new())
-                }
-                None => Ok(held),
-            }
+            lost = in_the_way(&held).or(still.err().map(|lost| lost.word()));
+            begun = lost.is_none();
+            begun.then_some(held).ok_or_else(String::new)
         });
         // It is on the disk by now, and nothing of it could begin since it was looked at.
         gone.map(|(account, held)| (account, held.refuse_all(now_ms())))
     });
-    let (account, refused) = match (gone, lost) {
-        (Ok(gone), _) => gone,
-        (Err(why), lost) => {
-            let _ = to_go(data, |ids| ids.retain(|one| *one != id));
-            return Ended::not_done(match lost {
-                Some(lost) => lost,
-                None if state.accounts.get(id).is_none() => "not_there",
-                None => {
-                    log::error!("{id} was not taken away: {why}");
-                    "cannot_keep"
-                }
-            });
-        }
+    let (account, refused) = match gone {
+        Ok(gone) => gone,
+        Err(why) => return not_gone(state, data, id, lost, begun, &why),
     };
     log::info!(
         "{} is out of the list, with {refused} waiting proposal(s) refused",
@@ -353,6 +304,38 @@ fn take_away(state: &AppState, id: Uuid, taken: &Taken) -> Ended {
     }
 }
 
+/// How a taking away ended that did not come through. `begun`: there was nothing against it, and it went wrong at the disk.
+fn not_gone(
+    state: &AppState,
+    data: &Path,
+    id: Uuid,
+    lost: Option<&'static str>,
+    begun: bool,
+    why: &str,
+) -> Ended {
+    if begun {
+        log::error!("{id} was not taken away: {why}");
+        // The new list can be there all the same, when only the last step of writing it failed. Then nobody knows whether it is still
+        // there after the power went, so the password waits for the next start (`finish`).
+        let there = state
+            .read_accounts_again()
+            .map(|()| state.accounts.get(id).is_some());
+        if there != Ok(true) {
+            return Ended::NOT_KNOWN;
+        }
+    }
+    let is_there = state.accounts.get(id).is_some();
+    // Of one that is gone a password can still have to go, by the yes before this one.
+    if is_there && let Err(why) = to_go(data, |ids| ids.retain(|one| *one != id)) {
+        log::warn!("{id} stays, and it still stands among the passwords that have to go: {why}");
+    }
+    Ended::not_done(match lost {
+        Some(lost) => lost,
+        None if is_there => "cannot_keep",
+        None => "not_there",
+    })
+}
+
 /// Takes the password away, and strikes it off once it is gone.
 fn forget(data: &Path, id: Uuid) -> Result<(), String> {
     crate::creds::forget_password(id)?;
@@ -366,9 +349,18 @@ fn file(data: &Path) -> PathBuf {
     data.join(TO_GO)
 }
 
+/// One that is damaged is set aside: else no company could ever be taken away again.
 fn listed(data: &Path) -> Result<Vec<Uuid>, String> {
     match std::fs::read(file(data)) {
-        Ok(text) => serde_json::from_slice(&text).map_err(|e| e.to_string()),
+        Ok(text) => serde_json::from_slice(&text).or_else(|why| {
+            let aside = data.join(format!("{TO_GO}.damaged-{}", now_ms() / 1000));
+            log::error!(
+                "which passwords still have to go is damaged, and is kept as {}: {why}",
+                aside.display()
+            );
+            std::fs::rename(file(data), aside).map_err(|e| e.to_string())?;
+            Ok(Vec::new())
+        }),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(e) => Err(e.to_string()),
     }
@@ -393,8 +385,11 @@ fn to_go(data: &Path, change: impl FnOnce(&mut Vec<Uuid>)) -> Result<(), String>
 }
 
 /// At the start: the passwords of companies that are out of the list and that did not go then. One that is in the list was never taken
-/// away, and keeps its own.
+/// away, and keeps its own. Without a list on the disk nobody knows which are, and none goes.
 pub fn finish(data: &Path, accounts: &AccountStore) {
+    if !accounts.is_on_disk() {
+        return;
+    }
     let ids = match listed(data) {
         Ok(ids) => ids,
         Err(why) => {

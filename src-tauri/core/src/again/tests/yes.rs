@@ -533,7 +533,12 @@ async fn a_yes_that_broke_off_is_told_after_a_restart() {
         );
         let again = open.fake.killed_and_started().await;
         again.state.open_yeses(&again.dir, None);
-        let tries = again.state.tries().unwrap().last("booking", None).unwrap();
+        let tries = again
+            .state
+            .tries()
+            .unwrap()
+            .last(&["booking"], None)
+            .unwrap();
         assert_eq!(tries[0]["ticket"], statement["ticket"]);
         assert_eq!(tries[0]["outcome"], "not_known");
         assert_eq!(tries[0]["parts"][0]["outcome"], "not_known");
@@ -1074,6 +1079,13 @@ async fn a_yes_to_more_rights() {
     );
     assert_eq!(tries[1]["why"], "changed");
     assert!(open.tries().await.is_empty(), "those are no bookings");
+    // The oldest first, also when they are not of one second.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let later = prepared(json!({"heavy": "asks"})).await;
+    open.confirm(&path, &later).await;
+    let tries = open.get("/companies").await["last_tries"].clone();
+    assert_eq!(tries[0]["ticket"], statement["ticket"]);
+    assert_eq!(tries[2]["ticket"], later["ticket"]);
 }
 
 /// The owner takes something back, or says once more that they get no more than this: every yes to more that is on its way is over,
