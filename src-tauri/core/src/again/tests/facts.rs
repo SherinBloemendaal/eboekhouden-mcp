@@ -1031,7 +1031,10 @@ async fn an_invoice_that_is_changed_or_processed_says_who_it_is_for() {
         let record = fake.ended(id).await;
         assert_eq!(record.status, Status::Unknown, "{record:?}");
         let note = record.note.unwrap();
-        assert!(note.contains("zei niet of factuur «F00012»"), "{note}");
+        assert!(
+            note.contains("zei niet duidelijk of de factuur is verwerkt"),
+            "{note}"
+        );
         assert!(note.contains("bij de facturen, op nummer"), "{note}");
     }
 }

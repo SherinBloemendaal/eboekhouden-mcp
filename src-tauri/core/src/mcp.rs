@@ -1958,7 +1958,7 @@ mod tests {
                         let refused = body["fileName"].as_str().unwrap_or_default().starts_with("weigeren");
                         seen.lock().unwrap().push(("folder/upload".into(), body));
                         axum::Json(if refused {
-                            serde_json::json!({"errorMessage": "Dit bestandstype is niet toegestaan"})
+                            serde_json::json!({"errorMessage": "Dit bestandstype is niet toegestaan", "originalFileName": "weigeren.exe", "overwritten": false, "saved": false, "scanned": false})
                         } else {
                             serde_json::json!({"folderId": 77, "saved": true})
                         })
@@ -2425,7 +2425,7 @@ mod tests {
         let (uploads, jobs, rules) = (seen.clone(), seen.clone(), seen.clone());
         // What the job answers instead of what it did.
         let instead = Arc::new(std::sync::Mutex::new(""));
-        let no = instead.clone();
+        let (no, no_rules) = (instead.clone(), instead.clone());
         async fn hub(
             mut socket: WebSocket,
             jobs: Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>>,
@@ -2459,11 +2459,20 @@ mod tests {
             if instead == "gone" {
                 return;
             }
+            // It names a line that nobody sent.
+            let done = match instead {
+                "more" => {
+                    serde_json::json!({"dubbel": 1, "mogelijkDubbel": 0, "aangemaakt": 1, "createdImports": [468942710u64, 468942711u64]})
+                }
+                _ => {
+                    serde_json::json!({"dubbel": 1, "mogelijkDubbel": 0, "aangemaakt": 1, "createdImports": [468942710u64]})
+                }
+            };
             let answer = format!(
                 "{}\u{1e}{}\u{1e}{}\u{1e}",
                 serde_json::json!({"type": 1, "target": "startImport", "arguments": [2]}),
                 serde_json::json!({"type": 1, "target": "rowProcessed", "arguments": [{"rowsProcessed": 2}]}),
-                serde_json::json!({"type": 1, "target": "done", "arguments": [{"dubbel": 1, "mogelijkDubbel": 0, "aangemaakt": 1, "createdImports": [468942710u64]}]})
+                serde_json::json!({"type": 1, "target": "done", "arguments": [done]})
             );
             socket.send(WsMessage::Text(answer.into())).await.unwrap();
         }
@@ -2511,10 +2520,13 @@ mod tests {
             .route(
                 "/v1/api/import/verwerk",
                 on_post(move |axum::Json(body): axum::Json<serde_json::Value>| {
-                    let rules = rules.clone();
+                    let (rules, instead) = (rules.clone(), *no_rules.lock().unwrap());
                     async move {
                         rules.lock().unwrap().push(("import/verwerk".into(), body));
-                        axum::Json(serde_json::json!({"countImport": 1, "countMutatie": 0, "countErrors": 0}))
+                        if instead == "rules lost" {
+                            return axum::http::StatusCode::BAD_GATEWAY.into_response();
+                        }
+                        axum::Json(serde_json::json!({"countImport": 1, "countMutatie": 0, "countErrors": 0})).into_response()
                     }
                 }),
             );
@@ -2755,11 +2767,17 @@ mod tests {
         );
         assert!(paths().is_empty(), "nothing went out");
 
-        // The job is not done. It says that nothing was read in only when that is sure.
-        for (call, (how, sure)) in
-            (5..).zip([("not taken", true), ("refused", true), ("gone", false)])
-        {
+        // The job is not done. It says that nothing was read in only when that is sure. And the rules go over the new lines only when it says of each line that
+        // was sent what became of it: they book.
+        for (call, (how, sure, rules_ran)) in (5..).zip([
+            ("not taken", true, false),
+            ("refused", true, false),
+            ("gone", false, false),
+            ("more", false, false),
+            ("rules lost", false, true),
+        ]) {
             *instead.lock().unwrap() = how;
+            seen.lock().unwrap().clear();
             let (_, text) = read_in(call, "1820").await;
             let id = waiting_id(&text);
             assert!(state.approvals.decide(id, true, crate::state::now_ms()));
@@ -2772,6 +2790,8 @@ mod tests {
                 sure,
                 "{how}: {said}"
             );
+            let ran = paths().contains(&"import/verwerk".to_owned());
+            assert_eq!(ran, rules_ran, "{how}: {:?}", paths());
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2811,7 +2831,12 @@ mod tests {
             }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
-        panic!("proposal {id} did not settle");
+        let detail = state.approvals.get(id);
+        let entry = detail
+            .as_ref()
+            .and_then(|d| d.log_id)
+            .and_then(|l| state.log.get(l));
+        panic!("proposal {id} did not settle: {detail:?} {entry:?}");
     }
 
     /// What the stand-in for e-Boekhouden below was asked to change, in order.
@@ -2937,7 +2962,8 @@ mod tests {
                     let changes = c3.clone();
                     async move {
                         note(&changes, format!("editor end save={} hash={}", body["saveChanges"], body["saveData"]["sessionHash"]));
-                        ""
+                        // Closed without saving it says something nobody can read, and that is no matter.
+                        if body["saveChanges"] == true { "" } else { "OK" }
                     }
                 }),
             )

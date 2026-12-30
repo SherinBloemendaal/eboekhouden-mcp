@@ -143,7 +143,7 @@ impl EbMcp {
         body: Option<&Value>,
     ) -> Result<Value, Halt> {
         refuse_filing(path)?;
-        self.change_done(run, method, path, body).await
+        self.change(run, method, path, body).await
     }
 
     /// A GET that may make something (opening a period may make an empty opgave): only after its approval, through

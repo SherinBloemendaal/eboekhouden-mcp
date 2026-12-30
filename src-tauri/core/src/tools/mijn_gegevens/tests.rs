@@ -329,16 +329,6 @@ fn an_empty_invoice_address_needs_its_required_fields() {
 }
 
 #[test]
-fn only_a_real_answer_counts_as_saved() {
-    for good in [json!(true), json!({"id": 1}), json!("ok")] {
-        assert!(saved(&good), "{good}");
-    }
-    for bad in [Value::Null, json!(false), json!("")] {
-        assert!(!saved(&bad), "{bad}");
-    }
-}
-
-#[test]
 fn checks_numbers_like_the_web_app() {
     assert_eq!(mod97("NL000099998B57"), Some(1));
     assert_eq!(mod97("nl"), None);

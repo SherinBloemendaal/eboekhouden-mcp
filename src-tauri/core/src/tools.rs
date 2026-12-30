@@ -29,6 +29,7 @@ use tokio::sync::oneshot;
 
 use crate::accounts::{Account, Kind, Level, Rights};
 use crate::again::{self, Redo, Report};
+use crate::answer::Came;
 use crate::approvals::{
     self, Answer, Ask, Line, NotApproved, NotLeft, Place, Shown, Technical, Told, line,
 };
@@ -1200,19 +1201,28 @@ impl Run {
         if let Some(write) = &self.write {
             write.progress().unclear = true;
         }
-        Halt::Error(why)
+        Halt::NotKnown(why)
     }
 
-    /// e-Boekhouden took the last request and answered in words that it did not do it. When the same `answer` says that something of it was
-    /// done, to one of several addresses, that stays: then nobody knows which part.
-    fn said_no(&self, answer: &Value, why: String) -> Halt {
-        if some_was_done(answer) {
-            return self.nobody_knows(format!("{why}. Een deel kan wel zijn gedaan"));
+    /// e-Boekhouden took the last request and answered that it did nothing of it.
+    fn said_no(&self, why: String) -> Halt {
+        self.nothing_done();
+        Halt::SaidNo(why)
+    }
+
+    /// The one way from an answer of e-Boekhouden to a tool: only what is known to be done gets there as an answer (answer.rs).
+    fn came(&self, came: Came) -> Result<Value, Halt> {
+        match came {
+            Came::Done(answer) => Ok(answer),
+            Came::Refused(why) => Err(self.said_no(why)),
+            Came::NotKnown(why) => Err(self.nobody_knows(why)),
         }
-        if let Some(write) = &self.write {
-            write.progress().last_done = false;
-        }
-        Halt::Error(why)
+    }
+
+    /// Whether a request of this change went out of which nobody knows what came.
+    fn is_unclear(&self) -> bool {
+        let write = self.write.as_ref();
+        write.is_some_and(|write| write.progress().unclear)
     }
 
     /// e-Boekhouden took the last request, and there was nothing to do for it.
@@ -1553,7 +1563,13 @@ const NOT_AGAIN: &str = "Doe deze aanroep NIET opnieuw: het kan al gebeurd zijn,
 /// after "in e-Boekhouden" as well.
 fn looks(tool: &str) -> (&'static str, &'static str) {
     let starts = |names: &[&str]| names.iter().any(|name| tool.starts_with(name));
-    if tool.contains("mailen") || starts(&["bericht_versturen", "aanmaning_versturen", "peppol"]) {
+    if tool == "aanmaning_versturen" {
+        return (
+            "in de historie van die facturen (aanmaning_historie, per factuur)",
+            "in de historie van die facturen, bij de open posten",
+        );
+    }
+    if tool.contains("mailen") || starts(&["bericht_versturen", "peppol"]) {
         (
             "in e-Boekhouden bij wat er is verstuurd, of vraag de gebruiker of de ontvanger het kreeg",
             "bij wat er is verstuurd, of vraag de ontvanger of het aankwam",
@@ -2039,73 +2055,39 @@ enum Halt {
     Error(String),
     /// EB MCP kept a request back right before it left: that one surely did nothing.
     Held(String),
+    /// e-Boekhouden answered that it did nothing of it (answer.rs).
+    SaidNo(String),
+    /// It answered, and that does not say whether it did it.
+    NotKnown(String),
 }
 
 impl Halt {
     fn text(self) -> String {
-        let (Self::Refused(text) | Self::Error(text) | Self::Held(text)) = self;
+        let (Self::Refused(text)
+        | Self::Error(text)
+        | Self::Held(text)
+        | Self::SaidNo(text)
+        | Self::NotKnown(text)) = self;
         text
     }
 
     /// Whether e-Boekhouden certainly did not do it. A timeout or a lost connection can come after the change was done.
     fn nothing_happened(&self) -> bool {
         match self {
-            Self::Held(_) => true,
+            Self::Held(_) | Self::SaidNo(_) => true,
+            Self::NotKnown(_) => false,
             Self::Refused(error) | Self::Error(error) => certainly_not_done(error),
         }
     }
 }
 
-/// What an answer says under this name, whatever its capitals. `null` says nothing.
-fn said_of<'a>(answer: &'a Value, name: &str) -> Option<&'a Value> {
-    let mut all = answer.as_object()?.iter();
-    let one = all.find(|(key, _)| key.eq_ignore_ascii_case(name));
-    one.map(|(_, said)| said).filter(|said| !said.is_null())
+/// For a part of a change that did not go well ("niet opgeslagen"): whether that is certain.
+fn not_or_perhaps(halt: &Halt) -> &'static str {
+    match halt.nothing_happened() {
+        true => "niet",
+        false => "misschien niet",
+    }
 }
-
-/// How e-Boekhouden counts, under one name or another, what it did.
-const DID: [&str; 6] = [
-    "sendCount",
-    "sentCount",
-    "sendEmails",
-    "succesCount",
-    "successCount",
-    "verwerkt",
-];
-
-/// Whether an answer that says that something went wrong also says that something of it was done. Whatever is not a plain nothing counts as something.
-fn some_was_done(answer: &Value) -> bool {
-    let done = ["fileId", "folderId", "saved", "successIds", "removedIds"];
-    let nothing = |said: &Value| match said {
-        Value::Array(all) => all.is_empty(),
-        Value::Bool(done) => !done,
-        said => said.as_u64() == Some(0),
-    };
-    let mut all = DID.iter().chain(&done);
-    all.any(|name| said_of(answer, name).is_some_and(|said| !nothing(said)))
-}
-
-/// Whether an answer says that something of it went wrong: by its count of errors, or in words. A count that cannot be read is no nought.
-fn some_went_wrong(answer: &Value) -> bool {
-    let errors = said_of(answer, "errorCount").is_some_and(|said| said.as_u64() != Some(0));
-    let words = said_of(answer, "errorMessage");
-    errors || words.is_some_and(|said| said.as_str().is_none_or(|said| !said.trim().is_empty()))
-}
-
-/// What e-Boekhouden answers on a mail: why it did not go, by its own words. Beside that it can say that something went after all (`Run::said_no`): then
-/// nobody knows. None when nothing of the answer speaks against it.
-fn mail_failed(sent: &Value) -> Option<Words> {
-    let counts = || DID.iter().filter_map(|name| said_of(sent, name));
-    let none_sent = counts().any(|said| said.as_u64().is_none_or(|sent| sent == 0));
-    (some_went_wrong(sent) || none_sent || *sent == Value::Bool(false)).then(|| {
-        let said = said_of(sent, "errorMessage").and_then(Value::as_str);
-        theirs_or(said.unwrap_or_default().trim(), "geen uitleg gegeven")
-    })
-}
-
-/// What e-Boekhouden answers of a file for the archive that it did not take.
-const FILE_REFUSED: &str = "e-Boekhouden weigert het bestand";
-const FILE_NOT_KEPT: &str = "e-Boekhouden heeft het bestand niet opgeslagen";
 
 /// Whether an error of a change means e-Boekhouden certainly did not do it: it refused in words, the session
 /// was gone, or the request never went out.
@@ -2117,8 +2099,6 @@ fn certainly_not_done(error: &str) -> bool {
         "Geen toegang",
         "Dit bestaat niet (meer) bij e-Boekhouden",
         "e-Boekhouden vraagt om rustiger",
-        FILE_REFUSED,
-        FILE_NOT_KEPT,
         crate::ebapi::TOO_LATE,
     ]
     .iter()
@@ -2762,9 +2742,7 @@ impl EbMcp {
             return;
         }
         let message = match result {
-            Err(Halt::Refused(message) | Halt::Error(message) | Halt::Held(message)) if !sent => {
-                message
-            }
+            Err(halt) if !sent => halt.text(),
             // It was sent, or the tool found that nothing has to be sent any more.
             result if redo.send() => {
                 let answer = self.end_write(&run, tool, done, result);
@@ -3284,19 +3262,7 @@ impl EbMcp {
         let uploaded = self
             .change(run, "POST", "folder/upload", Some(&body))
             .await?;
-        if let Some(error) = uploaded
-            .get("errorMessage")
-            .and_then(Value::as_str)
-            .filter(|e| !e.is_empty())
-        {
-            let why = format!("{FILE_REFUSED}: {}", theirs(error));
-            return Err(run.said_no(&uploaded, why));
-        }
-        if uploaded.get("saved").and_then(Value::as_bool) == Some(false) {
-            return Err(run.said_no(&uploaded, FILE_NOT_KEPT.into()));
-        }
-        let id = uploaded.get("folderId").and_then(Value::as_u64);
-        id.ok_or_else(|| {
+        uploaded["folderId"].as_u64().ok_or_else(|| {
             run.nobody_knows("e-Boekhouden zei niet of het bestand is opgeslagen".into())
         })
     }
@@ -3347,7 +3313,7 @@ impl EbMcp {
     async fn link_file(&self, run: &Run, id: u64, nr: u64) -> Result<Value, Halt> {
         let link =
             json!({"koppelId": nr, "folders": [{"id": id, "soort": "F"}], "koppelType": "MUT"});
-        self.change_done(run, "POST", "folderkoppel/koppel/item", Some(&link))
+        self.change(run, "POST", "folderkoppel/koppel/item", Some(&link))
             .await
     }
 
@@ -3397,13 +3363,26 @@ impl EbMcp {
         };
         match self.link_file(run, id, nr).await {
             Ok(_) => json!({"bestand_id": id, "naam": name, "gekoppeld_aan_mutatie": nr}),
-            Err(Halt::Error(message) | Halt::Refused(message) | Halt::Held(message)) => json!({
-                "bestand_id": id,
-                "naam": name,
-                "gekoppeld_aan_mutatie": Value::Null,
-                "fout": message,
-                "let_op": format!("Mutatie {nr} is geboekt en de bijlage staat in het archief (id {id}), maar ze zijn niet gekoppeld. Koppel ze met archief_koppelen (bestand_id {id}, mutatie_nr {nr}); boek en upload niets opnieuw."),
-            }),
+            Err(halt) => {
+                let certain = halt.nothing_happened();
+                let linked = match certain {
+                    true => "maar ze zijn niet gekoppeld. Koppel ze",
+                    false => {
+                        "maar of ze zijn gekoppeld, is niet zeker. Kijk eerst met mutatie_bijlagen, en koppel ze als dat niet zo is"
+                    }
+                };
+                let mut told = json!({
+                    "bestand_id": id,
+                    "naam": name,
+                    "gekoppeld_aan_mutatie": Value::Null,
+                    "fout": halt.text(),
+                    "let_op": format!("Mutatie {nr} is geboekt en de bijlage staat in het archief (id {id}), {linked} met archief_koppelen (bestand_id {id}, mutatie_nr {nr}); boek en upload niets opnieuw."),
+                });
+                if !certain {
+                    told["uitkomst"] = json!("onbekend");
+                }
+                told
+            }
         }
     }
 
@@ -3975,7 +3954,7 @@ impl EbMcp {
         Ok(call)
     }
 
-    /// One change on e-Boekhouden, after the approval. `Null` when it answers without a body.
+    /// One change on e-Boekhouden, after the approval. What comes back was read (answer.rs): it is done. `Null` when it answers without a body.
     async fn change(
         &self,
         run: &Run,
@@ -4009,47 +3988,51 @@ impl EbMcp {
                 ),
             )
             .await?;
+        self.answered(run, call, (method, path), body, None)
+    }
+
+    /// One job on the hub of e-Boekhouden, after the approval. `many`: how many things it is asked to do.
+    async fn job(
+        &self,
+        run: &Run,
+        hub: &str,
+        target: &str,
+        argument: &Value,
+        many: u64,
+    ) -> Result<Value, Halt> {
+        let call = self
+            .sending(
+                run,
+                self.state.api_hub(
+                    run.account.id,
+                    hub,
+                    target,
+                    argument,
+                    Some(run.id),
+                    &run.client,
+                ),
+            )
+            .await?;
+        let path = format!("{hub}/{target}");
+        self.answered(run, call, ("HUB", &path), Some(argument), Some(many))
+    }
+
+    /// Reads what came back of a request that changes something, by what was `sent` (answer.rs). An error of the request itself says what it says.
+    fn answered(
+        &self,
+        run: &Run,
+        call: crate::ebapi::ApiCall,
+        (method, path): (&str, &str),
+        sent: Option<&Value>,
+        many: Option<u64>,
+    ) -> Result<Value, Halt> {
         if call.ok() {
-            return Ok(call.json.unwrap_or(Value::Null));
+            let answer = call.json.as_ref();
+            return run.came(crate::answer::read(method, path, sent, many, answer));
         }
         Err(Halt::Error(call.error.unwrap_or_else(|| {
             format!("e-Boekhouden gaf {} op {path}", call.status)
         })))
-    }
-
-    /// A change with a query string where e-Boekhouden answers `false` when it did not happen.
-    async fn change_query_done(
-        &self,
-        run: &Run,
-        method: &'static str,
-        path: &str,
-        query: &[(String, String)],
-        body: Option<&Value>,
-    ) -> Result<Value, Halt> {
-        match self.change_query(run, method, path, query, body).await? {
-            Value::Bool(false) => Err(run.said_no(
-                &Value::Null,
-                "e-Boekhouden meldt dat dit niet gelukt is".into(),
-            )),
-            done => Ok(done),
-        }
-    }
-
-    /// A change that e-Boekhouden answers with `true` when it did it.
-    async fn change_done(
-        &self,
-        run: &Run,
-        method: &'static str,
-        path: &str,
-        body: Option<&Value>,
-    ) -> Result<Value, Halt> {
-        match self.change(run, method, path, body).await? {
-            Value::Bool(false) => Err(run.said_no(
-                &Value::Null,
-                "e-Boekhouden meldt dat dit niet gelukt is".into(),
-            )),
-            done => Ok(done),
-        }
     }
 
     /// Ends a write tool: its log entry and, when the change got that far, its record in the history. The
@@ -4093,7 +4076,8 @@ impl EbMcp {
                 }
                 CallToolResult::success(vec![ContentBlock::text(value.to_string())])
             }
-            Err(Halt::Error(message) | Halt::Refused(message) | Halt::Held(message)) if unclear => {
+            Err(halt) if unclear => {
+                let message = halt.text();
                 let note = unknown_note(tool, &message);
                 let value = json!({
                     "account": run.account.label,
@@ -4115,8 +4099,8 @@ impl EbMcp {
             Err(halt) => {
                 let (outcome, message) = match halt {
                     Halt::Refused(message) => (Outcome::Refused, message),
-                    Halt::Error(message) => (Outcome::Error, message),
                     Halt::Held(message) => (Outcome::Refused, message),
+                    halt => (Outcome::Error, halt.text()),
                 };
                 self.state
                     .log
@@ -4452,15 +4436,15 @@ impl EbMcp {
             &run.client,
         );
         // Only a session that is saved changes something.
-        let call = if save {
-            self.sending(run, ending).await?
-        } else {
-            ending.await
-        };
-        match call.error {
-            Some(error) => Err(Halt::Error(error)),
-            None => Ok(()),
+        if save {
+            let call = self.sending(run, ending).await?;
+            let ended = self.answered(run, call, ("EDITOR", &path), None, None);
+            return ended.map(|_| ());
         }
+        ending
+            .await
+            .error
+            .map_or(Ok(()), |error| Err(Halt::Error(error)))
     }
 
     /// The first row of a list (`gridtable` with named rows, or a plain array) that is not inactive: its id.
@@ -5294,8 +5278,12 @@ fn missed(data: &Value) -> Option<String> {
     let fout = bijlage.get("fout").and_then(Value::as_str)?;
     Some(
         if bijlage.get("bestand_id").is_some_and(|id| !id.is_null()) {
+            let linked = match bijlage.get("uitkomst").is_some_and(|how| how == "onbekend") {
+                true => "Of ze aan elkaar zijn gekoppeld, is niet zeker, dus kijk daar eerst",
+                false => "Ze zijn niet aan elkaar gekoppeld",
+            };
             format!(
-                "De boeking staat in e-Boekhouden en het bestand in het archief, maar ze zijn niet aan elkaar gekoppeld: {fout}"
+                "De boeking staat in e-Boekhouden en het bestand in het archief. {linked}: {fout}"
             )
         } else if bijlage.get("uitkomst").is_some_and(|how| how == "onbekend") {
             format!(
@@ -7327,9 +7315,10 @@ impl EbMcp {
             if let Some(nr) = args.mutatie_nr {
                 match this.link_file(&run, id, nr).await {
                     Ok(_) => done["gekoppeld_aan_mutatie"] = json!(nr),
-                    Err(Halt::Error(message) | Halt::Refused(message) | Halt::Held(message)) => {
+                    Err(halt) => {
+                        let (linked, message) = (not_or_perhaps(&halt), halt.text());
                         return Err(Halt::Error(format!(
-                            "Het bestand staat in het archief (id {id}), maar koppelen aan mutatie {nr} lukte niet: {message}"
+                            "Het bestand staat in het archief (id {id}), maar is {linked} gekoppeld aan mutatie {nr}: {message}"
                         )));
                     }
                 }
@@ -7370,7 +7359,7 @@ impl EbMcp {
             };
             run.also("het bestand", &file);
             this.approve(&run, TOOL, &built, false).await?;
-            this.change_done(&run, "POST", "folderkoppel/koppel/item", Some(&built.body)).await
+            this.change(&run, "POST", "folderkoppel/koppel/item", Some(&built.body)).await
         })
         .await
     }
@@ -7499,7 +7488,7 @@ impl EbMcp {
                 run.also("de factuur", &now);
                 run.also("de factuurregels", &items);
                 this.approve(&run, TOOL, &built, false).await?;
-                this.change_done(&run, "PUT", "factuur/model", Some(&built.body))
+                this.change(&run, "PUT", "factuur/model", Some(&built.body))
                     .await
             },
         )
@@ -7563,7 +7552,7 @@ impl EbMcp {
                 run.also("de factuur", &now);
                 run.also("de factuurregels", &items);
                 this.approve(&run, TOOL, &built, true).await?;
-                this.change_done(
+                this.change(
                     &run,
                     "DELETE",
                     &format!("factuur/normaal/{}", args.id),
@@ -7668,14 +7657,8 @@ impl EbMcp {
                 built.lines.extend(write::factuur_klaar(&factuur));
                 let nummer = write::factuur_onverwerkt(&row)?;
                 this.approve(&run, TOOL, &built, false).await?;
-                let answer = this
-                    .change(&run, "POST", "factuur/bulkverwerk", Some(&built.body))
+                this.change(&run, "POST", "factuur/bulkverwerk", Some(&built.body))
                     .await?;
-                if !write::factuur_verwerkt(&answer, &nummer).map_err(|why| run.said_no(&answer, why))? {
-                    return Err(run.nobody_knows(format!(
-                        "e-Boekhouden zei niet of factuur {} is verwerkt", theirs(&nummer)
-                    )));
-                }
                 // The booking stands by now: a number that cannot be read is no reason to call it failed.
                 let query = grid(Some(50), None).map(|mut q| {
                     q.push(("factuur".to_owned(), nummer.clone()));
@@ -7883,7 +7866,7 @@ impl EbMcp {
                 run.also("het abonnement", &now);
                 run.also("de regels van het abonnement", &items);
                 this.approve(&run, TOOL, &built, mails).await?;
-                this.change_done(&run, "PUT", "abonnement/model", Some(&built.body))
+                this.change(&run, "PUT", "abonnement/model", Some(&built.body))
                     .await
             },
         )
@@ -7941,7 +7924,7 @@ impl EbMcp {
                 run.also("het abonnement", &now);
                 run.also("de regels van het abonnement", &items);
                 this.approve(&run, TOOL, &built, true).await?;
-                this.change_done(&run, "DELETE", &format!("abonnement/{}", args.id), None)
+                this.change(&run, "DELETE", &format!("abonnement/{}", args.id), None)
                     .await
             },
         )
@@ -8020,26 +8003,8 @@ impl EbMcp {
             // e-Boekhouden picks the subscriptions itself at that moment; the request has only how many there are.
             run.also("de abonnementen", &now.1);
             this.approve(&run, TOOL, &built, true).await?;
-            let call = this
-                .sending(
-                    &run,
-                    this.state.api_hub(
-                        run.account.id,
-                        "factuur/abonnementenfactureren",
-                        "create",
-                        &built.body,
-                        Some(run.id),
-                        &run.client,
-                    ),
-                )
-                .await?;
-            if !call.ok() {
-                return Err(Halt::Error(
-                    call.error
-                        .unwrap_or_else(|| "e-Boekhouden gaf een fout".into()),
-                ));
-            }
-            Ok(call.json.unwrap_or(Value::Null))
+            let many = taken.len() as u64;
+            this.job(&run, "factuur/abonnementenfactureren", "create", &built.body, many).await
         })
         .await
     }
@@ -8106,24 +8071,7 @@ impl EbMcp {
             };
             run.also("de mutatie", &model);
             this.approve(&run, TOOL, &built, true).await?;
-            let done = this.change(&run, "POST", "mutatie/bulk/delete", Some(&built.body)).await?;
-            let removed = done
-                .get("removedIds")
-                .and_then(Value::as_array)
-                .is_some_and(|ids| ids.iter().any(|v| v.as_u64() == Some(id)));
-            let said = done.get("errorMessages").and_then(Value::as_array).and_then(|m| m.first());
-            // It is gone, and beside that something went wrong with the one that was asked: then nobody knows.
-            if !removed || said.is_some() {
-                let said = said.map(|m| theirs(m.as_str().map(str::to_owned).unwrap_or_else(|| m.to_string())));
-                // A list of what is gone that does not have it is an answer as well.
-                let not_there = done.get("removedIds").is_some_and(Value::is_array);
-                let why = said.or_else(|| not_there.then(|| "de mutatie is niet verwijderd".words()));
-                return Err(match why {
-                    Some(why) => run.said_no(&done, format!("e-Boekhouden weigert dit: {why}")),
-                    None => run.nobody_knows("e-Boekhouden zei niet of de mutatie is verwijderd".into()),
-                });
-            }
-            Ok(done)
+            this.change(&run, "POST", "mutatie/bulk/delete", Some(&built.body)).await
         })
         .await
     }
@@ -8204,7 +8152,7 @@ impl EbMcp {
             run.also("het bestand", &file);
             run.also("waar het bestand aan gekoppeld is", &links);
             this.approve(&run, TOOL, &built, !linked.is_empty()).await?;
-            this.change_done(&run, "DELETE", &format!("folder/{}", args.bestand_id), None)
+            this.change(&run, "DELETE", &format!("folder/{}", args.bestand_id), None)
                 .await
         })
         .await
@@ -8322,10 +8270,7 @@ impl EbMcp {
             run.facts(mail_facts(&mail, &whole, invoice, beside));
             run.concerns(MAILS_INVOICE, args.id, &format!("factuur {nummer}"));
             this.approve(&run, TOOL, &built, true).await?;
-            let sent = this.change(&run, "POST", "factuur/mail", Some(&built.body)).await?;
-            if let Some(why) = mail_failed(&sent) {
-                return Err(run.said_no(&sent, format!("e-Boekhouden kon de mail niet versturen: {why}")));
-            }
+            this.change(&run, "POST", "factuur/mail", Some(&built.body)).await?;
             Ok(json!({"verstuurd_aan": aan, "factuur": nummer}))
         })
         .await
@@ -8505,7 +8450,7 @@ impl EbMcp {
                     run.always_asks();
                 }
                 this.approve(&run, TOOL, &built, redirects).await?;
-                this.change_done(&run, "PUT", "emailsjabloonab", Some(&built.body))
+                this.change(&run, "PUT", "emailsjabloonab", Some(&built.body))
                     .await
             },
         )
@@ -8543,7 +8488,7 @@ impl EbMcp {
             };
             run.also("het sjabloon", &sjabloon);
             this.approve(&run, TOOL, &built, true).await?;
-            this.change_done(&run, "DELETE", &format!("emailsjabloonab/{}", args.id), None).await
+            this.change(&run, "DELETE", &format!("emailsjabloonab/{}", args.id), None).await
         })
         .await
     }
@@ -8672,15 +8617,15 @@ impl EbMcp {
             run.also("de offerteregels", &json!(regels));
             this.approve(&run, TOOL, &built, false).await?;
             let made = this.change(&run, "POST", "offerte", Some(&built.body)).await?;
-            let id = made
-                .get("id")
-                .and_then(Value::as_u64)
+            let id = made["id"]
+                .as_u64()
                 .ok_or_else(|| run.nobody_knows("e-Boekhouden gaf de nieuwe offerte niet terug".into()))?;
             for (n, mut regel) in regels.into_iter().enumerate() {
                 regel["offerteId"] = json!(id);
-                if let Err(Halt::Error(message) | Halt::Refused(message) | Halt::Held(message)) = this.change(&run, "POST", "offerteregel", Some(&regel)).await {
+                if let Err(halt) = this.change(&run, "POST", "offerteregel", Some(&regel)).await {
+                    let (saved, message) = (not_or_perhaps(&halt), halt.text());
                     return Err(Halt::Error(format!(
-                        "De offerte is aangemaakt (id {id}), maar regel {} is niet opgeslagen: {message}. Vul de regels aan met offerte_wijzigen.",
+                        "De offerte is aangemaakt (id {id}), maar regel {} is {saved} opgeslagen: {message}. Vul de regels aan met offerte_wijzigen.",
                         n + 1
                     )));
                 }
@@ -8719,25 +8664,27 @@ impl EbMcp {
             run.also("de nieuwe offerteregels", &json!(regels));
             run.also("de offerteregels zoals ze nu zijn", &old);
             this.approve(&run, TOOL, &built, false).await?;
-            this.change_done(&run, "PUT", "offerte", Some(&built.body)).await?;
+            this.change(&run, "PUT", "offerte", Some(&built.body)).await?;
             if let Some(regels) = regels {
                 // New lines go in before the old ones go out: a failure halfway leaves too many lines, never none.
                 for (n, mut regel) in regels.into_iter().enumerate() {
                     regel["offerteId"] = json!(args.id);
-                    if let Err(Halt::Error(message) | Halt::Refused(message) | Halt::Held(message)) = this.change(&run, "POST", "offerteregel", Some(&regel)).await {
+                    if let Err(halt) = this.change(&run, "POST", "offerteregel", Some(&regel)).await {
+                        let (saved, message) = (not_or_perhaps(&halt), halt.text());
                         return Err(Halt::Error(format!(
-                            "De offerte is gewijzigd, maar nieuwe regel {} is niet opgeslagen: {message}. De oude regels staan er nog; kijk met offerte wat er nu staat.",
+                            "De offerte is gewijzigd, maar nieuwe regel {} is {saved} opgeslagen: {message}. De oude regels staan er nog; kijk met offerte wat er nu staat.",
                             n + 1
                         )));
                     }
                 }
                 for regel in old.as_array().cloned().unwrap_or_default() {
                     if let Some(id) = regel.get("id").and_then(Value::as_u64)
-                        && let Err(Halt::Error(message) | Halt::Refused(message) | Halt::Held(message)) =
-                            this.change_done(&run, "DELETE", &format!("offerteregel/{id}"), None).await
+                        && let Err(halt) =
+                            this.change(&run, "DELETE", &format!("offerteregel/{id}"), None).await
                     {
+                        let (gone, message) = (not_or_perhaps(&halt), halt.text());
                         return Err(Halt::Error(format!(
-                            "De nieuwe regels staan erin, maar een oude regel (id {id}) is niet verwijderd: {message}. Kijk met offerte wat er nu staat."
+                            "De nieuwe regels staan erin, maar een oude regel (id {id}) is {gone} verwijderd: {message}. Kijk met offerte wat er nu staat."
                         )));
                     }
                 }
@@ -8810,7 +8757,7 @@ impl EbMcp {
                 run.also("de offerte", &now);
                 run.also("de offerteregels", &regels);
                 this.approve(&run, TOOL, &built, true).await?;
-                this.change_done(&run, "DELETE", &format!("offerte/{}", args.id), None)
+                this.change(&run, "DELETE", &format!("offerte/{}", args.id), None)
                     .await
             },
         )
@@ -8868,9 +8815,7 @@ impl EbMcp {
                 .api_editor(run.account.id, "GET", &format!("api/sjabloon/codes/{hash}"), None, Some(run.id), &run.client)
                 .await;
             // Reading opens a session in the editor; it is closed again without saving anything.
-            self.editor_end(&run, &hash, opmaak.clone(), false).await.map_err(|e| match e {
-                Halt::Error(e) | Halt::Refused(e) | Halt::Held(e) => e,
-            })?;
+            self.editor_end(&run, &hash, opmaak.clone(), false).await.map_err(Halt::text)?;
             Ok(json!({"sjabloon": sjabloon, "opmaak": opmaak, "codes": codes.json.unwrap_or(Value::Null)}))
         }
         .await;
@@ -9042,7 +8987,7 @@ impl EbMcp {
             // The bank account an invoice is paid to stands in its layout, and a mail of an invoice does not show it.
             this.approve(&run, TOOL, &built, layout.is_some()).await?;
             if meta_changed {
-                this.change_done(&run, "PUT", args.soort.path(), Some(&built.body)).await?;
+                this.change(&run, "PUT", args.soort.path(), Some(&built.body)).await?;
             }
             if let Some(document) = layout {
                 let (hash, _) = this.editor_session(&run, args.soort, args.id).await.map_err(|e| {
@@ -9054,7 +8999,7 @@ impl EbMcp {
                         let _ = this.editor_end(&run, &hash, Value::Null, false).await;
                     }
                     return Err(match meta_changed {
-                        true => Halt::Error(format!("Naam of status is gewijzigd, maar de opmaak niet: {}", halt.text())),
+                        true => Halt::Error(format!("Naam of status is gewijzigd, maar de opmaak {}: {}", not_or_perhaps(&halt), halt.text())),
                         false => halt,
                     });
                 }
@@ -9095,7 +9040,7 @@ impl EbMcp {
             };
             run.also("het sjabloon", &sjabloon);
             this.approve(&run, TOOL, &built, true).await?;
-            this.change_done(&run, "DELETE", &path, None).await
+            this.change(&run, "DELETE", &path, None).await
         })
         .await
     }
@@ -9328,7 +9273,7 @@ impl EbMcp {
                     ..Facts::default()
                 }));
                 this.approve(&run, TOOL, &built, sensitive).await?;
-                this.change_done(&run, "PUT", "relatie/model", Some(&built.body))
+                this.change(&run, "PUT", "relatie/model", Some(&built.body))
                     .await
             },
         )
@@ -9368,7 +9313,7 @@ impl EbMcp {
             };
             run.also("de relatie", &relatie);
             this.approve(&run, TOOL, &built, true).await?;
-            this.change_done(&run, "DELETE", &format!("relatie/{}", args.id), None).await
+            this.change(&run, "DELETE", &format!("relatie/{}", args.id), None).await
         })
         .await
     }
@@ -10154,22 +10099,24 @@ mod tests {
     #[test]
     fn a_request_did_nothing_when_it_never_left_or_was_refused() {
         let paused = "e-Boekhouden gaf net fouten, dus EB MCP wacht nog 2 minuten";
-        let refused = format!("{FILE_REFUSED}: vol");
-        for (left, unclear, says, nothing) in [
-            (false, false, paused, true),
-            (true, false, paused, false),
-            (true, false, &refused, true),
-            // It says no, and that a part was done.
-            (true, true, &refused, false),
-            (true, false, "e-Boekhouden gaf 409", false),
+        let error = |says: &str| Halt::Error(says.into());
+        for (left, unclear, halt, nothing) in [
+            (false, false, error(paused), true),
+            (true, false, error(paused), false),
+            (true, false, Halt::SaidNo("vol".into()), true),
+            // It says no, and of one before it nobody knows.
+            (true, true, Halt::SaidNo("vol".into()), false),
+            (true, true, Halt::NotKnown("vol".into()), false),
+            (true, false, Halt::NotKnown("vol".into()), false),
+            (true, false, error("e-Boekhouden gaf 409"), false),
         ] {
             let progress = Progress {
                 last_left: left,
                 unclear,
                 ..Progress::default()
             };
-            let halt = Halt::Error(says.into());
-            assert_eq!(progress.last_did_nothing(&halt), nothing, "{left} {says}");
+            let did_nothing = progress.last_did_nothing(&halt);
+            assert_eq!(did_nothing, nothing, "{left} {unclear} {}", halt.text());
         }
     }
 

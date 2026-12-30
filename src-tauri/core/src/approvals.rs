@@ -446,6 +446,9 @@ pub struct Concern {
     /// The key of the wider thing it is a part of: the relatie of an invoice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     part_of: Option<String>,
+    /// Of a relatie that is reminded: who it is, by the account and the number there. By that an invoice is known as one of this relatie, whatever name it has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    relatie: Option<(Uuid, u64)>,
     /// It is only an amount on a day: the least there is to know a booking by.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     is_amount: bool,
@@ -465,6 +468,7 @@ impl Concern {
             numbers: Vec::new(),
             lately: false,
             part_of: None,
+            relatie: None,
             is_amount: false,
             bankregel: None,
         }
@@ -476,7 +480,10 @@ impl Concern {
             lately: true,
             ..Self::of(account_id, "herinneren", &which, &name)
         };
-        let whole = of(relatie.to_string(), name.to_owned());
+        let whole = Self {
+            relatie: Some((account_id, relatie)),
+            ..of(relatie.to_string(), name.to_owned())
+        };
         let part = of(format!("{relatie} {factuur}"), factuur.to_owned());
         let part = Self {
             part_of: Some(whole.key.clone()),
@@ -485,11 +492,19 @@ impl Concern {
         [part, whole]
     }
 
-    /// "F001" of "factuur F001 van Klant 1", as 0.17.0 called a reminder, when it is one to a relatie of this name.
-    fn invoice_of(&self, relatie: &str) -> Option<&str> {
-        let whole = self.lately && self.part_of.is_none() && !relatie.is_empty();
-        let rest = self.name.strip_prefix("factuur ").filter(|_| whole)?;
-        rest.strip_suffix(relatie)?.strip_suffix(" van ")
+    /// A reminder of 0.17.0 that its request says nothing of any more: only its invoice is known, by its key and, until the history is cleared, by its name.
+    fn by_invoice_alone(&self) -> bool {
+        self.lately && self.part_of.is_none() && self.relatie.is_none()
+    }
+
+    /// "F001" of "factuur F001 van Klant 1", as 0.17.0 called a reminder, when it is one to this relatie. That is known by its key, that has the number of the
+    /// relatie in it, and never by the name: that can be another by now, or that of somebody else.
+    fn invoice_to(&self, relatie: &Self) -> Option<&str> {
+        let (account, id) = relatie.relatie?;
+        let named = self.by_invoice_alone().then_some(self.name.as_str())?;
+        let rest = named.strip_prefix("factuur ")?;
+        let mut ways = rest.match_indices(" van ").map(|(at, _)| &rest[..at]);
+        ways.find(|invoice| Self::of_reminder(account, id, "", invoice)[0].key == self.key)
     }
 
     /// The same from the request, for one of an older version, that knew each by its invoice alone. `said`: what it is known by, for the names.
@@ -658,6 +673,10 @@ impl Known {
         let mut known = self.clone();
         for concern in &mut known.concerns {
             concern.name.clear();
+            // That it is a relatie, and no more which one: its key is held against that of the next one.
+            if let Some((_, number)) = &mut concern.relatie {
+                *number = 0;
+            }
         }
         known
     }
@@ -680,16 +699,15 @@ impl Known {
     fn both_remind<'a>(&'a self, other: &'a Known) -> Vec<(&'a str, Vec<&'a str>)> {
         let relaties = |known: &'a Known| {
             let all = known.concerns.iter();
-            all.filter(|one| one.lately && one.part_of.is_none())
+            all.filter(|one| one.lately && one.relatie.is_some())
         };
         // Whether that is a reminder of an invoice of this relatie, by what it says itself or by what is known of that invoice here.
-        // One of 0.17.0 that has neither says the name of its relatie at least, and too many warnings are better than none.
         let is_of = |theirs: &Concern, relatie: &Concern| {
             let here = || self.concerns.iter().find(|one| one.key == theirs.key);
             let part_of = theirs.part_of.as_deref();
             match part_of.or_else(|| here()?.part_of.as_deref()) {
                 Some(whole) => whole == relatie.key,
-                None => theirs.invoice_of(&relatie.name).is_some(),
+                None => theirs.invoice_to(relatie).is_some(),
             }
         };
         let mut both: Vec<&Concern> = Vec::new();
@@ -711,11 +729,23 @@ impl Known {
         let invoices = |relatie: &Concern| {
             let all = other.concerns.iter();
             all.filter(|one| is_of(one, relatie))
-                .filter_map(|one| one.invoice_of(&relatie.name).or_else(|| named(one)))
+                .filter_map(|one| one.invoice_to(relatie).or_else(|| named(one)))
                 .collect()
         };
         let with = |relatie: &'a Concern| (relatie.name.as_str(), invoices(relatie));
         both.into_iter().map(with).collect()
+    }
+
+    /// Whether `other` reminded somebody of whom nothing is left but the key of an invoice, in an account of which this reminds somebody too: it can be the same
+    /// relatie, and nobody can tell. Not when it is an invoice of this one, for then that is told.
+    fn may_remind_the_same(&self, other: &Known, account_id: Uuid) -> bool {
+        let here = |one: &Concern| {
+            one.relatie
+                .is_some_and(|(account, _)| account == account_id)
+        };
+        let known = |one: &Concern| self.concerns.iter().any(|mine| mine.key == one.key);
+        let lost = |one: &Concern| one.by_invoice_alone() && one.name.is_empty() && !known(one);
+        self.concerns.iter().any(here) && other.concerns.iter().any(lost)
     }
 
     /// The invoices it is about, as the user knows them.
@@ -3055,8 +3085,16 @@ impl Approvals {
             return None;
         }
         let both = known.both_remind(&detail.known);
+        // Somebody else of these can have got one as well, and nobody can tell any more.
+        let more = known.may_remind_the_same(&detail.known, record.proposal.account_id);
+        let more = more.then_some("Van een deel is hier niet meer bekend aan wie: kijk in e-Boekhouden bij de open posten of deze relaties er een kregen");
         if both.is_empty() {
-            return None;
+            return Some(ours!(
+                "op {} gingen er al herinneringen uit, als voorstel {}. {}",
+                when(at),
+                record.proposal.id,
+                more?
+            ));
         }
         // Each relatie counts once, however many invoices it has.
         let one = |(name, invoices): &(&str, Vec<&str>)| {
@@ -3100,12 +3138,13 @@ impl Approvals {
         let ended =
             ended.map(|ended| ours!("\nZo eindigde het: {}", message(cut_short(ended, ENDED))));
         Some(ours!(
-            "op {} {}. Dat was voorstel {}, voor {}{}",
+            "op {} {}. Dat was voorstel {}, voor {}{}{}",
             when(at),
             how,
             id,
             told,
-            ended.unwrap_or_default()
+            ended.unwrap_or_default(),
+            more.map_or_else(Words::default, |more| ours!(". {}", more))
         ))
     }
 

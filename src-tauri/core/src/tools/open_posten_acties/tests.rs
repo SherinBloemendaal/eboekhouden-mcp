@@ -374,42 +374,6 @@ fn writing_off_sends_one_item_per_post_and_shows_what_stays_open() {
 }
 
 #[test]
-fn says_nothing_was_sent_only_when_e_boekhouden_says_so() {
-    assert_eq!(
-        verzonden(&json!({"sendEmails": 2, "noEmail": 1})).unwrap(),
-        json!({"uitkomst": "verstuurd", "verstuurd": 2, "niet_verstuurd_zonder_emailadres": 1})
-    );
-    assert_eq!(
-        verzonden(&json!({"SendEmails": 1})).unwrap()["uitkomst"],
-        "verstuurd"
-    );
-    let none = verzonden(&json!({"sendEmails": 0, "noEmail": 3})).unwrap_err();
-    assert!(
-        none.contains("geen herinnering verstuurd") && none.contains("3"),
-        "{none}"
-    );
-    assert!(verzonden(&json!({"sendEmails": 0})).is_err());
-    // An answer that does not say how many went out may have sent mail: unknown, with the advice to look first.
-    for odd in [
-        Value::Null,
-        json!(true),
-        json!({}),
-        json!({"sendEmails": "1"}),
-        json!({"sendEmails": null}),
-    ] {
-        let outcome = verzonden(&odd).unwrap();
-        assert_eq!(outcome["uitkomst"], "onbekend", "{odd}");
-        assert!(
-            outcome["let_op"]
-                .as_str()
-                .unwrap()
-                .contains("aanmaning_historie"),
-            "{outcome}"
-        );
-    }
-}
-
-#[test]
 fn knows_an_accountant_from_the_auth_answer() {
     assert!(is_accountant(&json!({"valid": true, "isAccountant": true})));
     assert!(is_accountant(&json!({"isAccountant": 1})));
@@ -461,50 +425,19 @@ fn an_own_amount_stays_within_what_is_open_and_in_its_direction() {
 }
 
 #[test]
-fn reads_what_was_written_off() {
-    let two = [post("F1", 812, 121.0), post("F2", 812, 121.0)];
+fn knows_an_iban_by_its_own_check() {
+    assert!(iban_geldig("GB82WEST12345698765432") && !iban_geldig("NL91ABNA041716430"));
+}
+
+#[test]
+fn says_what_was_written_off() {
+    let no = json!({"factuur": "F2", "errorMessage": "Periode is afgesloten"});
     assert_eq!(
-        afgeboekt(&json!({"successIds": ["F1"], "errorIds": [{"factuur": "F2", "errorMessage": "Periode is afgesloten"}]}), &two).unwrap(),
+        afgeboekt(&json!({"successIds": ["F1"], "errorIds": [no]})).unwrap(),
         json!({"afgeboekt": ["F1"], "fouten": ["factuur «F2»: «Periode is afgesloten»"]})
     );
-    let none = afgeboekt(&json!({"successIds": [], "errorIds": [{"factuur": "F2", "errorMessage": "Periode is afgesloten"}]}), &two[1..]).unwrap_err();
+    let none = afgeboekt(&json!({"successIds": [], "errorIds": [no]})).unwrap_err();
     assert!(none.contains("niets afgeboekt") && none.contains("afgesloten"));
-    for vague in [
-        json!({}),
-        json!(null),
-        json!({"successIds": [], "errorIds": []}),
-    ] {
-        assert_eq!(
-            afgeboekt(&vague, &two[..1]).unwrap()["uitkomst"],
-            "onbekend"
-        );
-    }
-    // It has to say one thing of each of them. Of the last one nothing is said, or two things.
-    let no = |of: &[&str]| -> Vec<Value> {
-        let no = |one: &&str| json!({"factuur": one, "errorMessage": "Periode is afgesloten"});
-        of.iter().map(no).collect()
-    };
-    for (gelukt, mislukt, known) in [
-        (json!(["F1", "F2"]), no(&[]), true),
-        (json!([7001, 7002]), no(&[]), true),
-        (json!([7001]), no(&["F2"]), true),
-        (json!(["F1"]), no(&[]), false),
-        (json!([]), no(&["F1"]), false),
-        (json!([]), no(&["F1", "f1"]), false),
-        (json!(["F1", "F2"]), no(&["F1"]), false),
-        (json!(["F1"]), no(&["F1"]), false),
-        (json!(["F1", "F1"]), no(&[]), false),
-    ] {
-        let answer = json!({"successIds": gelukt, "errorIds": mislukt});
-        let said = afgeboekt(&answer, &two).unwrap();
-        assert_eq!(said.get("uitkomst").is_none(), known, "{answer}: {said}");
-    }
-    // Two relaties can have the same number, and then it is named twice.
-    let same = [post("F1", 812, 121.0), post("F1", 900, 121.0)];
-    let none = json!({"successIds": [], "errorIds": no(&["F1", "F1"])});
-    assert!(afgeboekt(&none, &same).is_err());
-    let one = json!({"successIds": [], "errorIds": no(&["F1"])});
-    assert_eq!(afgeboekt(&one, &same).unwrap()["uitkomst"], "onbekend");
 }
 
 #[test]
@@ -617,30 +550,6 @@ fn builds_a_payment_file_only_for_posten_that_can_be_paid() {
     );
     assert_eq!(sent.body["batch"], true);
     assert!(betaalbestand(&[], wie, "NL20INGB0001234567", false, false).is_err());
-}
-
-#[test]
-fn reads_what_the_payment_file_export_answered() {
-    assert_eq!(
-        betaalbestand_gemaakt(&json!({"fileId": 12, "succesCount": 3})),
-        Ok((12, 3))
-    );
-    let refused =
-        betaalbestand_gemaakt(&json!({"errors": ["Factuur INK-1: geen IBAN"]})).unwrap_err();
-    assert!(
-        refused.contains("geen betaalopdrachten") && refused.contains("INK-1"),
-        "{refused}"
-    );
-    // No file id and no errors: unknown, never a plain failure.
-    for answer in [
-        Value::Null,
-        json!({"succesCount": 1}),
-        json!({"fileId": 0}),
-        json!({"errors": []}),
-    ] {
-        assert_eq!(betaalbestand_gemaakt(&answer), Err("onbekend".to_owned()));
-    }
-    assert!(iban_geldig("GB82WEST12345698765432") && !iban_geldig("NL91ABNA041716430"));
 }
 
 #[test]
@@ -1268,7 +1177,7 @@ mod end_to_end {
                         ("GET", "controleopdracht/12") => json!({"id": 12, "datum": "2026-11-01T10:00:00", "periode": "Oktober 2026", "opmerkingen": "Graag"}),
                         ("GET", "controleopdracht/accountant/gridtable") => json!({"colMetadata": [{"name": "id"}, {"name": "administratie"}], "data": [[12, "Bakkerij Jansen"]]}),
                         ("PUT", _) => json!(true),
-                        ("POST", _) => Value::Null,
+                        ("POST", _) => json!(true),
                         _ => return axum::http::StatusCode::NOT_FOUND.into_response(),
                     };
                     axum::Json(answer).into_response()
@@ -2181,15 +2090,8 @@ mod end_to_end {
         );
         let status = status_of(id).await;
         assert_eq!(status["status"], "onbekend", "{status}");
-        assert_eq!(
-            status["resultaat"]["data"]["uitkomst"], "onbekend",
-            "{status}"
-        );
         assert!(
-            status["resultaat"]["data"]["let_op"]
-                .as_str()
-                .unwrap()
-                .contains("aanmaning_historie"),
+            status.to_string().contains("aanmaning_historie"),
             "{status}"
         );
         // It says that nothing went out: then it is an error.

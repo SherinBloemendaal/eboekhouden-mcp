@@ -603,7 +603,7 @@ async fn an_invoice_made_of_another_mutation_is_known() {
         false
     ]));
     fake.answer("GET grootboekrekening/gridtable", ledger);
-    fake.answer("PUT mutatie", json!({}));
+    fake.answer("PUT mutatie", json!(true));
     let edit = json!({"nr": 3908, "soort": "factuur_ontvangen", "relatie_id": 812, "factuur": "2026-0141"});
     let edit = talk.call("mutatie_wijzigen", edit).await.id();
     assert!(fake.state.approvals.decide(edit, true, now_ms()));
@@ -698,7 +698,7 @@ async fn an_edited_invoice_is_known_by_what_it_became() {
                 "mutatieRegels": [{"index": 0, "tegenRekening": 45, "btwCode": "GEEN", "bedrag": 1284.29}]
             }),
         );
-        fake.answer("PUT mutatie", json!({}));
+        fake.answer("PUT mutatie", json!(true));
         let edit = json!({"nr": 3908, "factuur": "2026-0141"});
         let edit = talk.call("mutatie_wijzigen", edit).await;
         assert!(!edit.error, "{}", edit.text);
@@ -808,7 +808,7 @@ async fn an_edited_booking_keeps_its_bank_line() {
             "mutatieRegels": [{"index": 0, "tegenRekening": 45, "btwCode": "GEEN", "bedrag": 2}]
         }),
     );
-    fake.answer("PUT mutatie", json!({}));
+    fake.answer("PUT mutatie", json!(true));
     let edit = json!({"nr": 3908, "datum": "2026-11-07"});
     assert!(!talk.call("mutatie_wijzigen", edit).await.error);
     // Another line, of the day and the amount it has now.
@@ -991,7 +991,7 @@ async fn a_payment_that_was_taken_out_is_not_there() {
             "mutatieRegels": [row(812, "F1"), row(900, "F9")]
         }),
     );
-    fake.answer("PUT mutatie", json!({}));
+    fake.answer("PUT mutatie", json!(true));
     let edit = json!({"nr": 3908, "betalingen": [one(812, "F1")]});
     let edit = talk.call("mutatie_wijzigen", edit).await;
     assert!(!edit.error, "{}", edit.text);
@@ -1033,35 +1033,35 @@ async fn an_answer_that_does_not_say_it_is_no_refusal() {
     });
     let refused = json!({"errorMessages": ["De periode is afgesloten"], "removedIds": []});
     let unsaved = json!({"saved": false});
-    let told = json!({"errorMessage": "Te groot"});
+    let told = json!({"errorMessage": "Te groot", "saved": false});
     for (tool, call, sends, no, says) in [
         (
             "mutatie_verwijderen",
             json!({"nr": 3908}),
             "POST mutatie/bulk/delete",
-            vec![refused, json!({"removedIds": []})],
-            "zei niet of de mutatie is verwijderd",
+            vec![refused],
+            "zei niet duidelijk of de mutatie is verwijderd",
         ),
         (
             "archief_uploaden",
             json!({"pad": file.to_str().unwrap()}),
             "POST folder/upload",
             vec![unsaved, told],
-            "zei niet of het bestand is opgeslagen",
+            "zei niet duidelijk of het bestand is opgeslagen",
         ),
         (
             "offerte_toevoegen",
             quote,
             "POST offerte",
             vec![json!({"__status": 400})],
-            "gaf de nieuwe offerte niet terug",
+            "zei niet duidelijk of de offerte is gemaakt",
         ),
         (
             "bedrijfsgegevens_wijzigen",
             json!({"website": "www.studionoord.example"}),
             "PUT administratie/mijngegevens",
             vec![json!({"__status": 400})],
-            "bevestigde het opslaan niet",
+            "zei niet duidelijk of de bedrijfsgegevens zijn opgeslagen",
         ),
     ] {
         let approvals = &fake.state.approvals;
@@ -1130,7 +1130,7 @@ async fn an_edit_does_not_silence_an_equal_one() {
             "mutatieRegels": [{"index": 0, "tegenRekening": 45, "btwCode": "GEEN", "bedrag": 2}]
         }),
     );
-    fake.answer("PUT mutatie", json!({}));
+    fake.answer("PUT mutatie", json!(true));
     let edit = json!({"nr": 3908, "datum": "2026-11-07"});
     let edit = talk.call("mutatie_wijzigen", edit).await.id();
     assert!(approvals.decide(edit, true, now_ms()));
@@ -1326,7 +1326,7 @@ async fn an_edit_that_leaves_nothing_frees_what_it_was() {
             "mutatieRegels": [{"index": 0, "tegenRekening": 45, "btwCode": "GEEN", "bedrag": 2}]
         }),
     );
-    fake.answer("PUT mutatie", json!({}));
+    fake.answer("PUT mutatie", json!(true));
     let edit = json!({"nr": 3908, "soort": "memoriaal", "regels": [{"tegenrekening": "4550", "bedrag": 5}, {"tegenrekening": "4550", "bedrag": -5}]});
     let edit = talk.call("mutatie_wijzigen", edit).await;
     assert!(!edit.error, "{}", edit.text);
@@ -1413,7 +1413,7 @@ async fn an_edit_and_a_payment_count_their_numbers_too() {
             "mutatieRegels": [{"index": 0, "tegenRekening": 45, "btwCode": "GEEN", "bedrag": 5}]
         }),
     );
-    fake.answer("PUT mutatie", json!({}));
+    fake.answer("PUT mutatie", json!(true));
     let edit = json!({"nr": 3908, "regels": [{"tegenrekening": "4550", "bedrag": 1284.29}]});
     let edit = talk.call("mutatie_wijzigen", edit).await.id();
     let done = approvals.decide_all_shown(&[(waits, Some(1)), (edit, Some(1))], true, now_ms());
@@ -1450,7 +1450,7 @@ async fn a_bank_line_stays_used_when_the_history_is_cleared() {
     assert!(done_already(&fake, waits).unwrap().contains("bankregel 7"));
     approvals.clear().unwrap();
     fake.edits("F1");
-    fake.answer("PUT mutatie", json!({}));
+    fake.answer("PUT mutatie", json!(true));
     let edit = json!({"nr": 3908, "factuur": "F2", "datum": "2026-11-08"});
     let edit = talk.call("mutatie_wijzigen", edit).await.id();
     assert!(approvals.decide(edit, true, now_ms()));
@@ -1555,6 +1555,38 @@ async fn a_deletion_that_went_wrong_as_well_is_not_known() {
         .id();
     assert!(fake.state.approvals.decide(id, true, now_ms()));
     assert_eq!(fake.ended(id).await.status, Status::Unknown);
+}
+
+/// The booking stands and its file is in the archive, and whether the two were linked nobody knows: then that is what everybody hears. When e-Boekhouden said no
+/// they are not.
+#[tokio::test]
+async fn a_link_of_which_nobody_knows_is_told_as_that() {
+    for (answer, unsure) in [
+        (json!({"__cut": true}), true),
+        (json!({}), true),
+        (json!(false), false),
+    ] {
+        let fake = Fake::new(Rights::ASK).await.serve(false).await;
+        fake.answer("POST folderkoppel/koppel/item", answer.clone());
+        let mut call = booking();
+        call["bijlage_base64"] = json!("JVBERi0xLjQ=");
+        call["bijlage_naam"] = json!("bon.pdf");
+        let id = fake.talk().await.call("mutatie_toevoegen", call).await.id();
+        assert!(fake.state.approvals.decide(id, true, now_ms()));
+        let record = fake.ended(id).await;
+        assert_eq!(record.status, Status::Done, "{answer}: the booking stands");
+        let result = fake.state.approvals.get(id).unwrap().result.unwrap();
+        let file = &result["data"]["bijlage"];
+        let (said, note) = (file["let_op"].as_str().unwrap(), record.note.unwrap());
+        assert_eq!(file["uitkomst"] == "onbekend", unsure, "{answer}: {file}");
+        assert_eq!(said.contains("niet zeker"), unsure, "{answer}: {said}");
+        assert_eq!(note.contains("niet zeker"), unsure, "{answer}: {note}");
+        assert_eq!(
+            note.contains("Ze zijn niet aan elkaar gekoppeld"),
+            !unsure,
+            "{answer}: {note}"
+        );
+    }
 }
 
 /// The booking stands, and of its file nobody knows whether it is in the archive: then nobody is told to upload it again before looking. When

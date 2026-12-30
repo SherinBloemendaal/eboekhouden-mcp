@@ -18,11 +18,11 @@ mod tests;
 use built::{
     Aanmaansjabloon, Begunstigde, BerichtActie, Groep, Kant, MAX_IN_EEN_KEER, MAX_MET_BIJLAGE, Om,
     Ontvanger, Post, TWEE_POSTEN, Tegenrekening, WasGelezen, aanmaning, accountant, afboeken,
-    afgeboekt, antwoord_onderwerp, berichten_actie, betaalbestand, betaalbestand_gemaakt,
-    check_wanted, controle_aanvraag, controle_beoordeling, field, file_pays, find_posten,
-    herinneringen_gedaan, herinneringen_gestopt, ing_verzending, is_accountant, moment, naar_ing,
-    nog_zoals_voorgesteld, payments, pick_tegenrekening, relatie_ids, rows, text, verrekend,
-    verrekenen, verrekening_onbekend, verzonden,
+    afgeboekt, antwoord_onderwerp, berichten_actie, betaalbestand, check_wanted, controle_aanvraag,
+    controle_beoordeling, field, file_pays, find_posten, herinneringen_gedaan,
+    herinneringen_gestopt, ing_verzending, is_accountant, moment, naar_ing, nog_zoals_voorgesteld,
+    payments, pick_tegenrekening, relatie_ids, rows, text, verrekend, verrekenen,
+    verrekening_onbekend,
 };
 
 /// The tools of this part that only read.
@@ -423,21 +423,15 @@ impl EbMcp {
                     return Err(stopped(&halt.text(), certain));
                 }
             };
-            // Of who has no address none goes, as the words said. Of the others it has to say something.
-            match Groep::van(&sent, Om::van(seen.posten, groep, seen.kopie)) {
-                Ok(said) => {
-                    if said.verstuurd == 0 {
-                        run.nothing_done();
-                        self.niet_herinnerd(run, seen.posten, &[groep]);
-                    }
-                    weg.push(said);
-                }
-                Err((why, true)) => return Err(stopped(&run.said_no(&sent, why).text(), true)),
-                Err((why, false)) => return Err(stopped(&run.nobody_knows(why).text(), false)),
+            let said = Groep::van(&sent, Om::van(seen.posten, groep, seen.kopie));
+            // Nobody of these has an address, as the words said.
+            if said.verstuurd == 0 {
+                run.nothing_done();
+                self.niet_herinnerd(run, seen.posten, &[groep]);
             }
+            weg.push(said);
         }
-        herinneringen_gedaan(seen.posten, &groepen, &weg)
-            .map_err(|why| run.said_no(&Value::Null, why))
+        herinneringen_gedaan(seen.posten, &groepen, &weg).map_err(|why| run.said_no(why))
     }
 
     /// Who surely got none is not told of when somebody asks again.
@@ -642,15 +636,9 @@ impl EbMcp {
                 return this.herinneringen_in_groepen(&run, &built.body, seen).await;
             }
             let sent = this.change(&run, "POST", "OpenPost/aanmaning", Some(&built.body)).await?;
-            // Only an answer that says so means nothing went out; anything else may have sent mail, and is
-            // reported as unknown so nobody sends the same reminder twice.
             let groep: Vec<(u64, &Value)> = relaties.iter().copied().zip(&gelezen).collect();
-            match Groep::van(&sent, Om::van(&posten, &groep, args.kopie_naar.as_deref())) {
-                Ok(said) => herinneringen_gedaan(&posten, &[&groep], &[said]),
-                Err((why, true)) => Err(why),
-                Err((_, false)) => verzonden(&sent),
-            }
-            .map_err(|why| run.said_no(&sent, why))
+            let said = Groep::van(&sent, Om::van(&posten, &groep, args.kopie_naar.as_deref()));
+            herinneringen_gedaan(&posten, &[&groep], &[said]).map_err(|why| run.said_no(why))
         })
         .await
     }
@@ -733,7 +721,7 @@ impl EbMcp {
             let built = afboeken(kant, &posten, &tegenrekening, datum, &omschrijving, args.bedrag)?;
             this.approve(&run, TOOL, &built, true).await?;
             let answer = this.change(&run, "POST", "openpost/wegboeken", Some(&built.body)).await?;
-            afgeboekt(&answer, &posten).map_err(|why| run.said_no(&answer, why))
+            afgeboekt(&answer).map_err(|why| run.said_no(why))
         })
         .await
     }
@@ -782,7 +770,7 @@ impl EbMcp {
                     return Err(Halt::Error(format!("{e}. Er is niets verrekend")));
                 }
                 // A timeout, a lost connection or a server error: the two mutaties may be booked all the same.
-                Err(Halt::Error(e) | Halt::Refused(e) | Halt::Held(e)) => Err(e),
+                Err(halt) => Err(halt.text()),
             };
             // What is open afterwards is read back, so the answer says what e-Boekhouden really did. A failed
             // read does not undo the verrekening, so it is reported as unknown and not as an error.
@@ -900,9 +888,7 @@ impl EbMcp {
             this.approve(&run, TOOL, &built, true).await?;
             // The approval may have waited: an amount, an IBAN or the own IBAN may have changed since, and the
             // user approved the payments as they were shown.
-            let (nu, _, payments) = this.opa_betaalbestand(&run, &args).await.map_err(|e| match e {
-                Halt::Error(e) | Halt::Refused(e) | Halt::Held(e) => Halt::Error(format!("{e}. Na het akkoord is alles opnieuw gelezen; er is geen betaalbestand gemaakt")),
-            })?;
+            let (nu, _, payments) = this.opa_betaalbestand(&run, &args).await.map_err(|halt| Halt::Error(format!("{}. Na het akkoord is alles opnieuw gelezen; er is geen betaalbestand gemaakt", halt.text())))?;
             if nu.body != built.body || nu.lines != built.lines {
                 return Err(Halt::Error(
                     "De open posten of een IBAN zijn veranderd terwijl het voorstel wachtte. Er is geen betaalbestand gemaakt; bekijk open_posten en doe de aanroep opnieuw".into(),
@@ -930,25 +916,11 @@ impl EbMcp {
                     let e = halt.text();
                     return Err(Halt::Error(format!("e-Boekhouden heeft het betaalbestand niet gemaakt: {e}")));
                 }
-                Err(Halt::Error(e) | Halt::Refused(e) | Halt::Held(e)) => return Ok(onbekend(&e)),
+                Err(halt) => return Ok(onbekend(&halt.text())),
             };
-            let (file_id, aantal) = match betaalbestand_gemaakt(&answer) {
-                Ok(made) => made,
-                Err(e) if e == "onbekend" => return Ok(onbekend("e-Boekhouden gaf geen bestand terug")),
-                Err(e) => return Err(run.said_no(&answer, e)),
-            };
+            let file_id = answer["fileId"].as_u64().unwrap_or_default();
             // From here the file exists at e-Boekhouden: whatever happens with the download, the change is done.
-            let mut done = json!({"uitkomst": "gemaakt", "aantal": aantal});
-            if aantal == args.posten.len() as u64 {
-                done["totaal"] = json!(totaal);
-            } else {
-                // Fewer went in than were asked for: the total of the proposal is not the total of the file.
-                done["gevraagd"] = json!(args.posten.len());
-                done["let_op_aantal"] = json!(format!(
-                    "e-Boekhouden zette {aantal} van de {} facturen in het bestand. Kijk met open_posten (lastBeDatum) welke erin zitten; het totaal van het voorstel geldt niet voor dit bestand.",
-                    args.posten.len()
-                ));
-            }
+            let mut done = json!({"uitkomst": "gemaakt"});
             if let Some(bank) = built::field(&answer, "bankKoppel").and_then(Value::as_str).filter(|b| !b.is_empty()) {
                 done["bankkoppeling"] = json!(bank);
             }
@@ -969,6 +941,8 @@ impl EbMcp {
                         )));
                     }
                     checked = true;
+                    // By the file itself, for e-Boekhouden can count one payment for several invoices.
+                    (done["aantal"], done["totaal"]) = (json!(args.posten.len()), json!(totaal));
                     let name = header_name
                         .as_deref()
                         .and_then(safe_name)

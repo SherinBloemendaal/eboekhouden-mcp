@@ -527,7 +527,7 @@ async fn a_later_mail_of_a_bulk_mail_does_not_leave_long_after_its_invoice_was_r
     let fake = Fake::new(Rights::ASK).await.serve(false).await;
     two_invoices(&fake);
     let id = fake.talk().await.call("facturen_mailen", bulk()).await.id();
-    let sent = json!({"errorCount": 0});
+    let sent = json!({"sendCount": 1, "errorCount": 0});
     fake.answer("POST factuur/mail", json!({"__wait": true, "then": sent}));
     assert!(fake.state.approvals.decide(id, true, 1));
     while fake.sent().is_empty() {

@@ -287,6 +287,7 @@ impl EbClient {
         path: &str,
         body: Option<&Value>,
     ) -> ApiCall {
+        let closes_only = body.is_some_and(|body| body["saveChanges"] == false);
         let mut call = ApiCall {
             method,
             // The session hash is the key to the session: it stays out of the log.
@@ -353,17 +354,30 @@ impl EbClient {
                 call.status = response.status().as_u16();
                 call.went = true;
                 call.unclear = call.status >= 500;
-                let bytes = response.bytes().await.unwrap_or_default();
+                let bytes = response.bytes().await;
+                let broke_off = bytes.is_err();
+                let bytes = bytes.unwrap_or_default();
                 call.bytes = bytes.len();
                 match call.status {
-                    200..=299 => {
-                        call.json = serde_json::from_slice::<Value>(&bytes)
-                            .ok()
-                            .map(|mut json| {
-                                without_session_keys(&mut json);
-                                json
-                            })
+                    // Nothing is saved, so what it says of that decides nothing, also when nobody can read it.
+                    200..=299 if closes_only => {}
+                    // As of the API itself: what cannot be read says nothing, and is no answer without a body.
+                    _ if broke_off => {
+                        call.unclear = true;
+                        call.error =
+                            Some("Het antwoord van de sjabloon-editor brak halverwege af".into());
                     }
+                    200..=299 if bytes.is_empty() => {}
+                    200..=299 => match serde_json::from_slice::<Value>(&bytes) {
+                        Ok(mut json) => {
+                            without_session_keys(&mut json);
+                            call.json = Some(json);
+                        }
+                        Err(_) => {
+                            call.unclear = true;
+                            call.error = Some("De sjabloon-editor gaf geen JSON terug".into());
+                        }
+                    },
                     status => {
                         call.error = Some(format!(
                             "De sjabloon-editor van e-Boekhouden gaf een fout ({status})"
@@ -2123,6 +2137,34 @@ mod tests {
                 "{answer:?}: {call:?}"
             );
             assert_eq!(call.ok(), !unclear && call.status == 200, "{answer:?}");
+        }
+        // The same of the template editor. A page that is there and is no answer, as after a session that ended, is not an answer without a body.
+        const PAGE: &str = "HTTP/1.1 200 OK\r\nContent-Length: 13\r\n\r\n<html></html>";
+        const NOTHING: &str = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
+        let (saves, closes) = (json!({"saveChanges": true}), json!({"saveChanges": false}));
+        // Closed without saving nothing changes, and what it says of that is no matter.
+        for (answer, body, unclear) in [
+            (NOTHING, &saves, false),
+            (PAGE, &saves, true),
+            (CUT, &saves, true),
+            (NOTHING, &closes, false),
+            (PAGE, &closes, false),
+            (CUT, &closes, false),
+        ] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let base = format!("http://{}/", listener.local_addr().unwrap());
+            tokio::spawn(async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = [0; 4096];
+                let _ = socket.read(&mut request).await;
+                let _ = socket.write_all(answer.as_bytes()).await;
+                let _ = socket.shutdown().await;
+            });
+            let call = EbClient::with_hosts(&base, &base, &base)
+                .editor(&[], "POST", "api/session/end/x", Some(body))
+                .await;
+            assert!(call.went);
+            assert_eq!((call.unclear, call.ok()), (unclear, !unclear), "{call:?}");
         }
         // Nobody there: the request itself never left.
         let call = EbClient::new("http://127.0.0.1:9/v1/api/")

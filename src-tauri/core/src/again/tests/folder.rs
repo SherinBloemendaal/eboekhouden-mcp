@@ -23,18 +23,22 @@ pub(super) fn older_ran(dir: &std::path::Path, change: impl Fn(&mut Value)) {
     });
 }
 
-/// Writes the history on the disk anew, with something else in it.
-pub(super) fn changed_history(dir: &std::path::Path, change: impl Fn(&mut Value)) {
-    let file = history_file(dir);
+/// The history as it stands on the disk.
+pub(super) fn history_text(dir: &std::path::Path) -> String {
     let mut text = String::new();
     std::io::Read::read_to_string(
-        &mut flate2::read::GzDecoder::new(std::fs::File::open(&file).unwrap()),
+        &mut flate2::read::GzDecoder::new(std::fs::File::open(history_file(dir)).unwrap()),
         &mut text,
     )
     .unwrap();
-    let mut history: Value = serde_json::from_str(&text).unwrap();
+    text
+}
+
+/// Writes the history on the disk anew, with something else in it.
+pub(super) fn changed_history(dir: &std::path::Path, change: impl Fn(&mut Value)) {
+    let mut history: Value = serde_json::from_str(&history_text(dir)).unwrap();
     change(&mut history);
-    crate::logstore::write_gz(&file, &history).unwrap();
+    crate::logstore::write_gz(&history_file(dir), &history).unwrap();
 }
 
 /// A change that needs no approval, killed between its request and the answer.

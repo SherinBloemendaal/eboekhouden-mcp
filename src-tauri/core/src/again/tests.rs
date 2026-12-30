@@ -227,7 +227,10 @@ impl Fake {
                 "GET user",
                 json!({"naam": "Lisa de Vries", "email": "lisa@studionoord.example"}),
             ),
-            ("POST factuur/mail", json!({"errorCount": 0})),
+            (
+                "POST factuur/mail",
+                json!({"sendCount": 1, "errorCount": 0}),
+            ),
             ("POST folder/upload", json!({"folderId": 9, "saved": true})),
         ] {
             answers.lock().unwrap().insert(key.to_owned(), value);
@@ -299,7 +302,13 @@ impl Fake {
                     let answer = from_now.or_else(|| {
                         let answers = answers.lock().unwrap();
                         let any = || answers.get(ANY_CHANGE).filter(|_| method != Method::GET);
-                        answers.get(&key).or_else(any).cloned()
+                        let good = |any: &Value| {
+                            let body = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                            let good = crate::answer::tests::good(method.as_str(), &path, &body);
+                            good.unwrap_or_else(|| any.clone())
+                        };
+                        let own = answers.get(&key).cloned();
+                        own.or_else(|| any().map(good))
                     });
                     for one in meanwhile.lock().unwrap().iter() {
                         if one.key == key && one.nth == count {

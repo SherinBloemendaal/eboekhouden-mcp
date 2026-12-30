@@ -1015,7 +1015,7 @@ impl EbMcp {
                 run.also("wat er met het product meegaat", &json!(wijziging.query));
                 this.approve(&run, TOOL, &wijziging.built, wijziging.danger)
                     .await?;
-                this.change_query_done(
+                this.change_query(
                     &run,
                     "PUT",
                     "artikel",
@@ -1074,7 +1074,7 @@ impl EbMcp {
                 };
                 run.also("het product", &now);
                 this.approve(&run, TOOL, &built, true).await?;
-                this.change_done(&run, "DELETE", &format!("artikel/{}", args.id), None)
+                this.change(&run, "DELETE", &format!("artikel/{}", args.id), None)
                     .await
             },
         )
@@ -1143,8 +1143,7 @@ impl EbMcp {
                     .await?;
                 let built = eenheid_gewijzigd(&args, &now)?;
                 this.approve(&run, TOOL, &built, false).await?;
-                this.change_done(&run, "PUT", "eenheid", Some(&built.body))
-                    .await
+                this.change(&run, "PUT", "eenheid", Some(&built.body)).await
             },
         )
         .await
@@ -1198,7 +1197,7 @@ impl EbMcp {
                 };
                 run.also("de eenheid", &now);
                 this.approve(&run, TOOL, &built, true).await?;
-                this.change_done(&run, "DELETE", &format!("eenheid/{}", args.id), None)
+                this.change(&run, "DELETE", &format!("eenheid/{}", args.id), None)
                     .await
             },
         )
@@ -1267,7 +1266,7 @@ impl EbMcp {
                     .await?;
                 let built = artikelgroep_gewijzigd(&args, &now)?;
                 this.approve(&run, TOOL, &built, false).await?;
-                this.change_done(&run, "PUT", "artikelgroep", Some(&built.body))
+                this.change(&run, "PUT", "artikelgroep", Some(&built.body))
                     .await
             },
         )
@@ -1322,7 +1321,7 @@ impl EbMcp {
                 };
                 run.also("de groep", &now);
                 this.approve(&run, TOOL, &built, true).await?;
-                this.change_done(&run, "DELETE", &format!("artikelgroep/{}", args.id), None)
+                this.change(&run, "DELETE", &format!("artikelgroep/{}", args.id), None)
                     .await
             },
         )
