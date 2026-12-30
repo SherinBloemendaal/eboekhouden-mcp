@@ -3080,6 +3080,14 @@ impl EbMcp {
                 return refused(rests(id, rest));
             }
         };
+        // One that cannot be put whole takes no question away either. The words can be longer than the last time: they say how often it was asked.
+        let fits = |d: approvals::Detail| {
+            crate::question::parts(&d.record.proposal, put, now_ms()).is_some()
+        };
+        if approvals.question_is_open(id) && !approvals.get(id).is_some_and(fits) {
+            approvals.question_not_put(id, here.as_deref());
+            return refused(ALREADY_ASKING.into());
+        }
         // Only now: one that rests takes no question away that the user has before him.
         let Some(open) = approvals.begin_question(id, here.as_deref()) else {
             approvals.question_not_put(id, here.as_deref());
@@ -3213,6 +3221,10 @@ impl EbMcp {
         if let Question::Card(version) | Question::Repeat(Some(version)) = source
             && version != revision
         {
+            // What was counted for the later call stays.
+            if !open.has_its_answer() {
+                return self.waiting(id, None, Some(TAKEN_OVER.into()));
+            }
             approvals.question_not_put(id, conversation(context).as_deref());
             if matches!(source, Question::Card(_)) {
                 approvals.leave_for_press(id);
@@ -3235,6 +3247,9 @@ impl EbMcp {
         let parts = crate::question::parts(&shown, put, now_ms());
         // There it is shown whole. One that waits already stays: he may be looking at it on his phone at this moment.
         if parts.is_none() && (self.state.draws_in_gideon() || !matches!(source, Question::New)) {
+            if !open.has_its_answer() {
+                return self.waiting(id, None, Some(TAKEN_OVER.into()));
+            }
             approvals.question_not_put(id, conversation(context).as_deref());
             let words = match self.nobody_can(id) {
                 true => nobody_can_now(id, &shown.tool),
@@ -3247,6 +3262,9 @@ impl EbMcp {
             return self.waiting(id, None, Some(words));
         }
         if parts.is_none() {
+            if !open.has_its_answer() {
+                return self.waiting(id, None, Some(TAKEN_OVER.into()));
+            }
             asked_all = false;
             approvals.end(
                 id,

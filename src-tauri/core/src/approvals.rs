@@ -2472,7 +2472,7 @@ impl OpenQuestion<'_> {
         }
     }
 
-    /// The answer is there, and from here on it is this one that counts. `false`: a later call has the question, and this answer does nothing.
+    /// The answer is there, or this call ends the question itself, and from here on it is this one that counts. `false`: a later call has the question, and this one does nothing.
     pub fn has_its_answer(&mut self) -> bool {
         let mut inner = self.approvals.lock();
         let mine = inner.open_questions.get_mut(&self.id);
@@ -3844,6 +3844,10 @@ impl Approvals {
     pub fn unkept(&self, id: u64) -> bool {
         let inner = self.lock();
         inner.pending.get(&id).is_some_and(|w| w.unkept.is_some())
+    }
+
+    pub fn question_is_open(&self, id: u64) -> bool {
+        self.lock().open_questions.contains_key(&id)
     }
 
     /// Whether its question is open and stays where it is: in another conversation, or answered at this moment.

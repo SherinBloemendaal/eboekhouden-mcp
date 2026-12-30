@@ -1248,3 +1248,47 @@ async fn an_interactive_client_can_take_over_an_unasked_proposal() {
     assert_eq!(question.questions.len(), 1);
     assert!(fake.sent().is_empty());
 }
+
+/// A later call takes the question over while the first one still looks, and the proposal became another meanwhile. The first asks nothing, and the later one shows it as it is.
+#[tokio::test]
+async fn a_call_that_is_taken_over_while_it_looks_asks_nothing() {
+    let (fake, call) = super::goes_out::example("factuur_mailen", 0).await;
+    let fake = fake.serve(true).await;
+    fake.state.approvals.set_rest(Duration::ZERO);
+    let talk = fake.talk_of(shows()).await;
+    let id = talk
+        .asked("factuur_mailen", call, "cancel", || {})
+        .await
+        .id();
+    talk.card("voorstel_tonen", json!({"voorstel_id": id}))
+        .await;
+    let key = "GET factuur/12";
+    let mut invoice = fake.answers.lock().unwrap()[key].clone();
+    invoice["totaal"] = json!(900.0);
+    fake.answer(key, json!({"__wait": true, "then": invoice}));
+    let reads = || {
+        let asked = fake.asked.lock().unwrap();
+        asked.iter().filter(|one| *one == key).count()
+    };
+    let begin = async |number: u64, arguments: Value| {
+        let before = reads();
+        let body = json!({"jsonrpc": "2.0", "id": number, "method": "tools/call", "params": {"name": "akkoord_opnieuw_vragen", "arguments": arguments}});
+        let call = fake.post(Some(&talk.session), body).await;
+        while reads() == before {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        call
+    };
+    let first = begin(501, json!({"voorstel_id": id, "versie": 1})).await;
+    let mut later = begin(502, json!({"voorstel_id": id})).await;
+    fake.go_on.add_permits(100);
+    let said = first.text().await.unwrap();
+    assert!(said.contains("latere aanroep"), "{said}");
+    let mut text = String::new();
+    while !text.contains("elicitation/create") {
+        text.push_str(&String::from_utf8_lossy(
+            &later.chunk().await.unwrap().unwrap(),
+        ));
+    }
+    assert!(!said.contains("elicitation/create") && text.contains("900,00"));
+}
