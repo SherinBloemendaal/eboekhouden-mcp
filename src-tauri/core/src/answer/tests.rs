@@ -670,6 +670,19 @@ fn what_passed_before_is_not_known() {
             None,
             json!({"fileId": 5, "succesCount": 1}),
         ),
+        // One mutatie is no settlement of two posts.
+        (
+            "POST openpost/verrekenen",
+            json!({}),
+            None,
+            json!({"mutatieNummer1": 5001, "mutatieNummer2": 5001}),
+        ),
+        (
+            "POST openpost/verrekenen",
+            json!({}),
+            None,
+            json!({"mutatieNummer1": 5001, "mutatieNummer2": 5002, "mutatieId1": 71, "mutatieId2": 71}),
+        ),
         // Of whom the invoices are does not stand in what was sent, so nobody can count the payments.
         (
             "POST openpost/export/betaalbestand",
