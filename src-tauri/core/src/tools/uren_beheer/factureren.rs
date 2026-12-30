@@ -343,7 +343,7 @@ pub(super) fn factuur_bij_nummer(list: &Value, nummer: &str) -> Result<Value, St
             items.iter().find(|f| {
                 f.get("factuurNummer")
                     .and_then(Value::as_str)
-                    .is_some_and(|n| n.trim().eq_ignore_ascii_case(nummer))
+                    .is_some_and(|n| crate::write::same_invoice(n.trim(), nummer))
             })
         })
         .filter(|f| id_of(f, "factuurId").is_some())

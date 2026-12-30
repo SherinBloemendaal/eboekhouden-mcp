@@ -72,9 +72,31 @@ impl Pasts {
         }
         let all = self.lock();
         let found = all.get(&whole.record.proposal.id);
-        found
-            .filter(|(asked, _)| Some(*asked) == Asked::of(whole))
-            .map_or(Value::Null, |(_, past)| past.clone())
+        let Some((asked, past)) = found.filter(|(asked, _)| Some(*asked) == Asked::of(whole))
+        else {
+            return Value::Null;
+        };
+        let mut past = past.clone();
+        // A screen says the kind of an earlier one only when that is another. So one of the kind of this booking is called what this one
+        // is called: "2 betaalde facturen" too. Money that came back is another kind than money that went, on either side. One that is
+        // changed is called by its number.
+        let mine = whole.facts.as_ref().and_then(|facts| facts.what.as_ref());
+        let plain = asked.soort.in_a_list();
+        // By its amounts: one that 0.17.0 kept has the word of e-Boekhouden whichever way it goes.
+        let booking = whole
+            .facts
+            .as_ref()
+            .and_then(|facts| facts.booking.as_ref());
+        let goes_back =
+            booking.is_some_and(|one| one.payments.iter().any(|paid| paid.amount.0 < 0));
+        if let (None, false, Some(mine), Some(last)) =
+            (asked.changes, goes_back, mine, past["last"].as_array_mut())
+        {
+            for one in last.iter_mut().filter(|one| one["what"] == plain) {
+                one["what"] = json!(mine);
+            }
+        }
+        past
     }
 
     /// `changes`: how many there were before it was read.
@@ -153,11 +175,12 @@ async fn last(state: &AppState, asked: Asked, client: &str) -> Option<(bool, Vec
         .await
         .into_iter()
         .collect();
-    let told = rows.iter().zip(ledgers?).map(|(row, ledgers)| {
+    let told = rows.iter().zip(ledgers?).map(|(row, (ledgers, goes_back))| {
         json!({
             "mutation": row.number,
             "day": row.day,
-            "what": asked.soort.naam(),
+            // Below zero only the word of e-Boekhouden is true, as in `write::words_of_payment`.
+            "what": if row.total < 0 || goes_back { asked.soort.naam() } else { asked.soort.in_a_list() },
             "total": row.total.to_string(),
             "ledgers": ledgers,
         })
@@ -165,14 +188,14 @@ async fn last(state: &AppState, asked: Asked, client: &str) -> Option<(bool, Vec
     Some((false, told.collect()))
 }
 
-/// What a mutation was booked on, each once.
+/// What a mutation was booked on, each once, and whether something of it is below zero.
 async fn ledgers(
     state: &AppState,
     account: Uuid,
     books: &Books,
     number: u64,
     client: &str,
-) -> Option<Vec<Value>> {
+) -> Option<(Vec<Value>, bool)> {
     let model = get(
         state,
         account,
@@ -182,17 +205,16 @@ async fn ledgers(
     )
     .await?;
     let mut ids = Vec::new();
+    let mut goes_back = false;
     for line in model.get("mutatieRegels")?.as_array()? {
         let id = line.get("tegenRekening")?.as_u64()?;
+        goes_back |= line["bedrag"].as_f64().is_some_and(|amount| amount < 0.0);
         if !ids.contains(&id) {
             ids.push(id);
         }
     }
-    Some(
-        ids.into_iter()
-            .map(|id| shapes::ledger(&books.ledger(id)))
-            .collect(),
-    )
+    let ledgers = ids.into_iter().map(|id| shapes::ledger(&books.ledger(id)));
+    Some((ledgers.collect(), goes_back))
 }
 
 async fn get(

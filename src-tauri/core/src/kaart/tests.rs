@@ -228,6 +228,68 @@ fn a_payment_names_each_relatie_with_its_number() {
 }
 
 #[test]
+fn a_payment_is_called_what_it_is_by_its_name_of_before_as_well() {
+    let says = |what: &str| {
+        let mut one = example("payment");
+        one["what"] = what.into();
+        let card = card(&one, &CHAT);
+        assert!(beside(&card["kop"], "Soort").is_none(), "{what}");
+        let says = beside(&card["kop"], "Wat").unwrap().to_owned();
+        (says, blocks(&card, "feiten").len())
+    };
+    let back = "Dit is later nog te wijzigen.";
+    for (what, ours) in [
+        ("Betaalde factuur", "Betaalde factuur boeken"),
+        ("Factuurbetaling verstuurd", "Betaalde factuur boeken"),
+        ("2 betaalde facturen", "2 betaalde facturen boeken"),
+    ] {
+        assert_eq!(says(what), (format!("{ours}. {back}"), 1), "{what}");
+    }
+    // The example is one that was paid, so of these its own word for the kind stands there as well.
+    for (what, ours) in [
+        ("Betaling van een klant", "Betaling van een klant boeken"),
+        ("Factuurbetaling ontvangen", "Betaling van een klant boeken"),
+        ("Betaling van 12 klanten", "Betaling van 12 klanten boeken"),
+        // Nothing but a number is taken over.
+        ("Al betaalde facturen", "Boeken"),
+        ("1 betaalde facturen", "Boeken"),
+        ("Betaling van de klanten", "Boeken"),
+    ] {
+        assert_eq!(says(what).0, format!("{ours}. {back}"), "{what}");
+    }
+    // Below zero it is not said to be paid, and one from before is called no otherwise.
+    let mut one = example("payment");
+    one["what"] = "Factuurbetaling verstuurd".into();
+    one["booking"]["payments"][1]["amount"] = "-50000".into();
+    assert_eq!(
+        beside(&card(&one, &CHAT)["kop"], "Wat"),
+        Some("Factuurbetaling verstuurd boeken. Dit is later nog te wijzigen.")
+    );
+}
+
+/// One that is booked is called as e-Boekhouden does, and its lines do not say that once more.
+#[test]
+fn a_booked_payment_has_the_name_of_e_boekhouden() {
+    for what in ["2 betaalde facturen", "Factuurbetaling verstuurd"] {
+        let mut one = example("payment");
+        one["what"] = what.into();
+        let card = mutatie("Noordduin Bouw", 3921, &one);
+        assert_eq!(
+            beside(&card["kop"], "Soort"),
+            Some("Factuurbetaling verstuurd")
+        );
+        let said = all_texts(&card);
+        assert_eq!(
+            said.iter()
+                .filter(|(_, text)| text.contains("actuurbetaling"))
+                .count(),
+            1,
+            "{said:?}"
+        );
+    }
+}
+
+#[test]
 fn a_mail_has_its_letter_and_the_invoice() {
     let card = card(&example("mail"), &CHAT);
     for label in ["Van", "Aan", "Onderwerp"] {
@@ -349,10 +411,10 @@ fn a_quantity_times_a_price_is_whole_or_nothing() {
 fn a_change_of_only_words_is_a_list() {
     let card = card(&example("words"), &CHAT);
     let facts = blocks(&card, "feiten")[0];
-    assert_eq!(
-        blocks(&card, "boven")[0]["titel"],
-        "Relatie wijzigen: Steigerverhuur Hoog en Droog"
-    );
+    // Whose it is, and below it what changes.
+    let above = blocks(&card, "boven")[0];
+    assert_eq!(above["titel"], "Steigerverhuur Hoog en Droog");
+    assert_eq!(above["onder"], json!(["Nieuw IBAN"]));
     assert_eq!(list(&facts["rijen"]).len(), 2, "{facts}");
     assert!(facts["rijen"][1]["was"].as_str().unwrap().contains("01"));
     assert!(facts["rijen"][1]["waarde"].as_str().unwrap().contains("02"));

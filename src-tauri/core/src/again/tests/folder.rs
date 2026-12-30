@@ -167,6 +167,133 @@ async fn a_file_that_is_forged_all_through_sends_nothing() {
     }
 }
 
+/// Payments that wait since 0.17.0, that named them otherwise: one yes is enough. When what one pays is another amount by now it is not,
+/// whatever words are in the file.
+#[tokio::test]
+async fn one_that_waits_in_the_words_of_before_needs_no_second_yes() {
+    let paid = |relatie: u64, factuur: &str| json!({"relatie_id": relatie, "factuur": factuur, "bedrag": 1284.29});
+    for (payments, about, about_then, what, total) in [
+        (
+            vec![paid(812, "HE-1")],
+            "Houthandel De Eik",
+            "Houthandel De Eik",
+            "Betaalde factuur",
+            "128429",
+        ),
+        // Two with one name.
+        (
+            vec![paid(812, "HE-1"), paid(900, "HE-2")],
+            "Houthandel De Eik, 2 relaties",
+            "Houthandel De Eik en 1 andere",
+            "2 betaalde facturen",
+            "256858",
+        ),
+    ] {
+        let fake = super::facts::with_btw(Rights::ASK).await;
+        fake.answer(
+            "GET relatie/900",
+            json!({"id": 900, "bedrijf": "Houthandel De Eik"}),
+        );
+        let call = json!({"soort": "factuurbetaling_verstuurd", "datum": "2026-12-22", "rekening": "1010", "betalingen": payments});
+        let id = fake.talk().await.call("mutatie_toevoegen", call).await.id();
+        for (total, version) in [(total, 1), ("128400", 2)] {
+            let dir = copied(&fake.dir);
+            rewritten(&dir, id, 1, |saved| {
+                let facts = &mut saved["waiting"]["shown"]["facts"];
+                assert_eq!(
+                    (&facts["about"], &facts["what"]),
+                    (&json!(about), &json!(what))
+                );
+                facts["what"] = json!("Factuurbetaling verstuurd");
+                facts["about"] = json!(about_then);
+                facts["total"] = json!(total);
+                saved["waiting"]["seen"] = saved["waiting"]["shown"].clone();
+            });
+            let again = fake.started_from(dir).await;
+            assert!(again.state.approvals.decide(id, true, now_ms()));
+            if version == 1 {
+                assert_eq!(again.ended(id).await.status, Status::Done, "{about}");
+            } else {
+                assert_eq!(waits_again(&again.state, id).await.revision, 2, "{about}");
+            }
+            // Both are at the same e-Boekhouden: only the first one went.
+            assert_eq!(again.sent().len(), 1);
+        }
+    }
+}
+
+/// The name and the kind are what somebody goes by who says yes in a list. When a kept file has others than this very change ever had, they
+/// have to be read once more, and nothing goes out.
+#[tokio::test]
+async fn one_that_waits_under_another_name_or_kind_asks_again() {
+    let payment = json!({
+        "soort": "factuurbetaling_verstuurd", "datum": "2026-12-22", "rekening": "1010",
+        "betalingen": [{"relatie_id": 812, "factuur": "HE-1", "bedrag": 1284.29}]
+    });
+    for (call, field, other) in [
+        // Another payment, one that is changed and not added, and what a payment of more was called.
+        (&payment, "what", "Factuurbetaling ontvangen"),
+        (&payment, "what", "Betaling van een klant"),
+        (&payment, "what", "Mutatie 3908 wijzigen"),
+        (&payment, "what", "2 betaalde facturen"),
+        (&payment, "about", "Houthandel De Beuk"),
+        (&payment, "about", "Houthandel De Eik en 1 andere"),
+        // And of what is no payment nothing was ever called otherwise.
+        (&super::facts::wood(), "what", "Factuurbetaling verstuurd"),
+        (&super::facts::wood(), "about", "De Eik"),
+    ] {
+        let fake = super::facts::with_btw(Rights::ASK).await;
+        let id = fake
+            .talk()
+            .await
+            .call("mutatie_toevoegen", call.clone())
+            .await
+            .id();
+        let dir = copied(&fake.dir);
+        rewritten(&dir, id, 1, |saved| {
+            saved["waiting"]["shown"]["facts"][field] = json!(other);
+            saved["waiting"]["seen"] = saved["waiting"]["shown"].clone();
+        });
+        let again = fake.started_from(dir).await;
+        assert!(again.state.approvals.decide(id, true, now_ms()));
+        assert_eq!(
+            waits_again(&again.state, id).await.revision,
+            2,
+            "{field}: {other}"
+        );
+        assert!(again.sent().is_empty(), "{field}: {other}");
+    }
+}
+
+/// Most tools give no facts, and then an app shows the words. Facts that stand in the file of such a one all the same are of something else:
+/// a payment, where a relatie would go.
+#[tokio::test]
+async fn one_without_facts_does_not_go_under_those_of_another() {
+    let fake = super::facts::with_btw(Rights::ASK).await;
+    let talk = fake.talk().await;
+    let payment = json!({
+        "soort": "factuurbetaling_verstuurd", "datum": "2026-12-22", "rekening": "1010",
+        "betalingen": [{"relatie_id": 812, "factuur": "HE-1", "bedrag": 1284.29}]
+    });
+    let id = talk.call("mutatie_toevoegen", payment).await.id();
+    let theirs = super::facts::facts(&fake, id);
+    assert_eq!(theirs["what"], "Betaalde factuur");
+    let id = talk
+        .call("relatie_verwijderen", json!({"id": 3}))
+        .await
+        .id();
+    let dir = copied(&fake.dir);
+    rewritten(&dir, id, 1, |saved| {
+        assert_eq!(saved["waiting"]["shown"]["facts"], Value::Null);
+        saved["waiting"]["shown"]["facts"] = theirs.clone();
+        saved["waiting"]["seen"] = saved["waiting"]["shown"].clone();
+    });
+    let again = fake.started_from(dir).await;
+    assert!(again.state.approvals.decide(id, true, now_ms()));
+    assert_eq!(waits_again(&again.state, id).await.revision, 2);
+    assert!(again.sent().is_empty(), "{:?}", again.sent());
+}
+
 /// A copy of a proposal: under another number it is not what its name says, and with that number in it as well there would be
 /// two of the same change.
 #[tokio::test]

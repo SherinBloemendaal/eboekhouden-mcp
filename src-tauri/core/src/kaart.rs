@@ -8,6 +8,8 @@
 //! A card only shows. Its button puts one fixed sentence of this file in the chat, and that is no yes: the question comes after it, as it
 //! always does. What somebody else wrote stands inside the sheet, or beside a label of ours, and never in that sentence.
 
+use std::borrow::Cow;
+
 use serde_json::{Value, json};
 
 use crate::readable;
@@ -330,9 +332,34 @@ fn fit(card: &mut Value) {
 
 /// What is done, in our words, by what the shapes say. Never what somebody else chose.
 struct Doing {
-    what: &'static str,
+    what: Cow<'static, str>,
     button: &'static str,
     after: &'static str,
+}
+
+/// Of a payment what e-Boekhouden calls it, and what is done: by the name it has in a list (`write::Soort::in_a_list`, and with how many in
+/// `write::booking_facts`), and by the one of e-Boekhouden, that a proposal of before still has. A number is all it takes over.
+fn payment(what: &str) -> Option<(&'static str, Cow<'static, str>)> {
+    const PAID: &str = "Factuurbetaling verstuurd";
+    const RECEIVED: &str = "Factuurbetaling ontvangen";
+    let many = |start: &str, end: &str| {
+        let number = what.strip_prefix(start)?.strip_suffix(end)?;
+        number.parse::<u16>().ok().filter(|number| *number > 1)
+    };
+    match what {
+        PAID | "Betaalde factuur" => Some((PAID, "Betaalde factuur boeken".into())),
+        RECEIVED | "Betaling van een klant" => {
+            Some((RECEIVED, "Betaling van een klant boeken".into()))
+        }
+        _ => many("", " betaalde facturen")
+            .map(|number| (PAID, format!("{number} betaalde facturen boeken").into()))
+            .or_else(|| {
+                many("Betaling van ", " klanten").map(|number| {
+                    let what = format!("Betaling van {number} klanten boeken");
+                    (RECEIVED, what.into())
+                })
+            }),
+    }
 }
 
 fn doing(one: &Value) -> Doing {
@@ -340,40 +367,51 @@ fn doing(one: &Value) -> Doing {
         one["right"].as_str(),
         one["what"].as_str().unwrap_or_default(),
     ) {
-        _ if one["mail"].is_object() => {
-            ("Factuur mailen", "Versturen in de chat", "gaat de mail weg")
-        }
+        _ if one["mail"].is_object() => (
+            "Factuur mailen".into(),
+            "Versturen in de chat",
+            "gaat de mail weg",
+        ),
         (Some("send"), _) => (
-            "Iets versturen vanuit e-Boekhouden",
+            "Iets versturen vanuit e-Boekhouden".into(),
             "Versturen in de chat",
             "gaat het weg",
         ),
         (Some("remove"), _) => (
-            "Iets verwijderen in e-Boekhouden",
+            "Iets verwijderen in e-Boekhouden".into(),
             "Verwijderen in de chat",
             "wordt het verwijderd",
         ),
         (Some("heavy"), _) => (
-            "Een ingrijpende wijziging",
+            "Een ingrijpende wijziging".into(),
             "Uitvoeren in de chat",
             "wordt het uitgevoerd",
         ),
         (_, what) if one["booking"].is_object() => {
-            let what = match what {
+            let ours = match what {
                 "Factuur ontvangen" => "Inkoopfactuur boeken",
                 "Factuur verstuurd" => "Verkoopfactuur boeken",
-                "Factuurbetaling ontvangen" => "Betaling van een klant boeken",
-                "Factuurbetaling verstuurd" => "Betaalde factuur boeken",
                 "Geld ontvangen" => "Ontvangen geld boeken",
                 "Geld uitgegeven" => "Uitgave boeken",
                 "Memoriaal" => "Memoriaal boeken",
                 other if other.starts_with("Mutatie ") => "Een boeking wijzigen",
                 _ => "Boeken",
             };
+            // Below zero it goes the other way, and only the name of e-Boekhouden is true of it.
+            let goes_back = list(&one["booking"]["payments"]).iter().any(|paid| {
+                paid["amount"]
+                    .as_str()
+                    .is_some_and(|amount| amount.starts_with('-'))
+            });
+            let what = match payment(what) {
+                Some((soort, _)) if goes_back => format!("{soort} boeken").into(),
+                Some((_, what)) => what,
+                None => ours.into(),
+            };
             (what, "Boeken in de chat", "wordt er geboekt")
         }
         _ => (
-            "Een wijziging in e-Boekhouden",
+            "Een wijziging in e-Boekhouden".into(),
             "Uitvoeren in de chat",
             "wordt het uitgevoerd",
         ),
@@ -961,7 +999,10 @@ fn told_above(label: &str, one: &Value) -> Option<Vec<String>> {
     let edits = text(&one["what"]).starts_with("Mutatie ");
     Some(vec![match label {
         // What is done says it, but not of one that is changed.
-        "Soort" if !edits => text(&one["what"]),
+        "Soort" if !edits => {
+            let what = text(&one["what"]);
+            payment(&what).map_or(what, |(soort, _)| soort.to_owned())
+        }
         "Datum" => dutch(&booking["day"])?,
         "Rekening" => ledger(&booking["account"]),
         "Relatie" if list(&booking["payments"]).is_empty() => who(&booking["relation"]),
@@ -1348,8 +1389,10 @@ pub fn mutatie(company: &str, number: u64, facts: &Value) -> Value {
     card.head.push(fact("Bedrijf", company));
     card.head
         .push(fact("Mutatie", format!("{number}, geboekt")));
-    card.head
-        .push(fact("Soort", facts["what"].as_str().unwrap_or_default()));
+    // Nothing is agreed to here, so it is called as e-Boekhouden does, where its owner can look it up.
+    let what = facts["what"].as_str().unwrap_or_default();
+    let soort = payment(what).map_or(what, |(soort, _)| soort);
+    card.head.push(fact("Soort", soort));
     booking(&facts["booking"], facts, &mut card);
     words(facts, &mut card);
     // What e-Boekhouden made of it stands in its own screens: this is worked out from the lines.

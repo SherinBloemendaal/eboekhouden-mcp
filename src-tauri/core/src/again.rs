@@ -39,6 +39,7 @@ use uuid::Uuid;
 
 use crate::approvals::{Booked, Differs, Job, Looked, Shown, Stopped, Turn, Why, Work};
 use crate::ebapi::{TOO_LATE, Unread};
+use crate::facts::Facts;
 use crate::state::{AppEvent, AppState, now_ms};
 use crate::statement::Statement;
 use crate::tools::EbMcp;
@@ -357,12 +358,21 @@ pub(crate) fn differs(was: &Shown, now: &Shown) -> Vec<Differs> {
     if found.is_empty() {
         leaves(&"Het verzoek".words(), &was.body, &now.body, &mut found);
     }
-    // The facts, which are made of the same: only what an app draws of them. One from before there were any has none to differ from.
+    // The facts, which are made of the same: only what an app draws of them. One from before there were any has none to differ from. The
+    // other way round there is no tool that gives fewer than it did, so what an app would draw then is of something else. A payment that
+    // waits from before a version that calls it otherwise is still the same one.
     if found.is_empty()
-        && let (Some(was), Some(now)) = (&was.facts, &now.facts)
+        && let Some(was) = &was.facts
     {
-        let value = |facts| serde_json::to_value(facts).unwrap_or_default();
-        leaves(&"De gegevens".words(), &value(was), &value(now), &mut found);
+        let value = |facts: &Facts| serde_json::to_value(facts).unwrap_or_default();
+        let (was, now) = match &now.facts {
+            Some(facts) => (
+                crate::write::in_words_of_now(was, facts, &now.body),
+                value(facts),
+            ),
+            None => (was.clone(), Value::Null),
+        };
+        leaves(&"De gegevens".words(), &value(&was), &now, &mut found);
     }
     // The order of the lines is all that is left.
     let but_the_facts = |shown: &Shown| Shown {

@@ -1123,7 +1123,7 @@
             },
             {
               "label": "Wat",
-              "waarde": "Betaalde factuur boeken. Dit is later nog te wijzigen."
+              "waarde": "2 betaalde facturen boeken. Dit is later nog te wijzigen."
             }
           ],
           "melding": null,
@@ -1148,7 +1148,7 @@
               ],
               "rechts": "€ 1.784,29",
               "soort": "boven",
-              "titel": "Houthandel De Eik en 1 andere"
+              "titel": "Houthandel De Eik, 2 relaties"
             },
             {
               "rijen": [
@@ -1220,8 +1220,8 @@
           ],
           "vorm": 1
         },
-        "kop": "Houthandel De Eik en 1 andere",
-        "onder": "Voorstel 4425, betaalde factuur boeken",
+        "kop": "Houthandel De Eik, 2 relaties",
+        "onder": "Voorstel 4425, 2 betaalde facturen boeken",
         "rechts": "€ 1.784,29",
         "stand": "Wacht, let op"
       },
@@ -1808,7 +1808,7 @@
       },
       {
         "label": "Wat",
-        "waarde": "Betaalde factuur boeken. Dit is later nog te wijzigen."
+        "waarde": "2 betaalde facturen boeken. Dit is later nog te wijzigen."
       }
     ],
     "melding": null,
@@ -1839,7 +1839,7 @@
         ],
         "rechts": "€ 1.784,29",
         "soort": "boven",
-        "titel": "Houthandel De Eik en 1 andere"
+        "titel": "Houthandel De Eik, 2 relaties"
       },
       {
         "rijen": [
@@ -2099,10 +2099,12 @@
         "titel": "Let op"
       },
       {
-        "onder": [],
+        "onder": [
+          "Nieuw IBAN"
+        ],
         "rechts": null,
         "soort": "boven",
-        "titel": "Relatie wijzigen: Steigerverhuur Hoog en Droog"
+        "titel": "Steigerverhuur Hoog en Droog"
       },
       {
         "rijen": [

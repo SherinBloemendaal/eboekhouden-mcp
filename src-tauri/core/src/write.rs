@@ -461,6 +461,16 @@ impl Soort {
         }
     }
 
+    /// What a mutation is, for somebody who reads it in a list: e-Boekhouden calls a payment that is in the bank already "verstuurd", as
+    /// if money would go out by it. Only for `Facts::what` and what stands beside it: everywhere else it is called as e-Boekhouden does.
+    pub fn in_a_list(self) -> &'static str {
+        match self {
+            Self::FactuurbetalingOntvangen => "Betaling van een klant",
+            Self::FactuurbetalingVerstuurd => "Betaalde factuur",
+            _ => self.naam(),
+        }
+    }
+
     fn is_factuur(self) -> bool {
         matches!(self, Self::FactuurOntvangen | Self::FactuurVerstuurd)
     }
@@ -1388,6 +1398,13 @@ pub struct Once {
     pub numbers: Vec<String>,
 }
 
+/// Whether these are one invoice number, at one relatie: to the letter but for the capitals of the plain alphabet. **By this alone is
+/// decided** what a payment is for and whether it fits what is open. [`loose`] takes more for one, for it only warns of what can be booked
+/// already.
+pub(crate) fn same_invoice(one: &str, other: &str) -> bool {
+    one.eq_ignore_ascii_case(other)
+}
+
 /// An invoice number as somebody else may write it: only its digits, and its groups of digits without the zeros in front. When one of
 /// the two is the same, 2026-0141, 2026.141, 20260141 and F2026-0141 are one invoice until somebody says that they are not. Without
 /// any digit its letters.
@@ -1533,12 +1550,7 @@ pub fn booking_facts(body: &Value, books: &Books, bankregel: Option<&Bankregel>)
     } else {
         vat.and_then(|vat| sum.checked_add(vat))
     };
-    let mut paid: Vec<&facts::Relation> = Vec::new();
-    for payment in &payments {
-        if !paid.iter().any(|r| r.id == payment.relation.id) {
-            paid.push(&payment.relation);
-        }
-    }
+    let paid = paid_by(&payments);
     let relation = match paid[..] {
         [] => mutatie["relatieId"].as_u64().map(|id| books.relation(id)),
         [one] => Some(one.clone()),
@@ -1555,12 +1567,10 @@ pub fn booking_facts(body: &Value, books: &Books, bankregel: Option<&Bankregel>)
         }),
         None => None,
     };
+    let words = words_of_payment(soort, &payments);
     let about = match (&relation, &paid[..]) {
         (Some(relation), _) => relation.name.clone(),
-        (None, [first, rest @ ..]) => first
-            .name
-            .as_ref()
-            .map(|name| format!("{name} en {} andere", rest.len())),
+        (None, [_, ..]) => words.about,
         (None, []) => bank
             .as_ref()
             .map(|bank| bank.text.clone())
@@ -1569,7 +1579,7 @@ pub fn booking_facts(body: &Value, books: &Books, bankregel: Option<&Bankregel>)
     };
     Some(Facts {
         about,
-        what: Some(soort.naam().to_owned()),
+        what: Some(words.what),
         total: total.map(Cents),
         booking: Some(facts::Booking {
             day: dashed(date_of(&mutatie["datum"])?),
@@ -1588,6 +1598,92 @@ pub fn booking_facts(body: &Value, books: &Books, bankregel: Option<&Bankregel>)
         }),
         mail: None,
     })
+}
+
+/// Each relation that something is paid for, once.
+fn paid_by(payments: &[facts::Payment]) -> Vec<&facts::Relation> {
+    let mut paid: Vec<&facts::Relation> = Vec::new();
+    for payment in payments {
+        if !paid.iter().any(|r| r.id == payment.relation.id) {
+            paid.push(&payment.relation);
+        }
+    }
+    paid
+}
+
+/// What a booking is called in a list. `about` is for one that pays for more than one relation: with one it is the name of that one.
+struct Called {
+    about: Option<String>,
+    what: String,
+}
+
+fn words_of_payment(soort: Soort, payments: &[facts::Payment]) -> Called {
+    let paid = paid_by(payments);
+    let names: std::collections::BTreeSet<&str> =
+        paid.iter().filter_map(|one| one.name.as_deref()).collect();
+    let nameless = paid.iter().any(|one| one.name.is_none());
+    // The first that has a name: above ten nobody looked them up, and one that may not be read has none. That two have one name is said:
+    // somebody can choose a name that looks like one that is known.
+    let about = paid.iter().find_map(|one| one.name.as_ref()).map(|name| {
+        if names.len() == 1 && !nameless {
+            format!("{name}, {} relaties", paid.len())
+        } else {
+            format!("{name} en {} andere", paid.len() - 1)
+        }
+    });
+    // One invoice can be paid in parts. Of two without a number nobody knows whether they are one.
+    let mut invoices: Vec<(u64, Option<&str>)> = Vec::new();
+    for one in payments {
+        let (relation, number) = (one.relation.id, one.invoice.as_deref());
+        let is_there = invoices.iter().any(|(id, other)| {
+            *id == relation && number.zip(*other).is_some_and(|(a, b)| same_invoice(a, b))
+        });
+        if !is_there {
+            invoices.push((relation, number));
+        }
+    }
+    let what = match soort {
+        // Below zero the money goes the other way, or it is a credit note: then only e-Boekhouden's own word is true.
+        _ if payments.iter().any(|one| one.amount.0 < 0) => soort.naam().to_owned(),
+        Soort::FactuurbetalingVerstuurd if invoices.len() > 1 => {
+            format!("{} betaalde facturen", invoices.len())
+        }
+        Soort::FactuurbetalingOntvangen if paid.len() > 1 => {
+            format!("Betaling van {} klanten", paid.len())
+        }
+        _ => soort.in_a_list().to_owned(),
+    };
+    Called { about, what }
+}
+
+/// The facts of a proposal that waits from 0.17.0 or before, with the words that this very payment has now: only where they are to the
+/// letter what it was called then, by the request and the payments beside them. **Any other word stays,** and is a difference: a screen
+/// reads by them what would happen.
+pub fn in_words_of_now(was: &Facts, now: &Facts, body: &Value) -> Facts {
+    let mut was = was.clone();
+    let soort = body["mutatie"]["soort"].as_u64().and_then(Soort::from_nr);
+    let (Some(soort), Some(booking)) = (soort, now.booking.as_ref()) else {
+        return was;
+    };
+    if booking.payments.is_empty() {
+        return was;
+    }
+    let paid = paid_by(&booking.payments);
+    if let [first, rest @ ..] = &paid[..]
+        && !rest.is_empty()
+    {
+        let then = first.name.as_ref();
+        let then = then.map(|name| format!("{name} en {} andere", rest.len()));
+        if was.about == then {
+            was.about.clone_from(&now.about);
+        }
+    }
+    // One that changes a mutation is called by its number, then as now.
+    let is_new = now.what == Some(words_of_payment(soort, &booking.payments).what);
+    if is_new && was.what.as_deref() == Some(soort.naam()) {
+        was.what.clone_from(&now.what);
+    }
+    was
 }
 
 /// `Once::what` of a bank line.
@@ -1794,7 +1890,7 @@ fn betalingen_passen(betalingen: &[Betaling], open: &[OpenPost]) -> Result<Vec<W
     for b in betalingen {
         match seen
             .iter_mut()
-            .find(|(r, f, _)| *r == b.relatie_id && f.eq_ignore_ascii_case(&b.factuur))
+            .find(|(r, f, _)| *r == b.relatie_id && same_invoice(f, &b.factuur))
         {
             Some((_, _, sum)) => *sum = round2(*sum + b.bedrag),
             None => seen.push((b.relatie_id, b.factuur.clone(), b.bedrag)),
@@ -1804,7 +1900,7 @@ fn betalingen_passen(betalingen: &[Betaling], open: &[OpenPost]) -> Result<Vec<W
     for (relatie, factuur, bedrag) in seen {
         let post = open
             .iter()
-            .find(|p| p.relatie_id == relatie && p.factuur.eq_ignore_ascii_case(&factuur))
+            .find(|p| p.relatie_id == relatie && same_invoice(&p.factuur, &factuur))
             .ok_or_else(|| {
                 format!(
                     "Factuur {factuur} van relatie {relatie} staat niet bij de open posten: bestaat hij niet, hoort hij bij een andere relatie, of is hij al helemaal betaald? Er is niets gewijzigd.", factuur = theirs(&factuur))
@@ -5728,6 +5824,40 @@ mod tests {
             .body;
         assert_eq!(body["mutatie"]["inEx"], "EX");
         assert_eq!(body["mutatieRegels"][0]["btwCode"], "GEEN");
+    }
+
+    /// The count in the words and the check of what is open take the same two for one invoice.
+    #[test]
+    fn an_invoice_number_is_one_in_other_capitals_of_the_plain_alphabet_alone() {
+        assert!(same_invoice("HE-26-f1", "he-26-F1"));
+        for (one, other) in [
+            ("MA\u{df}-1", "MASS-1"),
+            ("\u{c9}-1", "\u{e9}-1"),
+            ("F1", "F1 "),
+            ("F-1", "F1"),
+        ] {
+            assert!(!same_invoice(one, other), "{one} {other}");
+        }
+        let paid = |numbers: [&str; 2]| {
+            numbers.map(|factuur| Betaling {
+                relatie_id: 812,
+                factuur: factuur.into(),
+                bedrag: 10.0,
+            })
+        };
+        let open = |numbers: &[&str]| -> Vec<OpenPost> {
+            let post = |factuur: &&str| OpenPost {
+                relatie_id: 812,
+                factuur: (*factuur).into(),
+                open: 15.0,
+            };
+            numbers.iter().map(post).collect()
+        };
+        // Twice ten of the fifteen that are open of one invoice does not fit, and ten of each of two does.
+        assert!(betalingen_passen(&paid(["F1", "f1"]), &open(&["F1"])).is_err());
+        let two = ["MA\u{df}-1", "MASS-1"];
+        assert!(betalingen_passen(&paid(two), &open(&two)).is_ok());
+        assert!(betalingen_passen(&paid(two), &open(&["MASS-1"])).is_err());
     }
 
     #[test]

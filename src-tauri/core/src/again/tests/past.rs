@@ -198,6 +198,101 @@ async fn what_cannot_be_told_of_before_is_null() {
     }
 }
 
+/// Gideon names the kind of an earlier one only when that is another than the one that is asked for, and holds the two words against each
+/// other. One that is changed is called by its number, so there each says its own.
+#[tokio::test]
+async fn an_earlier_payment_is_called_what_this_one_is() {
+    let fake = super::facts::with_btw(Rights::ASK).await;
+    let call = json!({
+        "soort": "factuurbetaling_verstuurd", "datum": "2026-12-22", "rekening": "1010",
+        "betalingen": [{"relatie_id": 812, "factuur": "HE-26-4417", "bedrag": 1284.29}, {"relatie_id": 812, "factuur": "HE-26-4390", "bedrag": 500}]
+    });
+    let id = fake.talk().await.call("mutatie_toevoegen", call).await.id();
+    fake.answer(
+        "GET mutatie/gridtable",
+        mutations(&[
+            ("2026-11-30", 880, 4, 964.12),
+            ("2026-11-20", 871, 4, -20.0),
+            ("2026-11-10", 860, 4, 90.0),
+        ]),
+    );
+    for number in [880, 871] {
+        fake.answer(&format!("GET mutatie/nr/{number}/model"), booked_on(&[16]));
+    }
+    // A credit note goes off this one.
+    fake.answer(
+        "GET mutatie/nr/860/model",
+        json!({"mutatie": {"soort": 4}, "mutatieRegels": [{"tegenRekening": 16, "btwCode": "GEEN", "bedrag": 100.0}, {"tegenRekening": 16, "btwCode": "GEEN", "bedrag": -10.0}]}),
+    );
+    let open = Open::new(fake).await;
+    let looked = open.looked(id).await;
+    assert_eq!(looked["what"], "2 betaalde facturen");
+    let said = |looked: &Value| -> Vec<Value> {
+        let last = looked["before"]["last"].as_array().unwrap();
+        last.iter().map(|one| one["what"].clone()).collect()
+    };
+    let back = json!("Factuurbetaling verstuurd");
+    assert_eq!(
+        said(&looked),
+        [looked["what"].clone(), back.clone(), back.clone()]
+    );
+    // And beside money that comes back those are of its kind, and the first is not.
+    let call = json!({
+        "soort": "factuurbetaling_verstuurd", "datum": "2026-12-22", "rekening": "1010",
+        "betalingen": [{"relatie_id": 812, "factuur": "HE-26-4400", "bedrag": -5}]
+    });
+    let talk = open.fake.talk().await;
+    let id = talk.call("mutatie_toevoegen", call).await.id();
+    let looked = open.looked(id).await;
+    assert_eq!(looked["what"], back);
+    assert_eq!(
+        said(&looked),
+        [json!("Betaalde factuur"), back.clone(), back]
+    );
+}
+
+/// Beside a change of a mutation, which is called by its number, each has the word of its own.
+#[tokio::test]
+async fn beside_a_change_an_earlier_payment_is_called_what_it_is_itself() {
+    let fake = super::facts::with_btw(Rights::ASK).await;
+    fake.answer(
+        "GET mutatie/nr/3908/model",
+        json!({
+            "mutatie": {"nr": 3908, "soort": 4, "datum": "2026-12-01T00:00:00", "rekening": 11, "omschrijving": "Hout", "inEx": "IN"},
+            "mutatieRegels": [{"index": 0, "tegenRekening": 16, "btwCode": "GEEN", "bedrag": 100.0, "openPostModel": {"relatieId": 812, "factuurNummer": "HE-26-4417"}}]
+        }),
+    );
+    let call = json!({"nr": 3908, "omschrijving": "Vuren"});
+    let id = fake.talk().await.call("mutatie_wijzigen", call).await.id();
+    // The one that is changed is no earlier one.
+    fake.answer(
+        "GET mutatie/gridtable",
+        mutations(&[
+            ("2026-12-01", 3908, 4, 100.0),
+            ("2026-11-30", 880, 4, 964.12),
+            ("2026-11-20", 871, 4, -20.0),
+        ]),
+    );
+    for number in [880, 871] {
+        fake.answer(&format!("GET mutatie/nr/{number}/model"), booked_on(&[16]));
+    }
+    let open = Open::new(fake).await;
+    let looked = open.looked(id).await;
+    assert_eq!(looked["what"], "Mutatie 3908 wijzigen");
+    let last = looked["before"]["last"].as_array().unwrap();
+    let said: Vec<_> = last
+        .iter()
+        .map(|one| (&one["mutation"], &one["what"]))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (&json!(880), &json!("Betaalde factuur")),
+            (&json!(871), &json!("Factuurbetaling verstuurd"))
+        ]
+    );
+}
+
 /// Two wait for a relation that is new. With the first one booked it is not new any more, and until somebody looks nothing is said.
 #[tokio::test]
 async fn a_relation_is_not_new_any_more_after_the_first_booking() {
@@ -450,6 +545,27 @@ async fn a_payment_says_that_its_invoice_still_waits() {
     let after = again.proposal(id).await;
     assert_eq!(after["version"], 2);
     assert!(invoice_waits(&after).is_empty());
+}
+
+/// Which invoice a payment is for is the same question here as where the payment is held against what is open (`write::same_invoice`).
+#[tokio::test]
+async fn an_invoice_that_waits_is_known_by_its_number_as_an_open_one_is() {
+    let fake = super::facts::with_btw(Rights::ASK).await;
+    let talk = fake.talk().await;
+    let mut invoice = super::facts::wood();
+    invoice["factuur"] = json!("\u{c9}-1f");
+    talk.call("mutatie_toevoegen", invoice).await.id();
+    let mut ids = Vec::new();
+    for (number, waits) in [(" \u{c9}-1F ", 1), ("\u{e9}-1f", 0)] {
+        let mut payment = payment();
+        payment["betalingen"][0]["factuur"] = json!(number);
+        payment["omschrijving"] = json!(number.trim());
+        ids.push((talk.call("mutatie_toevoegen", payment).await.id(), waits));
+    }
+    let open = Open::new(fake).await;
+    for (id, waits) in ids {
+        assert_eq!(invoice_waits(&open.proposal(id).await).len(), waits);
+    }
 }
 
 /// Only an invoice of the same company that is to be booked, and of the kind that this payment is for.
