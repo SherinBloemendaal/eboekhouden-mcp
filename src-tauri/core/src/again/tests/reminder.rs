@@ -588,7 +588,10 @@ async fn what_went_before_it_stopped_is_told_the_next_time() {
         let id = talk.call(REMINDER, again).await.id();
         let lines = fake.state.approvals.get(id).unwrap().record.proposal.lines;
         let told = lines[0].value.to_string();
-        assert!(told.contains("een deel hiervan is al uitgevoerd"), "{told}");
+        assert!(
+            told.contains("gingen er al herinneringen uit, en toen stopte het"),
+            "{told}"
+        );
         assert!(
             told.contains("Verstuurd voor de facturen: F001 van Klant 1, F002 van Klant 2")
                 && !told.contains("[U+"),
@@ -1034,11 +1037,10 @@ async fn one_request_says_whom_it_did_not_reach() {
     }
 }
 
-/// It is not known whom it reached, and the agent sends the same again, or a part of it: the words say so first. Where all were told of, also when it is the
-/// invoices that are counted, there is nothing to say.
+/// It is not known whom it reached, and the agent sends the same again, or a part of it: the words say so first. Where all were told of they say when it went.
 #[tokio::test]
 async fn what_may_have_gone_is_told_the_next_time() {
-    for (sent, warns) in [(2, true), (3, false), (4, false)] {
+    for (sent, unknown) in [(2, true), (3, false), (4, false)] {
         let (fake, mut call) = twelve().await;
         call["posten"] = json!(call["posten"].as_array().unwrap()[..3].to_vec());
         // The third relatie has two invoices.
@@ -1056,7 +1058,11 @@ async fn what_may_have_gone_is_told_the_next_time() {
         let talk = fake.talk().await;
         let id = talk.call(REMINDER, call.clone()).await.id();
         assert!(fake.state.approvals.decide(id, true, now_ms()));
-        let ends = if warns { Status::Unknown } else { Status::Done };
+        let ends = if unknown {
+            Status::Unknown
+        } else {
+            Status::Done
+        };
         let ended = fake.ended(id).await;
         assert_eq!(ended.status, ends, "{sent}");
         // As many as there are invoices can be all of them, and it can be another count: that is said.
@@ -1079,7 +1085,15 @@ async fn what_may_have_gone_is_told_the_next_time() {
                 .proposal
                 .lines
                 .remove(0);
-            assert_eq!(first.label.contains("Let op"), warns, "{sent}: {first:?}");
+            let says = match unknown {
+                true => "Let op, al eerder verstuurd",
+                false => "Let op, al gedaan",
+            };
+            assert_eq!(first.label.as_str(), says, "{sent}: {first:?}");
+            assert!(
+                first.value.contains("«factuur F002 van Klant 2»"),
+                "{first:?}"
+            );
             fake.state.approvals.decide(id, false, now_ms());
         }
     }
@@ -1134,11 +1148,11 @@ async fn one_relatie_with_more_invoices() {
             let id = talk.call(REMINDER, again).await.id();
             let whole = fake.state.approvals.get(id).unwrap();
             let first = &whole.record.proposal.lines[0];
-            assert_eq!(
-                first.label.contains("Let op"),
-                ends == Status::Unknown,
-                "{of}: {first:?}"
-            );
+            let label = match ends {
+                Status::Unknown => "Let op, al eerder verstuurd",
+                _ => "Let op, al gedaan",
+            };
+            assert_eq!(first.label.as_str(), label, "{of}: {first:?}");
             fake.state.approvals.decide(id, false, now_ms());
         }
     }
@@ -1234,4 +1248,242 @@ async fn a_last_group_of_which_none_went_is_not_unknown() {
         note.contains("Niet verstuurd: «F006» van «Klant 6»") && !note.contains("Onbekend"),
         "{note}"
     );
+}
+
+/// The first line of a new proposal for reminders, that is refused again.
+async fn first_line(fake: &Fake, posten: Value) -> String {
+    let talk = fake.talk().await;
+    let id = talk.call(REMINDER, json!({"posten": posten})).await.id();
+    let line = fake.state.approvals.get(id).unwrap().record.proposal.lines[0].clone();
+    fake.state.approvals.decide(id, false, now_ms());
+    format!("{}: {}", line.label, line.value)
+}
+
+/// Whoever got a reminder in the last week, or perhaps, is named before the next one, however the first ended. Who surely got none is not.
+#[tokio::test]
+async fn who_got_one_this_week_is_told_first() {
+    let (fake, mut call) = twelve().await;
+    // The first relatie has another invoice open.
+    let mut posts = fake.answers.lock().unwrap()[POSTS].clone();
+    let mut other = posts["data"][0].clone();
+    other[0] = json!("F090");
+    posts["data"].as_array_mut().unwrap().push(other);
+    fake.answer(POSTS, posts);
+    let of = |n: usize| json!({"factuur": format!("F{n:03}"), "relatie_id": 100 + n});
+    let other = json!({"factuur": "F090", "relatie_id": 101});
+    call["posten"] = json!((1..=6).map(of).collect::<Vec<_>>());
+    // Five went, and the sixth has no address.
+    fake.from(
+        "POST OpenPost/aanmaning",
+        2,
+        json!({"sendEmails": 0, "noEmail": 1}),
+    );
+    // One that was asked before that, and waits.
+    let waits = fake
+        .talk()
+        .await
+        .call(REMINDER, json!({"posten": [of(2), of(7)]}))
+        .await
+        .id();
+    let id = fake.talk().await.call(REMINDER, call.clone()).await.id();
+    assert!(fake.state.approvals.decide(id, true, now_ms()));
+    let ended = fake.ended(id).await;
+    assert_eq!(ended.status, Status::Done);
+    assert!(ended.note.unwrap().contains("Niet verstuurd: «F006» van"));
+
+    let proposal = fake.state.approvals.get(waits).unwrap().record.proposal;
+    assert_eq!(
+        proposal.revision, 2,
+        "a yes to it without that counts no more"
+    );
+    let line = proposal.lines[0].value.to_string();
+    assert!(
+        line.contains("«factuur F002 van Klant 2»") && !line.contains("Klant 7"),
+        "{line}"
+    );
+    fake.state.approvals.decide(waits, false, now_ms());
+
+    // All of it.
+    let line = first_line(&fake, call["posten"].clone()).await;
+    let went = format!(" ging er al een herinnering uit. Dat was voorstel {id}, voor «");
+    assert!(
+        line.starts_with("Let op, al gedaan: op ") && line.contains(&went),
+        "{line}"
+    );
+    assert!(line.ends_with("Na akkoord gaat er nog een uit"), "{line}");
+    for n in 1..=5 {
+        assert!(
+            line.contains(&format!("«factuur F{n:03} van Klant {n}»")),
+            "{line}"
+        );
+    }
+    assert!(!line.contains("factuur F006"), "it got none: {line}");
+    assert!(line.contains("Zo eindigde het: ") && line.contains("Niet verstuurd: F006"));
+    // A part of it, and beside another relatie.
+    for posten in [json!([of(3)]), json!([of(3), of(8)])] {
+        let line = first_line(&fake, posten).await;
+        assert!(line.contains(", voor «factuur F003 van Klant 3»"), "{line}");
+        assert!(!line.contains("Klant 8"), "{line}");
+    }
+    // Another invoice of the first relatie.
+    let line = first_line(&fake, json!([other, of(8)])).await;
+    assert!(line.contains("«een andere factuur van Klant 1»"), "{line}");
+    assert!(!line.contains("Klant 8"), "{line}");
+    // And of both that one is named once, by the invoice that went.
+    let line = first_line(&fake, json!([other, of(1)])).await;
+    assert!(line.contains("«factuur F001 van Klant 1»"), "{line}");
+    assert!(!line.contains("andere factuur"), "{line}");
+    // Who surely got none, and who was not in it.
+    for posten in [json!([of(6)]), json!([of(8)])] {
+        let line = first_line(&fake, posten).await;
+        assert!(!line.contains("Let op"), "{line}");
+    }
+    // After a week it is no news.
+    const DAY: u64 = 24 * 60 * 60 * 1000;
+    fake.state.approvals.ended_before_for_test(id, 6 * DAY);
+    let line = first_line(&fake, json!([of(3)])).await;
+    assert!(line.contains("al een herinnering"), "{line}");
+    fake.state.approvals.ended_before_for_test(id, 2 * DAY);
+    let line = first_line(&fake, json!([of(3)])).await;
+    assert!(!line.contains("Let op"), "{line}");
+}
+
+/// The second group stopped: who was in the first is named, and nobody of those that were not tried. Without an answer that group is named as well.
+#[tokio::test]
+async fn who_was_not_tried_is_not_told() {
+    for (answer, second) in [
+        (json!({"sendEmails": 0, "noEmail": 0}), false),
+        (json!({"__cut": true}), true),
+    ] {
+        let (fake, call) = twelve().await;
+        fake.from("POST OpenPost/aanmaning", 2, answer);
+        let id = fake.talk().await.call(REMINDER, call.clone()).await.id();
+        assert!(fake.state.approvals.decide(id, true, now_ms()));
+        let ended = fake.ended(id).await;
+        assert!(ended.status != Status::Done, "{ended:?}");
+        let of = |n: usize| json!([call["posten"][n - 1]]);
+        for (n, told) in [(1, true), (5, true), (6, second), (10, second), (11, false)] {
+            let line = first_line(&fake, of(n)).await;
+            assert_eq!(line.contains("Let op"), told, "{second} {n}: {line}");
+        }
+    }
+}
+
+/// As 0.17.0 wrote it: a reminder known by its invoices alone, in the history and as one that waits.
+fn as_of_0_17(known: &mut Value) {
+    let concerns = known["concerns"].as_array_mut().unwrap();
+    concerns.retain(|one| {
+        !one["name"]
+            .as_str()
+            .unwrap()
+            .starts_with("een andere factuur")
+    });
+    assert!(!concerns.is_empty());
+    for one in concerns {
+        let one = one.as_object_mut().unwrap();
+        one.remove("lately").unwrap();
+        one.remove("part_of").unwrap();
+    }
+}
+
+/// What 0.17.0 left behind counts as well: one that went, for its invoice and for another one of the relatie, and one that waits and hears of the next.
+#[tokio::test]
+async fn what_an_older_version_sent_is_told_too() {
+    let (fake, call) = twelve().await;
+    let mut posts = fake.answers.lock().unwrap()[POSTS].clone();
+    let mut other = posts["data"][0].clone();
+    other[0] = json!("F090");
+    posts["data"].as_array_mut().unwrap().push(other);
+    fake.answer(POSTS, posts);
+    fake.answer(
+        "POST OpenPost/aanmaning",
+        json!({"sendEmails": 1, "noEmail": 0}),
+    );
+    let of = |n: usize| json!([call["posten"][n - 1]]);
+    let other = json!([{"factuur": "F090", "relatie_id": 101}]);
+    let talk = fake.talk().await;
+    let went = talk.call(REMINDER, json!({"posten": of(1)})).await.id();
+    assert!(fake.state.approvals.decide(went, true, now_ms()));
+    fake.ended(went).await;
+    let waits = talk.call(REMINDER, json!({"posten": of(2)})).await.id();
+    fake.state.approvals.save().unwrap();
+    let dir = super::disk::copied(&fake.dir);
+    super::folder::changed_history(&dir, |history| {
+        for record in history["records"].as_array_mut().unwrap() {
+            as_of_0_17(&mut record["known"]);
+        }
+    });
+    super::disk::rewritten(&dir, waits, 1, |kept| {
+        as_of_0_17(&mut kept["detail"]["known"]);
+    });
+
+    let last = fake.started_from(super::disk::copied(&dir)).await;
+    let again = fake.started_from(dir).await;
+    for (posten, name) in [
+        (of(1), "«factuur F001 van Klant 1»"),
+        (other, "«een andere factuur van Klant 1»"),
+    ] {
+        let line = first_line(&again, posten).await;
+        assert!(line.contains("Let op") && line.contains(name), "{line}");
+    }
+    // Another one of the second relatie goes, and what waits since then says so in its next version.
+    let mut posts = again.answers.lock().unwrap()[POSTS].clone();
+    let mut other = posts["data"][1].clone();
+    other[0] = json!("F091");
+    posts["data"].as_array_mut().unwrap().push(other);
+    again.answer(POSTS, posts);
+    let another = json!({"posten": [{"factuur": "F091", "relatie_id": 102}]});
+    let next = again.talk().await.call(REMINDER, another).await.id();
+    assert!(again.state.approvals.decide(next, true, now_ms()));
+    again.ended(next).await;
+    let one = again.state.approvals.get(waits).unwrap().record.proposal;
+    let line = one.lines[0].value.to_string();
+    assert!(line.contains("«een andere factuur van Klant 2»"), "{line}");
+    assert_eq!(one.revision, 2);
+
+    // Or the very invoice that waits, with another one beside it.
+    let call = json!({"posten": [call["posten"][1], call["posten"][2]]});
+    let next = last.talk().await.call(REMINDER, call).await.id();
+    assert!(last.state.approvals.decide(next, true, now_ms()));
+    last.ended(next).await;
+    let one = last.state.approvals.get(waits).unwrap().record.proposal;
+    let line = one.lines[0].value.to_string();
+    assert!(line.contains("«factuur F002 van Klant 2»"), "{line}");
+    assert!(!line.contains("Klant 3"), "{line}");
+    assert_eq!(one.revision, 2);
+}
+
+/// One that stopped halfway reminded somebody. In a full history it goes no sooner than one that was done, and clearing the history leaves it for the week,
+/// without what it was about.
+#[tokio::test]
+async fn what_went_for_a_part_stays_in_a_full_history() {
+    let (fake, call) = twelve().await;
+    fake.from(
+        "POST OpenPost/aanmaning",
+        2,
+        json!({"sendEmails": 0, "noEmail": 0}),
+    );
+    let id = fake.talk().await.call(REMINDER, call.clone()).await.id();
+    let approvals = &fake.state.approvals;
+    assert!(approvals.decide(id, true, now_ms()));
+    assert_eq!(fake.ended(id).await.status, Status::Failed);
+    approvals.fill_for_test();
+    assert!(approvals.get(id).is_some());
+    let of = |n: usize| json!([call["posten"][n - 1]]);
+    let names = async |cleared: bool| {
+        for (n, told) in [(1, true), (6, false), (11, false)] {
+            let line = first_line(&fake, of(n)).await;
+            assert_eq!(line.contains("Let op"), told, "{cleared} {n}: {line}");
+            assert_eq!(
+                line.contains(&format!("«factuur F{n:03} van Klant {n}»")),
+                told,
+                "{cleared} {n}: {line}"
+            );
+        }
+    };
+    names(false).await;
+    approvals.clear().unwrap();
+    let left = serde_json::to_string(&approvals.get(id).unwrap()).unwrap();
+    assert!(!left.contains("Klant") && !left.contains("F001"), "{left}");
+    names(true).await;
 }

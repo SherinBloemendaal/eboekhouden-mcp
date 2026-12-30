@@ -351,6 +351,9 @@ impl EbMcp {
                 })
                 .collect();
             let stopped = |why: &str, certain: bool| {
+                // Of these it is certain that they got nothing.
+                let first = weg.len() + usize::from(!certain);
+                self.niet_herinnerd(run, seen.posten, groepen.get(first..).unwrap_or_default());
                 Halt::Error(herinneringen_gestopt(
                     seen.posten,
                     &groepen,
@@ -425,6 +428,7 @@ impl EbMcp {
                 Ok(said) => {
                     if said.verstuurd == 0 {
                         run.nothing_done();
+                        self.niet_herinnerd(run, seen.posten, &[groep]);
                     }
                     weg.push(said);
                 }
@@ -434,6 +438,21 @@ impl EbMcp {
         }
         herinneringen_gedaan(seen.posten, &groepen, &weg)
             .map_err(|why| run.said_no(&Value::Null, why))
+    }
+
+    /// Who surely got none is not told of when somebody asks again.
+    fn niet_herinnerd(&self, run: &Run, posten: &[Post], groepen: &[&[(u64, &Value)]]) {
+        let in_it = |post: &&Post| {
+            let mut all = groepen.iter().copied().flatten();
+            all.any(|(id, _)| *id == post.relatie_id)
+        };
+        let these = posten.iter().filter(in_it);
+        let these: Vec<_> = these
+            .flat_map(|post| run.reminded(post.relatie_id, &post.relatie, &post.factuur))
+            .collect();
+        if let Some(id) = run.proposal() {
+            self.state.approvals.not_done_with(id, &these);
+        }
     }
 
     /// Whether the signed-in user is an accountant, from `POST auth`: the check e-Boekhouden's own app makes at
@@ -615,7 +634,7 @@ impl EbMcp {
                 ));
             }
             for post in &posten {
-                run.concerns("herinneren", format!("{} {}", post.relatie_id, post.factuur), &format!("factuur {} van {}", post.factuur, post.relatie));
+                run.reminds(post.relatie_id, &post.relatie, &post.factuur);
             }
             this.approve(&run, TOOL, &built, true).await?;
             if !few {

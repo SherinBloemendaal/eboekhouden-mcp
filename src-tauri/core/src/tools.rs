@@ -1118,6 +1118,18 @@ impl Run {
         }
     }
 
+    /// A reminder of this invoice to this relatie. Who asks for another one within a week hears of it, also for another invoice of the same one.
+    fn reminds(&self, relatie: u64, name: &str, factuur: &str) {
+        if let Some(write) = &self.write {
+            let mut all = write.concerns.lock().unwrap_or_else(|e| e.into_inner());
+            all.extend(self.reminded(relatie, name, factuur));
+        }
+    }
+
+    fn reminded(&self, relatie: u64, name: &str, factuur: &str) -> [approvals::Concern; 2] {
+        approvals::Concern::of_reminder(self.account.id, relatie, name, factuur)
+    }
+
     /// For a change that decides what goes to customers later, with nobody asked then: it asks now, also where the account lets this kind go
     /// without. It stays of its kind, so it is no matter for the right to send or to reach far.
     fn always_asks(&self) {
