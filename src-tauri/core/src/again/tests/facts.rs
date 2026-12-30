@@ -367,9 +367,15 @@ async fn a_payment_says_nothing_of_how_many_that_is_not_so() {
         // In two parts it is one invoice, and with the same number at another relatie it is not.
         (
             sent,
-            vec![paid(812, "F1", 10.0), paid(812, "f1 ", 5.0)],
+            vec![paid(812, "F1", 10.0), paid(812, "f1", 5.0)],
             Some("Houthandel De Eik"),
             "Betaalde factuur",
+        ),
+        (
+            sent,
+            vec![paid(812, "MAß-1", 10.0), paid(812, "MASS-1", 5.0)],
+            Some("Houthandel De Eik"),
+            "2 betaalde facturen",
         ),
         (
             sent,

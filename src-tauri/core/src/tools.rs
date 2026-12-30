@@ -4700,7 +4700,7 @@ impl EbMcp {
                 let number = row["nummer"].as_str().unwrap_or_default().trim();
                 for (nummer, ids) in numbers.iter().zip(&mut found) {
                     // As the open posten are looked up here, and it is not known how e-Boekhouden does: two that differ only in case are two.
-                    if number.eq_ignore_ascii_case(nummer.trim()) {
+                    if write::same_invoice(number, nummer.trim()) {
                         ids.extend(row["id"].as_u64().map(|id| (id, row.clone())));
                     }
                 }

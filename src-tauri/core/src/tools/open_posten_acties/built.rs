@@ -5,7 +5,7 @@ use super::super::{email, message_lines};
 use crate::approvals::line;
 use crate::sepa::{Payment, iban_schoon};
 use crate::words::{Said, Words, figures, theirs, theirs_or};
-use crate::write::{Built, dutch, euro};
+use crate::write::{Built, dutch, euro, same_invoice};
 use serde_json::{Value, json};
 
 /// The most open posten e-Boekhouden's own screen takes in one go (reminders and writing off).
@@ -421,7 +421,7 @@ pub(super) fn check_wanted(wanted: &[(String, u64)]) -> Result<(), String> {
         }
         if wanted[..n]
             .iter()
-            .any(|(f, r)| r == relatie_id && f.trim().eq_ignore_ascii_case(factuur))
+            .any(|(f, r)| r == relatie_id && same_invoice(f.trim(), factuur))
         {
             return Err(format!(
                 "Factuur {factuur} van relatie {relatie_id} staat er twee keer in",
@@ -459,7 +459,7 @@ pub(super) fn find_posten(
         };
         let post = mine()
             .find(|p| p.factuur == factuur)
-            .or_else(|| mine().find(|p| p.factuur.eq_ignore_ascii_case(factuur)))
+            .or_else(|| mine().find(|p| same_invoice(&p.factuur, factuur)))
             .ok_or_else(|| {
                 format!(
                     "Factuur {} van relatie {relatie_id} staat niet open; zoek de open posten op met open_posten", theirs(factuur)

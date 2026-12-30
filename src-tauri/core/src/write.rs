@@ -1398,6 +1398,13 @@ pub struct Once {
     pub numbers: Vec<String>,
 }
 
+/// Whether these are one invoice number, at one relatie: to the letter but for the capitals of the plain alphabet. **By this alone is
+/// decided** what a payment is for and whether it fits what is open. [`loose`] takes more for one, for it only warns of what can be booked
+/// already.
+pub(crate) fn same_invoice(one: &str, other: &str) -> bool {
+    one.eq_ignore_ascii_case(other)
+}
+
 /// An invoice number as somebody else may write it: only its digits, and its groups of digits without the zeros in front. When one of
 /// the two is the same, 2026-0141, 2026.141, 20260141 and F2026-0141 are one invoice until somebody says that they are not. Without
 /// any digit its letters.
@@ -1625,15 +1632,14 @@ fn words_of_payment(soort: Soort, payments: &[facts::Payment]) -> Called {
         }
     });
     // One invoice can be paid in parts. Of two without a number nobody knows whether they are one.
-    let mut invoices: Vec<(u64, Option<String>)> = Vec::new();
+    let mut invoices: Vec<(u64, Option<&str>)> = Vec::new();
     for one in payments {
-        let number = one.invoice.as_ref();
-        let this = (
-            one.relation.id,
-            number.map(|number| number.trim().to_uppercase()),
-        );
-        if this.1.is_none() || !invoices.contains(&this) {
-            invoices.push(this);
+        let (relation, number) = (one.relation.id, one.invoice.as_deref());
+        let is_there = invoices.iter().any(|(id, other)| {
+            *id == relation && number.zip(*other).is_some_and(|(a, b)| same_invoice(a, b))
+        });
+        if !is_there {
+            invoices.push((relation, number));
         }
     }
     let what = match soort {
@@ -1884,7 +1890,7 @@ fn betalingen_passen(betalingen: &[Betaling], open: &[OpenPost]) -> Result<Vec<W
     for b in betalingen {
         match seen
             .iter_mut()
-            .find(|(r, f, _)| *r == b.relatie_id && f.eq_ignore_ascii_case(&b.factuur))
+            .find(|(r, f, _)| *r == b.relatie_id && same_invoice(f, &b.factuur))
         {
             Some((_, _, sum)) => *sum = round2(*sum + b.bedrag),
             None => seen.push((b.relatie_id, b.factuur.clone(), b.bedrag)),
@@ -1894,7 +1900,7 @@ fn betalingen_passen(betalingen: &[Betaling], open: &[OpenPost]) -> Result<Vec<W
     for (relatie, factuur, bedrag) in seen {
         let post = open
             .iter()
-            .find(|p| p.relatie_id == relatie && p.factuur.eq_ignore_ascii_case(&factuur))
+            .find(|p| p.relatie_id == relatie && same_invoice(&p.factuur, &factuur))
             .ok_or_else(|| {
                 format!(
                     "Factuur {factuur} van relatie {relatie} staat niet bij de open posten: bestaat hij niet, hoort hij bij een andere relatie, of is hij al helemaal betaald? Er is niets gewijzigd.", factuur = theirs(&factuur))
@@ -5818,6 +5824,40 @@ mod tests {
             .body;
         assert_eq!(body["mutatie"]["inEx"], "EX");
         assert_eq!(body["mutatieRegels"][0]["btwCode"], "GEEN");
+    }
+
+    /// The count in the words and the check of what is open take the same two for one invoice.
+    #[test]
+    fn an_invoice_number_is_one_in_other_capitals_of_the_plain_alphabet_alone() {
+        assert!(same_invoice("HE-26-f1", "he-26-F1"));
+        for (one, other) in [
+            ("MA\u{df}-1", "MASS-1"),
+            ("\u{c9}-1", "\u{e9}-1"),
+            ("F1", "F1 "),
+            ("F-1", "F1"),
+        ] {
+            assert!(!same_invoice(one, other), "{one} {other}");
+        }
+        let paid = |numbers: [&str; 2]| {
+            numbers.map(|factuur| Betaling {
+                relatie_id: 812,
+                factuur: factuur.into(),
+                bedrag: 10.0,
+            })
+        };
+        let open = |numbers: &[&str]| -> Vec<OpenPost> {
+            let post = |factuur: &&str| OpenPost {
+                relatie_id: 812,
+                factuur: (*factuur).into(),
+                open: 15.0,
+            };
+            numbers.iter().map(post).collect()
+        };
+        // Twice ten of the fifteen that are open of one invoice does not fit, and ten of each of two does.
+        assert!(betalingen_passen(&paid(["F1", "f1"]), &open(&["F1"])).is_err());
+        let two = ["MA\u{df}-1", "MASS-1"];
+        assert!(betalingen_passen(&paid(two), &open(&two)).is_ok());
+        assert!(betalingen_passen(&paid(two), &open(&["MASS-1"])).is_err());
     }
 
     #[test]
