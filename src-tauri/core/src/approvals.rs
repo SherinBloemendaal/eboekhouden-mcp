@@ -2726,8 +2726,7 @@ impl Approvals {
     ) -> Option<Already> {
         let payments = &shown.facts.as_ref()?.booking.as_ref()?.payments;
         let paid_by = soort_of(&shown.body)?;
-        let same =
-            |one: &str, other: &str| one.trim().to_lowercase() == other.trim().to_lowercase();
+        let same = |one: &str, other: &str| crate::write::same_invoice(one.trim(), other.trim());
         let (mut by, mut told) = (Vec::new(), Vec::new());
         for detail in &inner.records {
             let proposal = &detail.record.proposal;

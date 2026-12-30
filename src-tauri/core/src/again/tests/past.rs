@@ -547,6 +547,27 @@ async fn a_payment_says_that_its_invoice_still_waits() {
     assert!(invoice_waits(&after).is_empty());
 }
 
+/// Which invoice a payment is for is the same question here as where the payment is held against what is open (`write::same_invoice`).
+#[tokio::test]
+async fn an_invoice_that_waits_is_known_by_its_number_as_an_open_one_is() {
+    let fake = super::facts::with_btw(Rights::ASK).await;
+    let talk = fake.talk().await;
+    let mut invoice = super::facts::wood();
+    invoice["factuur"] = json!("\u{c9}-1f");
+    talk.call("mutatie_toevoegen", invoice).await.id();
+    let mut ids = Vec::new();
+    for (number, waits) in [(" \u{c9}-1F ", 1), ("\u{e9}-1f", 0)] {
+        let mut payment = payment();
+        payment["betalingen"][0]["factuur"] = json!(number);
+        payment["omschrijving"] = json!(number.trim());
+        ids.push((talk.call("mutatie_toevoegen", payment).await.id(), waits));
+    }
+    let open = Open::new(fake).await;
+    for (id, waits) in ids {
+        assert_eq!(invoice_waits(&open.proposal(id).await).len(), waits);
+    }
+}
+
 /// Only an invoice of the same company that is to be booked, and of the kind that this payment is for.
 #[tokio::test]
 async fn no_other_proposal_counts_as_the_invoice() {
