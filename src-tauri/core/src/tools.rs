@@ -1597,6 +1597,7 @@ fn card_goes_first(id: u64, shown: bool, cards: kaarten::Cards) -> String {
 }
 
 const ALREADY_ASKING: &str = "De vraag voor dit voorstel staat al open. Wacht op het antwoord.";
+const TAKEN_OVER: &str = "Een latere aanroep in dit gesprek stelde de vraag opnieuw, dus alleen het antwoord daarop telt nog. Hier is niets gewijzigd. Vraag niet nog eens om akkoord.";
 const SHOW_AGAIN: &str = "Deze versie is niet getoond of het voorstel is intussen veranderd. Toon de actuele versie met voorstel_tonen en vraag daarna opnieuw akkoord voor die versie.";
 
 enum Question {
@@ -2730,14 +2731,14 @@ impl EbMcp {
                     Some(card_goes_first(id, false, Self::cards(context))),
                 ));
             }
-            let Some(_open) = self.state.approvals.begin_question(id) else {
+            let conversation = run.conversation.as_deref();
+            let Some(open) = self.state.approvals.begin_question(id, conversation) else {
                 return Ok(self.waiting(id, None, Some(ALREADY_ASKING.into())));
             };
-            let conversation = run.conversation.as_deref();
             return Ok(match self.state.approvals.put_question(id, conversation) {
                 Ok(put) => {
                     let progress = progress.of(id, Waits::ForTheUser);
-                    self.ask_client(progress, &run.client, id, put, told, Question::New)
+                    self.ask_client(progress, &run.client, open, put, told, Question::New)
                         .await
                 }
                 // Withdrawn and asked anew: it is the same question.
@@ -3049,10 +3050,10 @@ impl EbMcp {
             );
         }
         let approvals = &self.state.approvals;
-        let Some(_open) = approvals.begin_question(id) else {
-            return refused(ALREADY_ASKING.into());
-        };
         let here = conversation(context);
+        if approvals.asked_elsewhere(id, here.as_deref()) {
+            return refused(ALREADY_ASKING.into());
+        }
         let card_first = account.card_first && Self::shows_cards(context);
         // Older cards supplied only the number. Never infer a changed revision from the current proposal.
         if card_first || version.is_some() {
@@ -3067,15 +3068,16 @@ impl EbMcp {
             Question::Repeat(version)
         };
         // Before the look: that reads at e-Boekhouden.
-        let put = match self
-            .state
-            .approvals
-            .put_question(id, conversation(context).as_deref())
-        {
+        let put = match approvals.put_question(id, here.as_deref()) {
             Ok(put) => put,
             Err(rest) => {
                 return refused(rests(id, rest));
             }
+        };
+        // Only now: one that rests takes no question away that the user has before him.
+        let Some(open) = approvals.begin_question(id, here.as_deref()) else {
+            approvals.question_not_put(id, here.as_deref());
+            return refused(ALREADY_ASKING.into());
         };
         let mut progress = progress.of(id, Waits::ToLook);
         progress.until(again::look(&self.state, id)).await;
@@ -3083,7 +3085,7 @@ impl EbMcp {
         let Some(told) = self.state.approvals.listen(id) else {
             return not_waiting(self.state.approvals.get(id));
         };
-        self.ask_client(progress, client, id, put, told, source)
+        self.ask_client(progress, client, open, put, told, source)
             .await
     }
 
@@ -3177,12 +3179,13 @@ impl EbMcp {
         &self,
         mut progress: StillWaits<'_>,
         client: &str,
-        id: u64,
+        mut open: approvals::OpenQuestion<'_>,
         put: approvals::Put,
         mut told: oneshot::Receiver<Told>,
         source: Question,
     ) -> CallToolResult {
         use rmcp::model::{ElicitRequestParams, ElicitationAction, ElicitationSchema};
+        let id = open.id();
         // Nobody said what came of it: then it is told as it stands, and never that there was a yes.
         let answer = |told: Result<Told, _>| match told {
             Ok(Told::Waits)
@@ -3246,6 +3249,10 @@ impl EbMcp {
             );
         }
         'questions: for message in parts.into_iter().flatten() {
+            // While it looked, or between two parts.
+            if open.is_taken_over() {
+                return self.waiting(id, None, Some(TAKEN_OVER.into()));
+            }
             let question = ElicitRequestParams::FormElicitationParams {
                 meta: None,
                 message,
@@ -3266,6 +3273,10 @@ impl EbMcp {
                     heard = &mut told => {
                         asked.take_back("Dit voorstel wacht niet meer op akkoord.");
                         return answer(heard);
+                    }
+                    _ = open.taken_over() => {
+                        asked.take_back("De vraag is opnieuw gesteld.");
+                        return self.waiting(id, None, Some(TAKEN_OVER.into()));
                     }
                     // It has its yes, and what comes of that follows. The question goes now, for that can take a while.
                     _ = &mut elsewhere => {

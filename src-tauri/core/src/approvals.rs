@@ -2157,7 +2157,9 @@ struct Inner {
     listeners: BTreeMap<u64, Vec<oneshot::Sender<Told>>>,
     /// The questions that are open for a proposal, and hear at once when it gets its yes another way.
     asking: BTreeMap<u64, Vec<oneshot::Sender<()>>>,
-    open_questions: BTreeSet<u64>,
+    open_questions: BTreeMap<u64, Asker>,
+    /// How many of these there were, so that each has a number of its own.
+    places: u64,
     /// The numbers whose records were cleared: their files go once the history on the disk is without them (`save`).
     cleared: Vec<u64>,
     /// The looks the owner asked for that still go on (`look_only`).
@@ -2434,13 +2436,45 @@ impl Inner {
     }
 }
 
+/// Which call has the question of a proposal.
+struct Asker {
+    number: u64,
+    conversation: Option<String>,
+    over: oneshot::Sender<()>,
+}
+
 /// Held through the look and the whole question, including every part. Dropping a cancelled
 /// call releases its place without waiting for the client to disconnect.
-pub struct OpenQuestion<'a>(&'a Approvals, u64);
+pub struct OpenQuestion<'a> {
+    approvals: &'a Approvals,
+    id: u64,
+    number: u64,
+    over: oneshot::Receiver<()>,
+}
+
+impl OpenQuestion<'_> {
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// Ends when a later call of the same conversation has the question now: this one asks no more, and what is answered to it does not count.
+    pub async fn taken_over(&mut self) {
+        // Its sender goes with the place, and that is taken away by the next call or by `drop`.
+        let _ = (&mut self.over).await;
+    }
+
+    pub fn is_taken_over(&self) -> bool {
+        let inner = self.approvals.lock();
+        inner.open_questions.get(&self.id).map(|a| a.number) != Some(self.number)
+    }
+}
 
 impl Drop for OpenQuestion<'_> {
     fn drop(&mut self) {
-        self.0.lock().open_questions.remove(&self.1);
+        let mut inner = self.approvals.lock();
+        if inner.open_questions.get(&self.id).map(|a| a.number) == Some(self.number) {
+            inner.open_questions.remove(&self.id);
+        }
     }
 }
 
@@ -2478,7 +2512,8 @@ impl Default for Approvals {
                 yeses: 0,
                 listeners: BTreeMap::new(),
                 asking: BTreeMap::new(),
-                open_questions: BTreeSet::new(),
+                open_questions: BTreeMap::new(),
+                places: 0,
                 cleared: Vec::new(),
                 looking: BTreeMap::new(),
                 questions: Vec::new(),
@@ -3791,11 +3826,39 @@ impl Approvals {
         inner.pending.get(&id).is_some_and(|w| w.unkept.is_some())
     }
 
-    pub fn begin_question(&self, id: u64) -> Option<OpenQuestion<'_>> {
-        self.lock()
-            .open_questions
-            .insert(id)
-            .then(|| OpenQuestion(self, id))
+    /// Whether its question is open in another conversation than this one.
+    pub fn asked_elsewhere(&self, id: u64, conversation: Option<&str>) -> bool {
+        let inner = self.lock();
+        let open = inner.open_questions.get(&id);
+        open.is_some_and(|asker| asker.conversation.as_deref() != conversation)
+    }
+
+    /// Takes the place of the one question a proposal can have open. In the same conversation a second call is a client that gave
+    /// up on the first, or went away in the middle of it, and nothing says so here: it takes the question over. `None`: it is open in
+    /// another conversation.
+    pub fn begin_question(&self, id: u64, conversation: Option<&str>) -> Option<OpenQuestion<'_>> {
+        let mut inner = self.lock();
+        let open = inner.open_questions.get(&id);
+        if open.is_some_and(|asker| asker.conversation.as_deref() != conversation) {
+            return None;
+        }
+        inner.places += 1;
+        let number = inner.places;
+        let (sender, over) = oneshot::channel();
+        let asker = Asker {
+            number,
+            conversation: conversation.map(str::to_owned),
+            over: sender,
+        };
+        if let Some(before) = inner.open_questions.insert(id, asker) {
+            let _ = before.over.send(());
+        }
+        Some(OpenQuestion {
+            approvals: self,
+            id,
+            number,
+            over,
+        })
     }
 
     /// How long a question rests after it was put for the `times`th time: twice as long each time.
