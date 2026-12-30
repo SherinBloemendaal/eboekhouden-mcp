@@ -80,14 +80,31 @@ eb-mcp-server service socket renew
 eb-mcp-server service socket off
 ```
 
-Gideon is an app of the owner that runs as a user of its own. This socket shows it what waits, with the file that goes along, and the history. Over it the owner can look in e-Boekhouden whether something is still so, refuse it, send it back with a remark, and say that he looked what became of a change with an unknown outcome. It is off until you turn it on, and it can approve no change, unless root starts the server with `--owner-approval` (below): without that `confirm` answers `confirm_off`. Taking a company away has a switch of its own (also below).
+Gideon is an app of the owner that runs as a user of its own. This socket shows it what waits, with the file that goes along, and the history. Over it the owner can look in e-Boekhouden whether something is still so, refuse it, send it back with a remark, and say that he looked what became of a change with an unknown outcome. It is off until you turn it on. Approving there is off as well, and has a switch of its own (below), and so has taking a company away: as long as that is so a `confirm` of those answers `confirm_off`. A test of the phone and the end of a stop are always taken.
 
 - The folder is `/usr/local/var/eb-mcp-owner`: of the user of the server, with the group of `_gideon`, mode 2750. `install-gideon` of hub-setup makes it, and then `socket on` asks for nothing more. When it is not there or not right, `socket on` prints the one command with which root makes it so. A server that runs opens the socket within two seconds.
 - **Root makes that one folder and never touches anything in it.** Whoever runs as the user of the server can put a link in it, and root would follow that. `socket on` makes `run` in it itself, for the socket and the secret.
-- **Stop** in Gideon keeps everything from leaving, whoever said yes to it and however. A yes on the phone of the owner ends it. As long as such a yes is off, and when EB MCP cannot read whether it was stopped, `eb-mcp-server resume` does.
+- **Stop** in Gideon keeps everything from leaving, whoever said yes to it and however, also in the chat. It always works, also while the owner cannot approve in Gideon, and a yes on the phone ends it. Where a yes cannot be checked (the program of Gideon is not there), and when EB MCP cannot read whether it was stopped, `eb-mcp-server resume` ends it.
 - Only that one user can open it, and it needs a group of its own. The secret beside the socket is another one than the token of `/mcp`; `socket renew` replaces it at once.
 - It keeps out other users of the computer, and not a program that runs as the user of the server, such as an agent that can run commands there. [docs/OWNER.md](docs/OWNER.md) says which ways such a program has.
 - On a Mac and on Linux only. The app has no such socket.
+
+### Approving in Gideon as well
+
+```sh
+eb-mcp-server yes on
+eb-mcp-server yes status
+eb-mcp-server yes off
+```
+
+With this on, the owner can approve what waits in Gideon, on the phone, **beside** the question in the chat. The first answer counts, wherever it is given: the other does nothing, and says what came of the first. It is off until you type it, and a server that runs follows it at once.
+
+- When the yes comes from Gideon while the question is open in the chat, EB MCP takes the question back and the call says what came of it, and that the yes was given in Gideon. Whether the question goes from the screen is up to the client, and to a gateway in between.
+- What is approved is what was shown: EB MCP looks at e-Boekhouden once more after the yes, as after every other one, and sends nothing that became something else.
+- A proposal that is too long for a question in the chat waits for Gideon, where it can be read whole, once the app on the phone said that it shows bookings. Until then it is refused at once, with how to ask it in smaller parts. Turn it on only when the socket is on and the app shows them.
+- It opens no more rights for agents, and no company can be taken away with it.
+- It takes `gideon-yes` of hub-setup, the program of root that checks the yes, as `manage on` does.
+- It holds against a mistake: what is booked is what stood on the phone. It is no guard against a program that runs as the user of the server.
 
 ### Taking a company away in Gideon
 

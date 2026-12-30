@@ -286,6 +286,7 @@ impl Server {
         let put = Put {
             times: 3,
             elsewhere: true,
+            gideon: true,
         };
         let mut pieces = vec![("title".to_owned(), proposal.title.to_string())];
         for line in &proposal.lines {

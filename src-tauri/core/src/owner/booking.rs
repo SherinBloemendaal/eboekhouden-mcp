@@ -12,7 +12,7 @@ use axum::response::Response;
 use serde_json::{Value, json};
 
 use super::api::{Refused, answer, body, query};
-use super::tries::{How, Part, Tries, Try, how_it_stands};
+use super::tries::{How, NOT_LOOKED, Part, Tries, Try, how_it_stands};
 use super::{shapes, yeses};
 use crate::approvals::{AsShown, Good, Status, Told, Whole};
 use crate::ebapi::Unread;
@@ -150,13 +150,12 @@ async fn carry_out(state: Arc<AppState>, taken: Taken) -> Value {
         .unwrap_or_default();
     let id_of = |one: &Value| one["id"].as_str().and_then(|id| id.parse::<u64>().ok());
     let ids: Vec<u64> = agreed.iter().filter_map(id_of).collect();
-    let nothing = |why| {
-        How::of(
-            ids.iter()
-                .map(|id| Part::new(*id, Ended::not_done(why)))
-                .collect(),
-        )
-    };
+    let versions: Vec<u64> = agreed
+        .iter()
+        .filter(|one| id_of(one).is_some())
+        .map(|one| one["version"].as_u64().unwrap_or_default())
+        .collect();
+    let shown: Vec<(u64, u64)> = ids.iter().copied().zip(versions.iter().copied()).collect();
     // On the disk before anything can leave.
     let begins = Try {
         ticket: taken.ticket.clone(),
@@ -165,20 +164,22 @@ async fn carry_out(state: Arc<AppState>, taken: Taken) -> Value {
         at: now_ms() / 1000,
         since: None,
         ids: ids.clone(),
+        versions,
         ended: None,
     };
     let Some(tries) = state.tries().cloned() else {
-        return nothing("other").body();
+        return could_not_begin(&state, &shown).await;
     };
     let (begun, all) = (tries.clone(), state.clone());
     let begun = tokio::task::spawn_blocking(move || begun.begin(begins, all.believed_s())).await;
     if let Err(why) = begun.unwrap_or_else(|e| Err(e.to_string())) {
         log::error!("a yes was not carried out, since it could not be written down: {why}");
-        return nothing("other").body();
+        return could_not_begin(&state, &shown).await;
     }
     let good = Good {
         until: taken.until,
         stop_mark: taken.mark.clone(),
+        ticket: taken.ticket.clone(),
     };
     // It writes to the disk for each of them.
     let (all, to) = (state.clone(), ids.clone());
@@ -204,7 +205,13 @@ async fn carry_out(state: Arc<AppState>, taken: Taken) -> Value {
     let mut parts = Vec::new();
     for (id, told) in given {
         let ended = match told {
-            None => Ended::not_done(CHANGED),
+            None => {
+                let version = shown
+                    .iter()
+                    .find(|(one, _)| *one == id)
+                    .map(|(_, seen)| *seen);
+                came_of_another(&state, id, version, CHANGED).await
+            }
             Some(told) => came_of(&state, id, told).await,
         };
         parts.push(Part::new(id, ended));
@@ -212,6 +219,16 @@ async fn carry_out(state: Arc<AppState>, taken: Taken) -> Value {
     let how = How::of(parts);
     ends(tries, taken.ticket, how.clone()).await;
     how.body()
+}
+
+/// This yes could not start, but the same proposal may already have gone ahead through the chat.
+async fn could_not_begin(state: &AppState, shown: &[(u64, u64)]) -> Value {
+    let mut parts = Vec::new();
+    for &(id, version) in shown {
+        let ended = came_of_another(state, id, Some(version), "other").await;
+        parts.push(Part::new(id, ended));
+    }
+    How::of(parts).body()
 }
 
 /// Writes down how a yes ended, before it is answered.
@@ -227,7 +244,7 @@ async fn came_of(state: &AppState, id: u64, told: tokio::sync::oneshot::Receiver
             Some(Unread::Expired) => EXPIRED,
             // The contract has no word of its own for it. The proposal says it, and that is on the screen after this.
             Some(Unread::InvoiceFirst) => "other",
-            Some(_) => "not_looked",
+            Some(_) => NOT_LOOKED,
             None => CHANGED,
         }),
         Ok(Told::Ended { .. }) => match state.approvals.get(id).map(|d| d.record.status) {
@@ -235,6 +252,28 @@ async fn came_of(state: &AppState, id: u64, told: tokio::sync::oneshot::Receiver
             _ => how_it_stands(&state.approvals, id),
         },
         Err(_) => Ended::NOT_KNOWN,
+    }
+}
+
+/// What there is to say of a proposal that this yes did nothing with: it is another by now, or a yes in the chat was first. What came of that one counts, and it
+/// is waited for. `not_done` is said only when surely nothing went, of no version of it. `version`: the one this yes was for.
+async fn came_of_another(
+    state: &AppState,
+    id: u64,
+    version: Option<u64>,
+    waiting: &'static str,
+) -> Ended {
+    if let Some(told) = state.approvals.hears_of_another(id) {
+        let _ = told.await;
+    }
+    let detail = state.approvals.get(id);
+    let is_now = detail.map(|detail| detail.record.proposal.revision);
+    match how_it_stands(&state.approvals, id) {
+        // It was done as another than was said yes to here.
+        ended if ended == Ended::DONE && is_now != version => Ended::NOT_KNOWN,
+        // It goes on waiting, and that is no word on whether it could be looked at.
+        ended if ended == Ended::not_done(NOT_LOOKED) => Ended::not_done(waiting),
+        ended => ended,
     }
 }
 

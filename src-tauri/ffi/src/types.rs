@@ -869,6 +869,8 @@ impl From<approvals::Detail> for ApprovalDetail {
             counts_from: _,
             // For what a yes on a server is said to have come to.
             some_done: _,
+            // By which yes from Gideon it was carried out is for the server alone.
+            yes: _,
         } = detail;
         Self {
             record: record.into(),

@@ -316,6 +316,11 @@ pub(super) fn missed(data: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Whether the lines are in and the rules of e-Boekhouden did not go over them, that the owner said yes to as well.
+pub(super) fn without_rules(data: &Value) -> bool {
+    data.get("regels_gestuurd").is_some() && data.get("door_importregels_geboekt").is_none()
+}
+
 #[tool_router(router = afschrift_router, vis = "pub(super)")]
 impl EbMcp {
     #[tool(
@@ -732,6 +737,20 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn an_import_without_its_rules_is_only_partly_done() {
+        let statement = statement_of(&args(), "kaart.csv", CARD, ledgers()).unwrap();
+        let data = outcome(
+            &statement,
+            2,
+            &json!({"aangemaakt": 2, "createdImports": [5, 6]}),
+            Err(("geen verbinding", true)),
+        );
+        assert_eq!(data["ingelezen"], 2);
+        let note = missed(&data).unwrap();
+        super::super::tests::part_of_a_change("afschrift_inlezen", None, data, &note).await;
+    }
+
     #[test]
     fn says_what_came_of_it_in_numbers_and_in_words() {
         let statement = statement_of(&args(), "kaart.csv", CARD, ledgers()).unwrap();
@@ -763,6 +782,8 @@ mod tests {
             "{note}"
         );
         assert_eq!(double["onverwerkt"], 1);
+        // Lines that were there already are no part that is missing, and rules that did not run are.
+        assert!(without_rules(&double));
         let few = outcome(
             &statement,
             2,
@@ -771,6 +792,7 @@ mod tests {
         );
         let note = missed(&few).unwrap();
         assert!(note.contains("Bij 1 regel mislukte"), "{note}");
+        assert!(!without_rules(&few) && !without_rules(&json!({"let_op": "iets anders"})));
         // The rules may have booked some of them: then nothing says that they are all still there.
         let lost = outcome(
             &statement,

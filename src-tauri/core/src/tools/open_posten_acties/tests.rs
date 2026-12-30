@@ -1447,7 +1447,7 @@ mod end_to_end {
             "GET /bh/mingz.asp".to_owned(),
             json!("<h2>VERZENDING VOLTOOID</h2> Het bestand is verzonden naar de ING."),
         );
-        let (_, text) = client.call("betaalbestand_maken", sturen).await;
+        let (_, text) = client.call("betaalbestand_maken", sturen.clone()).await;
         let id = waiting_id(&text);
         assert_eq!(
             up().title,
@@ -1479,6 +1479,22 @@ mod end_to_end {
             "{text}"
         );
 
+        // What the owner hears in Gideon of his yes to it (`owner::tries`).
+        let stands = |id: u64| crate::owner::tries::how_it_stands(&state.approvals, id);
+        assert_eq!(stands(id), crate::yes::Ended::DONE);
+        // The page of the bank says something nobody knows: the file is there, and whether it went is not known.
+        answers.lock().unwrap().insert(
+            "GET /bh/mingz.asp".to_owned(),
+            json!("<h2>Even geduld</h2>"),
+        );
+        let (_, text) = client.call("betaalbestand_maken", sturen.clone()).await;
+        let id = waiting_id(&text);
+        assert!(state.approvals.decide(id, true, 1));
+        assert_eq!(settled(&state, id).await, Status::Done);
+        let note = state.approvals.get(id).unwrap().record.note.unwrap();
+        assert!(note.contains("is niet zeker"), "{note}");
+        assert_eq!(stands(id), crate::yes::Ended::NOT_KNOWN);
+
         // He stops EB MCP right after the file was made. It does not go to the bank, and it is said that it did not.
         let folder = std::env::temp_dir().join(format!("ebmcp-stop-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&folder).unwrap();
@@ -1505,6 +1521,7 @@ mod end_to_end {
         let record = state.approvals.get(id).unwrap().record;
         let note = record.note.unwrap();
         assert!(note.contains("niet naar de bank gestuurd"), "{note}");
+        assert_eq!(stands(id), crate::yes::Ended::NOT_KNOWN);
         let (_, text) = client
             .call("akkoord_status", json!({"voorstel_id": id}))
             .await;
@@ -1563,6 +1580,43 @@ mod end_to_end {
                 assert_eq!(files(), so_far, "{why}");
             }
         }
+        // A checked file exists at e-Boekhouden even if the destination disappears before it is saved.
+        answers.lock().unwrap().insert(
+            "GET openpost/export/betaalbestand/download".to_owned(),
+            json!({"__file": pain(own, &[right])}),
+        );
+        for bank in [false, true] {
+            let gone = dir.join("gone");
+            std::fs::create_dir(&gone).unwrap();
+            let mut call = betalen(&gone);
+            call["naar_bank"] = json!(bank);
+            let (_, text) = client.call("betaalbestand_maken", call).await;
+            let unsaved = waiting_id(&text);
+            *state.after_turn.lock().unwrap() = Some(Box::new(move || {
+                if gone.exists() {
+                    std::fs::remove_dir(&gone).unwrap();
+                }
+            }));
+            assert!(state.approvals.decide(unsaved, true, 1));
+            assert_eq!(settled(&state, unsaved).await, Status::Done);
+            *state.after_turn.lock().unwrap() = None;
+
+            assert_eq!(stands(unsaved), crate::yes::Ended::NOT_KNOWN);
+            let note = state.approvals.get(unsaved).unwrap().record.note.unwrap();
+            assert!(
+                note.contains("niet opgeslagen")
+                    && note.contains("Betaal- of incassobestand selecteren"),
+                "{note}"
+            );
+
+            if bank {
+                assert!(
+                    note.contains("is niet zeker") && note.contains("Mijn ING Zakelijk"),
+                    "{note}"
+                );
+            }
+        }
+
         // A file that cannot be fetched cannot be looked at, so it does not go to the bank either.
         answers.lock().unwrap().insert(
             "GET openpost/export/betaalbestand/download".to_owned(),
@@ -1583,6 +1637,25 @@ mod end_to_end {
             text.contains("niet_verstuurd") && text.contains("na te kijken"),
             "{text}"
         );
+        assert_eq!(stands(id), crate::yes::Ended::NOT_KNOWN);
+        let note = state.approvals.get(id).unwrap().record.note.unwrap();
+        assert!(
+            note.contains("niet kunnen nakijken")
+                && note.contains("niet naar de bank")
+                && !note.contains("uit je map"),
+            "{note}"
+        );
+        // The same when it is not for the bank: he hands in a file that nobody looked into.
+        let (_, text) = client.call("betaalbestand_maken", betalen(&dir)).await;
+        let id = waiting_id(&text);
+        assert!(state.approvals.decide(id, true, 1));
+        assert_eq!(settled(&state, id).await, Status::Done);
+        let note = state.approvals.get(id).unwrap().record.note.unwrap();
+        assert!(
+            note.contains("niet kunnen nakijken wat erin staat"),
+            "{note}"
+        );
+        assert_eq!(stands(id), crate::yes::Ended::NOT_KNOWN);
 
         // Nobody knows whether this one was made: another file with the same invoice in it says so.
         answers.lock().unwrap().insert(

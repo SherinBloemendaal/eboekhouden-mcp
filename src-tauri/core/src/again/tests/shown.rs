@@ -627,8 +627,8 @@ async fn an_amount_that_changes_while_the_relaties_are_read_sends_no_reminder() 
     );
 }
 
-/// Another conversation, or a window, said yes while the question was open here, and the change is on its way. An answer to
-/// the old question says that it is being carried out, and never that nothing was changed.
+/// Another conversation, or a window, said yes while the question was open here, and the change is on its way. Whatever is answered to the old question,
+/// the call hears how the change ends, and never that nothing was changed.
 #[tokio::test]
 async fn a_change_that_runs_is_not_said_to_be_nothing() {
     for action in ["cancel", "accept"] {
@@ -676,10 +676,17 @@ async fn a_change_that_runs_is_not_said_to_be_nothing() {
                 .into_iter()
                 .find(|m| m["id"] == 77 && m.get("method").is_none())
         };
-        if action == "accept" {
-            // A yes to what somebody else approved already hears how it ends.
-            fake.go_on.add_permits(1);
-        }
+        // The answer that a call gives when its question was closed at the very moment of the yes.
+        let tools = crate::tools::EbMcp::new(fake.state.clone());
+        let answer = serde_json::to_value(tools.waiting_answer(id, None)).unwrap();
+        let said = answer["content"][0]["text"].as_str().unwrap().to_owned();
+        let value: Value = serde_json::from_str(&said).unwrap();
+        assert_eq!(value["status"], "bezig", "{said}");
+        let words = value["let_op"].as_str().unwrap();
+        assert!(words.contains("voert het nu uit"), "{said}");
+        assert!(value["wacht_tot"].is_null());
+        assert!(answered(&text).is_none(), "it waits for how that ends");
+        fake.go_on.add_permits(1);
         while answered(&text).is_none() {
             text.push_str(&String::from_utf8_lossy(
                 &call.chunk().await.unwrap().unwrap(),
@@ -689,21 +696,7 @@ async fn a_change_that_runs_is_not_said_to_be_nothing() {
             .as_str()
             .unwrap()
             .to_owned();
-        if action == "cancel" {
-            let value: Value = serde_json::from_str(&said).unwrap();
-            assert_eq!(value["status"], "bezig", "{said}");
-            assert!(
-                value["let_op"]
-                    .as_str()
-                    .unwrap()
-                    .contains("voert het nu uit"),
-                "{said}"
-            );
-            assert!(value["wacht_tot"].is_null());
-            fake.go_on.add_permits(1);
-        } else {
-            assert!(said.contains("3908"), "{said}");
-        }
+        assert!(said.contains("3908"), "{action}: {said}");
         assert_eq!(fake.ended(id).await.status, Status::Done);
         assert_eq!(fake.sent().len(), 1, "once");
     }

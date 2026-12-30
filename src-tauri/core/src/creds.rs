@@ -95,18 +95,29 @@ pub fn use_server(credentials: ServerCredentials) {
     let _ = FOR_SERVER.set(credentials);
 }
 
+/// The same username that a server will use at sign-in, without reading a password.
+pub(crate) fn server_username(account: &Account) -> Option<&str> {
+    FOR_SERVER.get().map(|server| server.username(account))
+}
+
 impl ServerCredentials {
+    fn username<'a>(&'a self, account: &'a Account) -> &'a str {
+        self.environment
+            .get(&account.id)
+            .map_or_else(|| account.username.trim(), |(name, _)| name.as_str())
+    }
+
     /// The account's username and password: from the environment when it has both, else the username of
     /// the account list with the password the store keeps. The store is asked at each sign-in, so a
     /// password that was replaced counts at once.
     pub fn read(&self, account: &Account) -> Result<Credentials, CredError> {
-        if let Some((username, password)) = self.environment.get(&account.id) {
+        let username = self.username(account);
+        if let Some((_, password)) = self.environment.get(&account.id) {
             return Ok(Credentials {
-                username: username.clone(),
+                username: username.to_owned(),
                 password: password.clone(),
             });
         }
-        let username = account.username.trim();
         let kept = if username.is_empty() {
             None
         } else {

@@ -751,3 +751,29 @@ async fn hours_without_a_price_have_no_total() {
         "onbekend, zonder btw: 2 uur en 10 km"
     );
 }
+
+#[tokio::test]
+async fn a_checked_collection_file_that_cannot_be_saved_is_only_partly_done() {
+    let (fake, folder) = with_debits().await;
+    let id = fake
+        .talk()
+        .await
+        .call(COLLECT, on_the_day(&folder))
+        .await
+        .id();
+    *fake.state.after_turn.lock().unwrap() = Some(Box::new(move || {
+        std::fs::remove_dir(&folder).unwrap();
+    }));
+    assert!(fake.state.approvals.decide(id, true, now_ms()));
+    let record = fake.ended(id).await;
+    assert_eq!(record.status, Status::Done);
+    assert_eq!(
+        crate::owner::tries::how_it_stands(&fake.state.approvals, id),
+        crate::yes::Ended::NOT_KNOWN
+    );
+    let note = record.note.unwrap();
+    assert!(
+        note.contains("niet opgeslagen") && note.contains("Oude incassobestanden"),
+        "{note}"
+    );
+}

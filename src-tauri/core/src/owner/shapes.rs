@@ -134,10 +134,20 @@ impl Ways {
         let most = Put {
             times: u32::MAX,
             elsewhere: true,
+            gideon: false,
         };
         let fits = || crate::question::parts(proposal, most, self.now).is_some();
         let client = self.client.covers(proposal.danger) && fits();
         Self::named(client, chat, self.gideon)
+    }
+
+    /// Whether nobody can say yes to this one that waits: it is too long for a question, and in Gideon none is taken, or nothing is `seen` there. Not while
+    /// there is a stop, for that goes by.
+    pub fn nobody(self, whole: &Whole, seen: bool) -> bool {
+        let gideon = self.gideon && seen;
+        let waits = whole.record.status == Status::Waiting && !whole.before && !self.stopped;
+        let asks = self.client.covers(whole.record.proposal.danger);
+        waits && asks && Self { gideon, ..self }.for_one(whole).is_empty()
     }
 
     /// Whether the AI client can put this one to the user, which is when its card has the button for that.
@@ -167,6 +177,10 @@ pub fn proposal(state: &AppState, ways: &Ways, whole: &Whole) -> Value {
     let record = &whole.record;
     all["ended_at"] = json!(whole.ended_at.map(moment));
     all["said"] = json!(said(record));
+    // As e-Boekhouden calls it, beside the name in EB MCP. Null before the first sign-in. It is not in what is shown and held against.
+    let account = state.accounts.get(record.proposal.account_id);
+    let administration = account.and_then(|account| account.administration);
+    all["company"]["administration"] = json!(administration.as_deref().map(readable::one_line));
     all["settled_at"] = json!(record.settled_at.map(moment));
     all
 }

@@ -1238,7 +1238,7 @@ pub(super) fn naar_ing(
         return json!({
             "uitkomst": "niet_verstuurd",
             "bank": "ING",
-            "let_op": "e-Boekhouden vroeg om opnieuw in te loggen, dus het bestand is niet naar ING gestuurd. Het bestand zelf is wel gemaakt en opgeslagen: bied dat bij de bank aan, en maak het niet opnieuw.",
+            "let_op": "e-Boekhouden vroeg om opnieuw in te loggen, dus het bestand is niet naar ING gestuurd. Het bestand zelf is wel gemaakt. Maak het niet opnieuw.",
         });
     }
     json!({

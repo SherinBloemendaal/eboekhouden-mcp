@@ -18,7 +18,14 @@ async fn a_right_is_looked_at_again_when_its_turn_has_come() {
     let still = |had_yes: bool| {
         let (state, account) = (fake.state.clone(), fake.account.id);
         let still: crate::ebapi::Still = Arc::new(move || {
-            crate::tools::allowed_now(&state, account, crate::accounts::Kind::Change, had_yes)
+            let who = crate::proposals::identity(&state.accounts.get(account).unwrap());
+            crate::tools::allowed_now(
+                &state,
+                account,
+                &who,
+                crate::accounts::Kind::Change,
+                had_yes,
+            )
         });
         still
     };

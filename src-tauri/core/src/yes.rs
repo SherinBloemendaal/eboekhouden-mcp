@@ -311,9 +311,11 @@ pub struct Checker {
     pub wait: Duration,
 }
 
-/// What a yes to [`MANAGE`] is checked with. It is apart from the check of every other action, so that the one being on lets nothing
-/// through of the other.
+/// What a yes to a few actions is checked with, that has a switch of its own. Each is apart from the others and from `--owner-approval`, so that the one
+/// being on lets nothing through of the other.
 pub struct Apart {
+    /// What it is for, and nothing else.
+    pub actions: &'static [&'static str],
     pub checker: Checker,
     /// Whether it is on. Looked at for each call, so who switches it off is heard at once.
     pub on: Box<dyn Fn() -> bool + Send + Sync>,
@@ -520,6 +522,8 @@ struct Held {
     /// The moment of a stop that could not be written down. It holds in this program for as
     /// long as that runs.
     unwritten: Option<u64>,
+    /// The stop is there to be read, and it is not sure that it outlives a crash of the machine.
+    unsure: bool,
 }
 
 /// The yeses of one server: the statements that wait for one, in memory only, and the stop.
@@ -527,10 +531,10 @@ struct Held {
 /// What looks at the disk here blocks, so it is not called on a thread that serves calls.
 pub struct Yeses {
     home: PathBuf,
-    /// For every action but [`MANAGE`].
+    /// For every action but [`MANAGE`], and then only such a yes counts.
     checker: Option<Checker>,
-    /// For [`MANAGE`] alone.
-    apart: Option<Apart>,
+    /// For the actions each of them names.
+    apart: Vec<Apart>,
     /// The checks that run.
     running: Semaphore,
     life: Duration,
@@ -545,29 +549,31 @@ impl Yeses {
         Yeses {
             home,
             checker,
-            apart: None,
+            apart: Vec::new(),
             running: Semaphore::new(CHECKS),
             life: life.min(LIFE),
             held: Mutex::default(),
         }
     }
 
-    /// The same, that takes a yes to [`MANAGE`] as well when that is on.
-    pub fn with_apart(self, apart: Option<Apart>) -> Yeses {
+    /// The same, that takes a yes to what these are for as well, each when it is on.
+    pub fn with_apart(self, apart: Vec<Apart>) -> Yeses {
         Yeses { apart, ..self }
     }
 
     /// What a yes to this action is checked with, when it is taken at all. The one place that chooses.
     fn checker_of(&self, action: &str) -> Option<&Checker> {
-        let checker = match action == MANAGE.action {
-            true => self
+        let of_all = self.checker.as_ref().filter(|_| action != MANAGE.action);
+        let apart = || {
+            let mut on = self
                 .apart
-                .as_ref()
-                .filter(|apart| (apart.on)())
-                .map(|apart| &apart.checker),
-            false => self.checker.as_ref(),
+                .iter()
+                .filter(|apart| apart.actions.contains(&action) && (apart.on)());
+            on.next().map(|apart| &apart.checker)
         };
-        checker.filter(|checker| checker.program.is_file())
+        of_all
+            .or_else(apart)
+            .filter(|checker| checker.program.is_file())
     }
 
     fn held(&self) -> MutexGuard<'_, Held> {
@@ -579,10 +585,13 @@ impl Yeses {
         self.checker.is_some()
     }
 
-    /// Whether it was given a check for the management at all.
+    /// What it was given a check of its own for.
     #[cfg(test)]
-    pub fn has_apart(&self) -> bool {
-        self.apart.is_some()
+    pub fn has_apart(&self) -> Vec<&'static str> {
+        self.apart
+            .iter()
+            .flat_map(|apart| apart.actions.iter().copied())
+            .collect()
     }
 
     /// The same for [`MANAGE`] alone: whether its switch is on and it can be checked.
@@ -590,9 +599,20 @@ impl Yeses {
         self.checker_of(MANAGE.action).is_some()
     }
 
-    /// Whether there is something to check a yes with, for every action but [`MANAGE`].
+    /// Whether a yes to a change is taken now: by either of the two switches there are for it, and never by the one of the management.
+    /// It says nothing of the stop, that is always taken, nor of its end ([`Yeses::resumed_by`]).
     pub fn on(&self) -> bool {
-        self.checker_of(TEST.action).is_some()
+        self.checker_of(crate::owner::booking::BOOKING.action)
+            .is_some()
+    }
+
+    /// How a stop is ended as things are now, also before there is one.
+    pub fn resumed_by(&self) -> ResumedBy {
+        let read = !matches!(self.stopped(), Stopped::Damaged | Stopped::NotKnown);
+        match read && self.checker_of(RESUME.action).is_some() {
+            true => ResumedBy::Phone,
+            false => ResumedBy::Server,
+        }
     }
 
     fn stopped_as(&self, held: &Held) -> Stopped {
@@ -607,6 +627,41 @@ impl Yeses {
     /// Whether it was told to stop, as it is now.
     pub fn stopped(&self) -> Stopped {
         self.stopped_as(&self.held())
+    }
+
+    /// Whether there is a stop that could not be written down: only this program knows of it, so no command sees it, and it ends with the program.
+    pub fn stopped_here_alone(&self) -> bool {
+        let held = self.held();
+        held.unwritten.is_some() && stopped(&self.home) == Stopped::No
+    }
+
+    /// Whether the stop that stands is written down, so that it is one after the next start as well. True when there is none.
+    pub fn is_kept(&self) -> bool {
+        let held = self.held();
+        match stopped(&self.home) {
+            Stopped::Damaged => true,
+            Stopped::At(_) => !held.unsure,
+            Stopped::No | Stopped::NotKnown => held.unwritten.is_none(),
+        }
+    }
+
+    /// Tries once more to write down a stop that could not be: every minute, as long as this program runs.
+    pub fn write_the_stop(&self) {
+        let mut held = self.held();
+        let at = match (stopped(&self.home), held.unwritten) {
+            // Another one ended it meanwhile, on the computer of the server.
+            (Stopped::No, None) => {
+                held.unsure = false;
+                return;
+            }
+            (Stopped::At(at), _) if held.unsure => at,
+            (Stopped::No | Stopped::NotKnown | Stopped::At(_), Some(at)) => at,
+            _ => return,
+        };
+        held.unwritten = Some(at);
+        if let Err(why) = self.put_down(&mut held, locked(&self.home)) {
+            log::error!("a stop is still not written down: {why}");
+        }
     }
 
     /// The mark of the last stop there was, `""` when there never was one. Nothing while there
@@ -737,6 +792,10 @@ impl Yeses {
             return Err(checked.err().unwrap_or(No::NoApproval));
         }
         let mut held = self.held();
+        // It took some time, and may be switched off by now. The ticket stays, as when it was off before.
+        if self.checker_of(action).is_none() {
+            return Err(No::Off);
+        }
         let kept = held.tickets.remove(&given.ticket).ok_or(No::NoApproval)?;
         let device = checked?;
         // The program knows the clock of the machine alone, and it took some time.
@@ -754,9 +813,9 @@ impl Yeses {
         })
     }
 
-    /// Stop: every ticket is thrown away, and it is on the disk before this ends. The moment is
+    /// Stop, whether a yes is taken here or not: every ticket is thrown away, and it is on the disk before this ends. The moment is
     /// the one of the first stop. When it could not be written down this program keeps to it
-    /// all the same.
+    /// all the same, and goes on trying ([`Yeses::write_the_stop`]).
     ///
     /// A stop that was read and is damaged stays as it is, and has no moment: written anew it
     /// would be one a yes on the phone ends, and that one is for the administrator alone. Where
@@ -773,11 +832,21 @@ impl Yeses {
         };
         // Kept to from here on, whatever the disk does.
         held.unwritten = Some(before.unwrap_or_else(now_s));
-        let put = put(&self.home, held.unwritten);
+        self.put_down(&mut held, locked(&self.home))
+    }
+
+    /// Writes down the stop that this program alone knows of.
+    fn put_down(
+        &self,
+        held: &mut Held,
+        lock: Result<crate::lock::Lock, String>,
+    ) -> Result<Option<u64>, String> {
+        let put = put(&self.home, held.unwritten, lock);
         // Only when it is there to be read. That it is not sure to be on the disk is said, and
         // what is there counts and can be undone.
         if matches!(stopped(&self.home), Stopped::At(_)) {
             held.unwritten = None;
+            held.unsure = put.is_err();
         }
         put
     }
@@ -806,7 +875,7 @@ impl Yeses {
         }
         match lift(&self.home, stopped(&self.home)) {
             Ok(true) => {
-                held.unwritten = None;
+                (held.unwritten, held.unsure) = (None, false);
                 Ended::DONE
             }
             Ok(false) => Ended::not_done(CHANGED),
@@ -820,6 +889,24 @@ fn resumes(form: Form, at: u64) -> Says {
         form,
         about: json!({"stopped_at": stamp(at)}),
         mark: None,
+    }
+}
+
+/// Who can end a stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResumedBy {
+    /// The owner, by a yes to `resume`.
+    Phone,
+    /// Somebody at the computer of the server, with `eb-mcp-server resume`: the program that checks a yes is not there, or the stop is damaged or cannot be read.
+    Server,
+}
+
+impl ResumedBy {
+    pub fn word(self) -> &'static str {
+        match self {
+            ResumedBy::Phone => "phone",
+            ResumedBy::Server => "server",
+        }
     }
 }
 
@@ -909,6 +996,7 @@ fn write(home: &Path, stopped_at: Option<u64>) -> Result<(), String> {
         .map_err(|err| err.kind().to_string())
 }
 
+/// Held while a stop is written down or ended.
 fn locked(home: &Path) -> Result<crate::lock::Lock, String> {
     crate::lock::Lock::on(&home.join(LOCK), Duration::from_secs(5))
         .map_err(|err| err.kind().to_string())
@@ -917,8 +1005,12 @@ fn locked(home: &Path) -> Result<crate::lock::Lock, String> {
 /// Write a stop down, and give its moment: the one that is there, else `at`, else now. It is
 /// written again also when it is there: what was put in place may not be on the disk yet. One
 /// that cannot be read is left as it is.
-fn put(home: &Path, at: Option<u64>) -> Result<Option<u64>, String> {
-    let _lock = locked(home)?;
+fn put(
+    home: &Path,
+    at: Option<u64>,
+    lock: Result<crate::lock::Lock, String>,
+) -> Result<Option<u64>, String> {
+    let _lock = lock?;
     let at = match (stopped(home), at) {
         (Stopped::Damaged, _) => return Ok(None),
         (Stopped::NotKnown, _) => return Err("whether there is a stop could not be read".into()),
@@ -1200,9 +1292,9 @@ mod tests {
         assert_eq!(taken.map(|_| ()), Err(No::Refused(None)), "looked at now");
     }
 
-    /// The management has a check of its own: with the one nothing is taken that is of the other, whichever of the two is on.
+    /// Each switch is for its own actions: with the one nothing is taken that is of the other, whichever of the three are on.
     #[tokio::test]
-    async fn the_management_is_checked_apart_from_everything_else() {
+    async fn each_switch_is_apart_from_the_others() {
         let home = Home::new();
         // `cat` gives no word of a checker: what gets that far was looked at, and is refused.
         let checker = || Checker {
@@ -1221,22 +1313,30 @@ mod tests {
             crate::owner::right::RIGHT,
             crate::owner::booking::BOOKING,
         ];
-        for (all, management) in [(false, true), (true, false), (true, true), (false, false)] {
-            let switch = on.clone();
-            let apart = Apart {
-                checker: checker(),
-                on: Box::new(move || switch.load(std::sync::atomic::Ordering::SeqCst)),
+        const BESIDE: &[&str] = &["booking", "test", "resume"];
+        for which in 0..8 {
+            let [all, management, beside] = [1, 2, 4].map(|bit| which & bit != 0);
+            let apart = |actions| {
+                let switch = on.clone();
+                Apart {
+                    actions,
+                    checker: checker(),
+                    on: Box::new(move || switch.load(std::sync::atomic::Ordering::SeqCst)),
+                }
             };
-            let yeses = Yeses::new(home.path().into(), all.then(checker), LIFE)
-                .with_apart(management.then_some(apart));
-            assert_eq!((yeses.on(), yeses.alone()), (all, all));
+            let mut switches = Vec::new();
+            switches.extend(beside.then(|| apart(BESIDE)));
+            switches.extend(management.then(|| apart(&[MANAGE.action])));
+            let yeses =
+                Yeses::new(home.path().into(), all.then(checker), LIFE).with_apart(switches);
+            assert_eq!((yeses.on(), yeses.alone()), (all || beside, all));
             for (form, taken) in others
-                .map(|form| (form, all))
+                .map(|form| (form, all || beside && BESIDE.contains(&form.action)))
                 .into_iter()
                 .chain([(MANAGE, management)])
             {
                 let expect = if taken { Ok(()) } else { Err(No::Off) };
-                assert_eq!(yeses.takes(form), expect, "{form:?} {all} {management}");
+                assert_eq!(yeses.takes(form), expect, "{form:?} {which}");
                 let says = Says {
                     form,
                     ..test_says()
@@ -1244,11 +1344,7 @@ mod tests {
                 let statement = yeses.keep("x", says).unwrap();
                 let came = yeses.take(form.action, "x", given(&statement)).await;
                 let looked_at = if taken { No::Refused(None) } else { No::Off };
-                assert_eq!(
-                    came.map(|_| ()),
-                    Err(looked_at),
-                    "{form:?} {all} {management}"
-                );
+                assert_eq!(came.map(|_| ()), Err(looked_at), "{form:?} {which}");
                 // Nor is a ticket of the one good for the other.
                 for other in others
                     .into_iter()
@@ -1381,17 +1477,37 @@ mod tests {
         };
         assert!(yeses.held().tickets.is_empty());
         assert_eq!(yeses.keep("a", says("x")), Err(No::Stopped));
-        // Asked again, it is written with its first moment.
+        assert!(!yeses.is_kept());
+        yeses.write_the_stop();
+        assert!(!yeses.is_kept() && yeses.stopped().holds());
+        // Tried again, it is written with its first moment.
         std::fs::remove_dir(home.path().join(LOCK)).unwrap();
-        assert_eq!(yeses.stop(), Ok(Some(at)));
+        yeses.write_the_stop();
         assert_eq!(stopped(home.path()), Stopped::At(at));
+        assert!(yeses.is_kept());
+        let mark = std::fs::read(home.path().join(FILE)).unwrap();
+        yeses.write_the_stop();
+        assert_eq!(std::fs::read(home.path().join(FILE)).unwrap(), mark, "once");
+        assert_eq!(yeses.stop(), Ok(Some(at)));
         {
             use std::os::unix::fs::PermissionsExt;
             let mode = std::fs::metadata(home.path().join(FILE)).unwrap();
             assert_eq!(mode.permissions().mode() & 0o777, 0o600);
         }
+        // It is there to be read, and it was not sure that it stays.
+        yeses.held().unsure = true;
+        assert!(!yeses.is_kept());
+        yeses.write_the_stop();
+        assert!(yeses.is_kept());
+        // One that was ended meanwhile is not written anew.
+        yeses.held().unsure = true;
         assert_eq!(lift(home.path(), Stopped::At(at)), Ok(true));
+        yeses.write_the_stop();
         assert_eq!(yeses.stopped(), Stopped::No);
+        assert!(yeses.is_kept());
+        // A later stop written by another process inherits no uncertainty from the first one.
+        write(home.path(), Some(at + 1)).unwrap();
+        assert!(yeses.is_kept());
     }
 
     /// The file cannot even be opened, as with too many open files. That is no damaged stop: it is

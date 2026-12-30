@@ -331,9 +331,12 @@ async fn where_he_answered_is_kept() {
     let gone = gone["voorstel_id"].as_u64().unwrap();
     fake.rights(Rights::OFF);
     let identity = |_| false;
-    fake.state
-        .approvals
-        .check_accounts(&fake.state.accounts, &identity, now_ms());
+    fake.state.approvals.check_accounts(
+        &fake.state.accounts,
+        fake.state.headless(),
+        &identity,
+        now_ms(),
+    );
     let places = |state: &AppState| -> Vec<(Status, Option<Place>)> {
         let mut history = state.approvals.history(None);
         history.sort_by_key(|r| r.proposal.id);

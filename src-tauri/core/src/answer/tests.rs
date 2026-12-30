@@ -265,6 +265,42 @@ fn each_operation_knows_what_is_done_and_what_is_not() {
     }
 }
 
+/// Of each good answer that tells of something that was refused it is known that it is done in part, and of no other. A new field with such a word falls here.
+#[test]
+fn what_is_done_in_part_is_known_as_that() {
+    let mut seen = BTreeSet::new();
+    for operation in OPERATIONS {
+        let of = example(operation.shape);
+        for answer in &of.done {
+            let Came::Done(done) = read_by(operation, &of, answer) else {
+                panic!("{}: {answer}", operation.way);
+            };
+            let fields = done.as_object().into_iter().flatten();
+            let told = fields.filter(|(name, value)| {
+                let name = name.to_lowercase();
+                let is_word = ["error", "fail", "notfound", "noemail"];
+                is_word.iter().any(|word| name.contains(word))
+                    && **value != json!(0)
+                    && **value != json!([])
+                    && **value != json!("")
+                    && !value.is_null()
+            });
+            let told = told.count() > 0;
+            assert_eq!(in_part(&done), told, "{}: {done}", operation.way);
+            if told {
+                seen.insert(operation.way);
+            }
+        }
+    }
+    let all = [
+        "HUB factuur/abonnementenfactureren/create",
+        "POST OpenPost/aanmaning",
+        "POST import/verwerk",
+        "POST openpost/wegboeken",
+    ];
+    assert_eq!(seen.into_iter().collect::<Vec<_>>(), all);
+}
+
 /// What nothing says of a change: of other types, empty, or about something else. None of it is a yes, and it is a no only where that is written down.
 #[test]
 fn an_answer_of_no_known_shape_is_not_known() {

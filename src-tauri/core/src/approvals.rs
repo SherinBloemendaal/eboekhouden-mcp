@@ -114,6 +114,9 @@ pub fn turned_off(rights: crate::accounts::Rights, kind: crate::accounts::Kind) 
     }
 }
 pub const LAPSED_ACCOUNT_CHANGED: &str = "De inloggegevens van het account zijn gewijzigd voordat de gebruiker antwoordde; het voorstel is vervallen. Er is niets gewijzigd.";
+const LAPSED_OLD_LOGIN: &str = "Bij dit oudere voorstel kan EB MCP niet meer nagaan met welke gebruikersnaam de server was ingelogd. Het voorstel is vervallen. Er is niets gewijzigd. Vraag de wijziging opnieuw aan als die nog nodig is.";
+/// The same of a change that had its yes, or needed none, before it left.
+pub const REFUSED_ACCOUNT_CHANGED: &str = "De inloggegevens van dit account zijn intussen gewijzigd, dus dit kan nu een andere administratie zijn. Er is niets gewijzigd. Is de wijziging nog nodig, vraag haar dan opnieuw aan.";
 pub const LAPSED_RESTART: &str = "EB MCP is opnieuw gestart voordat de gebruiker antwoordde; het voorstel is vervallen. Er is niets gewijzigd.";
 pub const LAPSED_EXPIRED: &str = "Dit voorstel wachtte een week zonder antwoord en is vervallen. Er is niets gewijzigd. Is de wijziging nog nodig, vraag haar dan opnieuw aan.";
 pub const LAPSED_COPY: &str = "Precies deze wijziging wacht al in een ander voorstel; dit bestand was er een kopie van en telt niet. Er is niets gewijzigd.";
@@ -1271,9 +1274,13 @@ pub struct Detail {
     /// From when on it counts how long its contents are kept, when the moment it was decided was written by a clock that was wrong.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub counts_from: Option<u64>,
-    /// It failed after part of it was carried out: of twenty mails three went.
+    /// Part of it was carried out, and the rest was not or nobody knows. It failed on the way, of twenty mails three went; or it is done, and the file of the
+    /// booking did not come along.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub some_done: bool,
+    /// The ticket of the yes from Gideon that has or had it carried out. Without it that was another yes, or none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yes: Option<String>,
 }
 
 impl Detail {
@@ -1468,6 +1475,7 @@ impl Detail {
             facts: None,
             counts_from: self.counts_from,
             some_done: self.some_done,
+            yes: self.yes.clone(),
         }
     }
 
@@ -1606,6 +1614,8 @@ struct Yes {
 pub struct Good {
     pub until: Until,
     pub stop_mark: String,
+    /// The ticket of its statement, by which this yes is known from every other (`Detail::yes`).
+    pub ticket: String,
 }
 
 impl Yes {
@@ -1656,6 +1666,8 @@ pub struct Job {
     pub statement: Option<Statement>,
     pub log_id: Option<u64>,
     pub turn: Turn,
+    /// Whose sign-in it was asked and approved for (`proposals::identity`).
+    pub identity: String,
 }
 
 /// Why a yes did not count, or a remark did not go.
@@ -1756,6 +1768,7 @@ struct Waiting {
     /// How many calls it takes to build it, as far as is known: a look after a yes begins when there is room for them (`EbApi::room_for`).
     calls: usize,
     identity: String,
+    effective_login: bool,
     /// The SHA-256 of the file it takes along.
     file_hash: Option<String>,
     /// It has no file, so it ends with the program. The user has to know.
@@ -1864,6 +1877,8 @@ struct Questions {
     last: std::time::Instant,
     /// The same by the clock, for how long it is remembered.
     at: u64,
+    /// Both of the time before that one.
+    before: Option<(std::time::Instant, u64)>,
 }
 
 /// Of which kind a mutation is, from the request that books it.
@@ -1945,6 +1960,7 @@ impl Waiting {
             by_question: self.by_question,
             for_press: self.for_press,
             identity: self.identity.clone(),
+            effective_login: self.effective_login,
             tried_before: self
                 .tried_before
                 .as_ref()
@@ -2028,6 +2044,7 @@ impl Waiting {
             shown: BTreeSet::new(),
             calls: 0,
             identity: saved.identity,
+            effective_login: saved.effective_login,
             unkept: None,
         })
     }
@@ -2136,6 +2153,8 @@ struct Inner {
     yeses: u64,
     /// The calls that stay open for a proposal.
     listeners: BTreeMap<u64, Vec<oneshot::Sender<Told>>>,
+    /// The questions that are open for a proposal, and hear at once when it gets its yes another way.
+    asking: BTreeMap<u64, Vec<oneshot::Sender<()>>>,
     /// The numbers whose records were cleared: their files go once the history on the disk is without them (`save`).
     cleared: Vec<u64>,
     /// The looks the owner asked for that still go on (`look_only`).
@@ -2184,6 +2203,8 @@ pub struct Put {
     pub times: u32,
     /// It is known that the change was asked for in another conversation than this one.
     pub elsewhere: bool,
+    /// He can answer in Gideon as well.
+    pub gideon: bool,
 }
 
 /// A change that was on its way when EB MCP stopped: nobody knows whether it came through.
@@ -2262,6 +2283,7 @@ fn unreadable(id: u64, now: u64) -> Detail {
         facts: None,
         counts_from: None,
         some_done: false,
+        yes: None,
     };
     stopped_while_running(&mut detail, now);
     detail.record.note = Some(format!(
@@ -2442,6 +2464,7 @@ impl Default for Approvals {
                 running: BTreeMap::new(),
                 yeses: 0,
                 listeners: BTreeMap::new(),
+                asking: BTreeMap::new(),
                 cleared: Vec::new(),
                 looking: BTreeMap::new(),
                 questions: Vec::new(),
@@ -2626,6 +2649,7 @@ impl Approvals {
             facts: kept_facts(ask.facts.as_ref()),
             counts_from: None,
             some_done: false,
+            yes: None,
         }
     }
 
@@ -2727,6 +2751,7 @@ impl Approvals {
                 shown: BTreeSet::new(),
                 calls: again.calls,
                 identity: again.identity,
+                effective_login: true,
                 kept,
                 file,
                 statement,
@@ -3804,12 +3829,14 @@ impl Approvals {
                 (Some(first), Some(now)) => first != now,
                 _ => false,
             },
+            gideon: false,
         };
         if rest.is_none() {
             let last = std::time::Instant::now();
             match here {
                 Some(here) => {
                     here.times = here.times.saturating_add(1);
+                    here.before = Some((here.last, here.at));
                     here.last = last;
                     here.at = now_ms();
                 }
@@ -3819,6 +3846,7 @@ impl Approvals {
                     times: 1,
                     last,
                     at: now_ms(),
+                    before: None,
                 }),
             }
         }
@@ -3827,6 +3855,26 @@ impl Approvals {
             self.forget(inner, id, Unkept::Disk);
         }
         rest.map_or(Ok(put), Err)
+    }
+
+    /// Its question was not put after all, for it is too long: it does not count as one that was, and rests nowhere.
+    pub fn question_not_put(&self, id: u64, conversation: Option<&str>) {
+        let mut inner = self.lock();
+        let inner = &mut *inner;
+        let Some(known) = inner.record_mut(id).map(|d| d.known.clone()) else {
+            return;
+        };
+        let here = |q: &Questions| q.known.is(&known) && q.conversation.as_deref() == conversation;
+        for questions in inner.questions.iter_mut().filter(|q| here(q)) {
+            questions.times = questions.times.saturating_sub(1);
+            if let Some(before) = questions.before.take() {
+                (questions.last, questions.at) = before;
+            }
+        }
+        inner.questions.retain(|q| !(here(q) && q.times == 0));
+        if let Some(waiting) = inner.pending.get_mut(&id) {
+            waiting.asked = waiting.asked.saturating_sub(1);
+        }
     }
 
     /// Its question was closed without a yes or a no in this conversation: from now on it rests there.
@@ -4049,6 +4097,7 @@ impl Approvals {
     pub fn check_accounts(
         &self,
         accounts: &crate::accounts::AccountStore,
+        server: bool,
         by_question: &dyn Fn(bool) -> bool,
         now: u64,
     ) -> usize {
@@ -4067,6 +4116,7 @@ impl Approvals {
                 continue;
             };
             let identity = waiting.identity.clone();
+            let unverified = server && !waiting.effective_login;
             let proposal = &mut inner.records[at].record.proposal;
             let danger = proposal.danger;
             let kind = Kind::of(&proposal.tool, danger);
@@ -4076,6 +4126,8 @@ impl Approvals {
                     proposal.account = readable::one_line(&account.label);
                     if account.rights.level(kind) == Level::Off {
                         Some(Answer::Refused(turned_off(account.rights, kind)))
+                    } else if unverified {
+                        Some(Answer::Lapsed(LAPSED_OLD_LOGIN.into()))
                     } else if proposals::identity(&account) != identity {
                         Some(Answer::Lapsed(LAPSED_ACCOUNT_CHANGED.into()))
                     } else {
@@ -4095,6 +4147,7 @@ impl Approvals {
 
     /// Tells the calls that stay open for a proposal.
     fn tell(inner: &mut Inner, id: u64, told: &Told) {
+        inner.asking.remove(&id);
         for listener in inner.listeners.remove(&id).unwrap_or_default() {
             let _ = listener.send(told.clone());
         }
@@ -4109,6 +4162,21 @@ impl Approvals {
         let (sender, receiver) = oneshot::channel();
         inner.listeners.entry(id).or_default().push(sender);
         Some(receiver)
+    }
+
+    /// Hears that a proposal that waits got its yes, before anything comes of that. Nothing comes when it ends another way, or did not wait.
+    pub fn hears_a_yes(&self, id: u64) -> oneshot::Receiver<()> {
+        let mut inner = self.lock();
+        let (sender, receiver) = oneshot::channel();
+        if inner.running.contains_key(&id) {
+            // It has its yes by now.
+            let _ = sender.send(());
+        } else if inner.pending.contains_key(&id) {
+            let asking = inner.asking.entry(id).or_default();
+            asking.retain(|one| !one.is_closed());
+            asking.push(sender);
+        }
+        receiver
     }
 
     /// Ends a proposal without its change: one that waits, or one the runner found it may not send any more.
@@ -4232,6 +4300,7 @@ impl Approvals {
             log::error!("proposal {id}: the runner of the changes is gone, so it goes on waiting");
             return Err(NotApproved::Gone);
         }
+        let ticket = yes.good.as_ref().map(|good| good.ticket.clone());
         if let Some(mut waiting) = inner.pending.remove(&id) {
             waiting.yes = this;
             waiting.pays = pays;
@@ -4248,6 +4317,9 @@ impl Approvals {
             waiting.answered = true;
             inner.running.insert(id, waiting);
         }
+        for asking in inner.asking.remove(&id).unwrap_or_default() {
+            let _ = asking.send(());
+        }
         // He answered, so what has to be asked after this is asked at once.
         if let Some(known) = inner.record_mut(id).map(|d| d.known.clone()) {
             inner
@@ -4255,6 +4327,7 @@ impl Approvals {
                 .retain(|questions| !questions.known.is(&known));
         }
         if let Some(detail) = inner.record_mut(id) {
+            detail.yes = ticket;
             let record = &mut detail.record;
             record.decided_at = Some(now);
             record.bulk = yes.bulk;
@@ -4325,6 +4398,7 @@ impl Approvals {
             statement: waiting.statement.clone(),
             log_id: detail.log_id,
             turn,
+            identity: waiting.identity.clone(),
         })
     }
 
@@ -4615,7 +4689,7 @@ impl Approvals {
     /// A yes from Gideon to these proposals, each when it still is what was said yes to (`same`). All of them are held against that under
     /// one lock and before the first gets its yes, since that changes what is said of others. In the order of `in_turn`.
     /// What comes of each is heard through what this gives for it. `None`: it does not wait any more, or is something else now, and
-    /// nothing happens.
+    /// this yes does nothing. Another one can have (`hears_of_another`).
     pub fn approve_same(
         &self,
         ids: &[u64],
@@ -4655,6 +4729,23 @@ impl Approvals {
             given.push((id, told));
         }
         given
+    }
+
+    /// As when nobody is left to tell the calls that stay open what came of theirs.
+    #[cfg(test)]
+    pub fn tells_nobody(&self) {
+        self.lock().listeners.clear();
+    }
+
+    /// Hears what comes of a proposal that another yes has running. `None` when none has.
+    pub fn hears_of_another(&self, id: u64) -> Option<oneshot::Receiver<Told>> {
+        let mut inner = self.lock();
+        if !inner.running.contains_key(&id) {
+            return None;
+        }
+        let (sender, told) = oneshot::channel();
+        inner.listeners.entry(id).or_default().push(sender);
+        Some(told)
     }
 
     /// Why a proposal that had a yes waits again although nothing in it is another: the look could not be made, or it did not leave.
@@ -4714,6 +4805,11 @@ impl Approvals {
         if let Some(detail) = inner.record_mut(id) {
             let proposal = &mut detail.record.proposal;
             another = change(&mut waiting, proposal);
+            if had_yes && !another && !waiting.blocked {
+                // He said yes to what had become another. What he has to hear now is why that yes led to nothing.
+                let at = proposal.stopped.as_ref().map_or_else(now_ms, |one| one.at);
+                proposal.stopped = waiting.changed(at);
+            }
             let account = proposal.account_id;
             detail.known.concerns.extend(not_done);
             detail.known = std::mem::take(&mut detail.known).built(
@@ -4749,6 +4845,9 @@ impl Approvals {
             }
         }
         if let Some(detail) = inner.record_mut(id) {
+            if had_yes {
+                detail.yes = None;
+            }
             let record = &mut detail.record;
             let proposal = &mut record.proposal;
             proposal.lines = waiting.lines(proposal.stopped.as_ref());
@@ -5214,6 +5313,14 @@ impl Approvals {
         self.tell_the_others(&mut inner);
         drop(inner);
         self.changed();
+    }
+
+    /// A change that is there without all that goes with it (`Detail::some_done`).
+    pub fn finish_in_part(&self, id: u64, result: &Value, note: Option<String>, now: u64) {
+        if let Some(detail) = self.lock().record_mut(id) {
+            detail.some_done = true;
+        }
+        self.finish_noted(id, Ok(result), note, now);
     }
 
     /// A change that failed. `some_done`: part of it was carried out before that.
@@ -6350,6 +6457,7 @@ mod tests {
             facts: None,
             counts_from: None,
             some_done: false,
+            yes: None,
         })
         .unwrap();
         saved.as_object_mut().unwrap().remove("bulk");
@@ -6523,6 +6631,7 @@ mod tests {
         for (asked_for, leaves) in [("a", Err(NotLeft::Stopped)), ("b", Ok(()))] {
             let (proposal, _told) = up(&approvals, ask(Uuid::nil(), asked_for), of(asked_for), 1);
             let good = Good {
+                ticket: "t".into(),
                 until: Now::here().until(std::time::Duration::from_secs(60)),
                 stop_mark: asked_for.into(),
             };
@@ -6590,6 +6699,7 @@ mod tests {
             let (approvals, mut work) = running();
             let (proposal, _told) = up(&approvals, ask(Uuid::nil(), what), technical(), 1);
             let good = Good {
+                ticket: "t".into(),
                 until,
                 stop_mark: approvals.stop_mark().unwrap(),
             };
@@ -7541,6 +7651,30 @@ mod tests {
         let detail = approvals.get(id).unwrap();
         assert_eq!(detail.record.status, Status::Waiting);
         assert_eq!(detail.known.concerns, all);
+    }
+
+    /// A question that was not put after all leaves the one before it as it was: how often, and since when it rests. In another conversation nothing changes.
+    #[tokio::test]
+    async fn a_question_that_was_not_put_counts_for_nothing() {
+        let (approvals, _work) = running();
+        let second = std::time::Duration::from_millis(400);
+        approvals.set_rest(second);
+        let account = Uuid::new_v4();
+        let technical = || Technical {
+            known: Known::asked(account, "Mail", &json!({"n": 1})),
+            ..technical()
+        };
+        let (one, _heard) = up(&approvals, ask(account, "Mail"), technical(), 1);
+        let put = |here: &str| approvals.put_question(one.id, Some(here));
+        assert_eq!(put("a").unwrap().times, 1);
+        assert_eq!(put("b").unwrap().times, 2);
+        assert!(put("a").is_err(), "it rests");
+        tokio::time::sleep(second * 5 / 4).await;
+        assert_eq!(put("a").unwrap().times, 3);
+        approvals.question_not_put(one.id, Some("a"));
+        // As it was: it rested long enough, and is the third time again.
+        assert_eq!(put("a").unwrap().times, 3);
+        assert!(put("a").is_err(), "and that one rests");
     }
 
     /// Asking and taking back, over and over, pushes nothing out that was carried out.

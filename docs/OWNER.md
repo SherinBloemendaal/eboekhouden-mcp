@@ -247,16 +247,19 @@ begins, and for a booking in the step in which its first request leaves. Set bac
 5. The outcome has `parts`, one for each. One that may have gone is `not_known`, as `onbekend` is here, and is never tried again by itself. One that could not be looked at is
    `not_done`, `not_looked`, and goes on waiting. Ten can take minutes, so the answer can get lost: Gideon waits 300 seconds, and then asks after the ticket. A yes that is for no one thing in the path stands in a list, `last_tries`, for 7 days. Each booking is written down as it goes; in the list `outcome` and
    `parts` are both null until the last one ended, and then both are there.
-6. **A series of which a part went is `not_known`, whatever ended it** (`Detail::some_done`): of twenty mails three went, and then an invoice was another. `not_done` says that surely nothing happened, and the owner would give all of it his yes again. The history says which went.
+6. **A series of which a part went is `not_known`, whatever ended it** (`Detail::some_done`): of twenty mails three went, and then an invoice was another. `not_done` says that surely nothing happened, and the owner would give all of it his yes again. The history says which went. So is what is there without all that goes with it, though the history calls it done and says what is missing: a booking whose file did not come along, a payment file that did not reach the bank, reminders that did not reach everybody, open posts or subscriptions of which e-Boekhouden refused one, rules that did not run or did not book every line, a file for the bank that EB MCP could not look into. Those stand in `some_done` too.
 7. When the file with the tries is damaged it is set aside, and when it cannot be opened no yes is carried out. As long as a yes in it can be asked after, `last_tries` is null: a yes that is not in the list did nothing, and that cannot be said then. So all are kept for their days, however many. Those are 15: the 7 in which Gideon can ask, and the 8 a clock can jump and be believed at once (clock.rs). They begin only when the clock can be believed. Only what surely did nothing goes before that, once there are 50 of one action.
 
 **`right`**, a pull request of its own: one company, and for each kind that goes up `from` and `to`, for all of them or for none. It counts only when each level is still `from`. `send` and `heavy` never above `asks`, as everywhere. **`mark` is over how often agents were given less in that
 company**, also when a level was only said once more: when the owner takes a right back, a yes to give more that is still on its way is worth nothing. So each lowering puts another word there (`Account::less`), in the file with the rights, under the lock of step C, whatever way it came: the window, `account rights` or Gideon.
 
-**The stop.** `POST /stop` throws every ticket away, and from then on nothing leaves by any way: no yes in a question or in the chat, and no change without a yes. It is on the disk before it is answered, and is asked once more right before each request, not only the first: of twenty mails the second one does not go either, also when the stop was lifted before its turn. Only `resume` undoes it, or
-`eb-mcp-server resume` when it cannot be read.
+**The stop.** `POST /stop` has nothing in its address and no body, and is **always taken**, whether a yes to a booking is or not and whether the program of root is there or not (`Yeses::stop`). Anything in the address is 400, `only=on` of an earlier plan too, and then nothing stands still by it. It throws every ticket away, and from then on nothing leaves by any way: no yes in a question or in the chat, and no change without a yes.
+It is on the disk before it is answered, and is asked once more right before each request, not only the first: of twenty mails the second one does not go either, also when the stop was lifted before its turn. When it cannot be written down the answer is 500 `internal`: it stands still all the same for as long as the server runs, the status says `"kept": false`, and the server tries to write it each minute until it is there (`Yeses::write_the_stop`).
 
-**Off** means: no setting and no file of this server turns it on. `prepare` works, `confirm` says `confirm_off` before it looks at anything, and a test holds that. What turns it on is step E.
+**What ends it** is said by `resumes`, in the status (also before there is one) and in the answer to a stop. `phone`: a yes to `resume`, that is taken whether `yes on` is or not, as `test` is (`switch::always`): who can stop it has to be able to go on. `server`: only `eb-mcp-server resume`, for the program that checks a yes is not there, or the stop is damaged or cannot be read. What an agent hears of a stop names that command only then. The status says `"stops": "always"`:
+what this version can. Up to 0.18.0 a stop was taken as well, and a yes ended it only with `--owner-approval`.
+
+**Off** means: `prepare` works, `confirm` says `confirm_off` before it looks at anything, and a test holds that. `test` and `resume` have no switch: they are off only where the program of root is not there. What turns it on are the two switches of step E: `--owner-approval`, that no setting and no file of this server is, and `yes on`, for a few actions.
 
 ## Step E: the switch, and its ground
 
@@ -275,12 +278,36 @@ company**, also when a level was only said once more: when the owner takes a rig
 
 It is built and stays off ("As which user it runs" above says why).
 
+### Beside the question in the chat
+
+`eb-mcp-server yes on` is the other switch, decided 29 December 2026: the server keeps running as the user of the agents, the question in the chat stays, and a yes in Gideon is a second way. **The first of the two counts.**
+
+- **It is for `booking` alone** (`owner/switch.rs`, `BOOKINGS`; `yes.json` in the data folder), and `Yeses::checker_of` is the one place that chooses, as for step F. `right` is not in it, so `confirm` of that stays `confirm_off`. It is no `--owner-approval`: `Yeses::alone` stays false, so nothing of the chat closes.
+- **One lock.** A yes takes the proposal out of what waits, whoever gives it (`Approvals::approve`). The second does nothing, and hears what came of the first: a client that the proposal has its yes, given in Gideon and when (no error, for an agent tries those again), and Gideon the outcome itself. It waits for that when the other one is still on its way. **`not_done` is only for what surely did not go**: of another version than was signed that was carried out Gideon hears `not_known`.
+- **After a restart** a yes that broke off counts what was carried out for its own only when the history says that it was by that very yes (`Detail::yes`, its ticket) and to that version. Else that is `not_known`.
+- **It is for the company as it was signed.** The proposal keeps whose sign-in it was asked for (`proposals::identity`), and so does the session. The gate holds both against the list right before each request, of every change: with other sign-in details in between nothing leaves, it ends as refused and says so. A session of the sign-in of before ends.
+- **The question that is open** hears of the yes at once (`Approvals::hears_a_yes`), before the change went out, and is taken back with `notifications/cancelled`. rmcp sends that over the stream that is of no one call, as a rule, and not over the one of the question. A client that has no such stream open sees the question go when the call ends. A yes in a window or in another conversation does the same.
+- **What the question says of it** ("Je kunt dit ook in Gideon goedkeuren, op je telefoon") stands in it only while a yes counts there and the socket is on (`AppState::also_in_gideon`), and only when it takes no question more.
+- **Too long for a question** is refused at once, as before, with what can be done: ask it in smaller parts. It waits for Gideon only when somebody can approve it there: the yes is on, and the app on the phone said that it draws a booking (`draws`, that comes with every `prepare`; `AppState::draws_in_gideon`). That is kept in memory alone, so after a start of the server nothing too long waits until the app was used once. When the switch goes off while one waits, `akkoord_status` says that nobody can approve it and what can be done (`niemand_kan_goedkeuren`).
+- **A yes that could not be carried out** (nobody signed in, a stop, over by then) says that: there was a yes, it is used up, and why nothing went. Never that nobody answered.
+- **Off counts at once**, also for a yes that is being checked at that moment: it is looked at once more when the program answered, and the ticket stays. One that was taken before goes on.
+
+### To try it
+
+The real server with its socket, its yes and its stop, and a stand-in in the place of e-Boekhouden. It is a test that runs by hand, so it is in no release, and nothing leaves the computer:
+
+```sh
+cd src-tauri && cargo test -p eb-mcp-core --lib -- --ignored --nocapture a_server_to_try_it_with
+```
+
+It says where its socket is, the file with its secret, and a folder. A file in that folder with a word for its name does something, and is gone when it is done: `on` and `off` (a yes to a booking), `cannot-write` (a stop that comes after it cannot be written down, so `kept` is false) and `can-write`, `damage`, `go-on` (as `eb-mcp-server resume`), `more` (a booking and a mail that wait) and `end`. With `EB_MCP_TRIAL_CHECKER=<path>` that program checks each yes, as `gideon-yes` does; without it a yes is good when its signature is the word `good`. The token of its MCP server is another one each time, and it reads no file of yours.
+
 ## Step F: taking a company away
 
 The form is `contract/manage` of gideon-app, form 1 of `books`: `POST /manage/prepare`, `/manage/confirm` and `/manage/less` (`owner/away.rs`). It is a yes as those of step D, with the same tickets and the same stop, and with two things of its own.
 
-- **A check and a switch apart** (`owner/manage.rs`, `yes::Apart`). `Yeses::checker_of` is the one place that says with what a yes to an action is checked: `manage_books` has its own, and every other action has the one of `--owner-approval`. So neither being on lets anything through of the other, and a
-  test tries each action against both. The switch is `manage.json` in the data folder, that `eb-mcp-server manage on` writes. It counts only while nobody but root can change `gideon-yes`. `GET /companies` says whether it is on, as `takes_away`.
+- **A check and a switch apart** (`owner/switch.rs`, `yes::Apart`). `Yeses::checker_of` is the one place that says with what a yes to an action is checked: `manage_books` has its own, `test` and `resume` have one that is on wherever the program of root is there, and every other action has the one of `--owner-approval`, or of `yes on` where that is for it. So neither being on lets anything through of the other, and a
+  test tries each action against each of the three. The switch is `manage.json` in the data folder, that `eb-mcp-server manage on` writes. It counts only while nobody but root can change `gideon-yes`. `GET /companies` says whether it is on, as `takes_away`.
 - **What it is worth.** A program that runs as the user of the server can write that file, and the list of companies as well. So it adds no way for such a program, and guards nothing against one. It is there for a mistake, and for somebody at the page of Gideon without the password.
 
 **What was shown is what goes.** The statement says the company, how many proposals wait, each right that agents have and whether it is signed in. Its `mark` is over which proposals wait in which version, over the levels and how often one went down. At the yes all of it is made anew under the lock of the list and the lock of the

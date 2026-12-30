@@ -595,6 +595,8 @@ async fn run(
     } else {
         page
     };
+    // The server can use a username from its settings instead of the one in the list.
+    let who = crate::proposals::login_identity(&account, &credentials.username);
     let mut login = state
         .client
         .login_submit(
@@ -672,7 +674,7 @@ async fn run(
     // The classic host's own cookies, for the few classic pages a tool opens (state.rs, `api_classic`).
     state.jar_put(&crate::state::classic_key(&key), classic);
     let added = signins.unless_stopped(cancel, || {
-        state.add_session(account_id, &account.label, &key);
+        state.add_session_of(account_id, who, &account.label, &key);
     });
     if !added {
         state.jar_drop(&key);

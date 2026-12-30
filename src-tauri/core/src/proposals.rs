@@ -88,6 +88,9 @@ pub struct Again {
     pub for_press: bool,
     /// Whose sign-in it was asked for (`identity`), without naming it.
     pub identity: String,
+    /// Older servers saved the list username even if a different username was used to sign in.
+    #[serde(default)]
+    pub effective_login: bool,
     /// Which others went out before without a clear answer, and are the same or do a part of it.
     #[serde(default)]
     pub tried_before: Vec<(u64, bool)>,
@@ -203,12 +206,20 @@ pub fn sha256(bytes: &[u8]) -> String {
 /// Which sign-in a proposal was asked for: other sign-in details are another person's yes. Not the details
 /// themselves, which have no place in these files.
 pub fn identity(account: &crate::accounts::Account) -> String {
-    let who = match (&account.store, &account.op_ref) {
-        // The username beside a 1Password reference is only what was read there last.
-        (crate::accounts::Store::OnePassword, Some(op_ref)) => op_ref,
-        _ => &account.username,
-    };
-    sha256(who.as_bytes())
+    let username = crate::creds::server_username(account).unwrap_or(&account.username);
+    login_identity(account, username)
+}
+
+/// A server always signs in by username. In the desktop app a 1Password reference
+/// identifies the account even before the username can be read from it.
+pub(crate) fn login_identity(account: &crate::accounts::Account, username: &str) -> String {
+    if account.store == crate::accounts::Store::OnePassword
+        && crate::creds::server_username(account).is_none()
+        && let Some(reference) = &account.op_ref
+    {
+        return sha256(reference.as_bytes());
+    }
+    sha256(username.as_bytes())
 }
 
 const LOCK: &str = "lock";

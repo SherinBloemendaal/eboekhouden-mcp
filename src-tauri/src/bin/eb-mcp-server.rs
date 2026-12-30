@@ -32,7 +32,7 @@ const USAGE: &str = "Gebruik:
   eb-mcp-server service status                     of de dienst draait, en welke versie antwoordt
   eb-mcp-server service socket on --user <naam>    de wachtende wijzigingen laten zien aan een app van een andere
                                                    gebruiker van deze computer (Gideon); akkoord geven kan daar
-                                                   alleen bij een server met --owner-approval
+                                                   pas na eb-mcp-server yes on
   eb-mcp-server service socket renew               die app een nieuw geheim geven
   eb-mcp-server service socket off
   eb-mcp-server service socket status
@@ -51,16 +51,26 @@ const USAGE: &str = "Gebruik:
   eb-mcp-server history clear                      de geschiedenis van akkoorden leegmaken; dit kan niet terug
   eb-mcp-server requests clear                     de verzoeken leegmaken; dit kan niet terug
   eb-mcp-server resume                             weer verdergaan nadat EB MCP in Gideon is gestopt
+  eb-mcp-server yes on                             ook in Gideon op de telefoon goedkeuren wat wacht, naast de vraag in de chat
+  eb-mcp-server yes off
+  eb-mcp-server yes status
   eb-mcp-server manage on                          in Gideon met het wachtwoord een bedrijf kunnen weghalen, en niets anders
   eb-mcp-server manage off
   eb-mcp-server manage status
   eb-mcp-server --version
 
-Een niveau is off (uit), ask (vragen) of auto. Elke opdracht met service socket, account, history, requests of manage neemt ook
+Een niveau is off (uit), ask (vragen) of auto. Elke opdracht met service socket, account, history, requests, yes of manage neemt ook
 --env-file; zonder leest hij het instellingenbestand van de dienst. Voor history en requests moet de server uit staan. Een wachtwoord wordt gevraagd, of gelezen van de standaardinvoer.";
 
-#[derive(Debug, PartialEq, Eq)]
-enum ManageAction {
+/// Which of the switches of a yes in Gideon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Which {
+    Bookings,
+    Companies,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Turn {
     On,
     Off,
     Status,
@@ -86,9 +96,10 @@ enum Command {
         env_file: Option<PathBuf>,
         action: SocketAction,
     },
-    Manage {
+    Switch {
         env_file: Option<PathBuf>,
-        action: ManageAction,
+        which: Which,
+        turn: Turn,
     },
     Resume {
         env_file: Option<PathBuf>,
@@ -263,16 +274,21 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Command, String> {
         ["service", ..] => {
             return Err("Kies service on, service off, service status of service socket.".into());
         }
-        ["manage", ref rest @ ..] => {
-            let action = match *rest {
-                ["on"] => ManageAction::On,
-                ["off"] => ManageAction::Off,
-                ["status"] => ManageAction::Status,
-                _ => return Err("Kies manage on, manage off of manage status.".into()),
+        [which @ ("yes" | "manage"), ref rest @ ..] => {
+            let turn = match *rest {
+                ["on"] => Turn::On,
+                ["off"] => Turn::Off,
+                ["status"] => Turn::Status,
+                _ => return Err(format!("Kies {which} on, {which} off of {which} status.")),
             };
-            Command::Manage {
+            Command::Switch {
                 env_file: options.env_file()?,
-                action,
+                which: if which == "yes" {
+                    Which::Bookings
+                } else {
+                    Which::Companies
+                },
+                turn,
             }
         }
         ["resume"] => Command::Resume {
@@ -405,7 +421,11 @@ async fn main() {
         Command::ServiceOff => report(service_off()),
         Command::ServiceStatus => report(service_status().await),
         Command::Socket { env_file, action } => report(socket(env_file, action).await),
-        Command::Manage { env_file, action } => report(manage(env_file, action)),
+        Command::Switch {
+            env_file,
+            which,
+            turn,
+        } => report(switch(env_file, which, turn)),
         Command::Resume { env_file } => report(resume(env_file)),
         Command::Account { env_file, action } => report(account(env_file, action)),
         Command::History { env_file, action } => report(history(env_file, action)),
@@ -669,34 +689,76 @@ fn data_of(var: &impl Fn(&str) -> Option<String>) -> Result<PathBuf, String> {
     Ok(data)
 }
 
-/// Whether a yes in Gideon can take a company away (owner/manage.rs). Also while the server runs: it looks at the disk each time.
-fn manage(env_file: Option<PathBuf>, action: ManageAction) -> Result<i32, String> {
-    use eb_mcp_core::owner::manage;
+const BOOKINGS_OFF: &str = "De extra mogelijkheid om boekingen in Gideon goed te keuren staat uit. Goedkeuren via --owner-approval en andere acties in Gideon blijven apart geregeld.";
+
+/// What can be done with a yes in Gideon (owner/switch.rs). Also while the server runs: it looks at the disk each time.
+fn switch(env_file: Option<PathBuf>, which: Which, turn: Turn) -> Result<i32, String> {
+    use eb_mcp_core::owner::{door, switch};
     let service = background::installed().ok().flatten();
     let settings = settings_of(env_file, service.as_ref())?;
     let data = data_of(&|name: &str| settings.var(name))?;
-    match action {
-        ManageAction::On => {
-            manage::on(&data)?;
+    let (switch, name) = match which {
+        Which::Bookings => (&switch::BOOKINGS, "yes"),
+        Which::Companies => (&switch::COMPANIES, "manage"),
+    };
+    match (turn, which) {
+        (Turn::On, Which::Bookings) => {
+            switch.on(&data)?;
+            println!(
+                "Aan: de eigenaar kan wat wacht nu ook in Gideon goedkeuren, op de telefoon. De vraag in de chat blijft: het eerste antwoord telt. Meer rechten en een bedrijf weghalen gaan hier niet mee open."
+            );
+            println!(
+                "Zet dit pas aan als de app van Gideon op de telefoon boekingen laat zien. Wat te lang is voor een vraag in de chat wacht dan op Gideon."
+            );
+            if !matches!(door::door(&data), Ok(Some(_))) {
+                println!(
+                    "De socket voor Gideon staat nog uit, dus Gideon ziet hier niets van: eb-mcp-server service socket on --user <gebruiker van Gideon>."
+                );
+            }
+        }
+        (Turn::On, Which::Companies) => {
+            switch.on(&data)?;
             println!(
                 "Aan: in Gideon kan de eigenaar met het wachtwoord van Gideon een bedrijf weghalen uit EB MCP. Boekingen en meer rechten gaan hier niet mee open."
             );
         }
-        ManageAction::Off => {
-            manage::off(&data)?;
+        (Turn::Off, Which::Bookings) => {
+            switch.off(&data)?;
+            println!("{BOOKINGS_OFF}");
+        }
+        (Turn::Off, Which::Companies) => {
+            switch.off(&data)?;
             println!("Uit: in Gideon kan niemand een bedrijf weghalen uit EB MCP.");
         }
-        ManageAction::Status => {
-            let stands = manage::status(&data)?;
+        (Turn::Status, _) => {
+            let stands = switch.status(&data)?;
             match (&stands.why_not, stands.is_on) {
-                (_, false) => println!("Uit. eb-mcp-server manage on zet het aan."),
+                (_, false) => println!("Uit. eb-mcp-server {name} on zet het aan."),
                 (None, true) => println!("Aan."),
                 (Some(why), true) => println!("Aan, maar het werkt niet: {why}"),
             }
+            say_a_stop(&data, which, stands.why_not.is_none());
             return Ok(i32::from(!stands.is_on || stands.why_not.is_some()));
         }
     }
+    let can_check = switch.status(&data)?.why_not.is_none();
+    say_a_stop(&data, which, can_check);
     Ok(0)
+}
+
+/// A stop is there whether the switch is on or not. `ends_in_gideon`: a yes can be checked, so the phone ends it.
+fn say_a_stop(data: &std::path::Path, which: Which, ends_in_gideon: bool) {
+    use eb_mcp_core::yes::{Stopped, stopped};
+    let is = stopped(data);
+    if which != Which::Bookings || !is.holds() {
+        return;
+    }
+    // One that is damaged, or cannot be read, is for this command alone.
+    let ends = match ends_in_gideon && matches!(is, Stopped::At(_)) {
+        true => "In Gideon kun je weer laten verdergaan, of hier met eb-mcp-server resume.",
+        false => "Weer verdergaan kan alleen hier: eb-mcp-server resume.",
+    };
+    println!("Let op: EB MCP is gestopt, ook voor de vraag in de chat. {ends}");
 }
 
 /// Also while the server runs: it looks at the disk each time.
@@ -744,7 +806,7 @@ async fn socket(env_file: Option<PathBuf>, action: SocketAction) -> Result<i32, 
                 new.secret_file().display()
             );
             println!(
-                "Een app van {user} kan daarmee zien wat er wacht, het weigeren en het terugsturen. Akkoord geven kan er alleen als root de server start met --owner-approval."
+                "Een app van {user} kan daarmee zien wat er wacht, het weigeren en het terugsturen. Akkoord geven kan er pas na eb-mcp-server yes on."
             );
         }
         SocketAction::Off => {
@@ -964,15 +1026,28 @@ mod tests {
             socket(SocketAction::Renew)
         );
         assert!(of(&["service", "socket", "on"]).is_err(), "for whom");
-        assert_eq!(
-            of(&["manage", "on", "--env-file", "env"]),
-            Ok(Command::Manage {
-                env_file: Some("env".into()),
-                action: ManageAction::On
-            })
-        );
+        for (name, which) in [("yes", Which::Bookings), ("manage", Which::Companies)] {
+            for (word, turn) in [
+                ("on", Turn::On),
+                ("off", Turn::Off),
+                ("status", Turn::Status),
+            ] {
+                assert_eq!(
+                    of(&[name, word, "--env-file", "env"]),
+                    Ok(Command::Switch {
+                        env_file: Some("env".into()),
+                        which,
+                        turn,
+                    })
+                );
+            }
+        }
         for wrong in [
-            &["manage"][..],
+            &["yes"][..],
+            &["yes", "ja"],
+            &["yes", "on", "off"],
+            &["yes", "on", "--owner-approval"],
+            &["manage"],
             &["manage", "ja"],
             &["manage", "on", "off"],
             &["manage", "on", "--owner-approval"],
@@ -982,6 +1057,15 @@ mod tests {
         assert!(of(&["service", "socket"]).is_err());
         assert!(of(&["service", "socket", "off", "--user", "_gideon"]).is_err());
         assert!(of(&["service", "off", "--env-file", "env"]).is_err());
+    }
+
+    /// What it says of a yes in Gideon is how that is turned on.
+    #[test]
+    fn the_help_says_how_gideon_can_approve() {
+        assert!(BOOKINGS_OFF.contains("boekingen") && BOOKINGS_OFF.contains("--owner-approval"));
+        assert!(USAGE.contains("pas na eb-mcp-server yes on"));
+        let socket = USAGE.split("service socket on").nth(1).unwrap();
+        assert!(!socket.contains("--owner-approval"), "that one is for root");
     }
 
     #[test]

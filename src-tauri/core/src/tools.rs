@@ -20,7 +20,7 @@ use rmcp::{
         ResourceContents, ServerCapabilities, ServerConfig,
     },
     schemars::{self, JsonSchema},
-    service::RequestContext,
+    service::{RequestContext, ServiceError},
     tool, tool_handler, tool_router,
 };
 use serde::{Deserialize, Serialize};
@@ -44,6 +44,7 @@ use crate::write::{self, Books, Built, Gezien};
 mod afschrift;
 mod artikelen;
 mod btw_aangifte;
+mod in_part;
 mod inrichting;
 mod kaarten;
 mod mijn_gegevens;
@@ -1071,6 +1072,8 @@ struct Progress {
     last_left: bool,
     /// A request went out and no clear answer came: nobody knows whether it was carried out.
     unclear: bool,
+    /// It was done, and a part of what was asked was refused (`answer::in_part`).
+    in_part: bool,
     /// The bank line this change would book is not among the unprocessed ones.
     line_gone: bool,
     /// It asks, whatever the account allows (`Run::always_asks`).
@@ -1204,6 +1207,15 @@ impl Run {
         Halt::NotKnown(why)
     }
 
+    /// Whose sign-in this change is for: the one it was asked and approved for, or the one it began with.
+    fn who(&self) -> String {
+        let redo = self.write.as_ref().and_then(|write| write.redo.as_ref());
+        redo.map_or_else(
+            || crate::proposals::identity(&self.account),
+            |redo| redo.job.identity.clone(),
+        )
+    }
+
     /// e-Boekhouden took the last request and answered that it did nothing of it.
     fn said_no(&self, why: String) -> Halt {
         self.nothing_done();
@@ -1213,7 +1225,12 @@ impl Run {
     /// The one way from an answer of e-Boekhouden to a tool: only what is known to be done gets there as an answer (answer.rs).
     fn came(&self, came: Came) -> Result<Value, Halt> {
         match came {
-            Came::Done(answer) => Ok(answer),
+            Came::Done(answer) => {
+                if let Some(write) = &self.write {
+                    write.progress().in_part |= crate::answer::in_part(&answer);
+                }
+                Ok(answer)
+            }
             Came::Refused(why) => Err(self.said_no(why)),
             Came::NotKnown(why) => Err(self.nobody_knows(why)),
         }
@@ -1478,6 +1495,22 @@ const NOT_APPROVED: &str =
 const NOT_NOTED: &str = "EB MCP kon niet op de schijf vastleggen dat deze wijziging vertrekt en heeft haar daarom niet verstuurd; kijk of de datamap vol of niet te beschrijven is.";
 /// Why nothing leaves while there is a stop, nor on a yes from before one (yes.rs).
 const STOPPED: &str = "EB MCP is gestopt: tot de eigenaar dat opheft gaat er niets naar e-Boekhouden, en een akkoord van daarvoor telt niet meer.";
+/// The same where nobody can end it in Gideon.
+const STOPPED_FOR_GOOD: &str = "EB MCP is gestopt: tot de eigenaar dat opheft met eb-mcp-server resume, op de computer van de server, gaat er niets naar e-Boekhouden, en een akkoord van daarvoor telt niet meer.";
+
+/// The same for one that could not be written down, which that command does not see.
+const STOPPED_HERE: &str = "EB MCP is gestopt, en dat was nog niet op te schrijven. Er gaat niets naar e-Boekhouden tot de server opnieuw is gestart; is het intussen wel opgeschreven, dan tot de eigenaar het opheft met eb-mcp-server resume, op de computer van de server. Een akkoord van daarvoor telt niet meer.";
+
+/// Why nothing leaves, with how the owner ends it as it is now (`Yeses::resumed_by`).
+fn stopped_by(state: &AppState) -> &'static str {
+    use crate::yes::ResumedBy;
+    match state.yeses() {
+        Some(yeses) if yeses.resumed_by() == ResumedBy::Phone => STOPPED,
+        Some(yeses) if yeses.stopped_here_alone() => STOPPED_HERE,
+        _ => STOPPED_FOR_GOOD,
+    }
+}
+
 /// Why nothing left on a yes that is good for a few minutes only.
 const EXPIRED: &str = "het akkoord was maar een beperkte tijd geldig, en die was om voordat deze wijziging aan de beurt was.";
 /// Under this name `mutatie_wijzigen` notes the mutation it begins from (`Run::also`).
@@ -1544,7 +1577,7 @@ fn card_goes_first(id: u64, shown: bool, cards: kaarten::Cards) -> String {
         "Wacht anders"
     };
     format!(
-        "{first}{without} {wait} op de gebruiker. Drukt die op de knop van de kaart, vraagt die in gewone woorden om verder te gaan, of zegt die dat er geen kaart te zien is: roep dan akkoord_opnieuw_vragen aan (voorstel_id {id}), en EB MCP stelt de vraag. Alleen het antwoord daarop is het akkoord. Doe deze aanroep niet opnieuw."
+        "{first}{without} {wait} op de gebruiker. Drukt die op de knop van de kaart, vraagt die in gewone woorden om verder te gaan, of zegt die dat er geen kaart te zien is: roep dan akkoord_opnieuw_vragen aan (voorstel_id {id}), en EB MCP stelt de vraag. Het akkoord komt van de gebruiker zelf, nooit van jou. Doe deze aanroep niet opnieuw."
     )
 }
 
@@ -1679,10 +1712,40 @@ impl Drop for Unfinished<'_> {
 /// sooner; this only ends a question nobody answers at all.
 const CLIENT_ANSWER_WAIT: Duration = Duration::from_secs(5 * 60);
 
+/// Where and when the owner gave his yes, when that was in Gideon: "in Gideon, op 30-12-2026 14:03".
+fn in_gideon(record: &approvals::Record) -> Option<String> {
+    let gave = record.decision == Some(approvals::Decision::Approved)
+        && record.place == Some(Place::Gideon);
+    let at = record.decided_at.filter(|_| gave)?;
+    Some(format!("in Gideon, op {}", approvals::moment(at)))
+}
+
 /// Another answer was first: what came of that is not said here.
 fn gone_by_now(id: u64) -> String {
     format!(
         "Voorstel {id} wacht niet meer op akkoord; er is nu niets goedgekeurd. Kijk met akkoord_status hoe het staat."
+    )
+}
+
+/// A proposal that is too long for the questions of a client, where the owner can see it in Gideon.
+fn too_long_here(id: u64) -> String {
+    format!(
+        "Dit is te veel om in een vraag te laten zien, dus hier is niets gevraagd en er is niets gewijzigd. De gebruiker kan het in Gideon bekijken en daar goedkeuren, op de telefoon: zeg dat. Het blijft wachten tot het moment in wacht_tot. Doe deze aanroep niet opnieuw. Vraag de uitkomst later op met akkoord_status (voorstel_id {id}), of trek het in met akkoord_intrekken als het niet meer nodig is."
+    )
+}
+
+/// The same while there is a stop.
+fn too_long_and_stopped(id: u64, stopped: &str) -> String {
+    format!(
+        "Dit is te veel om in een vraag te laten zien, dus hier is niets gevraagd en er is niets gewijzigd. {stopped} Zeg dat de gebruiker. Dit voorstel blijft wachten tot het moment in wacht_tot. Doe deze aanroep niet opnieuw. Vraag de stand later op met akkoord_status (voorstel_id {id}), of trek het in met akkoord_intrekken als het niet meer nodig is."
+    )
+}
+
+/// One that waits, is too long for a question, and that nobody can approve in Gideon either now (`EbMcp::nobody_can`).
+fn nobody_can_now(id: u64, tool: &str) -> String {
+    format!(
+        "Dit wacht, maar niemand kan het nu goedkeuren: in Gideon kan dat nu niet. {} Trek dit voorstel dan eerst in met akkoord_intrekken (voorstel_id {id}).",
+        crate::question::too_long(tool)
     )
 }
 
@@ -1785,6 +1848,56 @@ fn text_of_answer(answer: &CallToolResult) -> String {
         .iter()
         .filter_map(|block| block.as_text().map(|t| t.text.as_str()))
         .collect()
+}
+
+/// A question of ours that is open at the AI client. The call of rmcp that puts one and waits says nothing to the client when nobody waits for the answer any
+/// more, and then it stays on the screen.
+struct Asked {
+    open: Result<rmcp::service::RequestHandle<RoleServer>, Option<ServiceError>>,
+    until: tokio::time::Instant,
+}
+
+impl Asked {
+    async fn put(
+        context: &RequestContext<RoleServer>,
+        question: rmcp::model::ElicitRequestParams,
+    ) -> Self {
+        let request = rmcp::model::ElicitRequest::new(question);
+        let request = rmcp::model::ServerRequest::ElicitRequest(request);
+        let options = rmcp::service::PeerRequestOptions::default();
+        let open = context.peer.send_cancellable_request(request, options);
+        Self {
+            open: open.await.map_err(Some),
+            until: tokio::time::Instant::now() + CLIENT_ANSWER_WAIT,
+        }
+    }
+
+    /// What the client answers. It can be asked for again as long as nothing came.
+    async fn answered(&mut self) -> Result<rmcp::model::ElicitResult, ServiceError> {
+        let open = match &mut self.open {
+            Ok(open) => open,
+            Err(why) => return Err(why.take().unwrap_or(ServiceError::TransportClosed)),
+        };
+        match tokio::time::timeout_at(self.until, &mut open.rx).await {
+            Ok(Ok(Ok(rmcp::model::ClientResult::ElicitResult(answer)))) => Ok(answer),
+            Ok(Ok(Ok(_))) => Err(ServiceError::UnexpectedResponse),
+            Ok(Ok(Err(why))) => Err(why),
+            Ok(Err(_)) => Err(ServiceError::TransportClosed),
+            Err(_) => {
+                self.take_back("Er kwam geen antwoord.");
+                Err(ServiceError::Timeout {
+                    timeout: CLIENT_ANSWER_WAIT,
+                })
+            }
+        }
+    }
+
+    /// Tells the client that the question can go (`notifications/cancelled`). It holds up nobody, and an answer that is on its way is for nobody any more.
+    fn take_back(&mut self, why: &str) {
+        if let Ok(open) = std::mem::replace(&mut self.open, Err(None)) {
+            tokio::spawn(open.cancel(Some(why.to_owned())));
+        }
+    }
 }
 
 /// What a call waits for, as an AI client that asked for progress hears it.
@@ -2113,14 +2226,23 @@ impl From<String> for Halt {
 
 /// Whether the account allows this kind of change at this moment. Without a yes of the user that takes more: an account that asks by
 /// now has not been asked for this one.
+/// `who`: whose sign-in it was asked for. With other sign-in details it can be another company, in the list or in the session that is there.
 pub(crate) fn allowed_now(
     state: &AppState,
     account: uuid::Uuid,
+    who: &str,
     kind: Kind,
     had_yes: bool,
 ) -> Result<(), String> {
+    let session = state.signed_in_as(account);
     match state.accounts.get(account) {
         None => Err(approvals::REFUSED_ACCOUNT_GONE.into()),
+        Some(account)
+            if crate::proposals::identity(&account) != who
+                || session.is_some_and(|session| session != who) =>
+        {
+            Err(approvals::REFUSED_ACCOUNT_CHANGED.into())
+        }
         Some(account) => match account.rights.level(kind) {
             Level::Off => Err(approvals::turned_off(account.rights, kind)),
             Level::Ask if !had_yes => Err(ASKS_BY_NOW.into()),
@@ -2130,7 +2252,10 @@ pub(crate) fn allowed_now(
 }
 
 /// The same of what comes after the first request: something of it went, so it does not say that nothing did.
-fn rest_not_allowed(state: &AppState, account: uuid::Uuid, kind: Kind) -> String {
+fn rest_not_allowed(state: &AppState, account: uuid::Uuid, kind: Kind, why: &str) -> String {
+    if why == approvals::REFUSED_ACCOUNT_CHANGED {
+        return "de inloggegevens van het account zijn intussen gewijzigd, dus wat nog kwam is niet gedaan".into();
+    }
     match state.accounts.get(account).map(|account| account.rights.level(kind)) {
         None => "het account is intussen uit EB MCP verwijderd, dus wat nog kwam is niet gedaan",
         Some(Level::Off) => "dit soort wijziging mag voor dit account intussen niet meer, dus wat nog kwam is niet gedaan",
@@ -2578,7 +2703,8 @@ impl EbMcp {
             return Ok(match self.state.approvals.put_question(id, conversation) {
                 Ok(put) => {
                     let progress = progress.of(id, Waits::ForTheUser);
-                    self.ask_client(progress, &run.client, id, put, told).await
+                    self.ask_client(progress, &run.client, id, put, told, true)
+                        .await
                 }
                 // Withdrawn and asked anew: it is the same question.
                 Err(rest) => self.waiting(id, None, Some(rests(id, rest))),
@@ -2589,9 +2715,9 @@ impl EbMcp {
             // When the client stops waiting, the change still waits in the queue and runs after Goedkeuren, as
             // if this call had answered at once.
             Some(limit) => match self.await_answer(progress, id, told, limit).await {
-                Some(Told::Ended { error, text }) => ended_answer(error, text),
-                Some(Told::Waits) => self.waiting_answer(id, None),
-                None => self.waiting_answer(id, Some(limit)),
+                Ok(Told::Ended { error, text }) => ended_answer(error, text),
+                Ok(Told::Waits) => self.after_a_yes(id),
+                Err(waited) => self.waiting_answer(id, waited),
             },
         })
     }
@@ -2831,6 +2957,7 @@ impl EbMcp {
         let refused = |text: String| CallToolResult::error(vec![ContentBlock::text(text)]);
         let not_waiting = |detail: Option<approvals::Detail>| match detail {
             None => refused(self.no_such(id)),
+            Some(detail) if in_gideon(&detail.record).is_some() => self.has_its_yes(&detail),
             Some(detail) => refused(format!(
                 "Voorstel {id} wacht niet op akkoord (status: {}); er is niets gevraagd. akkoord_status zegt wat ermee gebeurde.",
                 detail.record.status.dutch()
@@ -2878,7 +3005,71 @@ impl EbMcp {
         let Some(told) = self.state.approvals.listen(id) else {
             return not_waiting(self.state.approvals.get(id));
         };
-        self.ask_client(progress, client, id, put, told).await
+        self.ask_client(progress, client, id, put, told, false)
+            .await
+    }
+
+    /// For a yes in the chat, or a question, after the one in Gideon: that it has its yes, and how it stands. It is no error, for an agent tries those again.
+    fn has_its_yes(&self, detail: &approvals::Detail) -> CallToolResult {
+        let id = detail.record.proposal.id;
+        let mut value = self.status_of(detail, true);
+        value["uitleg_status"] = json!(STATUS_WORDS);
+        value["let_op"] = json!(format!(
+            "Voorstel {id} heeft zijn akkoord al: de gebruiker gaf het {}. Een tweede akkoord doet niets, dus deze aanroep deed niets. Zeg de gebruiker dat, met de status die hier staat{}. Doe dit niet opnieuw.",
+            in_gideon(&detail.record).unwrap_or_default(),
+            match detail.record.status {
+                approvals::Status::Running =>
+                    " (bezig: vraag de uitkomst zo op met akkoord_status)",
+                approvals::Status::Unknown =>
+                    " (onbekend: of het is uitgevoerd is niet zeker, dus eerst kijken in e-Boekhouden)",
+                approvals::Status::Failed => " (mislukt: fout zegt waarom)",
+                _ => "",
+            }
+        ));
+        CallToolResult::success(vec![ContentBlock::text(value.to_string())])
+    }
+
+    /// Whether a client that puts the question can say that Gideon takes a yes as well.
+    fn also_beside_a_question(&self) -> bool {
+        let asks = self.state.client_approval() != crate::state::ClientApproval::Off;
+        asks && self.state.also_in_gideon()
+    }
+
+    /// There was a yes, wherever it was given, and it was not carried out: it waits again. Never that nobody answered.
+    fn after_a_yes(&self, id: u64) -> CallToolResult {
+        let detail = self.state.approvals.get(id);
+        // It says itself what became another (`Proposal::stopped`).
+        if detail.is_none_or(|detail| detail.record.proposal.stopped.is_some()) {
+            return self.waiting_answer(id, None);
+        }
+        let next = match !self.state.headless() || self.state.asks_owner() {
+            true => format!(
+                "Het voorstel wacht nu opnieuw op de gebruiker in {}. Vraag de uitkomst later op met akkoord_status (voorstel_id {id}).",
+                self.state.where_he_approves()
+            ),
+            false => format!(
+                "Is wat daar staat opgelost, of weet de gebruiker het en wil die toch verder, leg het dan opnieuw voor met akkoord_opnieuw_vragen (voorstel_id {id}); is de wijziging niet meer nodig, trek haar dan in met akkoord_intrekken."
+            ),
+        };
+        let instead = format!(
+            "De gebruiker gaf akkoord, maar EB MCP heeft niets gewijzigd: waarom staat in voor_de_gebruiker. Dat akkoord is gebruikt. Zeg dat de gebruiker. Doe deze aanroep niet opnieuw. {next}"
+        );
+        self.waiting(id, None, Some(instead))
+    }
+
+    /// What came of a proposal whose question was open, or was not answered. When the yes came from Gideon meanwhile that is said beside it.
+    fn heard(&self, id: u64, told: Told) -> CallToolResult {
+        let mut answer = match told {
+            Told::Ended { error, text } => ended_answer(error, text),
+            Told::Waits => return self.after_a_yes(id),
+        };
+        let record = self.state.approvals.get(id).map(|detail| detail.record);
+        if let Some(there) = record.as_ref().and_then(in_gideon) {
+            answer.content.push(ContentBlock::text(format!(
+                "De gebruiker gaf dit akkoord {there}, en niet in deze chat. De vraag hier is vervallen."
+            )));
+        }
+        answer
     }
 
     /// Akkoord via de client: sends the AI client a question with what proposal `id` does (MCP elicitation),
@@ -2888,7 +3079,7 @@ impl EbMcp {
     /// the question showed; "decline" to any of them refuses it. Anything else (a question closed, no answer in time, an
     /// error, a client that stopped waiting) is no answer: the yeses to the parts before it are gone with it, and the proposal
     /// goes on waiting; the call says so with its number. `put`: how often it was asked, and from where. `told`: what comes of the
-    /// proposal, here or another way.
+    /// proposal, here or another way. `is_new`: it was made by this very call, so when nobody can be asked it ends here.
     async fn ask_client(
         &self,
         mut progress: StillWaits<'_>,
@@ -2896,11 +3087,13 @@ impl EbMcp {
         id: u64,
         put: approvals::Put,
         mut told: oneshot::Receiver<Told>,
+        is_new: bool,
     ) -> CallToolResult {
         use rmcp::model::{ElicitRequestParams, ElicitationAction, ElicitationSchema};
-        let answer = |told: Told| match told {
-            Told::Ended { error, text } => ended_answer(error, text),
-            Told::Waits => self.waiting_answer(id, None),
+        // Nobody said what came of it: then it is told as it stands, and never that there was a yes.
+        let answer = |told: Result<Told, _>| match told {
+            Ok(told) => self.heard(id, told),
+            Err::<_, oneshot::error::RecvError>(_) => self.waiting_answer(id, None),
         };
         let approvals = &self.state.approvals;
         let Some(shown) = approvals.get(id).map(|detail| detail.record.proposal) else {
@@ -2909,7 +3102,32 @@ impl EbMcp {
         let revision = shown.revision;
         let context = progress.context;
         let mut asked_all = true;
+        let put = approvals::Put {
+            gideon: self.state.also_in_gideon(),
+            ..put
+        };
+        let elsewhere = approvals.hears_a_yes(id);
+        // It ends when the proposal does, and that is heard by itself.
+        let elsewhere = async {
+            if elsewhere.await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        };
+        tokio::pin!(elsewhere);
         let parts = crate::question::parts(&shown, put, now_ms());
+        // There it is shown whole. One that waits already stays: he may be looking at it on his phone at this moment.
+        if parts.is_none() && (self.state.draws_in_gideon() || !is_new) {
+            approvals.question_not_put(id, conversation(context).as_deref());
+            let words = match self.nobody_can(id) {
+                true => nobody_can_now(id, &shown.tool),
+                // Then it can be approved nowhere, also not in Gideon.
+                false if self.state.stop_mark().is_none() => {
+                    too_long_and_stopped(id, stopped_by(&self.state))
+                }
+                false => too_long_here(id),
+            };
+            return self.waiting(id, None, Some(words));
+        }
         if parts.is_none() {
             asked_all = false;
             approvals.end(
@@ -2918,7 +3136,7 @@ impl EbMcp {
                 now_ms(),
             );
         }
-        for message in parts.into_iter().flatten() {
+        'questions: for message in parts.into_iter().flatten() {
             let question = ElicitRequestParams::FormElicitationParams {
                 meta: None,
                 message,
@@ -2931,16 +3149,22 @@ impl EbMcp {
                 Some(wait) => Now::here().within(wait),
                 None => good,
             };
-            let asked = context
-                .peer
-                .create_elicitation_with_timeout(question, Some(CLIENT_ANSWER_WAIT));
-            tokio::pin!(asked);
+            let mut asked = Asked::put(context, question).await;
             let answered = loop {
                 tokio::select! {
                     biased;
                     // Answered another way meanwhile: the account was removed, or set to read-only.
-                    heard = &mut told => return answer(heard.unwrap_or(Told::Waits)),
-                    answered = &mut asked => break answered,
+                    heard = &mut told => {
+                        asked.take_back("Dit voorstel wacht niet meer op akkoord.");
+                        return answer(heard);
+                    }
+                    // It has its yes, and what comes of that follows. The question goes now, for that can take a while.
+                    _ = &mut elsewhere => {
+                        asked.take_back("Dit voorstel is al goedgekeurd.");
+                        asked_all = false;
+                        break 'questions;
+                    }
+                    answered = asked.answered() => break answered,
                     _ = progress.tick() => {}
                 }
             };
@@ -2989,15 +3213,15 @@ impl EbMcp {
         loop {
             tokio::select! {
                 biased;
-                heard = &mut told => return answer(heard.unwrap_or(Told::Waits)),
+                heard = &mut told => return answer(heard),
                 _ = progress.tick() => {}
             }
         }
     }
 
     /// Keeps the MCP call open while proposal `id` waits for the user, at most `limit`: what comes of it
-    /// (approved and ran, refused, withdrawn, lapsed, or not what was shown any more), or `None` when the limit
-    /// passed first. A client that asked for progress hears every `PROGRESS_EVERY` that it still waits, which
+    /// (approved and ran, refused, withdrawn, lapsed, or not what was shown any more), or how long it waited when the limit
+    /// passed first; without that, nobody told. A client that asked for progress hears every `PROGRESS_EVERY` that it still waits, which
     /// also keeps its connection busy.
     async fn await_answer(
         &self,
@@ -3005,14 +3229,14 @@ impl EbMcp {
         id: u64,
         mut told: oneshot::Receiver<Told>,
         limit: Duration,
-    ) -> Option<Told> {
+    ) -> Result<Told, Option<Duration>> {
         let deadline = tokio::time::Instant::now() + limit;
         let mut progress = progress.of(id, Waits::ForAWindow(limit));
         loop {
             tokio::select! {
                 biased;
-                heard = &mut told => return Some(heard.unwrap_or(Told::Waits)),
-                _ = tokio::time::sleep_until(deadline) => return None,
+                heard = &mut told => return heard.map_err(|_| None),
+                _ = tokio::time::sleep_until(deadline) => return Err(Some(limit)),
                 _ = progress.tick() => {}
             }
         }
@@ -3035,7 +3259,7 @@ impl EbMcp {
 
     /// The answer of a tool whose change waits for the user: not an error, and it says how to follow up.
     /// `waited`: the call waited this long for the user before it answered.
-    fn waiting_answer(&self, id: u64, waited: Option<Duration>) -> CallToolResult {
+    pub(crate) fn waiting_answer(&self, id: u64, waited: Option<Duration>) -> CallToolResult {
         self.waiting(id, waited, None)
     }
 
@@ -3214,6 +3438,12 @@ impl EbMcp {
     ) -> Value {
         let mut value = self.status_of(detail, full);
         let id = detail.record.proposal.id;
+        if self.nobody_can(id) {
+            value["niemand_kan_goedkeuren"] = match full {
+                false => json!(true),
+                true => json!(nobody_can_now(id, &detail.record.proposal.tool)),
+            };
+        }
         let can_ask = can_ask(context);
         if self
             .state
@@ -3233,6 +3463,16 @@ impl EbMcp {
             };
         }
         value
+    }
+
+    /// Whether this one waits for a yes that nobody can give any more (`Ways::nobody`). Where there is a window, or an app of the owner alone, it is given there.
+    fn nobody_can(&self, id: u64) -> bool {
+        if !self.state.headless() || self.state.asks_owner() {
+            return false;
+        }
+        let whole = self.state.approvals.whole(id);
+        let ways = crate::owner::shapes::Ways::of(&self.state);
+        whole.is_some_and(|whole| ways.nobody(&whole, self.state.also_in_gideon()))
     }
 
     /// Until when a proposal waits (`wacht_tot`), and what can end that sooner.
@@ -3774,7 +4014,7 @@ impl EbMcp {
     /// Whether the account allows this kind of change at this moment; otherwise the refusal.
     fn still_allowed(&self, run: &Run, kind: Kind) -> Result<(), String> {
         let had_yes = run.write.as_ref().is_some_and(|w| w.redo.is_some());
-        allowed_now(&self.state, run.account.id, kind, had_yes)
+        allowed_now(&self.state, run.account.id, &run.who(), kind, had_yes)
     }
 
     /// Why a change that was let go did not leave after all: the right went down before its turn. A tool that cannot tell would call
@@ -3824,8 +4064,9 @@ impl EbMcp {
                 }
                 Err(NotLeft::Stopped) => {
                     log::info!("proposal {id}: EB MCP was told to stop, so nothing left");
-                    run.kept_back(Unread::Stopped, STOPPED);
-                    return Err(Halt::Held(STOPPED.into()));
+                    let why = stopped_by(&self.state);
+                    run.kept_back(Unread::Stopped, why);
+                    return Err(Halt::Held(why.into()));
                 }
                 Err(NotLeft::Expired) => {
                     log::info!("proposal {id}: its yes was over before its turn, so nothing left");
@@ -3895,6 +4136,7 @@ impl EbMcp {
             let (state, account) = (self.state.clone(), run.account.id);
             let redo = run.write.as_ref().and_then(|w| w.redo.as_ref());
             let had_yes = redo.is_some();
+            let who = run.who();
             let proposal = redo.map(|redo| redo.job.proposal.id);
             Arc::new(move || {
                 #[cfg(test)]
@@ -3904,7 +4146,7 @@ impl EbMcp {
                 // Every request, and not only the first: a stop is to keep the second mail of twenty from going as well.
                 let over = |id| state.approvals.is_over(id);
                 let why = if stop.is_none() || state.stop_mark() != stop {
-                    Some((Unread::Stopped, STOPPED))
+                    Some((Unread::Stopped, stopped_by(&state)))
                 } else if first && proposal.is_some_and(over) {
                     Some((Unread::Expired, EXPIRED))
                 } else {
@@ -3916,12 +4158,10 @@ impl EbMcp {
                 }
                 // The right as well, of every request: the one before it can have taken minutes.
                 let Some(kind) = kind else { return Ok(()) };
-                let allowed = allowed_now(&state, account, kind, had_yes).map_err(|why| {
-                    if first {
-                        why
-                    } else {
-                        rest_not_allowed(&state, account, kind)
-                    }
+                let allowed = allowed_now(&state, account, &who, kind, had_yes);
+                let allowed = allowed.map_err(|why| match first {
+                    true => why,
+                    false => rest_not_allowed(&state, account, kind, &why),
                 });
                 *held.lock().unwrap_or_else(|e| e.into_inner()) = allowed.clone().err();
                 allowed
@@ -4057,7 +4297,10 @@ impl EbMcp {
     ) -> CallToolResult {
         let proposal = run.proposal();
         let now = now_ms();
-        let unclear = run.write.as_ref().is_some_and(|w| w.progress().unclear);
+        let (unclear, in_part) = run.write.as_ref().map_or((false, false), |write| {
+            let progress = write.progress();
+            (progress.unclear, progress.in_part)
+        });
         let answer = match result {
             Ok(data) => {
                 let mut value = json!({ "account": run.account.label, "administratie": run.account.administration, "gedaan": done, "data": data });
@@ -4069,17 +4312,22 @@ impl EbMcp {
                     .log
                     .finish_mcp(run.id, Outcome::Ok, Some(&value), None);
                 if let Some(id) = proposal {
+                    let (approvals, data) = (&self.state.approvals, &value["data"]);
+                    let part = missed(data)
+                        .or_else(|| not_sent_to_bank(data))
+                        .or_else(|| not_all_were_sent(data))
+                        .or_else(|| in_part::refused(data))
+                        .or_else(|| in_part::missing_file(data));
+                    // The tool says that it is done, and of a part of it that is not so, or nobody knows.
+                    let some =
+                        part.is_some() || unclear || in_part || afschrift::without_rules(data);
+                    let note = part.or_else(|| afschrift::missed(data));
+                    // Never without a word: who hears that it is not certain looks here for what.
+                    let note = note.or_else(|| some.then(|| in_part::SOMETHING.to_owned()));
                     match unknown {
-                        Some(note) => self.state.approvals.finish_unknown(id, &value, note, now),
-                        None => self.state.approvals.finish_noted(
-                            id,
-                            Ok(&value),
-                            missed(&value["data"])
-                                .or_else(|| afschrift::missed(&value["data"]))
-                                .or_else(|| not_sent_to_bank(&value["data"]))
-                                .or_else(|| not_all_were_sent(&value["data"])),
-                            now,
-                        ),
+                        Some(note) => approvals.finish_unknown(id, &value, note, now),
+                        None if some => approvals.finish_in_part(id, &value, note, now),
+                        None => approvals.finish_noted(id, Ok(&value), note, now),
                     }
                 }
                 CallToolResult::success(vec![ContentBlock::text(value.to_string())])
@@ -4623,7 +4871,7 @@ impl EbMcp {
             // As at the gate: with nothing sent yet that is how the change ends.
             let mut progress = run.write.as_ref().map(|write| write.progress());
             if progress.as_ref().is_some_and(|progress| progress.sent) {
-                return Err(rest_not_allowed(&self.state, run.account.id, kind));
+                return Err(rest_not_allowed(&self.state, run.account.id, kind, &why));
             }
             if let Some(progress) = &mut progress {
                 progress.held = Some(why.clone());
@@ -5366,14 +5614,28 @@ fn not_sent_to_bank(data: &Value) -> Option<String> {
         }
         _ => return None,
     };
-    Some(
-        match bank.get("voor_de_gebruiker").and_then(Value::as_str) {
-            Some(look) if !look.trim().is_empty() => format!("{lead}. {}", look.trim()),
-            _ => format!(
-                "{lead}. Bied het bestand uit je map zelf bij de bank aan; het hoeft niet opnieuw gemaakt te worden."
-            ),
-        },
-    )
+    let look = bank["voor_de_gebruiker"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty());
+    let missing = in_part::missing_file(data);
+    let next = match (look, missing) {
+        (Some(look), Some(missing)) => format!("{} {missing}", look.trim()),
+        (Some(look), None) => look.trim().to_owned(),
+        (None, Some(missing)) => missing,
+        (None, None)
+            if bank["uitkomst"] == "niet_verstuurd"
+                && data["pad"]
+                    .as_str()
+                    .is_some_and(|path| !path.trim().is_empty()) =>
+        {
+            "Bied het bestand uit je map zelf bij de bank aan. Je hoeft het niet opnieuw te maken."
+                .to_owned()
+        }
+        _ => {
+            "Kijk eerst in e-Boekhouden en bij de bank voordat je iets opnieuw probeert.".to_owned()
+        }
+    };
+    Some(format!("{lead}. {next}"))
 }
 
 /// Makes a folder for a download, on a server only in the folder it was given (`limit`).
@@ -5871,6 +6133,9 @@ fn proposal_status(detail: &approvals::Detail, full: bool) -> Value {
     if let Some(how) = &record.approved_in_chat {
         value["akkoord_in_de_chat"] = json!(how);
     }
+    if let Some(where_and_when) = in_gideon(record) {
+        value["akkoord_gegeven"] = json!(where_and_when);
+    }
     if full {
         value["regels"] = json!(record.proposal.lines);
         value["klaar_op"] = json!(detail.finished_at.and_then(local_time));
@@ -6149,6 +6414,7 @@ impl EbMcp {
             } else {
                 "in EB MCP: de gebruiker keurt goed in de app"
             },
+            "akkoord_ook": self.also_beside_a_question().then_some(ALSO_IN_GIDEON),
             "accounts": accounts,
             "let_op": if self.state.session_count() == 0 && self.state.headless() {
                 "Nog niemand ingelogd. Log een account in met de tool inloggen."
@@ -6344,6 +6610,9 @@ impl EbMcp {
             return refused(self.no_such(id));
         };
         if detail.record.status != approvals::Status::Waiting {
+            if in_gideon(&detail.record).is_some() {
+                return Ok(self.has_its_yes(&detail));
+            }
             return refused(format!(
                 "Voorstel {id} wacht niet op akkoord (status: {}); er is nu niets goedgekeurd.",
                 detail.record.status.dutch()
@@ -6356,9 +6625,13 @@ impl EbMcp {
             ));
         }
         // Its question went to the user himself: only his answer there counts, not what a client says he said.
+        let also = match self.state.also_in_gideon() {
+            true => " of in Gideon",
+            false => "",
+        };
         let by_question = || {
             format!(
-                "Voorstel {id} keurt de gebruiker goed in een vraag die je client toont, en alleen het antwoord daarop telt. Er is niets goedgekeurd. Leg de vraag voor met akkoord_opnieuw_vragen (voorstel_id {id})."
+                "Voorstel {id} keurt de gebruiker zelf goed, in een vraag die je client toont{also}, en wat jij namens de gebruiker doorgeeft telt niet. Er is niets goedgekeurd. Leg de vraag voor met akkoord_opnieuw_vragen (voorstel_id {id})."
             )
         };
         if self.state.approvals.by_question(id) {
@@ -6380,7 +6653,15 @@ impl EbMcp {
             .approve_in_chat(id, args.versie, Place::Chat, how, now)
         {
             Ok(()) => {}
-            Err(NotApproved::Gone) => return refused(gone_by_now(id)),
+            Err(NotApproved::Gone) => {
+                // The other yes can have been first by a moment.
+                let detail = self.state.approvals.get(id);
+                let gideon = detail.filter(|detail| in_gideon(&detail.record).is_some());
+                return Ok(match gideon {
+                    Some(detail) => self.has_its_yes(&detail),
+                    None => CallToolResult::error(vec![ContentBlock::text(gone_by_now(id))]),
+                });
+            }
             Err(NotApproved::ByQuestion) => return refused(by_question()),
             Err(NotApproved::Changed(is_now)) => {
                 return refused(format!(
@@ -9389,6 +9670,9 @@ const SERVER_APPROVAL_IN_CLIENT: &str = "AKKOORD GEEFT DE GEBRUIKER IN EEN VRAAG
      Jij kunt dat akkoord niet geven en er is geen tool voor. Kan je client zo'n vraag niet tonen, dan weigert de tool. \
      Zegt een tool dat de uitkomst onbekend is (een mail of bestand dat mogelijk al weg is), probeer het dan niet opnieuw maar laat de gebruiker eerst kijken.";
 
+/// Beside the question, while a yes in Gideon counts as well (`eb-mcp-server yes on`).
+const ALSO_IN_GIDEON: &str = "De gebruiker kan een voorstel dat wacht ook in Gideon goedkeuren, op de telefoon. Het eerste antwoord telt, en EB MCP trekt de vraag in de chat dan in.";
+
 /// The server with `--owner-approval`: the owner approves in his own app, and no word of a client or a chat counts.
 const SERVER_APPROVAL_OF_OWNER: &str = "AKKOORD GEEFT DE GEBRUIKER ZELF IN GIDEON, DE APP VAN DE GEBRUIKER, EN NERGENS ANDERS. \
      Een tool die iets wijzigt en akkoord vraagt, voert niets uit: hij antwoordt met status wacht en een voorstel_id, en het voorstel staat dan in Gideon. Zeg de gebruiker dat het daar wacht, en ga verder met ander werk. Is het antwoord daar ja, dan voert EB MCP de wijziging zelf uit; akkoord_status geeft later de uitkomst. \
@@ -9521,11 +9805,15 @@ impl ServerHandler for EbMcp {
         )
         .with_server_info(server_info());
         if self.state.headless() {
-            return config.with_instructions(server_instructions(
+            let mut says = server_instructions(
                 self.state.chat_approval(),
                 self.state.client_approval(),
                 self.state.asks_owner(),
-            ));
+            );
+            if self.also_beside_a_question() {
+                says = format!("{says} {ALSO_IN_GIDEON}");
+            }
+            return config.with_instructions(says);
         }
         config
             .with_instructions(format!(
@@ -9692,9 +9980,7 @@ mod tests {
         }
     }
 
-    /// A change that `approve` never let go is held back at the gate, whatever tool forgot to ask.
-    #[tokio::test]
-    async fn nothing_that_was_not_approved_passes_the_gate() {
+    fn write_run() -> (EbMcp, Run) {
         let state = Arc::new(crate::state::testing::state_with(
             Arc::default(),
             "http://127.0.0.1:9/v1/api/",
@@ -9711,13 +9997,13 @@ mod tests {
                 rights: Rights::AUTO,
             })
             .unwrap();
-        let mcp = EbMcp::new(state.clone());
-        let mut run = Run {
+        let mcp = EbMcp::new(state);
+        let run = Run {
             id: 1,
             client: "Claude".into(),
             can_ask: false,
             conversation: None,
-            account: account.clone(),
+            account,
             write: Some(WriteRun {
                 args: Value::Null,
                 raw: Value::Null,
@@ -9737,6 +10023,62 @@ mod tests {
                 statement: Mutex::default(),
             }),
         };
+        (mcp, run)
+    }
+
+    /// The tool can return success for the main change even when it leaves out the result of a step.
+    pub(super) async fn part_of_a_change(tool: &str, came: Option<Came>, data: Value, note: &str) {
+        let (mcp, run) = write_run();
+        let built = Built {
+            title: "Wijziging".words(),
+            lines: Vec::new(),
+            body: json!({}),
+        };
+        assert!(mcp.approve(&run, tool, &built, false).await.is_ok());
+        let id = run.proposal().unwrap();
+        if let Some(came) = came {
+            let _ = run.came(came);
+        }
+        mcp.end_write(&run, tool, "Gedaan", Ok(data));
+        let approvals = &mcp.state.approvals;
+        let detail = approvals.get(id).unwrap();
+        assert_eq!(detail.record.status, approvals::Status::Done);
+        assert_eq!(
+            crate::owner::tries::how_it_stands(approvals, id),
+            crate::yes::Ended::NOT_KNOWN
+        );
+        assert_eq!(detail.record.note.as_deref(), Some(note));
+    }
+
+    #[tokio::test]
+    async fn a_lost_step_stays_uncertain_when_the_tool_reports_success() {
+        let lost = Came::NotKnown("Geen antwoord".into());
+        part_of_a_change(
+            "mutatie_toevoegen",
+            Some(lost),
+            json!({}),
+            in_part::SOMETHING,
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_partial_answer_counts_even_when_the_tool_omits_the_errors() {
+        let part = Came::Done(json!({"successIds": ["F1"], "errorIds": [{"factuur": "F2"}]}));
+        part_of_a_change(
+            "openpost_afboeken",
+            Some(part),
+            json!({"afgeboekt": ["F1"]}),
+            in_part::SOMETHING,
+        )
+        .await;
+    }
+
+    /// A change that `approve` never let go is held back at the gate, whatever tool forgot to ask.
+    #[tokio::test]
+    async fn nothing_that_was_not_approved_passes_the_gate() {
+        let (mcp, mut run) = write_run();
+        let (state, account) = (&mcp.state, run.account.clone());
         let Err(Halt::Error(why)) = mcp.change(&run, "POST", "mutatie", None).await else {
             panic!("it went through");
         };
@@ -9756,6 +10098,7 @@ mod tests {
                 statement: None,
                 log_id: None,
                 turn: approvals::Turn::Yes(3),
+                identity: crate::proposals::identity(&account),
             },
             sent: Default::default(),
             report: Mutex::default(),
@@ -10460,8 +10803,11 @@ mod tests {
             ),
             None
         );
+        let unsaved =
+            not_sent_to_bank(&json!({"naar_bank": {"uitkomst": "niet_verstuurd"}})).unwrap();
+        assert!(!unsaved.contains("uit je map"), "{unsaved}");
         let not_sent = not_sent_to_bank(
-            &json!({"naar_bank": {"uitkomst": "niet_verstuurd", "let_op": "voor de client"}}),
+            &json!({"pad": "betaling.xml", "naar_bank": {"uitkomst": "niet_verstuurd", "let_op": "voor de client"}}),
         )
         .unwrap();
         assert!(

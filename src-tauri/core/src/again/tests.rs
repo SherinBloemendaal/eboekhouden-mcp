@@ -58,6 +58,8 @@ mod twice;
 mod always;
 /// Taking a company away in Gideon.
 mod away;
+/// The yes in Gideon beside the question in the chat.
+mod beside;
 /// The cards in the chat, as an app gets them.
 mod cards;
 /// When the ten seconds after a yes begin.
@@ -83,6 +85,8 @@ mod socket;
 mod starts;
 /// The total of an invoice that has none itself.
 mod total;
+/// A server to try that with, by hand.
+mod trial;
 /// Each way of a yes is for the version that was shown.
 mod which;
 /// The yes of the owner over that socket, and the stop.
@@ -104,6 +108,8 @@ struct Fake {
     from: Arc<Mutex<Vec<From>>>,
     url: String,
     http: reqwest::Client,
+    /// Of the MCP server.
+    token: String,
 }
 
 fn input(rights: Rights) -> AccountInput {
@@ -368,6 +374,7 @@ impl Fake {
             from,
             url: String::new(),
             http: reqwest::Client::new(),
+            token: TOKEN.to_owned(),
         }
     }
 
@@ -385,7 +392,7 @@ impl Fake {
         );
         let mcp = crate::mcp::router_with(
             self.state.clone(),
-            Arc::new(RwLock::new(TOKEN.to_owned())),
+            Arc::new(RwLock::new(self.token.clone())),
             &["127.0.0.1".to_owned()],
             server,
         );
@@ -440,7 +447,7 @@ impl Fake {
         let mut request = self
             .http
             .post(&self.url)
-            .bearer_auth(TOKEN)
+            .bearer_auth(&self.token)
             .header("accept", "application/json, text/event-stream")
             .header("mcp-protocol-version", "2025-06-18")
             .json(&body);

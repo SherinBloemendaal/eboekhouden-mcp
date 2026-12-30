@@ -252,15 +252,15 @@ in, too busy, no answer.
 
 ### A yes from Gideon, and the stop
 
-The owner can say yes on his phone (`core/src/yes.rs`, `owner/booking.rs`), by the form every server shares (`contract/yes` in gideon-app). **It is off in this version**: a program of root says whether a yes is his, the server is started without one, and every `confirm` answers `confirm_off`.
+The owner can say yes on his phone (`core/src/yes.rs`, `owner/booking.rs`), by the form every server shares (`contract/yes` in gideon-app). **It is off until `eb-mcp-server yes on`**: until then a yes to what waits answers `confirm_off`. A program of root says whether a yes is his. The question in the chat stays beside it, and the first of the two counts: a yes takes the proposal out of what waits under one lock. [OWNER.md](OWNER.md) has the rest.
 
 - It is one yes to at most ten proposals, each held against what was signed under the lock of the queue: its words, its warnings, its file, and a mark over what it is run with again. One that is another by then is left out, and the others go.
 - From there on it is the road of every yes. Nothing is sent by that code: the tool runs again, and only the same goes out.
 - It is good for five minutes. The gate asks that at the last moment (`NotLeft::Expired`), so one that waits too long for its turn does not leave.
 - That a yes is carried out is on the disk before anything can leave (`yeses.json`), and how it ended after it. When the program stops in between, what became of each booking is told from the history at the next start. Nothing is tried again.
 
-**A stop holds for everything that leaves** (`POST /stop` in Gideon). The gate asks for it under the lock of the queue, and each request asks once more when its turn has come: a yes in a window, a question or the chat, a change without a yes, and the second mail of twenty. **No yes outlives a stop**, also not when that is over: each keeps the mark of the last stop there was when it
-was given. A stop is in `stopped.json`, on the disk before it is answered. One that cannot be read counts as a stop, and only `eb-mcp-server resume` ends that.
+**A stop holds for everything that leaves** (`POST /stop` in Gideon, always taken). The gate asks for it under the lock of the queue, and each request asks once more when its turn has come: a yes in a window, a question or the chat, a change without a yes, and the second mail of twenty. **No yes outlives a stop**, also not when that is over: each keeps the mark of the last stop there was when it
+was given. A stop is in `stopped.json`, on the disk before it is answered. One that could not be written down holds as long as the server runs, and is tried again each minute. A yes on the phone ends it, whether `yes on` is or not. One that cannot be read counts as a stop, and only `eb-mcp-server resume` ends that, as it does where the program that checks a yes is not there.
 
 ### Looking changes nothing
 
@@ -367,7 +367,7 @@ written does not go up, and a change whose leaving cannot be written, in both fi
 | Killed while a file was written | The new one is half there under another name; the whole one is in its place and counts. The half one is removed at the start, as are the bytes of a proposal that did not come to be |
 | A file is damaged, or in a format this version does not know | It is not run and set aside. A change that was sent is known by its other file. Otherwise nobody can say how far it was, so it is `onbekend`; when the history does not have it either, its number says that EB MCP cannot read it any more. **Then the same change is not known again**: when both files of a change that was sent are damaged and the history was not written yet, the same call goes out once more on an account that needs no approval. That takes two damaged files in the seconds before the history is written |
 | A file says that it ended and that it waits, or has a version no proposal can have | The same as a damaged one |
-| A proposal another version of the program made, in the format this one knows | It lapses when that one showed the words in another way (`approvals::WORDS`). Otherwise it waits. After a yes its tool runs again and is compared, so when this version makes something else of it, or cannot make it, nothing is sent and it says so |
+| A proposal another version of the program made, in the format this one knows | It lapses when that one showed the words in another way (`approvals::WORDS`). On the server, a waiting proposal also lapses if it lacks the `effectiveLogin` mark. Older versions could record the username in the account list even when the server signed in under a different name. Otherwise it waits. After a yes its tool runs again and is compared, so when this version makes something else of it, or cannot make it, nothing is sent and it says so |
 | `proposals` is a link, or was there already | A link is refused, and the program does not start. In a folder that was there, only files with a name this program gives (`proposal-12.json`) are read, closed to others or removed: `2024.json` is somebody else's. A number more than a million past the last one of the history is not of this program either, and is left where it is |
 
 At the start the account list and the settings count as they are then: a right that is off or an account that is gone refuses what waited
