@@ -5158,8 +5158,8 @@ fn what_changes(changed: &[(&'static str, String, String)], relatie: &Value) -> 
     let (_, first) = all.first()?;
     Some(match all.len() - 1 {
         0 => first.clone(),
-        1 => format!("{first} en 1 andere wijziging"),
-        more => format!("{first} en {more} andere wijzigingen"),
+        1 => format!("{first} (en 1 andere wijziging)"),
+        more => format!("{first} (en {more} andere wijzigingen)"),
     })
 }
 
@@ -9583,7 +9583,7 @@ mod tests {
             (vec![("iban", "")], "IBAN weggehaald"),
             (
                 vec![("bedrijf", "De Es"), iban],
-                "Nieuw IBAN, eindigt op 4300 en 1 andere wijziging",
+                "Nieuw IBAN, eindigt op 4300 (en 1 andere wijziging)",
             ),
             (
                 vec![
@@ -9591,7 +9591,7 @@ mod tests {
                     ("plaats", "Groningen"),
                     ("bedrijf", "De Es"),
                 ],
-                "Nieuwe naam en 2 andere wijzigingen",
+                "Nieuwe naam (en 2 andere wijzigingen)",
             ),
             (
                 vec![
@@ -9604,7 +9604,7 @@ mod tests {
             (vec![("adres", ""), ("plaats", "")], "Adres weggehaald"),
             (
                 vec![("email", ""), ("bp", "P")],
-                "E-mailadres weggehaald en 1 andere wijziging",
+                "E-mailadres weggehaald (en 1 andere wijziging)",
             ),
         ] {
             let changed: Vec<_> = changed
@@ -9649,12 +9649,12 @@ mod tests {
         assert_eq!(says(&[same]), "IBAN anders geschreven");
         assert_eq!(
             says(&[same, ("bedrijf", "De Eik", "De Es")]),
-            "Nieuwe naam en 1 andere wijziging"
+            "Nieuwe naam (en 1 andere wijziging)"
         );
         // The IBAN is the first of the fields, and the BIC is what is really another.
         assert_eq!(
             says(&[same, ("bic", "ABNANL2A", "INGBNL2A")]),
-            "Nieuw BIC en 1 andere wijziging"
+            "Nieuw BIC (en 1 andere wijziging)"
         );
         assert_eq!(
             says(&[("btwNr", "NL001234567B01", "NL 0012.34.567 B01")]),

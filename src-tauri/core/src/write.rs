@@ -1543,12 +1543,7 @@ pub fn booking_facts(body: &Value, books: &Books, bankregel: Option<&Bankregel>)
     } else {
         vat.and_then(|vat| sum.checked_add(vat))
     };
-    let mut paid: Vec<&facts::Relation> = Vec::new();
-    for payment in &payments {
-        if !paid.iter().any(|r| r.id == payment.relation.id) {
-            paid.push(&payment.relation);
-        }
-    }
+    let paid = paid_by(&payments);
     let relation = match paid[..] {
         [] => mutatie["relatieId"].as_u64().map(|id| books.relation(id)),
         [one] => Some(one.clone()),
@@ -1565,41 +1560,10 @@ pub fn booking_facts(body: &Value, books: &Books, bankregel: Option<&Bankregel>)
         }),
         None => None,
     };
-    // Two relations can have one name, and that is one name to who reads it: each payment says whose it is. One without a name can be
-    // anybody, so it counts by itself: above ten nobody looked them up, and one that may not be read has none.
-    let mut names: Vec<&str> = Vec::new();
-    for name in paid.iter().filter_map(|one| one.name.as_deref()) {
-        if !names.contains(&name) {
-            names.push(name);
-        }
-    }
-    let nameless = paid.iter().filter(|one| one.name.is_none()).count();
-    // One invoice can be paid in parts. Of two without a number nobody knows whether they are one.
-    let mut invoices: Vec<(u64, Option<&str>)> = Vec::new();
-    for one in &payments {
-        let this = (one.relation.id, one.invoice.as_deref());
-        if this.1.is_none() || !invoices.contains(&this) {
-            invoices.push(this);
-        }
-    }
-    // Below zero the money goes the other way, or it is a credit note: then only e-Boekhouden's own word is true.
-    let goes_back = payments.iter().any(|one| one.amount.0 < 0);
-    let what = match soort {
-        _ if goes_back => soort.naam().to_owned(),
-        Soort::FactuurbetalingVerstuurd if invoices.len() > 1 => {
-            format!("{} betaalde facturen", invoices.len())
-        }
-        Soort::FactuurbetalingOntvangen if paid.len() > 1 => {
-            format!("Betaling van {} klanten", paid.len())
-        }
-        _ => soort.in_a_list().to_owned(),
-    };
+    let words = words_of_payment(soort, &payments);
     let about = match (&relation, &paid[..]) {
         (Some(relation), _) => relation.name.clone(),
-        (None, [_, ..]) => names.first().map(|name| match names.len() - 1 + nameless {
-            0 => (*name).to_owned(),
-            more => format!("{name} en {more} andere"),
-        }),
+        (None, [_, ..]) => words.about,
         (None, []) => bank
             .as_ref()
             .map(|bank| bank.text.clone())
@@ -1608,7 +1572,7 @@ pub fn booking_facts(body: &Value, books: &Books, bankregel: Option<&Bankregel>)
     };
     Some(Facts {
         about,
-        what: Some(what),
+        what: Some(words.what),
         total: total.map(Cents),
         booking: Some(facts::Booking {
             day: dashed(date_of(&mutatie["datum"])?),
@@ -1627,6 +1591,93 @@ pub fn booking_facts(body: &Value, books: &Books, bankregel: Option<&Bankregel>)
         }),
         mail: None,
     })
+}
+
+/// Each relation that something is paid for, once.
+fn paid_by(payments: &[facts::Payment]) -> Vec<&facts::Relation> {
+    let mut paid: Vec<&facts::Relation> = Vec::new();
+    for payment in payments {
+        if !paid.iter().any(|r| r.id == payment.relation.id) {
+            paid.push(&payment.relation);
+        }
+    }
+    paid
+}
+
+/// What a booking is called in a list. `about` is for one that pays for more than one relation: with one it is the name of that one.
+struct Called {
+    about: Option<String>,
+    what: String,
+}
+
+fn words_of_payment(soort: Soort, payments: &[facts::Payment]) -> Called {
+    let paid = paid_by(payments);
+    let names: std::collections::BTreeSet<&str> =
+        paid.iter().filter_map(|one| one.name.as_deref()).collect();
+    let nameless = paid.iter().any(|one| one.name.is_none());
+    // The first that has a name: above ten nobody looked them up, and one that may not be read has none. That two have one name is said:
+    // somebody can choose a name that looks like one that is known.
+    let about = paid.iter().find_map(|one| one.name.as_ref()).map(|name| {
+        if names.len() == 1 && !nameless {
+            format!("{name}, {} relaties", paid.len())
+        } else {
+            format!("{name} en {} andere", paid.len() - 1)
+        }
+    });
+    // One invoice can be paid in parts. Of two without a number nobody knows whether they are one.
+    let mut invoices: Vec<(u64, Option<String>)> = Vec::new();
+    for one in payments {
+        let number = one.invoice.as_ref();
+        let this = (
+            one.relation.id,
+            number.map(|number| number.trim().to_uppercase()),
+        );
+        if this.1.is_none() || !invoices.contains(&this) {
+            invoices.push(this);
+        }
+    }
+    let what = match soort {
+        // Below zero the money goes the other way, or it is a credit note: then only e-Boekhouden's own word is true.
+        _ if payments.iter().any(|one| one.amount.0 < 0) => soort.naam().to_owned(),
+        Soort::FactuurbetalingVerstuurd if invoices.len() > 1 => {
+            format!("{} betaalde facturen", invoices.len())
+        }
+        Soort::FactuurbetalingOntvangen if paid.len() > 1 => {
+            format!("Betaling van {} klanten", paid.len())
+        }
+        _ => soort.in_a_list().to_owned(),
+    };
+    Called { about, what }
+}
+
+/// The facts of a proposal that waits from 0.17.0 or before, with the words that this very payment has now: only where they are to the
+/// letter what it was called then, by the request and the payments beside them. **Any other word stays,** and is a difference: a screen
+/// reads by them what would happen.
+pub fn in_words_of_now(was: &Facts, now: &Facts, body: &Value) -> Facts {
+    let mut was = was.clone();
+    let soort = body["mutatie"]["soort"].as_u64().and_then(Soort::from_nr);
+    let (Some(soort), Some(booking)) = (soort, now.booking.as_ref()) else {
+        return was;
+    };
+    if booking.payments.is_empty() {
+        return was;
+    }
+    let paid = paid_by(&booking.payments);
+    if let [first, rest @ ..] = &paid[..]
+        && !rest.is_empty()
+    {
+        let then = first.name.as_ref();
+        let then = then.map(|name| format!("{name} en {} andere", rest.len()));
+        if was.about == then {
+            was.about.clone_from(&now.about);
+        }
+    }
+    // One that changes a mutation is called by its number, then as now.
+    let is_new = now.what == Some(words_of_payment(soort, &booking.payments).what);
+    if is_new && was.what.as_deref() == Some(soort.naam()) {
+        was.what.clone_from(&now.what);
+    }
+    was
 }
 
 /// `Once::what` of a bank line.

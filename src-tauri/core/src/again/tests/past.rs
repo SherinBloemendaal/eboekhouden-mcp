@@ -210,14 +210,45 @@ async fn an_earlier_payment_is_called_what_this_one_is() {
     let id = fake.talk().await.call("mutatie_toevoegen", call).await.id();
     fake.answer(
         "GET mutatie/gridtable",
-        mutations(&[("2026-11-30", 880, 4, 964.12)]),
+        mutations(&[
+            ("2026-11-30", 880, 4, 964.12),
+            ("2026-11-20", 871, 4, -20.0),
+            ("2026-11-10", 860, 4, 90.0),
+        ]),
     );
-    fake.answer("GET mutatie/nr/880/model", booked_on(&[16]));
+    for number in [880, 871] {
+        fake.answer(&format!("GET mutatie/nr/{number}/model"), booked_on(&[16]));
+    }
+    // A credit note goes off this one.
+    fake.answer(
+        "GET mutatie/nr/860/model",
+        json!({"mutatie": {"soort": 4}, "mutatieRegels": [{"tegenRekening": 16, "btwCode": "GEEN", "bedrag": 100.0}, {"tegenRekening": 16, "btwCode": "GEEN", "bedrag": -10.0}]}),
+    );
     let open = Open::new(fake).await;
     let looked = open.looked(id).await;
     assert_eq!(looked["what"], "2 betaalde facturen");
-    assert_eq!(looked["before"]["last"][0]["mutation"], 880);
-    assert_eq!(looked["before"]["last"][0]["what"], looked["what"]);
+    let said = |looked: &Value| -> Vec<Value> {
+        let last = looked["before"]["last"].as_array().unwrap();
+        last.iter().map(|one| one["what"].clone()).collect()
+    };
+    let back = json!("Factuurbetaling verstuurd");
+    assert_eq!(
+        said(&looked),
+        [looked["what"].clone(), back.clone(), back.clone()]
+    );
+    // And beside money that comes back those are of its kind, and the first is not.
+    let call = json!({
+        "soort": "factuurbetaling_verstuurd", "datum": "2026-12-22", "rekening": "1010",
+        "betalingen": [{"relatie_id": 812, "factuur": "HE-26-4400", "bedrag": -5}]
+    });
+    let talk = open.fake.talk().await;
+    let id = talk.call("mutatie_toevoegen", call).await.id();
+    let looked = open.looked(id).await;
+    assert_eq!(looked["what"], back);
+    assert_eq!(
+        said(&looked),
+        [json!("Betaalde factuur"), back.clone(), back]
+    );
 }
 
 /// Beside a change of a mutation, which is called by its number, each has the word of its own.

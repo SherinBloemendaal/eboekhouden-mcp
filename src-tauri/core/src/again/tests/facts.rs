@@ -291,7 +291,7 @@ async fn a_name_that_is_there_twice_is_named_once() {
             "factuurbetaling_verstuurd",
             900,
             "Houthandel De Eik",
-            "Houthandel De Eik",
+            "Houthandel De Eik, 2 relaties",
             "2 betaalde facturen",
         ),
         (
@@ -351,7 +351,7 @@ async fn a_payment_says_nothing_of_how_many_that_is_not_so() {
         (
             received,
             vec![paid(812, "F1", 10.0), paid(900, "F2", 5.0)],
-            Some("Houthandel De Eik"),
+            Some("Houthandel De Eik, 2 relaties"),
             "Betaling van 2 klanten",
         ),
         (
@@ -367,14 +367,14 @@ async fn a_payment_says_nothing_of_how_many_that_is_not_so() {
         // In two parts it is one invoice, and with the same number at another relatie it is not.
         (
             sent,
-            vec![paid(812, "F1", 10.0), paid(812, "F1", 5.0)],
+            vec![paid(812, "F1", 10.0), paid(812, "f1 ", 5.0)],
             Some("Houthandel De Eik"),
             "Betaalde factuur",
         ),
         (
             sent,
             vec![paid(812, "F1", 10.0), paid(900, "F1", 5.0)],
-            Some("Houthandel De Eik"),
+            Some("Houthandel De Eik, 2 relaties"),
             "2 betaalde facturen",
         ),
         // It comes back, or a credit note goes off it.
@@ -393,7 +393,7 @@ async fn a_payment_says_nothing_of_how_many_that_is_not_so() {
         (
             received,
             vec![paid(812, "F1", 10.0), paid(900, "C1", -5.0)],
-            Some("Houthandel De Eik"),
+            Some("Houthandel De Eik, 2 relaties"),
             "Factuurbetaling ontvangen",
         ),
     ] {
@@ -1040,21 +1040,19 @@ async fn facts_that_differ_are_another_version() {
     assert!(super::super::differs(&none, &shown(100)).is_empty());
 }
 
-/// A proposal that waits from before another version says it in other words is the same one: its lines, its amounts and whose they are
-/// say whether something changed.
+/// Of a payment that 0.17.0 kept only the words are equal that it had for that very one. One that changes a mutation is called by its
+/// number, then as now, so the kind of a payment is no word for it.
 #[tokio::test]
-async fn other_words_for_the_same_facts_are_no_other_version() {
-    let shown = |about: &str, what: &str, relation: &str, total: i64| crate::approvals::Shown {
+async fn only_the_words_of_before_for_this_very_payment_are_equal() {
+    let shown = |about: &str, what: &str, other: &str| crate::approvals::Shown {
+        body: json!({"mutatie": {"soort": 4}}),
         facts: Some(crate::facts::Facts {
             about: Some(about.into()),
             what: Some(what.into()),
-            total: Some(crate::facts::Cents(total)),
+            total: Some(crate::facts::Cents(200)),
             mail: None,
             booking: Some(crate::facts::Booking {
-                relation: Some(crate::facts::Relation {
-                    id: 812,
-                    name: Some(relation.into()),
-                }),
+                relation: None,
                 day: "2026-12-22".into(),
                 term_days: None,
                 invoice: None,
@@ -1065,26 +1063,43 @@ async fn other_words_for_the_same_facts_are_no_other_version() {
                 text: None,
                 with_vat: true,
                 lines: Vec::new(),
-                payments: Vec::new(),
+                payments: [(812, "De Eik"), (900, other)]
+                    .map(|(id, name)| crate::facts::Payment {
+                        relation: crate::facts::Relation {
+                            id,
+                            name: Some(name.into()),
+                        },
+                        invoice: Some("HE-1".into()),
+                        amount: crate::facts::Cents(100),
+                    })
+                    .into(),
                 vat: None,
                 bank: None,
             }),
         }),
         ..Default::default()
     };
-    let before = shown(
-        "De Eik en 1 andere",
+    let (then, now) = ("De Eik en 1 andere", "De Eik, 2 relaties");
+    let (sent, two, change) = (
         "Factuurbetaling verstuurd",
-        "De Eik",
-        100,
+        "2 betaalde facturen",
+        "Mutatie 3908 wijzigen",
     );
-    let now = shown("De Eik", "Betaalde factuur", "De Eik", 100);
-    assert!(super::super::differs(&before, &now).is_empty());
-    for other in [
-        shown("De Eik", "Betaalde factuur", "De Eik", 200),
-        shown("De Eik", "Betaalde factuur", "De Es", 100),
+    for (was, is, found) in [
+        (shown(then, sent, "De Eik"), shown(now, two, "De Eik"), 0),
+        (
+            shown(then, change, "De Eik"),
+            shown(now, change, "De Eik"),
+            0,
+        ),
+        (shown(then, sent, "De Eik"), shown(now, change, "De Eik"), 1),
+        (shown(then, change, "De Eik"), shown(now, two, "De Eik"), 1),
+        (shown("De Es", sent, "De Eik"), shown(now, two, "De Eik"), 1),
+        // Whose they are and what they come to say whether something changed.
+        (shown(then, sent, "De Es"), shown(now, two, "De Eik"), 1),
     ] {
-        assert_eq!(super::super::differs(&before, &other).len(), 1);
+        let differs = super::super::differs(&was, &is);
+        assert_eq!(differs.len(), found, "{differs:?}");
     }
 }
 

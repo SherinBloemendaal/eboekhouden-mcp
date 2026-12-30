@@ -100,8 +100,8 @@ A relatie is an id **and** a name: two can have the same name, and an agent can 
 
 **A tool hands them in** with `run.facts(..)` before `approve`, as it does with `run.attach` and `run.also`. `Built` stays as it is: its 109 places need
 nothing. `approve` puts them in `Shown`, so they are compared after the yes with everything else and stand in the file of the proposal. **What Gideon shows is
-therefore what is held against the second look,** but for `about` and `what`: those are words of ours for the rest, and a proposal that waits from
-before a version with other words is still the same one. Five places have to know it, and the compiler points out none of them:
+therefore what is held against the second look,** `about` and `what` too: somebody who says yes in a list goes by those. A payment that 0.17.0 kept
+has other words, and is still the same one: only where they are to the letter what that very payment was called then (`write::in_words_of_now`). Five places have to know it, and the compiler points out none of them:
 
 | `differs` | Names them, before it says that only the order is another |
 |---|---|
@@ -113,9 +113,9 @@ before a version with other words is still the same one. Five places have to kno
 `Known` does not count the facts. `Detail` keeps them for the history, and they go with the other contents after 90 days: `without_contents` names each field, so it has to be thought of.
 
 **Which tools.** `mutatie_toevoegen` and `mutatie_wijzigen` (a booking), `factuur_mailen` (a mail, with `totaal` of the invoice), `factuur_verwerken` (who and how much, from the row it
-reads already), `factuur_toevoegen`, `factuur_wijzigen` and `factuur_crediteren` (who), and `relatie_wijzigen` (who, and in `what` what changes of it: "Nieuw IBAN, eindigt op 0002"). Everything else keeps its words.
+reads already), `factuur_toevoegen`, `factuur_wijzigen` and `factuur_crediteren` (who), and `relatie_wijzigen` (who, and in `what` what changes of it: "Nieuw IBAN, eindigt op 0002 (en 1 andere wijziging)"). Everything else keeps its words.
 **`what` of a payment** is "Betaalde factuur" or "Betaling van een klant", and says how many when there are more (`Soort::in_a_list`): the word of e-Boekhouden, "Factuurbetaling verstuurd", sounds
-as if money goes out by the yes. It stays in the words of the proposal. **It counts relaties and invoices,** not names and not rows: above ten relaties nobody looks up who they are, and one invoice can be paid in parts. **As soon as one amount is below zero it is the word of e-Boekhouden after all:** then money comes back, or a credit note goes off it. In `about` a name that two relaties have stands once, and one without a name counts by itself; each payment has its own relatie, with its number. `for_good` follows from the kind: everything but `change`.
+as if money goes out by the yes. It stays in the words of the proposal. **It counts relaties and invoices,** not names and not rows: above ten relaties nobody looks up who they are, and one invoice can be paid in parts. **As soon as one amount is below zero it is the word of e-Boekhouden after all:** then money comes back, or a credit note goes off it. In `about` it says how many relaties there are, also when they have one name ("Houthandel De Eik, 2 relaties"): somebody can choose a name that looks like one that is known. Each payment has its own relatie, with its number. An invoice number is the same one in other capitals. `for_good` follows from the kind: everything but `change`.
 
 **The name of a relatie** is read (`GET relatie/{id}`) for each relatie in the request, and stands in the words as well: "812 «Houthandel De Eik»", since those are
 what the question in the client shows today.
@@ -196,7 +196,7 @@ what its line in the history says (`ended_at`, `settled_at`, `said`): for this o
 
 **How each proposal can be approved** (`ways`): the chat takes only adding and changing, for half an hour, and no more once a client put the question to the user. Empty for one that could not be made anew, that ended, and for all while the owner stopped it. One that became another waits as a new version, and takes a yes as any other.
 
-**What was booked before** (`owner/past.rs`): the last three of the same kind of that relation, read when the owner looks at a proposal and never else: one call for the list, one for each to know its ledger. It is in memory, in no yes and not in `shown`. **Each has the `what` of the proposal it stands beside** (`Pasts::of`), for they are of one kind, and Gideon names the kind of an earlier one only when that is another word: "Betaalde factuur" beside "2 betaalde facturen" would be another. Beside a change of a mutation, which is called by its number, each has the word of its own kind. Whatever is not sure is null: a page that is full, a call that failed, nobody signed in. `new` is true when
+**What was booked before** (`owner/past.rs`): the last three of the same kind of that relation, read when the owner looks at a proposal and never else: one call for the list, one for each to know its ledger. It is in memory, in no yes and not in `shown`. **Each has the `what` of the proposal it stands beside** (`Pasts::of`), when it is of the same kind, for Gideon names the kind of an earlier one only when that is another word: "Betaalde factuur" beside "2 betaalde facturen" would be another. Money that came back is another kind than money that went, and so is a payment with a credit note in it. Beside a change of a mutation, which is called by its number, each has the word of its own kind. Whatever is not sure is null: a page that is full, a call that failed, nobody signed in. `new` is true when
 the list is empty and says so: without a period e-Boekhouden gives the mutations of all years, also of one relation (seen in two administrations on 28 December 2026). As soon as a change of that company is sent, what said `new` goes until the next look: it can be the first mutation of that relation.
 
 **Where an answer was given** gets a field of its own in the record (`place`: `chat`, `gideon`, `window`), set by who gives it. Not guessed from the words.
