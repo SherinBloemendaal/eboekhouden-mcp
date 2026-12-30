@@ -63,6 +63,7 @@ impl Fake {
             from: self.from.clone(),
             url: String::new(),
             http: self.http.clone(),
+            token: self.token.clone(),
         }
         .serve(server)
         .await

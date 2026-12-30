@@ -137,7 +137,7 @@ impl Try {
 /// How a booking stands that a yes was given to, told from the history: for one nobody waited for.
 pub fn how_it_stands(approvals: &Approvals, id: u64) -> Ended {
     let detail = approvals.get(id);
-    // Part of it was carried out before it failed: that is not nothing.
+    // Part of it was carried out: that is not nothing, and not what the owner said yes to either.
     if detail.as_ref().is_some_and(|detail| detail.some_done) {
         return Ended::NOT_KNOWN;
     }

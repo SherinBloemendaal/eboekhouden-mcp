@@ -64,7 +64,13 @@ async fn does(open: &Open, word: &str) -> Result<&'static str, String> {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "by hand: it runs until a file `end` stands in its folder `do`"]
 async fn a_server_to_try_it_with() {
-    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let mut fake = Fake::new(Rights::ASK).await;
+    // It runs for hours, and the token of the tests can be read by everybody. It reads no file of who runs it either.
+    fake.token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    let files = fake.dir.join("files");
+    std::fs::create_dir(&files).unwrap();
+    crate::tools::limit_files_to(Some(files));
+    let fake = fake.serve(false).await;
     // The real gideon-yes, or one of the trial, when its path is given. Else each yes is good that has "good" for its signature.
     let program = std::env::var_os("EB_MCP_TRIAL_CHECKER").map(std::path::PathBuf::from);
     let checker = match program {

@@ -445,22 +445,149 @@ async fn one_that_changed_is_left_out() {
 /// What may have gone is not known, and nothing tries it again.
 #[tokio::test]
 async fn one_without_an_answer_is_not_known() {
-    let fake = Fake::new(Rights::ASK).await.serve(false).await;
-    let (first, second) = two(&fake).await;
-    let open = on(fake).await;
-    open.fake.answer("POST mutatie", json!({"__cut": true}));
-    let statement = open.ask(&[first, second]).await;
-    let said = open.confirm("/proposals", &statement).await.json();
-    assert_eq!(said["outcome"], "not_known");
-    let outcomes: Vec<&Value> = said["parts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|p| &p["outcome"])
-        .collect();
-    assert_eq!(outcomes, [&json!("not_known"), &json!("done")]);
-    assert_eq!(open.proposal(first).await["state"], "unknown");
-    assert_eq!(open.fake.sent().len(), 2);
+    // Also when it answers, in a form that nobody knows (`answer`).
+    for odd in [json!({"__cut": true}), json!({"iets": 1})] {
+        let fake = Fake::new(Rights::ASK).await.serve(false).await;
+        let (first, second) = two(&fake).await;
+        let open = on(fake).await;
+        open.fake.answer("POST mutatie", odd.clone());
+        let statement = open.ask(&[first, second]).await;
+        let said = open.confirm("/proposals", &statement).await.json();
+        assert_eq!(said["outcome"], "not_known", "{odd}");
+        let outcomes: Vec<&Value> = said["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| &p["outcome"])
+            .collect();
+        assert_eq!(outcomes, [&json!("not_known"), &json!("done")]);
+        assert_eq!(open.proposal(first).await["state"], "unknown");
+        assert_eq!(open.fake.sent().len(), 2);
+    }
+}
+
+/// The booking is there, and the file that was said yes to with it is not, or nobody knows. That is not what the owner signed, so it is not `done`, also after a
+/// restart. In the history it is a booking that was made, with a word on its file.
+#[tokio::test]
+async fn a_booking_without_its_file_is_not_done() {
+    let (upload, link) = ("POST folder/upload", "POST folderkoppel/koppel/item");
+    for (key, answer, outcome) in [
+        (upload, json!({}), "not_known"),
+        (upload, json!({"saved": false}), "not_known"),
+        (link, json!({"__cut": true}), "not_known"),
+        (link, json!(false), "not_known"),
+        (link, json!(true), "done"),
+    ] {
+        let fake = Fake::new(Rights::ASK).await.serve(false).await;
+        fake.answer(key, answer.clone());
+        let mut call = booking();
+        call["bijlage_base64"] = json!("JVBERi0xLjQ=");
+        call["bijlage_naam"] = json!("bon.pdf");
+        let id = fake.talk().await.call("mutatie_toevoegen", call).await.id();
+        let open = on(fake).await;
+        let statement = open.ask(&[id]).await;
+        let said = open.confirm("/proposals", &statement).await.json();
+        let part = json!({"id": id.to_string(), "outcome": outcome, "why": null});
+        assert_eq!(said["parts"][0], part, "{key} {answer}");
+        let one = open.proposal(id).await;
+        assert_eq!(one["state"], "done", "{key} {answer}");
+        let again = open.fake.killed_and_started().await;
+        let ended = crate::owner::tries::how_it_stands(&again.state.approvals, id);
+        let is_done = ended == crate::yes::Ended::DONE;
+        assert_eq!(is_done, outcome == "done", "{key} {answer}");
+        assert_eq!(is_done, ended != crate::yes::Ended::NOT_KNOWN);
+    }
+}
+
+/// e-Boekhouden does a part of what was asked and refuses the rest in words. The owner hears `not_known`, and in the history stands what was refused.
+#[tokio::test]
+async fn what_was_refused_in_part_is_not_done() {
+    let one = json!({"successIds": ["F001"], "errorIds": [{"factuur": "F002", "errorMessage": "Periode is afgesloten"}]});
+    let all = json!({"successIds": ["F001", "F002"], "errorIds": []});
+    let rules = |booked: u64, failed: u64| json!({"countImport": 2, "countMutatie": booked, "countErrors": failed});
+    let (posts, lines) = ("POST openpost/wegboeken", "POST import/verwerk");
+    for (key, answer, why) in [
+        (posts, one, Some("«F002»: «Periode is afgesloten»")),
+        (posts, all, None),
+        (lines, rules(1, 1), Some("Niet gelukt: 1")),
+        (lines, rules(1, 0), None),
+    ] {
+        let tool = match key == posts {
+            true => "openpost_afboeken",
+            false => "importregels_verwerken",
+        };
+        let (fake, mut call) = super::goes_out::example(tool, 0).await;
+        if key == posts {
+            let columns = [
+                "mutFactuur",
+                "relatieId",
+                "bedrijf",
+                "sBedrag",
+                "teOntvangen",
+                "sVervaldatum",
+            ];
+            let row =
+                |number: &str| json!([number, 7, "Bakkerij Jansen", 121.0, 121.0, "01-10-2026"]);
+            let both = json!([row("F001"), row("F002")]);
+            fake.answer("GET openpost/gridtable/openpost", grid(&columns, both));
+            let second = json!({"factuur": "F002", "relatie_id": 7});
+            call["posten"].as_array_mut().unwrap().push(second);
+        }
+        fake.answer(key, answer.clone());
+        let said = fake.talk().await.call(tool, call).await;
+        assert!(!said.error, "{}", said.text);
+        let id = said.id();
+        let open = on(fake).await;
+        let statement = open.ask(&[id]).await;
+        let said = open.confirm("/proposals", &statement).await.json();
+        let outcome = if why.is_some() { "not_known" } else { "done" };
+        assert_eq!(said["parts"][0]["outcome"], outcome, "{answer}: {said}");
+        let record = open.fake.state.approvals.get(id).unwrap().record;
+        assert_eq!(record.status, Status::Done);
+        match why {
+            Some(why) => assert!(record.note.unwrap().contains(why), "{answer}"),
+            None => assert_eq!(record.note, None, "{answer}"),
+        }
+    }
+}
+
+/// Reminders that went to one and not to the other: that is not what was said yes to.
+#[tokio::test]
+async fn reminders_that_did_not_reach_all_are_not_done() {
+    let columns = [
+        "mutFactuur",
+        "relatieId",
+        "bedrijf",
+        "sBedrag",
+        "teOntvangen",
+        "sVervaldatum",
+    ];
+    let both = json!([
+        ["F001", 7, "Bakkerij Jansen", 121.0, 121.0, "01-10-2026"],
+        ["F002", 8, "Molen De Hoop", 121.0, 121.0, "01-10-2026"]
+    ]);
+    let hoop = json!({"id": 8, "bedrijf": "Molen De Hoop", "email": "info@hoop.example"});
+    for (without, outcome) in [(0, "done"), (1, "not_known")] {
+        let fake = super::reminder::with_reminders(&["F001"]).await;
+        fake.answer(
+            "GET openpost/gridtable/openpost",
+            grid(&columns, both.clone()),
+        );
+        fake.answer("GET relatie/8", hoop.clone());
+        fake.answer(
+            "POST OpenPost/aanmaning",
+            json!({"sendEmails": 2 - without, "noEmail": without}),
+        );
+        let call = json!({"posten": [{"factuur": "F001", "relatie_id": 7}, {"factuur": "F002", "relatie_id": 8}]});
+        let id = fake.talk().await.call("aanmaning_versturen", call).await;
+        let id = id.id();
+        let open = on(fake).await;
+        let statement = open.ask(&[id]).await;
+        let said = open.confirm("/proposals", &statement).await.json();
+        assert_eq!(said["parts"][0]["outcome"], outcome, "{said}");
+        assert_eq!(open.proposal(id).await["state"], "done");
+        assert_eq!(open.fake.sent().len(), 1);
+    }
 }
 
 /// One yes to a payment and its invoice, the payment asked first. When the invoice does not become a booking the payment did not go

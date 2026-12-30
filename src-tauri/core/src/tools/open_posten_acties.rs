@@ -974,10 +974,13 @@ impl EbMcp {
                         Err(e) => done["let_op"] = json!(format!("e-Boekhouden maakte het bestand, maar het is niet op te slaan in {}: {e}. {manual}", dir.display())),
                     }
                 }
-                _ => done["let_op"] = json!(format!(
+                _ => {
+                    done["nagekeken"] = json!(false);
+                    done["let_op"] = json!(format!(
                     "e-Boekhouden maakte het bestand, maar EB MCP kon het niet ophalen ({}). {manual}",
                     call.error.unwrap_or_else(|| format!("status {}", call.status))
-                )),
+                    ));
+                }
             }
             if args.naar_bank.unwrap_or(false) && !checked {
                 done["naar_bank"] = json!({

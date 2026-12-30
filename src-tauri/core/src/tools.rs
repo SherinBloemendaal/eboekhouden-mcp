@@ -44,6 +44,7 @@ use crate::write::{self, Books, Built, Gezien};
 mod afschrift;
 mod artikelen;
 mod btw_aangifte;
+mod in_part;
 mod inrichting;
 mod kaarten;
 mod mijn_gegevens;
@@ -1071,6 +1072,8 @@ struct Progress {
     last_left: bool,
     /// A request went out and no clear answer came: nobody knows whether it was carried out.
     unclear: bool,
+    /// It was done, and a part of what was asked was refused (`answer::in_part`).
+    in_part: bool,
     /// The bank line this change would book is not among the unprocessed ones.
     line_gone: bool,
     /// It asks, whatever the account allows (`Run::always_asks`).
@@ -1222,7 +1225,12 @@ impl Run {
     /// The one way from an answer of e-Boekhouden to a tool: only what is known to be done gets there as an answer (answer.rs).
     fn came(&self, came: Came) -> Result<Value, Halt> {
         match came {
-            Came::Done(answer) => Ok(answer),
+            Came::Done(answer) => {
+                if let Some(write) = &self.write {
+                    write.progress().in_part |= crate::answer::in_part(&answer);
+                }
+                Ok(answer)
+            }
             Came::Refused(why) => Err(self.said_no(why)),
             Came::NotKnown(why) => Err(self.nobody_knows(why)),
         }
@@ -1723,6 +1731,13 @@ fn gone_by_now(id: u64) -> String {
 fn too_long_here(id: u64) -> String {
     format!(
         "Dit is te veel om in een vraag te laten zien, dus hier is niets gevraagd en er is niets gewijzigd. De gebruiker kan het in Gideon bekijken en daar goedkeuren, op de telefoon: zeg dat. Het blijft wachten tot het moment in wacht_tot. Doe deze aanroep niet opnieuw. Vraag de uitkomst later op met akkoord_status (voorstel_id {id}), of trek het in met akkoord_intrekken als het niet meer nodig is."
+    )
+}
+
+/// The same while there is a stop.
+fn too_long_and_stopped(id: u64, stopped: &str) -> String {
+    format!(
+        "Dit is te veel om in een vraag te laten zien, dus hier is niets gevraagd en er is niets gewijzigd. {stopped} Zeg dat de gebruiker. Dit voorstel blijft wachten tot het moment in wacht_tot. Doe deze aanroep niet opnieuw. Vraag de stand later op met akkoord_status (voorstel_id {id}), of trek het in met akkoord_intrekken als het niet meer nodig is."
     )
 }
 
@@ -3105,6 +3120,10 @@ impl EbMcp {
             approvals.question_not_put(id, conversation(context).as_deref());
             let words = match self.nobody_can(id) {
                 true => nobody_can_now(id, &shown.tool),
+                // Then it can be approved nowhere, also not in Gideon.
+                false if self.state.stop_mark().is_none() => {
+                    too_long_and_stopped(id, stopped_by(&self.state))
+                }
                 false => too_long_here(id),
             };
             return self.waiting(id, None, Some(words));
@@ -4278,7 +4297,10 @@ impl EbMcp {
     ) -> CallToolResult {
         let proposal = run.proposal();
         let now = now_ms();
-        let unclear = run.write.as_ref().is_some_and(|w| w.progress().unclear);
+        let (unclear, in_part) = run.write.as_ref().map_or((false, false), |write| {
+            let progress = write.progress();
+            (progress.unclear, progress.in_part)
+        });
         let answer = match result {
             Ok(data) => {
                 let mut value = json!({ "account": run.account.label, "administratie": run.account.administration, "gedaan": done, "data": data });
@@ -4290,17 +4312,22 @@ impl EbMcp {
                     .log
                     .finish_mcp(run.id, Outcome::Ok, Some(&value), None);
                 if let Some(id) = proposal {
+                    let (approvals, data) = (&self.state.approvals, &value["data"]);
+                    let part = missed(data)
+                        .or_else(|| not_sent_to_bank(data))
+                        .or_else(|| not_all_were_sent(data))
+                        .or_else(|| in_part::refused(data))
+                        .or_else(|| in_part::unchecked(data));
+                    // The tool says that it is done, and of a part of it that is not so, or nobody knows.
+                    let some =
+                        part.is_some() || unclear || in_part || afschrift::without_rules(data);
+                    let note = part.or_else(|| afschrift::missed(data));
+                    // Never without a word: who hears that it is not certain looks here for what.
+                    let note = note.or_else(|| some.then(|| in_part::SOMETHING.to_owned()));
                     match unknown {
-                        Some(note) => self.state.approvals.finish_unknown(id, &value, note, now),
-                        None => self.state.approvals.finish_noted(
-                            id,
-                            Ok(&value),
-                            missed(&value["data"])
-                                .or_else(|| afschrift::missed(&value["data"]))
-                                .or_else(|| not_sent_to_bank(&value["data"]))
-                                .or_else(|| not_all_were_sent(&value["data"])),
-                            now,
-                        ),
+                        Some(note) => approvals.finish_unknown(id, &value, note, now),
+                        None if some => approvals.finish_in_part(id, &value, note, now),
+                        None => approvals.finish_noted(id, Ok(&value), note, now),
                     }
                 }
                 CallToolResult::success(vec![ContentBlock::text(value.to_string())])

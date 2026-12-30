@@ -316,6 +316,11 @@ pub(super) fn missed(data: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Whether the lines are in and the rules of e-Boekhouden did not go over them, that the owner said yes to as well.
+pub(super) fn without_rules(data: &Value) -> bool {
+    data.get("regels_gestuurd").is_some() && data.get("door_importregels_geboekt").is_none()
+}
+
 #[tool_router(router = afschrift_router, vis = "pub(super)")]
 impl EbMcp {
     #[tool(
@@ -763,6 +768,8 @@ mod tests {
             "{note}"
         );
         assert_eq!(double["onverwerkt"], 1);
+        // Lines that were there already are no part that is missing, and rules that did not run are.
+        assert!(without_rules(&double));
         let few = outcome(
             &statement,
             2,
@@ -771,6 +778,7 @@ mod tests {
         );
         let note = missed(&few).unwrap();
         assert!(note.contains("Bij 1 regel mislukte"), "{note}");
+        assert!(!without_rules(&few) && !without_rules(&json!({"let_op": "iets anders"})));
         // The rules may have booked some of them: then nothing says that they are all still there.
         let lost = outcome(
             &statement,

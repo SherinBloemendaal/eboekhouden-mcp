@@ -1273,7 +1273,8 @@ pub struct Detail {
     /// From when on it counts how long its contents are kept, when the moment it was decided was written by a clock that was wrong.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub counts_from: Option<u64>,
-    /// It failed after part of it was carried out: of twenty mails three went.
+    /// Part of it was carried out, and the rest was not or nobody knows. It failed on the way, of twenty mails three went; or it is done, and the file of the
+    /// booking did not come along.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub some_done: bool,
     /// The ticket of the yes from Gideon that has or had it carried out. Without it that was another yes, or none.
@@ -5303,6 +5304,14 @@ impl Approvals {
         self.tell_the_others(&mut inner);
         drop(inner);
         self.changed();
+    }
+
+    /// A change that is there without all that goes with it (`Detail::some_done`).
+    pub fn finish_in_part(&self, id: u64, result: &Value, note: Option<String>, now: u64) {
+        if let Some(detail) = self.lock().record_mut(id) {
+            detail.some_done = true;
+        }
+        self.finish_noted(id, Ok(result), note, now);
     }
 
     /// A change that failed. `some_done`: part of it was carried out before that.

@@ -695,7 +695,7 @@ impl EbMcp {
             // From here the file exists at e-Boekhouden: whatever happens with the download, the change is done.
             let manual = "Download het in e-Boekhouden onder Facturen > Incassobestand > Oude incassobestanden.";
             let Some(safe) = safe_file_name(&name) else {
-                return Ok(json!({"gemaakt": true, "bestand": name, "let_op": format!("e-Boekhouden maakte het bestand, maar gaf er geen bruikbare naam bij. {manual}")}));
+                return Ok(json!({"gemaakt": true, "bestand": name, "nagekeken": false, "let_op": format!("e-Boekhouden maakte het bestand, maar gaf er geen bruikbare naam bij. {manual}")}));
             };
             let (call, file) = this
                 .state
@@ -711,7 +711,7 @@ impl EbMcp {
                     Ok(Ok(target)) => Ok(json!({"gemaakt": true, "bestand": safe, "pad": target.to_string_lossy(), "bytes": bytes.len()})),
                     Ok(Err(e)) => Ok(json!({"gemaakt": true, "bestand": safe, "let_op": format!("Het bestand is niet op te slaan in {}: {e}. {manual}", dir.display())})),
                 },
-                _ => Ok(json!({"gemaakt": true, "bestand": safe, "let_op": format!(
+                _ => Ok(json!({"gemaakt": true, "bestand": safe, "nagekeken": false, "let_op": format!(
                     "e-Boekhouden maakte het bestand, maar EB MCP kon het niet ophalen ({}) en heeft het dus niet nagekeken: kijk zelf of de rekeningen en bedragen kloppen voor je het bij de bank aanbiedt. {manual}",
                     call.error.unwrap_or_else(|| format!("status {}", call.status))
                 )})),

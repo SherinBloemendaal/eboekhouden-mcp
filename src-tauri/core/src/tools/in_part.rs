@@ -1,0 +1,84 @@
+//! What is missing of a change that is done, in the words of the history (`Record::note`): e-Boekhouden did a part of what was asked and refused the rest. The
+//! AI client reads the same in the answer of the tool.
+
+use serde_json::{Value, json};
+
+/// For what is in none of the words here: it is never left out that something is missing.
+pub(super) const SOMETHING: &str = "Dit is gedaan, maar niet helemaal zoals het was gevraagd, of dat is niet zeker. Kijk in e-Boekhouden wat er staat voordat iemand het opnieuw probeert.";
+
+/// Said with a file that is made and that nobody looked into (`unchecked`).
+pub(super) const NOT_CHECKED: &str = "nagekeken";
+
+/// What e-Boekhouden refused of open posts, of subscriptions that are invoiced and of the rules over bank lines (answer.rs, `in_part`).
+pub(super) fn refused(data: &Value) -> Option<String> {
+    let texts = |name: &str| -> Vec<&str> {
+        let all = data[name].as_array().into_iter().flatten();
+        all.filter_map(Value::as_str).collect()
+    };
+    let many = |name: &str| data[name].as_array().map_or(0, Vec::len);
+    if data.get("afgeboekt").is_some() && many("fouten") > 0 {
+        return Some(format!(
+            "Afgeboekt: {}. Niet afgeboekt: {}.",
+            many("afgeboekt"),
+            texts("fouten").join("; ")
+        ));
+    }
+    if data.get("createdIds").is_some() && many("errorMessages") > 0 {
+        return Some(format!(
+            "Facturen gemaakt: {}. Niet gemaakt: {}, want e-Boekhouden meldt: {}.",
+            many("createdIds"),
+            many("errorMessages"),
+            texts("errorMessages").join("; ")
+        ));
+    }
+    let failed = data["countErrors"].as_u64().filter(|many| *many > 0)?;
+    Some(format!(
+        "Door de importregels geboekt: {}. Niet gelukt: {failed}; die staan nog bij de onverwerkte bankregels.",
+        data["countMutatie"].as_u64().unwrap_or(0)
+    ))
+}
+
+/// A file for the bank that was made and could not be fetched: whether it pays what was said yes to, nobody looked at.
+pub(super) fn unchecked(data: &Value) -> Option<String> {
+    (data.get(NOT_CHECKED) == Some(&json!(false))).then(|| {
+        "Het bestand is gemaakt, maar EB MCP kon het niet ophalen en heeft dus niet nagekeken wat erin staat. Kijk zelf of de rekeningen en bedragen kloppen voordat het naar de bank gaat.".to_owned()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_names_what_was_refused() {
+        for (data, says) in [
+            (
+                json!({"afgeboekt": ["F1"], "fouten": ["factuur «F2»: «Periode is afgesloten»"]}),
+                "Niet afgeboekt: factuur «F2»: «Periode is afgesloten».",
+            ),
+            (
+                json!({"createdIds": [5], "errorMessages": ["«Geen btw-code»"]}),
+                "Niet gemaakt: 1, want e-Boekhouden meldt: «Geen btw-code».",
+            ),
+            (
+                json!({"countImport": 3, "countMutatie": 2, "countErrors": 1}),
+                "geboekt: 2. Niet gelukt: 1;",
+            ),
+        ] {
+            let said = refused(&data).unwrap();
+            assert!(said.contains(says), "{said}");
+        }
+        for whole in [
+            json!({"afgeboekt": ["F1"], "fouten": []}),
+            json!({"createdIds": [5], "errorMessages": []}),
+            json!({"countImport": 3, "countMutatie": 2, "countErrors": 0}),
+            json!({"fouten": ["iets anders"]}),
+            json!(true),
+            Value::Null,
+        ] {
+            assert_eq!(refused(&whole), None, "{whole}");
+            assert_eq!(unchecked(&whole), None, "{whole}");
+        }
+        assert!(unchecked(&json!({"gemaakt": true, "nagekeken": false})).is_some());
+    }
+}

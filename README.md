@@ -80,7 +80,7 @@ eb-mcp-server service socket renew
 eb-mcp-server service socket off
 ```
 
-Gideon is an app of the owner that runs as a user of its own. This socket shows it what waits, with the file that goes along, and the history. Over it the owner can look in e-Boekhouden whether something is still so, refuse it, send it back with a remark, and say that he looked what became of a change with an unknown outcome. It is off until you turn it on. Approving there is off as well, and has a switch of its own (below), and so has taking a company away: as long as that is so `confirm` answers `confirm_off`.
+Gideon is an app of the owner that runs as a user of its own. This socket shows it what waits, with the file that goes along, and the history. Over it the owner can look in e-Boekhouden whether something is still so, refuse it, send it back with a remark, and say that he looked what became of a change with an unknown outcome. It is off until you turn it on. Approving there is off as well, and has a switch of its own (below), and so has taking a company away: as long as that is so a `confirm` of those answers `confirm_off`. A test of the phone and the end of a stop are always taken.
 
 - The folder is `/usr/local/var/eb-mcp-owner`: of the user of the server, with the group of `_gideon`, mode 2750. `install-gideon` of hub-setup makes it, and then `socket on` asks for nothing more. When it is not there or not right, `socket on` prints the one command with which root makes it so. A server that runs opens the socket within two seconds.
 - **Root makes that one folder and never touches anything in it.** Whoever runs as the user of the server can put a link in it, and root would follow that. `socket on` makes `run` in it itself, for the socket and the secret.

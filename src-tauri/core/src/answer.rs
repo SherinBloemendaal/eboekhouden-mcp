@@ -592,6 +592,13 @@ impl Shape {
     }
 }
 
+/// Whether an answer that is done says of a part of what was asked that it was not. Each reader gives those under one of these names.
+pub fn in_part(done: &Value) -> bool {
+    let some = |name: &str| done[name].as_array().is_some_and(|all| !all.is_empty());
+    let count = |name: &str| done[name].as_u64().is_some_and(|many| many > 0);
+    some("errorIds") || some("errorMessages") || count("countErrors") || count("noEmail")
+}
+
 fn processed(asked: &Asked<'_>, answer: Option<&Value>) -> Read<Came> {
     let many = asked.sent["factuurIds"].as_array().ok_or(Odd)?.len() as u64;
     let mut fields = Fields::of(answer)?;

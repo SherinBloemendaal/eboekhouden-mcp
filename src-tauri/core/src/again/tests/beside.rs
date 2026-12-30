@@ -703,6 +703,16 @@ async fn what_is_too_long_for_the_chat_waits_for_gideon() {
             assert_eq!(words.contains("niemand kan het nu"), !on, "{words}");
         }
         assert!(status(id).await.is_null());
+        // During a stop it can be approved nowhere, also not in Gideon.
+        let at = open.call("POST", "/stop").await.json();
+        assert_eq!(at["resumes"], "phone");
+        let again = json!({"voorstel_id": id});
+        let said = talk.call("akkoord_opnieuw_vragen", again).await;
+        let words = said.json()["let_op"].as_str().unwrap().to_owned();
+        assert!(words.contains("EB MCP is gestopt"), "{words}");
+        assert!(!words.contains("daar goedkeuren"), "{words}");
+        let resume = open.prepare("/resume", test_draws()).await;
+        assert_eq!(outcome(&open.confirm("/resume", &resume).await).0, "done");
         assert_eq!(open.yes_to(&open.ask(&[id]).await).await.0, "done");
         assert_eq!(open.fake.sent().len(), 1);
     }

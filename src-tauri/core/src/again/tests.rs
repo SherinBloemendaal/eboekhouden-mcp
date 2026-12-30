@@ -108,6 +108,8 @@ struct Fake {
     from: Arc<Mutex<Vec<From>>>,
     url: String,
     http: reqwest::Client,
+    /// Of the MCP server.
+    token: String,
 }
 
 fn input(rights: Rights) -> AccountInput {
@@ -372,6 +374,7 @@ impl Fake {
             from,
             url: String::new(),
             http: reqwest::Client::new(),
+            token: TOKEN.to_owned(),
         }
     }
 
@@ -389,7 +392,7 @@ impl Fake {
         );
         let mcp = crate::mcp::router_with(
             self.state.clone(),
-            Arc::new(RwLock::new(TOKEN.to_owned())),
+            Arc::new(RwLock::new(self.token.clone())),
             &["127.0.0.1".to_owned()],
             server,
         );
@@ -444,7 +447,7 @@ impl Fake {
         let mut request = self
             .http
             .post(&self.url)
-            .bearer_auth(TOKEN)
+            .bearer_auth(&self.token)
             .header("accept", "application/json, text/event-stream")
             .header("mcp-protocol-version", "2025-06-18")
             .json(&body);
