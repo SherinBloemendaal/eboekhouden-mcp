@@ -397,7 +397,17 @@ fn doing(one: &Value) -> Doing {
                 other if other.starts_with("Mutatie ") => "Een boeking wijzigen",
                 _ => "Boeken",
             };
-            let what = payment(what).map_or(ours.into(), |(_, what)| what);
+            // Below zero it goes the other way, and only the name of e-Boekhouden is true of it.
+            let goes_back = list(&one["booking"]["payments"]).iter().any(|paid| {
+                paid["amount"]
+                    .as_str()
+                    .is_some_and(|amount| amount.starts_with('-'))
+            });
+            let what = match payment(what) {
+                Some((soort, _)) if goes_back => format!("{soort} boeken").into(),
+                Some((_, what)) => what,
+                None => ours.into(),
+            };
             (what, "Boeken in de chat", "wordt er geboekt")
         }
         _ => (
@@ -1379,8 +1389,10 @@ pub fn mutatie(company: &str, number: u64, facts: &Value) -> Value {
     card.head.push(fact("Bedrijf", company));
     card.head
         .push(fact("Mutatie", format!("{number}, geboekt")));
-    card.head
-        .push(fact("Soort", facts["what"].as_str().unwrap_or_default()));
+    // Nothing is agreed to here, so it is called as e-Boekhouden does, where its owner can look it up.
+    let what = facts["what"].as_str().unwrap_or_default();
+    let soort = payment(what).map_or(what, |(soort, _)| soort);
+    card.head.push(fact("Soort", soort));
     booking(&facts["booking"], facts, &mut card);
     words(facts, &mut card);
     // What e-Boekhouden made of it stands in its own screens: this is worked out from the lines.

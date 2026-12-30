@@ -72,9 +72,20 @@ impl Pasts {
         }
         let all = self.lock();
         let found = all.get(&whole.record.proposal.id);
-        found
-            .filter(|(asked, _)| Some(*asked) == Asked::of(whole))
-            .map_or(Value::Null, |(_, past)| past.clone())
+        let Some((asked, past)) = found.filter(|(asked, _)| Some(*asked) == Asked::of(whole))
+        else {
+            return Value::Null;
+        };
+        let mut past = past.clone();
+        // They are of the kind of this booking, so they are called what it is called: a screen says the kind of one only when that is
+        // another. One that is changed is called by its number.
+        let mine = whole.facts.as_ref().and_then(|facts| facts.what.as_ref());
+        if let (None, Some(mine), Some(last)) = (asked.changes, mine, past["last"].as_array_mut()) {
+            for one in last {
+                one["what"] = json!(mine);
+            }
+        }
+        past
     }
 
     /// `changes`: how many there were before it was read.

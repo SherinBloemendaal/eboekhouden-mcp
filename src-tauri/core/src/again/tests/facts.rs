@@ -337,6 +337,86 @@ async fn a_name_that_is_there_twice_is_named_once() {
     }
 }
 
+/// What it says of how many holds however many there are, whoever may be read, and whichever way the money goes.
+#[tokio::test]
+async fn a_payment_says_nothing_of_how_many_that_is_not_so() {
+    let paid = |relatie: u64, factuur: &str, bedrag: f64| json!({"relatie_id": relatie, "factuur": factuur, "bedrag": bedrag});
+    let many: Vec<Value> = (0..11).map(|n| paid(1000 + n, "F1", 10.0)).collect();
+    let (sent, received) = ("factuurbetaling_verstuurd", "factuurbetaling_ontvangen");
+    let mut wrong = Vec::new();
+    for (soort, payments, about, what) in [
+        // Above ten nobody looks up who they are.
+        (received, many, None, "Betaling van 11 klanten"),
+        // 900 has the same name, 901 may not be read, and 902 has none.
+        (
+            received,
+            vec![paid(812, "F1", 10.0), paid(900, "F2", 5.0)],
+            Some("Houthandel De Eik"),
+            "Betaling van 2 klanten",
+        ),
+        (
+            received,
+            vec![
+                paid(901, "F1", 10.0),
+                paid(812, "F2", 5.0),
+                paid(902, "F3", 5.0),
+            ],
+            Some("Houthandel De Eik en 2 andere"),
+            "Betaling van 3 klanten",
+        ),
+        // In two parts it is one invoice, and with the same number at another relatie it is not.
+        (
+            sent,
+            vec![paid(812, "F1", 10.0), paid(812, "F1", 5.0)],
+            Some("Houthandel De Eik"),
+            "Betaalde factuur",
+        ),
+        (
+            sent,
+            vec![paid(812, "F1", 10.0), paid(900, "F1", 5.0)],
+            Some("Houthandel De Eik"),
+            "2 betaalde facturen",
+        ),
+        // It comes back, or a credit note goes off it.
+        (
+            sent,
+            vec![paid(812, "F1", -5.0)],
+            Some("Houthandel De Eik"),
+            "Factuurbetaling verstuurd",
+        ),
+        (
+            sent,
+            vec![paid(812, "F1", 10.0), paid(812, "C1", -5.0)],
+            Some("Houthandel De Eik"),
+            "Factuurbetaling verstuurd",
+        ),
+        (
+            received,
+            vec![paid(812, "F1", 10.0), paid(900, "C1", -5.0)],
+            Some("Houthandel De Eik"),
+            "Factuurbetaling ontvangen",
+        ),
+    ] {
+        let fake = with_btw(Rights::ASK).await;
+        fake.answer(
+            "GET relatie/900",
+            json!({"id": 900, "bedrijf": "Houthandel De Eik"}),
+        );
+        fake.answer("GET relatie/901", json!({"__status": 403}));
+        fake.answer("GET relatie/902", json!({"id": 902, "bedrijf": ""}));
+        let call = json!({"soort": soort, "datum": "2026-12-22", "rekening": "1010", "betalingen": payments});
+        let id = fake.talk().await.call("mutatie_toevoegen", call).await.id();
+        let facts = facts(&fake, id);
+        if (&facts["about"], &facts["what"]) != (&json!(about), &json!(what)) {
+            wrong.push(format!(
+                "{} / {} and not {about:?} / {what}",
+                facts["about"], facts["what"]
+            ));
+        }
+    }
+    assert_eq!(wrong, Vec::<String>::new());
+}
+
 /// An amount of an old mutatie that is no whole number of cents: words, and no facts that would have to round it.
 #[tokio::test]
 async fn parts_of_a_cent_give_no_facts() {

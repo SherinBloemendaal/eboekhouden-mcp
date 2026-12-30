@@ -257,6 +257,36 @@ fn a_payment_is_called_what_it_is_by_its_name_of_before_as_well() {
     ] {
         assert_eq!(says(what).0, format!("{ours}. {back}"), "{what}");
     }
+    // Below zero it is not said to be paid, and one from before is called no otherwise.
+    let mut one = example("payment");
+    one["what"] = "Factuurbetaling verstuurd".into();
+    one["booking"]["payments"][1]["amount"] = "-50000".into();
+    assert_eq!(
+        beside(&card(&one, &CHAT)["kop"], "Wat"),
+        Some("Factuurbetaling verstuurd boeken. Dit is later nog te wijzigen.")
+    );
+}
+
+/// One that is booked is called as e-Boekhouden does, and its lines do not say that once more.
+#[test]
+fn a_booked_payment_has_the_name_of_e_boekhouden() {
+    for what in ["2 betaalde facturen", "Factuurbetaling verstuurd"] {
+        let mut one = example("payment");
+        one["what"] = what.into();
+        let card = mutatie("Noordduin Bouw", 3921, &one);
+        assert_eq!(
+            beside(&card["kop"], "Soort"),
+            Some("Factuurbetaling verstuurd")
+        );
+        let said = all_texts(&card);
+        assert_eq!(
+            said.iter()
+                .filter(|(_, text)| text.contains("actuurbetaling"))
+                .count(),
+            1,
+            "{said:?}"
+        );
+    }
 }
 
 #[test]

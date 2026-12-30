@@ -5084,13 +5084,19 @@ fn geen_relatie(id: u64) -> String {
 }
 
 /// What changes of a relatie, for a list: the first thing by its name, and how many more. Where money goes comes first, then who it is and
-/// where. `changed`: the API's key of each field that is another one, and its new value. Of an IBAN no more than its end, and that only
-/// when it is one: anybody can have written it. `relatie` is how it will be: an address is gone once nothing of it is left there.
-fn what_changes(changed: &[(&'static str, String)], relatie: &Value) -> Option<String> {
+/// where. `changed`: the API's key of each field that is another one, what it was and what it will be. Of an IBAN no more than its end, and
+/// that only when it is one: anybody can have written it. `relatie` is how it will be: an address is gone once nothing of it is left there.
+fn what_changes(changed: &[(&'static str, String, String)], relatie: &Value) -> Option<String> {
     const PLACE: [&str; 3] = ["adres", "postcode", "plaats"];
+    /// Numbers that are the same one however they are written.
+    const NUMBERS: [&str; 4] = ["iban", "bic", "btwNr", "kvk"];
     let is_place = |key: &str| PLACE.contains(&key);
+    let bare = |text: &str| -> String {
+        let bare: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        bare.to_ascii_uppercase()
+    };
     let mut all: Vec<(u8, String)> = Vec::new();
-    for (key, value) in changed.iter().filter(|(key, _)| !is_place(key)) {
+    for (key, was, value) in changed.iter().filter(|(key, ..)| !is_place(key)) {
         let (order, new, gone) = match *key {
             "iban" => (0, "Nieuw IBAN", "IBAN"),
             "bedrijf" => (1, "Nieuwe naam", "Naam"),
@@ -5119,8 +5125,12 @@ fn what_changes(changed: &[(&'static str, String)], relatie: &Value) -> Option<S
             "notitie" => (3, "Nieuwe notitie", "Notitie"),
             _ => (3, "Iets anders gewijzigd", "Iets"),
         };
-        let number: String = value.chars().filter(|c| !c.is_whitespace()).collect();
-        let number = number.to_ascii_uppercase();
+        let number = bare(value);
+        // Nothing goes anywhere else by it, so it is no "Nieuw IBAN" and does not come first.
+        if NUMBERS.contains(key) && !number.is_empty() && bare(was) == number {
+            all.push((3, format!("{gone} anders geschreven")));
+            continue;
+        }
         all.push((
             order,
             if value.is_empty() {
@@ -5133,7 +5143,7 @@ fn what_changes(changed: &[(&'static str, String)], relatie: &Value) -> Option<S
         ));
     }
     // The street, the postcode and the town are one address.
-    if changed.iter().any(|(key, _)| is_place(key)) {
+    if changed.iter().any(|(key, ..)| is_place(key)) {
         let is_gone = PLACE
             .iter()
             .all(|key| relatie[*key].as_str().unwrap_or_default().trim().is_empty());
@@ -9250,13 +9260,13 @@ impl EbMcp {
                     lines.push(line(ours!("{} wordt", label), theirs(&value)));
                     lines.extend(wrong_iban(key, &value));
                     object.insert(key.into(), json!(value));
-                    changed.push((key, value));
+                    changed.push((key, before, value));
                 }
                 if let Some(particulier) = args.velden.particulier {
                     let bp = if particulier { "P" } else { "B" };
                     if object.get("bp").and_then(Value::as_str) != Some(bp) {
                         object.insert("bp".into(), json!(bp));
-                        changed.push(("bp", bp.to_owned()));
+                        changed.push(("bp", String::new(), bp.to_owned()));
                         lines.push(line(
                             "Soort wordt",
                             if particulier {
@@ -9599,11 +9609,11 @@ mod tests {
         ] {
             let changed: Vec<_> = changed
                 .into_iter()
-                .map(|(key, value)| (key, value.to_owned()))
+                .map(|(key, value)| (key, String::new(), value.to_owned()))
                 .collect();
             let relatie: Value = changed
                 .iter()
-                .map(|(key, value)| ((*key).to_owned(), json!(value)))
+                .map(|(key, _, value)| ((*key).to_owned(), json!(value)))
                 .collect::<serde_json::Map<_, _>>()
                 .into();
             assert_eq!(what_changes(&changed, &relatie).as_deref(), Some(says));
@@ -9620,9 +9630,38 @@ mod tests {
                 "Adres weggehaald",
             ),
         ] {
-            let changed = [("plaats", String::new())];
+            let changed = [("plaats", "Groningen".to_owned(), String::new())];
             assert_eq!(what_changes(&changed, &left).as_deref(), Some(says));
         }
+    }
+
+    /// A false alarm at the one thing that matters most is one that nobody looks at the next time.
+    #[test]
+    fn a_number_that_is_only_written_otherwise_is_no_new_one() {
+        let says = |changed: &[(&'static str, &str, &str)]| {
+            let changed: Vec<_> = changed
+                .iter()
+                .map(|(key, was, is)| (*key, (*was).to_owned(), (*is).to_owned()))
+                .collect();
+            what_changes(&changed, &json!({})).unwrap()
+        };
+        let same = ("iban", "NL91ABNA0417164300", "nl91 ABNA 0417 1643 00");
+        assert_eq!(says(&[same]), "IBAN anders geschreven");
+        assert_eq!(
+            says(&[same, ("bedrijf", "De Eik", "De Es")]),
+            "Nieuwe naam en 1 andere wijziging"
+        );
+        assert_eq!(
+            says(&[("btwNr", "NL001234567B01", "NL 0012.34.567 B01")]),
+            "Nieuw btw-nummer"
+        );
+        assert_eq!(
+            says(&[("kvk", "1234 5678", "12345678")]),
+            "KvK-nummer anders geschreven"
+        );
+        let other = ("iban", "NL91ABNA0417164300", "NL20INGB0001234567");
+        assert_eq!(says(&[other]), "Nieuw IBAN, eindigt op 4567");
+        assert_eq!(says(&[("iban", " ", "")]), "IBAN weggehaald");
     }
 
     /// Every field has words of its own.
@@ -9655,7 +9694,7 @@ mod tests {
             }
         };
         for (key, _, value, _) in all("x").given().unwrap() {
-            let says = what_changes(&[(key, value)], &json!({})).unwrap();
+            let says = what_changes(&[(key, String::new(), value)], &json!({})).unwrap();
             assert!(!says.contains("Iets"), "{key}: {says}");
         }
     }

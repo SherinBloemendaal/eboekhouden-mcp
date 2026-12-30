@@ -198,6 +198,28 @@ async fn what_cannot_be_told_of_before_is_null() {
     }
 }
 
+/// Gideon names the kind of an earlier one only when that is another than the one that is asked for, and holds the two words against each
+/// other. One that is changed is called by its number, so there each says its own.
+#[tokio::test]
+async fn an_earlier_payment_is_called_what_this_one_is() {
+    let fake = super::facts::with_btw(Rights::ASK).await;
+    let call = json!({
+        "soort": "factuurbetaling_verstuurd", "datum": "2026-12-22", "rekening": "1010",
+        "betalingen": [{"relatie_id": 812, "factuur": "HE-26-4417", "bedrag": 1284.29}, {"relatie_id": 812, "factuur": "HE-26-4390", "bedrag": 500}]
+    });
+    let id = fake.talk().await.call("mutatie_toevoegen", call).await.id();
+    fake.answer(
+        "GET mutatie/gridtable",
+        mutations(&[("2026-11-30", 880, 4, 964.12)]),
+    );
+    fake.answer("GET mutatie/nr/880/model", booked_on(&[16]));
+    let open = Open::new(fake).await;
+    let looked = open.looked(id).await;
+    assert_eq!(looked["what"], "2 betaalde facturen");
+    assert_eq!(looked["before"]["last"][0]["mutation"], 880);
+    assert_eq!(looked["before"]["last"][0]["what"], looked["what"]);
+}
+
 /// Two wait for a relation that is new. With the first one booked it is not new any more, and until somebody looks nothing is said.
 #[tokio::test]
 async fn a_relation_is_not_new_any_more_after_the_first_booking() {

@@ -1565,26 +1565,39 @@ pub fn booking_facts(body: &Value, books: &Books, bankregel: Option<&Bankregel>)
         }),
         None => None,
     };
-    // Two relations can have one name, and that is one name to who reads it. Each payment says whose it is.
-    let mut others: Vec<Option<&str>> = Vec::new();
-    for one in paid.iter().skip(1).map(|one| one.name.as_deref()) {
-        if one != paid[0].name.as_deref() && !others.contains(&one) {
-            others.push(one);
+    // Two relations can have one name, and that is one name to who reads it: each payment says whose it is. One without a name can be
+    // anybody, so it counts by itself: above ten nobody looked them up, and one that may not be read has none.
+    let mut names: Vec<&str> = Vec::new();
+    for name in paid.iter().filter_map(|one| one.name.as_deref()) {
+        if !names.contains(&name) {
+            names.push(name);
         }
     }
-    let what = match soort {
-        Soort::FactuurbetalingVerstuurd if payments.len() > 1 => {
-            format!("{} betaalde facturen", payments.len())
+    let nameless = paid.iter().filter(|one| one.name.is_none()).count();
+    // One invoice can be paid in parts. Of two without a number nobody knows whether they are one.
+    let mut invoices: Vec<(u64, Option<&str>)> = Vec::new();
+    for one in &payments {
+        let this = (one.relation.id, one.invoice.as_deref());
+        if this.1.is_none() || !invoices.contains(&this) {
+            invoices.push(this);
         }
-        Soort::FactuurbetalingOntvangen if !others.is_empty() => {
-            format!("Betaling van {} klanten", others.len() + 1)
+    }
+    // Below zero the money goes the other way, or it is a credit note: then only e-Boekhouden's own word is true.
+    let goes_back = payments.iter().any(|one| one.amount.0 < 0);
+    let what = match soort {
+        _ if goes_back => soort.naam().to_owned(),
+        Soort::FactuurbetalingVerstuurd if invoices.len() > 1 => {
+            format!("{} betaalde facturen", invoices.len())
+        }
+        Soort::FactuurbetalingOntvangen if paid.len() > 1 => {
+            format!("Betaling van {} klanten", paid.len())
         }
         _ => soort.in_a_list().to_owned(),
     };
     let about = match (&relation, &paid[..]) {
         (Some(relation), _) => relation.name.clone(),
-        (None, [first, ..]) => first.name.as_ref().map(|name| match others.len() {
-            0 => name.clone(),
+        (None, [_, ..]) => names.first().map(|name| match names.len() - 1 + nameless {
+            0 => (*name).to_owned(),
             more => format!("{name} en {more} andere"),
         }),
         (None, []) => bank
