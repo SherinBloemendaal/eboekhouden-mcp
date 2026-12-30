@@ -522,6 +522,8 @@ struct Held {
     /// The moment of a stop that could not be written down. It holds in this program for as
     /// long as that runs.
     unwritten: Option<u64>,
+    /// The stop is there to be read, and it is not sure that it outlives a crash of the machine.
+    unsure: bool,
 }
 
 /// The yeses of one server: the statements that wait for one, in memory only, and the stop.
@@ -598,8 +600,19 @@ impl Yeses {
     }
 
     /// Whether a yes to a change is taken now: by either of the two switches there are for it, and never by the one of the management.
+    /// It says nothing of the stop, that is always taken, nor of its end ([`Yeses::resumed_by`]).
     pub fn on(&self) -> bool {
-        self.checker_of(TEST.action).is_some()
+        self.checker_of(crate::owner::booking::BOOKING.action)
+            .is_some()
+    }
+
+    /// How a stop is ended as things are now, also before there is one.
+    pub fn resumed_by(&self) -> ResumedBy {
+        let read = !matches!(self.stopped(), Stopped::Damaged | Stopped::NotKnown);
+        match read && self.checker_of(RESUME.action).is_some() {
+            true => ResumedBy::Phone,
+            false => ResumedBy::Server,
+        }
     }
 
     fn stopped_as(&self, held: &Held) -> Stopped {
@@ -620,6 +633,35 @@ impl Yeses {
     pub fn stopped_here_alone(&self) -> bool {
         let held = self.held();
         held.unwritten.is_some() && stopped(&self.home) == Stopped::No
+    }
+
+    /// Whether the stop that stands is written down, so that it is one after the next start as well. True when there is none.
+    pub fn is_kept(&self) -> bool {
+        let held = self.held();
+        match stopped(&self.home) {
+            Stopped::Damaged => true,
+            Stopped::At(_) => !held.unsure,
+            Stopped::No | Stopped::NotKnown => held.unwritten.is_none(),
+        }
+    }
+
+    /// Tries once more to write down a stop that could not be: every minute, as long as this program runs.
+    pub fn write_the_stop(&self) {
+        let mut held = self.held();
+        let at = match (stopped(&self.home), held.unwritten) {
+            // Another one ended it meanwhile, on the computer of the server.
+            (Stopped::No, None) => {
+                held.unsure = false;
+                return;
+            }
+            (Stopped::At(at), _) if held.unsure => at,
+            (Stopped::No | Stopped::NotKnown | Stopped::At(_), Some(at)) => at,
+            _ => return,
+        };
+        held.unwritten = Some(at);
+        if let Err(why) = self.put_down(&mut held, locked(&self.home)) {
+            log::error!("a stop is still not written down: {why}");
+        }
     }
 
     /// The mark of the last stop there was, `""` when there never was one. Nothing while there
@@ -771,38 +813,16 @@ impl Yeses {
         })
     }
 
-    /// Stop, only while a yes is taken ([`Yeses::on`]): where nobody gives one, nobody could end the stop in Gideon either. Else nothing is done, and
-    /// no ticket goes. Whether it is on is looked at under the lock in which the stop is written, and a switch is turned under that one as well
-    /// ([`locked`]). So of the two one is first, and it is never both.
-    pub fn stop_while_on(&self) -> Result<Result<Option<u64>, String>, No> {
-        let mut held = self.held();
-        let lock = locked(&self.home);
-        match self.on() {
-            true => Ok(self.stop_held(&mut held, lock)),
-            false => Err(No::Off),
-        }
-    }
-
-    /// The same whether it is on or not.
-    #[cfg(test)]
-    pub fn stop(&self) -> Result<Option<u64>, String> {
-        let mut held = self.held();
-        self.stop_held(&mut held, locked(&self.home))
-    }
-
-    /// Stop: every ticket is thrown away, and it is on the disk before this ends. The moment is
+    /// Stop, whether a yes is taken here or not: every ticket is thrown away, and it is on the disk before this ends. The moment is
     /// the one of the first stop. When it could not be written down this program keeps to it
-    /// all the same.
+    /// all the same, and goes on trying ([`Yeses::write_the_stop`]).
     ///
     /// A stop that was read and is damaged stays as it is, and has no moment: written anew it
     /// would be one a yes on the phone ends, and that one is for the administrator alone. Where
     /// it cannot be read at all, as with too many files open, nothing was found out and nothing
     /// is said to be good.
-    fn stop_held(
-        &self,
-        held: &mut Held,
-        lock: Result<crate::lock::Lock, String>,
-    ) -> Result<Option<u64>, String> {
+    pub fn stop(&self) -> Result<Option<u64>, String> {
+        let mut held = self.held();
         held.tickets.clear();
         held.stops += 1;
         let before = match stopped(&self.home) {
@@ -812,11 +832,21 @@ impl Yeses {
         };
         // Kept to from here on, whatever the disk does.
         held.unwritten = Some(before.unwrap_or_else(now_s));
+        self.put_down(&mut held, locked(&self.home))
+    }
+
+    /// Writes down the stop that this program alone knows of.
+    fn put_down(
+        &self,
+        held: &mut Held,
+        lock: Result<crate::lock::Lock, String>,
+    ) -> Result<Option<u64>, String> {
         let put = put(&self.home, held.unwritten, lock);
         // Only when it is there to be read. That it is not sure to be on the disk is said, and
         // what is there counts and can be undone.
         if matches!(stopped(&self.home), Stopped::At(_)) {
             held.unwritten = None;
+            held.unsure = put.is_err();
         }
         put
     }
@@ -845,7 +875,7 @@ impl Yeses {
         }
         match lift(&self.home, stopped(&self.home)) {
             Ok(true) => {
-                held.unwritten = None;
+                (held.unwritten, held.unsure) = (None, false);
                 Ended::DONE
             }
             Ok(false) => Ended::not_done(CHANGED),
@@ -859,6 +889,24 @@ fn resumes(form: Form, at: u64) -> Says {
         form,
         about: json!({"stopped_at": stamp(at)}),
         mark: None,
+    }
+}
+
+/// Who can end a stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResumedBy {
+    /// The owner, by a yes to `resume`.
+    Phone,
+    /// Somebody at the computer of the server, with `eb-mcp-server resume`: the program that checks a yes is not there, or the stop is damaged or cannot be read.
+    Server,
+}
+
+impl ResumedBy {
+    pub fn word(self) -> &'static str {
+        match self {
+            ResumedBy::Phone => "phone",
+            ResumedBy::Server => "server",
+        }
     }
 }
 
@@ -948,8 +996,8 @@ fn write(home: &Path, stopped_at: Option<u64>) -> Result<(), String> {
         .map_err(|err| err.kind().to_string())
 }
 
-/// Held while a stop is written down or ended, and while a switch of the yeses is turned.
-pub(crate) fn locked(home: &Path) -> Result<crate::lock::Lock, String> {
+/// Held while a stop is written down or ended.
+fn locked(home: &Path) -> Result<crate::lock::Lock, String> {
     crate::lock::Lock::on(&home.join(LOCK), Duration::from_secs(5))
         .map_err(|err| err.kind().to_string())
 }
@@ -1322,64 +1370,6 @@ mod tests {
         }
     }
 
-    /// A stop and the switch that goes off at the same moment: one of them is first. The stop holds the lock from its look at the switch until it is written,
-    /// so the switch cannot go off in between; and one that went off first leaves no stop, and every ticket.
-    #[test]
-    fn a_stop_and_a_switch_that_goes_off_do_not_cross() {
-        use std::sync::Arc;
-        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
-        let home = Home::new();
-        let on = Arc::new(AtomicBool::new(true));
-        // At the look somebody turns it off, as the command does: under the lock.
-        let turned = Arc::new(Mutex::new(None));
-        let (is_on, turns, at) = (on.clone(), turned.clone(), home.path().to_owned());
-        let look = move || {
-            let was = is_on.load(SeqCst);
-            let mut turns = turns.lock().unwrap();
-            if was && turns.is_none() {
-                let (switch, at) = (is_on.clone(), at.clone());
-                *turns = Some(std::thread::spawn(move || {
-                    let _turning = locked(&at).unwrap();
-                    // What the command finds: a stop that is written, whole.
-                    let there = stopped(&at);
-                    switch.store(false, SeqCst);
-                    there
-                }));
-                // Long enough for it to go off, if nothing held it.
-                std::thread::sleep(Duration::from_millis(200));
-                assert!(is_on.load(SeqCst), "it went off in the middle of a stop");
-            }
-            was
-        };
-        let checker = Checker {
-            program: "/bin/cat".into(),
-            wait: Duration::from_secs(5),
-        };
-        let apart = Apart {
-            actions: &["booking", "test", "resume"],
-            checker,
-            on: Box::new(look),
-        };
-        let yeses = Yeses::new(home.path().into(), None, LIFE).with_apart(vec![apart]);
-        let kept = |yeses: &Yeses| yeses.held().tickets.len();
-        yeses.keep("x", test_says()).unwrap();
-        // The stop is first: it stands, and the switch goes off after it.
-        let at = yeses.stop_while_on().unwrap().unwrap().unwrap();
-        let found = turned.lock().unwrap().take().unwrap().join().unwrap();
-        assert_eq!(found, Stopped::At(at));
-        assert_eq!(
-            (yeses.on(), yeses.stopped(), kept(&yeses)),
-            (false, Stopped::At(at), 0)
-        );
-        // It went off first: nothing is stopped.
-        assert_eq!(lift(home.path(), Stopped::At(at)), Ok(true));
-        yeses.keep("x", test_says()).unwrap();
-        let before = std::fs::read(home.path().join(FILE)).unwrap();
-        assert_eq!(yeses.stop_while_on().map(|_| ()), Err(No::Off));
-        assert_eq!(std::fs::read(home.path().join(FILE)).unwrap(), before);
-        assert_eq!((yeses.stopped(), kept(&yeses)), (Stopped::No, 1));
-    }
-
     /// The program and its time are fixed.
     #[test]
     fn the_checker_is_the_one_of_root() {
@@ -1487,17 +1477,34 @@ mod tests {
         };
         assert!(yeses.held().tickets.is_empty());
         assert_eq!(yeses.keep("a", says("x")), Err(No::Stopped));
-        // Asked again, it is written with its first moment.
+        assert!(!yeses.is_kept());
+        yeses.write_the_stop();
+        assert!(!yeses.is_kept() && yeses.stopped().holds());
+        // Tried again, it is written with its first moment.
         std::fs::remove_dir(home.path().join(LOCK)).unwrap();
-        assert_eq!(yeses.stop(), Ok(Some(at)));
+        yeses.write_the_stop();
         assert_eq!(stopped(home.path()), Stopped::At(at));
+        assert!(yeses.is_kept());
+        let mark = std::fs::read(home.path().join(FILE)).unwrap();
+        yeses.write_the_stop();
+        assert_eq!(std::fs::read(home.path().join(FILE)).unwrap(), mark, "once");
+        assert_eq!(yeses.stop(), Ok(Some(at)));
         {
             use std::os::unix::fs::PermissionsExt;
             let mode = std::fs::metadata(home.path().join(FILE)).unwrap();
             assert_eq!(mode.permissions().mode() & 0o777, 0o600);
         }
+        // It is there to be read, and it was not sure that it stays.
+        yeses.held().unsure = true;
+        assert!(!yeses.is_kept());
+        yeses.write_the_stop();
+        assert!(yeses.is_kept());
+        // One that was ended meanwhile is not written anew.
+        yeses.held().unsure = true;
         assert_eq!(lift(home.path(), Stopped::At(at)), Ok(true));
+        yeses.write_the_stop();
         assert_eq!(yeses.stopped(), Stopped::No);
+        assert!(yeses.is_kept());
     }
 
     /// The file cannot even be opened, as with too many open files. That is no damaged stop: it is

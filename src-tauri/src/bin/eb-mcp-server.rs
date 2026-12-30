@@ -703,10 +703,10 @@ fn switch(env_file: Option<PathBuf>, which: Which, turn: Turn) -> Result<i32, St
         (Turn::On, Which::Bookings) => {
             switch.on(&data)?;
             println!(
-                "Aan: de eigenaar kan wat wacht nu ook in Gideon goedkeuren, op de telefoon, en EB MCP daar stoppen en weer laten verdergaan. De vraag in de chat blijft: het eerste antwoord telt. Meer rechten en een bedrijf weghalen gaan hier niet mee open."
+                "Aan: de eigenaar kan wat wacht nu ook in Gideon goedkeuren, op de telefoon. De vraag in de chat blijft: het eerste antwoord telt. Meer rechten en een bedrijf weghalen gaan hier niet mee open."
             );
             println!(
-                "Zet dit pas aan als de app van Gideon op de telefoon boekingen laat zien: wat te lang is voor een vraag in de chat wacht dan op Gideon."
+                "Zet dit pas aan als de app van Gideon op de telefoon boekingen laat zien. Wat te lang is voor een vraag in de chat wacht dan op Gideon."
             );
             if !matches!(door::door(&data), Ok(Some(_))) {
                 println!(
@@ -723,7 +723,7 @@ fn switch(env_file: Option<PathBuf>, which: Which, turn: Turn) -> Result<i32, St
         (Turn::Off, Which::Bookings) => {
             switch.off(&data)?;
             println!(
-                "Uit: in Gideon kan niemand meer iets goedkeuren of EB MCP stoppen. Wat wacht blijft wachten op een antwoord in de chat. Wat te lang is voor een vraag daar kan niemand dan meer goedkeuren: vraag dat in kleinere delen."
+                "Uit: in Gideon kan niemand meer iets goedkeuren. EB MCP daar stoppen kan altijd. Wat wacht blijft wachten op een antwoord in de chat. Wat te lang is voor een vraag daar kan niemand dan meer goedkeuren: vraag dat in kleinere delen."
             );
         }
         (Turn::Off, Which::Companies) => {
@@ -737,15 +737,16 @@ fn switch(env_file: Option<PathBuf>, which: Which, turn: Turn) -> Result<i32, St
                 (None, true) => println!("Aan."),
                 (Some(why), true) => println!("Aan, maar het werkt niet: {why}"),
             }
-            say_a_stop(&data, which, stands.is_on && stands.why_not.is_none());
+            say_a_stop(&data, which, stands.why_not.is_none());
             return Ok(i32::from(!stands.is_on || stands.why_not.is_some()));
         }
     }
-    say_a_stop(&data, which, turn == Turn::On);
+    let can_check = switch.status(&data)?.why_not.is_none();
+    say_a_stop(&data, which, can_check);
     Ok(0)
 }
 
-/// A stop stays when the switch goes off, and then nobody can end it in Gideon.
+/// A stop is there whether the switch is on or not. `ends_in_gideon`: a yes can be checked, so the phone ends it.
 fn say_a_stop(data: &std::path::Path, which: Which, ends_in_gideon: bool) {
     use eb_mcp_core::yes::{Stopped, stopped};
     let is = stopped(data);

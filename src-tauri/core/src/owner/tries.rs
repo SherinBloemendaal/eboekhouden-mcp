@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use crate::approvals::{Approvals, Status};
 use crate::clock::{BACK, DAY, STEP};
 use crate::state::now_ms;
-use crate::yes::{Came, Ended, stamp};
+use crate::yes::{CHANGED, Came, Ended, stamp};
 
 /// How long a try is kept, in seconds: the 7 days in which Gideon can ask after it, and what the clock may go on or back in one step and be
 /// believed at once. Without that a clock that jumped six days would throw away what is a day old, and Gideon would tell that nothing came of it.
@@ -46,6 +46,9 @@ pub struct Try {
     /// The proposals it was for.
     #[serde(default)]
     pub ids: Vec<u64>,
+    /// The version of each that was said yes to, in the same order. Not there in one of before 0.19.0.
+    #[serde(default)]
+    pub versions: Vec<u64>,
     /// `None` while it goes on.
     pub ended: Option<How>,
 }
@@ -143,9 +146,29 @@ pub fn how_it_stands(approvals: &Approvals, id: u64) -> Ended {
         Some(Status::Failed) => Ended::not_done("failed"),
         Some(Status::Refused | Status::Lapsed) => Ended::not_done("refused"),
         // It waits again, so nothing left.
-        Some(Status::Waiting) => Ended::not_done("not_looked"),
+        Some(Status::Waiting) => Ended::not_done(NOT_LOOKED),
+        // It was taken back, or sent back, and that goes only for what waits.
+        Some(Status::Withdrawn | Status::Returned) => Ended::not_done(CHANGED),
         // Or it is not there any more, and then nobody can say.
         _ => Ended::NOT_KNOWN,
+    }
+}
+
+/// The word of an outcome for what could not be looked at, or that nobody knows why it waits again.
+pub const NOT_LOOKED: &str = "not_looked";
+
+/// The same for a yes that broke off with the program: a booking that was carried out counts for it only when it was by this very yes, to this version. By
+/// another one the owner is told that it is not known, for this yes did not do it.
+fn how_this_ended(approvals: &Approvals, one: &Try, at: usize) -> Ended {
+    let id = one.ids[at];
+    let ended = how_it_stands(approvals, id);
+    let ours = approvals.get(id).is_some_and(|detail| {
+        detail.yes.as_ref() == Some(&one.ticket)
+            && Some(&detail.record.proposal.revision) == one.versions.get(at)
+    });
+    match ended == Ended::DONE && !ours {
+        true => Ended::NOT_KNOWN,
+        false => ended,
     }
 }
 
@@ -238,8 +261,9 @@ impl Tries {
             one.ended = Some(match one.ids.is_empty() {
                 true => How::one(Ended::NOT_KNOWN),
                 false => {
-                    let part = |id: &u64| Part::new(*id, how_it_stands(approvals, *id));
-                    How::of(one.ids.iter().map(part).collect())
+                    let part =
+                        |at: usize| Part::new(one.ids[at], how_this_ended(approvals, one, at));
+                    How::of((0..one.ids.len()).map(part).collect())
                 }
             });
         }
@@ -322,6 +346,7 @@ mod tests {
             at,
             since: None,
             ids: vec![1],
+            versions: vec![1],
             ended: ended.map(How::one),
         }
     }

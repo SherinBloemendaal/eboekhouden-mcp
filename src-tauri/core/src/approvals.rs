@@ -114,6 +114,8 @@ pub fn turned_off(rights: crate::accounts::Rights, kind: crate::accounts::Kind) 
     }
 }
 pub const LAPSED_ACCOUNT_CHANGED: &str = "De inloggegevens van het account zijn gewijzigd voordat de gebruiker antwoordde; het voorstel is vervallen. Er is niets gewijzigd.";
+/// The same of a change that had its yes, or needed none, before it left.
+pub const REFUSED_ACCOUNT_CHANGED: &str = "De inloggegevens van dit account zijn intussen gewijzigd, dus dit kan nu een andere administratie zijn. Er is niets gewijzigd. Is de wijziging nog nodig, vraag haar dan opnieuw aan.";
 pub const LAPSED_RESTART: &str = "EB MCP is opnieuw gestart voordat de gebruiker antwoordde; het voorstel is vervallen. Er is niets gewijzigd.";
 pub const LAPSED_EXPIRED: &str = "Dit voorstel wachtte een week zonder antwoord en is vervallen. Er is niets gewijzigd. Is de wijziging nog nodig, vraag haar dan opnieuw aan.";
 pub const LAPSED_COPY: &str = "Precies deze wijziging wacht al in een ander voorstel; dit bestand was er een kopie van en telt niet. Er is niets gewijzigd.";
@@ -1274,6 +1276,9 @@ pub struct Detail {
     /// It failed after part of it was carried out: of twenty mails three went.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub some_done: bool,
+    /// The ticket of the yes from Gideon that has or had it carried out. Without it that was another yes, or none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yes: Option<String>,
 }
 
 impl Detail {
@@ -1468,6 +1473,7 @@ impl Detail {
             facts: None,
             counts_from: self.counts_from,
             some_done: self.some_done,
+            yes: self.yes.clone(),
         }
     }
 
@@ -1606,6 +1612,8 @@ struct Yes {
 pub struct Good {
     pub until: Until,
     pub stop_mark: String,
+    /// The ticket of its statement, by which this yes is known from every other (`Detail::yes`).
+    pub ticket: String,
 }
 
 impl Yes {
@@ -1656,6 +1664,8 @@ pub struct Job {
     pub statement: Option<Statement>,
     pub log_id: Option<u64>,
     pub turn: Turn,
+    /// Whose sign-in it was asked and approved for (`proposals::identity`).
+    pub identity: String,
 }
 
 /// Why a yes did not count, or a remark did not go.
@@ -2268,6 +2278,7 @@ fn unreadable(id: u64, now: u64) -> Detail {
         facts: None,
         counts_from: None,
         some_done: false,
+        yes: None,
     };
     stopped_while_running(&mut detail, now);
     detail.record.note = Some(format!(
@@ -2633,6 +2644,7 @@ impl Approvals {
             facts: kept_facts(ask.facts.as_ref()),
             counts_from: None,
             some_done: false,
+            yes: None,
         }
     }
 
@@ -4278,6 +4290,7 @@ impl Approvals {
             log::error!("proposal {id}: the runner of the changes is gone, so it goes on waiting");
             return Err(NotApproved::Gone);
         }
+        let ticket = yes.good.as_ref().map(|good| good.ticket.clone());
         if let Some(mut waiting) = inner.pending.remove(&id) {
             waiting.yes = this;
             waiting.pays = pays;
@@ -4304,6 +4317,7 @@ impl Approvals {
                 .retain(|questions| !questions.known.is(&known));
         }
         if let Some(detail) = inner.record_mut(id) {
+            detail.yes = ticket;
             let record = &mut detail.record;
             record.decided_at = Some(now);
             record.bulk = yes.bulk;
@@ -4374,6 +4388,7 @@ impl Approvals {
             statement: waiting.statement.clone(),
             log_id: detail.log_id,
             turn,
+            identity: waiting.identity.clone(),
         })
     }
 
@@ -4664,7 +4679,7 @@ impl Approvals {
     /// A yes from Gideon to these proposals, each when it still is what was said yes to (`same`). All of them are held against that under
     /// one lock and before the first gets its yes, since that changes what is said of others. In the order of `in_turn`.
     /// What comes of each is heard through what this gives for it. `None`: it does not wait any more, or is something else now, and
-    /// nothing happens.
+    /// this yes does nothing. Another one can have (`hears_of_another`).
     pub fn approve_same(
         &self,
         ids: &[u64],
@@ -4704,6 +4719,23 @@ impl Approvals {
             given.push((id, told));
         }
         given
+    }
+
+    /// As when nobody is left to tell the calls that stay open what came of theirs.
+    #[cfg(test)]
+    pub fn tells_nobody(&self) {
+        self.lock().listeners.clear();
+    }
+
+    /// Hears what comes of a proposal that another yes has running. `None` when none has.
+    pub fn hears_of_another(&self, id: u64) -> Option<oneshot::Receiver<Told>> {
+        let mut inner = self.lock();
+        if !inner.running.contains_key(&id) {
+            return None;
+        }
+        let (sender, told) = oneshot::channel();
+        inner.listeners.entry(id).or_default().push(sender);
+        Some(told)
     }
 
     /// Why a proposal that had a yes waits again although nothing in it is another: the look could not be made, or it did not leave.
@@ -4803,6 +4835,9 @@ impl Approvals {
             }
         }
         if let Some(detail) = inner.record_mut(id) {
+            if had_yes {
+                detail.yes = None;
+            }
             let record = &mut detail.record;
             let proposal = &mut record.proposal;
             proposal.lines = waiting.lines(proposal.stopped.as_ref());
@@ -6404,6 +6439,7 @@ mod tests {
             facts: None,
             counts_from: None,
             some_done: false,
+            yes: None,
         })
         .unwrap();
         saved.as_object_mut().unwrap().remove("bulk");
@@ -6577,6 +6613,7 @@ mod tests {
         for (asked_for, leaves) in [("a", Err(NotLeft::Stopped)), ("b", Ok(()))] {
             let (proposal, _told) = up(&approvals, ask(Uuid::nil(), asked_for), of(asked_for), 1);
             let good = Good {
+                ticket: "t".into(),
                 until: Now::here().until(std::time::Duration::from_secs(60)),
                 stop_mark: asked_for.into(),
             };
@@ -6644,6 +6681,7 @@ mod tests {
             let (approvals, mut work) = running();
             let (proposal, _told) = up(&approvals, ask(Uuid::nil(), what), technical(), 1);
             let good = Good {
+                ticket: "t".into(),
                 until,
                 stop_mark: approvals.stop_mark().unwrap(),
             };

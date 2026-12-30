@@ -20,6 +20,11 @@ pub(super) fn checker(fake: &Fake, otherwise: &str) -> Checker {
     }
 }
 
+/// How the yeses stand in the status, with this stop.
+pub(super) fn yes_is(on: bool, stopped_at: Value, resumes: &str) -> Value {
+    json!({"on": on, "stopped": !stopped_at.is_null(), "stopped_at": stopped_at, "kept": true, "stops": "always", "resumes": resumes})
+}
+
 pub(super) const NO: &str = "echo '{\"good\": false, \"why\": \"signature\"}'";
 
 async fn on(fake: Fake) -> Open {
@@ -93,10 +98,7 @@ async fn without_a_checker_there_is_no_yes() {
     fake.state.open_yeses(&fake.dir, None);
     let open = Open::new(fake).await;
     let yes = open.get("/status").await["yes"].clone();
-    assert_eq!(
-        yes,
-        json!({"on": false, "stopped": false, "stopped_at": null, "stops": "only_on"})
-    );
+    assert_eq!(yes, yes_is(false, Value::Null, "server"));
     let statement = open.ask(&[first]).await;
     for path in ["/proposals", "/test", "/resume"] {
         for body in [given(&statement, "good"), "{".into(), String::new()] {
@@ -358,9 +360,9 @@ async fn a_yes_to_two_proposals() {
     );
     let twice = open.confirm("/proposals", &statement).await;
     assert_eq!(twice.refused(), is(409, "no_approval"));
-    // The other statement is of what is done by now.
+    // The other statement is of what is done by now: it hears that, and does nothing.
     let late = open.confirm("/proposals", &again).await;
-    assert_eq!(outcome(&late), (json!("not_done"), Value::Null));
+    assert_eq!(outcome(&late), (json!("done"), Value::Null));
     assert_eq!(open.fake.sent().len(), 2);
 }
 
@@ -644,7 +646,7 @@ async fn a_stop_holds_for_everything_that_leaves() {
     );
     assert_eq!(
         open.get("/status").await["yes"],
-        json!({"on": true, "stopped": true, "stopped_at": at, "stops": "only_on"})
+        yes_is(true, at.clone(), "phone")
     );
     // No yes is prepared or taken, but for the two that go through it.
     let one = open.proposal(first).await;
@@ -986,7 +988,7 @@ async fn a_damaged_stop_is_for_the_administrator() {
     let yes = open.get("/status").await["yes"].clone();
     assert_eq!(
         yes,
-        json!({"on": true, "stopped": true, "stopped_at": null, "stops": "only_on"})
+        json!({"on": true, "stopped": true, "stopped_at": null, "kept": true, "stops": "always", "resumes": "server"})
     );
     let said = open
         .give("/resume/prepare", &test_draws().to_string())

@@ -527,6 +527,8 @@ async fn run(
     let Some(account) = state.accounts.get(account_id) else {
         return (Step::Failed, Some("Dit account bestaat niet meer".into()));
     };
+    // Whose session it will be: the list can name another by the time it is there.
+    let who = crate::proposals::identity(&account);
     emit(view, signins, account_id, Step::Credentials, None);
     signins.trace(
         account_id,
@@ -672,7 +674,7 @@ async fn run(
     // The classic host's own cookies, for the few classic pages a tool opens (state.rs, `api_classic`).
     state.jar_put(&crate::state::classic_key(&key), classic);
     let added = signins.unless_stopped(cancel, || {
-        state.add_session(account_id, &account.label, &key);
+        state.add_session_of(account_id, who, &account.label, &key);
     });
     if !added {
         state.jar_drop(&key);

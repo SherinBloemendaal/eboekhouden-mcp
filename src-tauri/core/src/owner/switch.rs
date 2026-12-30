@@ -1,11 +1,12 @@
 //! The switches of what the owner says yes to in Gideon, each off until somebody types it in a terminal of the server:
 //!
-//! - [`BOOKINGS`], `eb-mcp-server yes on`: a yes to what waits is a second way beside the question in the chat, and the first of the two counts. With it a
-//!   stop from Gideon, and its end.
+//! - [`BOOKINGS`], `eb-mcp-server yes on`: a yes to what waits is a second way beside the question in the chat, and the first of the two counts.
 //! - [`COMPANIES`], `eb-mcp-server manage on`: taking a company away (`contract/manage`, `books`).
 //!
 //! Each is for its own actions alone (`Yeses::checker_of`), and neither is `serve --owner-approval`: with that only the yes of the owner counts. More rights
 //! for agents (`right`) has no switch here.
+//!
+//! The end of a stop and a trial have none ([`always`]): a stop is always taken, so its end is taken wherever a yes can be checked.
 //!
 //! What they hold against is a mistake, and somebody at the page of Gideon who does not have the phone or the password. They are no guard against a program
 //! that runs as the user of the server: that can write these files, and the list of companies as well (docs/OWNER.md).
@@ -24,10 +25,10 @@ pub struct Switch {
     actions: &'static [&'static str],
 }
 
-/// A yes to what waits. `test` says whether a yes works at all, and who can stop it has to be able to go on.
+/// A yes to what waits.
 pub const BOOKINGS: Switch = Switch {
     file: "yes.json",
-    actions: &[booking::BOOKING.action, TEST.action, RESUME.action],
+    actions: &[booking::BOOKING.action],
 };
 
 pub const COMPANIES: Switch = Switch {
@@ -55,6 +56,24 @@ fn is_sure(program: &Path) -> Result<(), String> {
         ));
     }
     ground::of_root(program)
+}
+
+/// The check of a yes that no switch is asked for: to the end of a stop, for whoever can stop it has to be able to go on, and to `test`, that does nothing and
+/// says whether a yes works at all.
+pub(crate) fn always() -> Apart {
+    always_with(Checker::of_root(), is_sure)
+}
+
+pub(crate) fn always_with(
+    checker: Checker,
+    is_sure: impl Fn(&Path) -> Result<(), String> + Send + Sync + 'static,
+) -> Apart {
+    let program = checker.program.clone();
+    Apart {
+        actions: &[TEST.action, RESUME.action],
+        checker,
+        on: Box::new(move || is_sure(&program).is_ok()),
+    }
 }
 
 /// How it stands, and why it does not count when it is on and does not.
@@ -129,7 +148,6 @@ impl Switch {
     }
 
     fn write(&self, data: &Path) -> Result<(), String> {
-        let _turning = turning(data)?;
         let on = On {
             format: FORMAT,
             on_since: self
@@ -143,10 +161,9 @@ impl Switch {
     /// Also when it was off, or the file is damaged.
     pub fn off(&self, data: &Path) -> Result<(), String> {
         // Where there is no folder it is off, and none is made.
-        if !data.exists() {
+        if !data.try_exists().map_err(|why| not_read(data, why))? {
             return Ok(());
         }
-        let _turning = turning(data)?;
         match std::fs::remove_file(self.file(data)) {
             Err(why) if why.kind() != std::io::ErrorKind::NotFound => Err(not_kept(data, why)),
             _ => Ok(()),
@@ -157,13 +174,6 @@ impl Switch {
     pub(crate) fn on_for_test(&self, data: &Path) {
         self.write(data).unwrap();
     }
-}
-
-/// A stop looks whether it is on and is written down under this lock, so one of the two is first (`Yeses::stop_while_on`).
-fn turning(data: &Path) -> Result<crate::lock::Lock, String> {
-    crate::yes::locked(data).map_err(|why| {
-        format!("In de datamap {} is nu niets te wijzigen: {why}. Er is niets gewijzigd. Probeer het opnieuw.", data.display())
-    })
 }
 
 fn not_read(data: &Path, why: std::io::Error) -> String {
@@ -249,25 +259,23 @@ mod tests {
         SW.off(&dir.0).unwrap();
     }
 
-    /// Whoever turns it waits for a stop that is being written down, both ways, and it is as it was until then.
+    /// A folder that cannot be looked in is not one that is not there: whether it is off is not known then, and that is said.
+    #[cfg(unix)]
     #[test]
-    fn it_turns_only_when_no_stop_is_being_written() {
+    fn off_is_said_only_when_it_is() {
+        use std::os::unix::fs::PermissionsExt;
         let dir = Folder::new();
-        let is_on = || BOOKINGS.on_since(&dir.0).unwrap().is_some();
-        for turns_on in [true, false] {
-            let stop = crate::yes::locked(&dir.0).unwrap();
-            std::thread::scope(|all| {
-                let turn = all.spawn(|| match turns_on {
-                    true => BOOKINGS.write(&dir.0),
-                    false => BOOKINGS.off(&dir.0),
-                });
-                std::thread::sleep(std::time::Duration::from_millis(200));
-                assert_eq!(is_on(), !turns_on, "it went on in the middle of a stop");
-                drop(stop);
-                turn.join().unwrap().unwrap();
-            });
-            assert_eq!(is_on(), turns_on);
-        }
+        let (above, mode) = (dir.0.join("above"), std::fs::Permissions::from_mode);
+        let data = above.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        BOOKINGS.write(&data).unwrap();
+        std::fs::set_permissions(&above, mode(0o000)).unwrap();
+        // Root looks everywhere.
+        let hidden = data.try_exists().is_err();
+        let off = BOOKINGS.off(&data);
+        std::fs::set_permissions(&above, mode(0o700)).unwrap();
+        assert_eq!(off.is_err(), hidden, "{off:?}");
+        assert_eq!(BOOKINGS.on_since(&data).unwrap().is_some(), hidden);
     }
 
     /// As the server has it: both the switch and a program nobody else can change, looked at for each call.

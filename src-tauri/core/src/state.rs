@@ -40,6 +40,8 @@ pub trait CookieJar: Send + Sync {
 #[derive(Clone, Debug)]
 pub struct Session {
     pub account_id: Uuid,
+    /// Whose sign-in it is (`proposals::identity`): the details of the account can be another's since.
+    pub who: String,
     pub label: String,
     pub administration: Option<String>,
     /// Where the session's cookies are in the CookieJar.
@@ -172,6 +174,8 @@ pub struct AppState {
     /// Akkoord in de chat (`eb-mcp-server`): there is no window to approve in, so the AI client approves a
     /// waiting change with `akkoord_geven`, and only after the user said yes in the chat. Off in the app.
     chat_approval: AtomicBool,
+    /// What the app on the phone last said of a booking (`phone_draws`). In memory alone: it says it again with each yes.
+    phone_draws_bookings: AtomicBool,
     /// What stands before the names of the tools where an app sees them, when something in between renames them.
     tool_prefix: OnceLock<String>,
     /// `eb-mcp-server`: there is no window, so nobody can approve there. A change that needs approval is then
@@ -272,6 +276,7 @@ impl AppState {
             unsure_how_long: AtomicBool::new(false),
             clock: Default::default(),
             chat_approval: AtomicBool::new(false),
+            phone_draws_bookings: AtomicBool::new(false),
             tool_prefix: OnceLock::new(),
             headless: AtomicBool::new(false),
             client_approval: std::sync::atomic::AtomicU8::new(ClientApproval::Off as u8),
@@ -367,8 +372,8 @@ impl AppState {
     /// From here on a stop holds for everything that leaves, and yeses of the owner are kept. Once, before anything is taken up. Without
     /// a `checker` such a yes is taken only for what has a switch of its own that is on (`owner::switch`), and then the other ways to a yes stay.
     pub fn open_yeses(&self, data: &std::path::Path, checker: Option<crate::yes::Checker>) {
-        use crate::owner::switch::{BOOKINGS, COMPANIES};
-        let apart = vec![BOOKINGS.apart(data), COMPANIES.apart(data)];
+        use crate::owner::switch::{BOOKINGS, COMPANIES, always};
+        let apart = vec![BOOKINGS.apart(data), COMPANIES.apart(data), always()];
         self.open_yeses_for(data, checker, apart, crate::yes::LIFE);
     }
 
@@ -450,6 +455,9 @@ impl AppState {
     pub fn every_minute(&self) {
         if let Err(why) = self.read_accounts_again() {
             log::warn!("the list of accounts could not be read again: {why}");
+        }
+        if let Some(yeses) = self.yeses() {
+            yeses.write_the_stop();
         }
         self.minute_at(now_ms());
     }
@@ -536,6 +544,28 @@ impl AppState {
     /// Whether the owner approves in Gideon, and nobody anywhere else (`serve --owner-approval`).
     pub fn asks_owner(&self) -> bool {
         self.yeses().is_some_and(|yeses| yeses.alone())
+    }
+
+    /// What the app on the phone said that it draws, with a `prepare` of `forms`. It names all it has, and one that prepares a booking and cannot draw it says so
+    /// by leaving it out.
+    pub(crate) fn phone_draws(&self, forms: &[crate::yes::Form], draws: &crate::yes::Draws) {
+        const BOOKING: crate::yes::Form = crate::owner::booking::BOOKING;
+        let draws = crate::yes::Form::newest(&[BOOKING], draws).is_ok();
+        if draws || forms.contains(&BOOKING) {
+            self.phone_draws_bookings.store(draws, Ordering::SeqCst);
+        }
+    }
+
+    /// As after a start of the program.
+    #[cfg(test)]
+    pub(crate) fn forgets_the_phone(&self) {
+        self.phone_draws_bookings.store(false, Ordering::SeqCst);
+    }
+
+    /// Whether what is too long for a question can wait for a yes in Gideon: one is taken there, and the app on the phone said since this program started that it
+    /// draws a booking. Without that it would wait a week for a yes that nobody can give.
+    pub fn draws_in_gideon(&self) -> bool {
+        self.phone_draws_bookings.load(Ordering::SeqCst) && self.also_in_gideon()
     }
 
     /// Whether he can approve in Gideon at this moment, beside the other ways (`eb-mcp-server yes on`). Not while there is a stop, nor without the socket, for
@@ -713,6 +743,13 @@ impl AppState {
         for id in gone {
             self.sign_out(id, "account verwijderd");
         }
+        // It is of whoever the account was, and what is read or sent with it would be of that company.
+        for account in self.accounts.list() {
+            let who = self.signed_in_as(account.id);
+            if who.is_some_and(|who| who != crate::proposals::identity(&account)) {
+                self.sign_out(account.id, "inloggegevens gewijzigd");
+            }
+        }
     }
 
     /// Starts a sign-in of this account for whoever is not in a window of EB MCP: an agent, the owner in Gideon, or EB MCP by itself. Not
@@ -745,6 +782,12 @@ impl AppState {
         list
     }
 
+    /// Whose sign-in the session of this account is (`proposals::identity`), when there is one.
+    pub fn signed_in_as(&self, account_id: Uuid) -> Option<String> {
+        let sessions = self.sessions.read().unwrap();
+        sessions.get(&account_id).map(|session| session.who.clone())
+    }
+
     pub fn set_updating(&self, updating: bool) {
         self.updating.store(updating, Ordering::SeqCst);
     }
@@ -774,9 +817,11 @@ impl AppState {
     }
 
     /// Called by the sign-in once e-Boekhouden accepted the account; its cookies are in the jar under `key`.
-    pub fn add_session(&self, account_id: Uuid, label: &str, key: &str) {
+    /// `who`: whose sign-in it is (`proposals::identity`), by the account as it was when that began.
+    pub fn add_session_of(&self, account_id: Uuid, who: String, label: &str, key: &str) {
         let session = Session {
             account_id,
+            who,
             label: label.to_owned(),
             administration: None,
             key: key.to_owned(),
@@ -792,6 +837,14 @@ impl AppState {
             self.jar.sign_out(&classic_key(&old.key));
         }
         let _ = self.events.send(AppEvent::SessionsChanged);
+    }
+
+    /// The same of the account as it is in the list now.
+    #[cfg(test)]
+    pub fn add_session(&self, account_id: Uuid, label: &str, key: &str) {
+        let account = self.accounts.get(account_id);
+        let who = account.as_ref().map(crate::proposals::identity);
+        self.add_session_of(account_id, who.unwrap_or_default(), label, key);
     }
 
     pub fn set_administration(&self, account_id: Uuid, administration: &str) {

@@ -141,6 +141,15 @@ impl Ways {
         Self::named(client, chat, self.gideon)
     }
 
+    /// Whether nobody can say yes to this one that waits: it is too long for a question, and in Gideon none is taken, or nothing is `seen` there. Not while
+    /// there is a stop, for that goes by.
+    pub fn nobody(self, whole: &Whole, seen: bool) -> bool {
+        let gideon = self.gideon && seen;
+        let waits = whole.record.status == Status::Waiting && !whole.before && !self.stopped;
+        let asks = self.client.covers(whole.record.proposal.danger);
+        waits && asks && Self { gideon, ..self }.for_one(whole).is_empty()
+    }
+
     /// Whether the AI client can put this one to the user, which is when its card has the button for that.
     pub fn by_client(self, whole: &Whole) -> bool {
         self.for_one(whole).contains(&"client")

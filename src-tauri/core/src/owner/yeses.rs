@@ -14,7 +14,7 @@ use super::api::{Answered, Refused, answer, body, query};
 use super::tries::{How, Try};
 use crate::state::{AppEvent, AppState, now_ms};
 use crate::yes::{
-    Draws, Ended, Form, Given, No, NotStopped, RESUME, Says, Stopped, TEST, Taken, Yeses,
+    Draws, Ended, Form, Given, No, NotStopped, RESUME, ResumedBy, Says, Stopped, TEST, Taken, Yeses,
 };
 
 /// What the calls that are about the server itself are about.
@@ -68,6 +68,7 @@ pub(super) async fn prepares_with(
     draws: Option<Vec<String>>,
 ) -> Result<Form, Refused> {
     let draws = Draws { draws };
+    state.phone_draws(forms, &draws);
     if let Some(first) = forms.first() {
         off(state, |yeses| yeses.goes(*first)).await??;
     }
@@ -139,6 +140,7 @@ pub(super) async fn tried(
         at: now_ms() / 1000,
         since: None,
         ids: Vec::new(),
+        versions: Vec::new(),
         ended: None,
     };
     let (begun, all) = (tries.clone(), state.clone());
@@ -199,18 +201,17 @@ pub(super) async fn confirm_test(State(state): State<Arc<AppState>>, given: Body
     )
 }
 
-/// Lets nothing go out any more, and takes no yes, until that is taken back. Only while a yes is taken.
+/// Lets nothing go out any more, and takes no yes, until that is taken back. Always, whether a yes is taken here or not.
 pub(super) async fn stop(
     State(state): State<Arc<AppState>>,
     RawQuery(given): RawQuery,
 ) -> Response {
     let stop = async {
-        let [only] = query(given.as_deref(), ["only"])?;
-        // Without it is the same: it is there so that a server of before, that stops whether it takes a yes or not, refuses the call.
-        if only.is_some_and(|only| only != "on") {
-            return Err(Refused::bad("only is on, of staat er niet."));
-        }
-        let at = off(&state, Yeses::stop_while_on).await??.map_err(|why| {
+        let [] = query(given.as_deref(), [])?;
+        let (at, by) = off(&state, |yeses| (yeses.stop(), yeses.resumed_by())).await?;
+        // Also when it is not on the disk: from here on nothing leaves.
+        let _ = state.events.send(AppEvent::ApprovalsChanged);
+        let at = at.map_err(|why| {
             log::error!("a stop was not written down: {why}");
             Refused::new(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -219,8 +220,7 @@ pub(super) async fn stop(
             )
         })?;
         log::warn!("EB MCP was told to stop in Gideon");
-        let _ = state.events.send(AppEvent::ApprovalsChanged);
-        Ok(json!({"stopped_at": at.map(crate::yes::stamp)}))
+        Ok(json!({"stopped_at": at.map(crate::yes::stamp), "resumes": by.word()}))
     };
     answer(stop.await)
 }
@@ -234,18 +234,22 @@ pub(super) async fn prepare_resume(
     let prepare = async {
         let [] = query(given.as_deref(), [])?;
         let form = prepares(&state, &[RESUME], draws).await?;
-        let says = off(&state, move |yeses| yeses.resumes(form))
-            .await?
-            .map_err(|why| match why {
-                NotStopped::Goes => {
-                    Refused::new(StatusCode::CONFLICT, "not_stopped", "EB MCP is niet gestopt.")
-                }
-                NotStopped::NotKnown => Refused::new(
-                    StatusCode::FORBIDDEN,
-                    "stopped",
-                    "EB MCP kan niet lezen of het gestopt is, en houdt het daarom op gestopt. De beheerder heft dat op met eb-mcp-server resume.",
-                ),
-            })?;
+        let (says, by) = off(&state, move |yeses| (yeses.resumes(form), yeses.resumed_by())).await?;
+        let by_the_server = |why: &str| Refused::new(StatusCode::FORBIDDEN, "stopped", why);
+        let says = says.map_err(|why| match why {
+            NotStopped::Goes => {
+                Refused::new(StatusCode::CONFLICT, "not_stopped", "EB MCP is niet gestopt.")
+            }
+            NotStopped::NotKnown => by_the_server(
+                "EB MCP kan niet lezen of het gestopt is, en houdt het daarom op gestopt. De beheerder heft dat op met eb-mcp-server resume.",
+            ),
+        })?;
+        // Before his finger, and not after it.
+        if by == ResumedBy::Server {
+            return Err(by_the_server(
+                "Het programma dat een akkoord nakijkt staat niet op deze computer, of is er niet te vertrouwen. De beheerder heft het stoppen op met eb-mcp-server resume.",
+            ));
+        }
         statement(&state, ITSELF, says).await
     };
     answer(prepare.await)
@@ -265,13 +269,20 @@ pub(super) async fn confirm_resume(State(state): State<Arc<AppState>>, given: Bo
 
 /// How the yeses stand, for the status. A stop that cannot be read has no moment, and is one all the same.
 pub(super) fn status(state: &AppState) -> Value {
-    let (on, stopped) = match state.yeses() {
-        Some(yeses) => (yeses.on(), yeses.stopped()),
-        None => (false, Stopped::No),
-    };
+    let yeses = state.yeses();
+    let stopped = yeses.map_or(Stopped::No, |yeses| yeses.stopped());
     let at = match stopped {
         Stopped::At(at) => Some(crate::yes::stamp(at)),
         Stopped::No | Stopped::Damaged | Stopped::NotKnown => None,
     };
-    json!({"on": on, "stopped": stopped.holds(), "stopped_at": at, "stops": "only_on"})
+    let by = yeses.map_or(ResumedBy::Server, |yeses| yeses.resumed_by());
+    json!({
+        "on": yeses.is_some_and(|yeses| yeses.on()),
+        "stopped": stopped.holds(),
+        "stopped_at": at,
+        "kept": yeses.is_none_or(|yeses| yeses.is_kept()),
+        // This version can be stopped at any time.
+        "stops": "always",
+        "resumes": by.word(),
+    })
 }

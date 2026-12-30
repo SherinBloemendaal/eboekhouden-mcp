@@ -252,15 +252,15 @@ in, too busy, no answer.
 
 ### A yes from Gideon, and the stop
 
-The owner can say yes on his phone (`core/src/yes.rs`, `owner/booking.rs`), by the form every server shares (`contract/yes` in gideon-app). **It is off until `eb-mcp-server yes on`**: until then every `confirm` answers `confirm_off`. A program of root says whether a yes is his. The question in the chat stays beside it, and the first of the two counts: a yes takes the proposal out of what waits under one lock. [OWNER.md](OWNER.md) has the rest.
+The owner can say yes on his phone (`core/src/yes.rs`, `owner/booking.rs`), by the form every server shares (`contract/yes` in gideon-app). **It is off until `eb-mcp-server yes on`**: until then a yes to what waits answers `confirm_off`. A program of root says whether a yes is his. The question in the chat stays beside it, and the first of the two counts: a yes takes the proposal out of what waits under one lock. [OWNER.md](OWNER.md) has the rest.
 
 - It is one yes to at most ten proposals, each held against what was signed under the lock of the queue: its words, its warnings, its file, and a mark over what it is run with again. One that is another by then is left out, and the others go.
 - From there on it is the road of every yes. Nothing is sent by that code: the tool runs again, and only the same goes out.
 - It is good for five minutes. The gate asks that at the last moment (`NotLeft::Expired`), so one that waits too long for its turn does not leave.
 - That a yes is carried out is on the disk before anything can leave (`yeses.json`), and how it ended after it. When the program stops in between, what became of each booking is told from the history at the next start. Nothing is tried again.
 
-**A stop holds for everything that leaves** (`POST /stop?only=on` in Gideon, taken only while a yes there is on). The gate asks for it under the lock of the queue, and each request asks once more when its turn has come: a yes in a window, a question or the chat, a change without a yes, and the second mail of twenty. **No yes outlives a stop**, also not when that is over: each keeps the mark of the last stop there was when it
-was given. A stop is in `stopped.json`, on the disk before it is answered. One that cannot be read counts as a stop, and only `eb-mcp-server resume` ends that, as it does when the switch went off since.
+**A stop holds for everything that leaves** (`POST /stop` in Gideon, always taken). The gate asks for it under the lock of the queue, and each request asks once more when its turn has come: a yes in a window, a question or the chat, a change without a yes, and the second mail of twenty. **No yes outlives a stop**, also not when that is over: each keeps the mark of the last stop there was when it
+was given. A stop is in `stopped.json`, on the disk before it is answered. One that could not be written down holds as long as the server runs, and is tried again each minute. A yes on the phone ends it, whether `yes on` is or not. One that cannot be read counts as a stop, and only `eb-mcp-server resume` ends that, as it does where the program that checks a yes is not there.
 
 ### Looking changes nothing
 
