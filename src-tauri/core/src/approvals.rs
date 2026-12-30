@@ -462,6 +462,59 @@ impl Concern {
         }
     }
 
+    pub fn open_post_key(creditor: bool, customer: u64, invoice: &str) -> String {
+        let side = if creditor { "Crediteur" } else { "Debiteur" };
+        format!("{side} {customer} {invoice}")
+    }
+
+    /// Older versions kept the request but no keys for the individual invoices.
+    fn open_posts(account: Uuid, tool: &str, body: &Value, args: &Value) -> Vec<Self> {
+        let mut posts = Vec::new();
+        let mut add = |creditor, customer: &Value, invoice: &Value| {
+            if let (Some(id), Some(number)) = (customer.as_u64(), invoice.as_str()) {
+                let key = Self::open_post_key(creditor, id, number);
+                posts.push(Self::of(account, "open post", &key, ""));
+            }
+        };
+        match tool {
+            "openpost_afboeken" => {
+                for post in body.as_array().into_iter().flatten() {
+                    if let Some(creditor) = post["crediteuren"].as_bool() {
+                        add(creditor, &post["relatieId"], &post["factuurNummer"]);
+                    }
+                }
+            }
+            "openposten_verrekenen" => {
+                if let Some(side @ ("C" | "D")) = body["CredDeb"].as_str() {
+                    add(side == "C", &body["RelatieId1"], &body["FactuurNummer1"]);
+                    add(side == "C", &body["RelatieId2"], &body["FactuurNummer2"]);
+                }
+            }
+            _ => return posts,
+        }
+        // A large request can be shortened in the history. Its arguments list the posts in the same order.
+        let creditor = match &args["soort"] {
+            Value::Null => false,
+            side if side == "debiteuren" => false,
+            side if side == "crediteuren" => true,
+            _ => return posts,
+        };
+        for post in args["posten"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .skip(posts.len())
+        {
+            if let (Some(id), Some(number)) =
+                (post["relatie_id"].as_u64(), post["factuur"].as_str())
+            {
+                let key = Self::open_post_key(creditor, id, number.trim());
+                posts.push(Self::of(account, "open post", &key, ""));
+            }
+        }
+        posts
+    }
+
     pub fn once(account_id: Uuid, one: &crate::write::Once) -> Self {
         Self {
             once: true,
@@ -1120,6 +1173,10 @@ impl Detail {
     /// A booking of an older EB MCP, or one that an older one wrote back, does not say what it booked. Its request does.
     fn know_what_it_booked(&mut self) {
         let proposal = &self.record.proposal;
+        if self.known.concerns.is_empty() {
+            self.known.concerns =
+                Concern::open_posts(proposal.account_id, &proposal.tool, &self.body, &self.args);
+        }
         if self.known.concerns.is_empty()
             && !(self.known.is_known() && proposal.tool == "mutatie_wijzigen")
             && let Some(concerns) =

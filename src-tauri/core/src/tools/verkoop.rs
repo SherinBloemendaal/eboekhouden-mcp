@@ -689,7 +689,7 @@ impl EbMcp {
             incasso_zelfde(&lijst, &info, &facturen)?;
             let made = match this.change_query(&run, "GET", "incassobestand/create", &query, None).await {
                 Ok(made) => made,
-                Err(halt) if halt.nothing_happened() => {
+                Err(halt) if !run.request_unclear() => {
                     let e = halt.text();
                     return Err(Halt::Error(format!("e-Boekhouden heeft het incassobestand niet gemaakt: {e}")));
                 }

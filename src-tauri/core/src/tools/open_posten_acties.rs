@@ -30,7 +30,11 @@ fn concerns_open_posts(run: &Run, kant: Kant, posts: &[Post]) {
     for post in posts {
         run.concerns(
             "open post",
-            format!("{} {} {}", kant.soort(), post.relatie_id, post.factuur),
+            approvals::Concern::open_post_key(
+                kant == Kant::Crediteuren,
+                post.relatie_id,
+                &post.factuur,
+            ),
             &format!("factuur {} van {}", post.factuur, post.relatie),
         );
     }
@@ -923,7 +927,7 @@ impl EbMcp {
             });
             let answer = match this.change_query(&run, "POST", "openpost/export/betaalbestand", &query, Some(&built.body)).await {
                 Ok(answer) => answer,
-                Err(halt) if halt.nothing_happened() => {
+                Err(halt) if !run.request_unclear() => {
                     let e = halt.text();
                     return Err(Halt::Error(format!("e-Boekhouden heeft het betaalbestand niet gemaakt: {e}")));
                 }
