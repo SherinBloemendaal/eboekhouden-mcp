@@ -30,7 +30,11 @@ fn concerns_open_posts(run: &Run, kant: Kant, posts: &[Post]) {
     for post in posts {
         run.concerns(
             "open post",
-            format!("{} {} {}", kant.soort(), post.relatie_id, post.factuur),
+            approvals::Concern::open_post_key(
+                kant == Kant::Crediteuren,
+                post.relatie_id,
+                &post.factuur,
+            ),
             &format!("factuur {} van {}", post.factuur, post.relatie),
         );
     }

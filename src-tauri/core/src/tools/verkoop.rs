@@ -851,11 +851,22 @@ impl EbMcp {
             built.lines.extend(regels);
             this.approve(&run, TOOL, &built, true).await?;
             for (at, mail) in rows(&built.body["mails"]).iter().enumerate() {
+                let stopped = |why: &str, certain: bool| {
+                    // Keep the current invoice too if its mail may have gone out.
+                    let first = at + usize::from(!certain);
+                    if let Some(id) = run.proposal() {
+                        let unsent: Vec<_> = ontvangers[first..].iter().map(|o| {
+                            approvals::Concern::of(run.account.id, MAILS_INVOICE, &o.factuur_id.to_string(), "")
+                        }).collect();
+                        this.state.approvals.not_done_with(id, &unsent);
+                    }
+                    Halt::Error(bulk_mail_stopped(&ontvangers, at, why, certain))
+                };
                 // The mails go one by one, after all of the invoices were read: so each invoice is read once more
                 // right before its own mail, the first one too, and the mail goes right after that or not.
                 // The invoice, its lines, its relatie, and the mail.
                 if let Err(why) = this.decides_next(&run, 4).await {
-                    return Err(Halt::Error(bulk_mail_stopped(&ontvangers, at, &why, true)));
+                    return Err(stopped(&why, true));
                 }
                 let why = match this.whole_invoice(&run, ontvangers[at].factuur_id).await {
                     Ok(nu) if nu == facturen[at] => None,
@@ -863,13 +874,13 @@ impl EbMcp {
                     Err(e) => Some(format!("de factuur is niet opnieuw na te kijken: {e}")),
                 };
                 if let Some(why) = why {
-                    return Err(Halt::Error(bulk_mail_stopped(&ontvangers, at, &why, true)));
+                    return Err(stopped(&why, true));
                 }
                 // Whatever is not surely sent ends the series. A timeout or a lost connection can come after the mail went out.
                 if let Err(halt) = this.change(&run, "POST", "factuur/mail", Some(mail)).await {
-                    let certain = halt.nothing_happened();
+                    let certain = run.write.as_ref().is_some_and(|write| write.progress().last_did_nothing(&halt));
                     let halt = if certain { halt } else { run.nobody_knows(halt.text()) };
-                    return Err(Halt::Error(bulk_mail_stopped(&ontvangers, at, &halt.text(), certain)));
+                    return Err(stopped(&halt.text(), certain));
                 }
             }
             Ok(json!({"verstuurd": ontvangers.iter().map(|o| json!({"factuur": o.nummer, "aan": o.mail.aan})).collect::<Vec<_>>()}))

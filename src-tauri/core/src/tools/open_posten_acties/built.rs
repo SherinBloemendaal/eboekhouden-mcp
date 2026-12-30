@@ -1215,16 +1215,15 @@ pub(super) fn ing_verzending(answer: &Value) -> Option<Vec<(String, String)>> {
     ])
 }
 
-/// What the ING page said. Only its own words count as sent ("Verzending voltooid", seen on 2026-12-01); the
-/// login page means the classic session was gone and nothing went out; anything else is unknown, since the file
-/// may be at the bank.
+/// Only an explicit confirmation counts as sent. A login page can follow the handoff itself.
 pub(super) fn naar_ing(
     status: u16,
     body: Option<&str>,
     asks_login: bool,
     error: Option<&str>,
 ) -> Value {
-    let sent = (200..300).contains(&status)
+    let sent = !asks_login
+        && (200..300).contains(&status)
         && body.is_some_and(|b| b.to_lowercase().contains("verzending voltooid"));
     if sent {
         return json!({
@@ -1233,9 +1232,9 @@ pub(super) fn naar_ing(
             "let_op": "Het bestand staat bij ING klaar om te signeren. Er is nog niets betaald: de gebruiker signeert de opdracht zelf in Mijn ING Zakelijk.",
         });
     }
-    // No request went out at all (the session was already gone here), or the page asked to sign in.
+    // The local session check stopped the request before it went out.
     let never_asked = status == 0 && error.is_some_and(|e| e.starts_with("Niet ingelogd"));
-    if asks_login || never_asked {
+    if never_asked {
         return json!({
             "uitkomst": "niet_verstuurd",
             "bank": "ING",

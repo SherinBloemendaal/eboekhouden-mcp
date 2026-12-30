@@ -1783,3 +1783,146 @@ async fn clearing_history_keeps_the_warning_for_a_partly_sent_series() {
     approvals.clear().unwrap();
     assert!(approvals.get(id).is_none());
 }
+
+/// Both the history and its backup of a request in flight predate the per-invoice keys.
+async fn old_open_posts(tool: &str, path: &str) {
+    let (fake, mut call) = goes_out::example(tool, 0).await;
+    if tool == "openpost_afboeken" {
+        call["bedrag"] = json!(10);
+    }
+    fake.answer(path, json!({"__cut": true}));
+    let first = fake.talk().await.call(tool, call.clone()).await.id();
+    assert!(fake.state.approvals.decide(first, true, now_ms()));
+    assert_eq!(fake.ended(first).await.status, Status::Unknown);
+    fake.state.approvals.save().unwrap();
+    let dir = copied(&fake.dir);
+    let old = |record: &mut Value| {
+        record["version"] = json!("0.17.0");
+        record["known"]
+            .as_object_mut()
+            .unwrap()
+            .remove("concerns")
+            .unwrap();
+    };
+    super::folder::changed_history(&dir, |history| {
+        history["appVersion"] = json!("0.17.0");
+        old(&mut history["records"][0]);
+    });
+    let folder = Folder::open(&dir).unwrap();
+    let sent = folder.all().pop().unwrap().sent.unwrap().unwrap();
+    let mut sent = serde_json::to_value(sent).unwrap();
+    old(&mut sent);
+    folder
+        .put_sent(first, &serde_json::from_value(sent).unwrap())
+        .unwrap();
+    drop(folder);
+
+    let again = fake.started_from(dir).await;
+    assert_eq!(again.status(first), Status::Unknown);
+    let key = "GET openpost/gridtable/openpost";
+    let mut posts = again.answers.lock().unwrap()[key].clone();
+    posts["data"][0][5] = json!(90);
+    if tool == "openposten_verrekenen" {
+        posts["data"][1][5] = json!(-90);
+    }
+    again.answer(key, posts);
+    call["soort"] = json!("debiteuren");
+    let next = again.talk().await.call(tool, call).await.id();
+    let warning = second::warned(&again, next).expect("the old attempt concerns this invoice");
+    assert!(warning.contains("F001") && warning.contains(&format!("voorstel {first} ")));
+    if tool == "openposten_verrekenen" {
+        assert!(warning.contains("C001"));
+    }
+    assert_eq!(again.sent().len(), 1);
+}
+
+#[tokio::test]
+async fn an_old_write_off_still_warns_after_a_restart() {
+    old_open_posts("openpost_afboeken", "POST openpost/wegboeken").await;
+}
+
+#[tokio::test]
+async fn an_old_settlement_still_warns_after_a_restart() {
+    old_open_posts("openposten_verrekenen", "POST openpost/verrekenen").await;
+}
+
+async fn redirected_bank_file(tool: &str, path: &str) {
+    let (fake, mut call) = goes_out::example(tool, 0).await;
+    call["map"] = json!(fake.dir);
+    if tool == "betaalbestand_maken" {
+        call["naar_bank"] = json!(false);
+    }
+    fake.answer(path, json!({"__status": 302}));
+    let id = fake.talk().await.call(tool, call).await.id();
+    assert!(fake.state.approvals.decide(id, true, now_ms()));
+    let record = fake.ended(id).await;
+    assert_eq!(record.status, Status::Unknown);
+    assert!(!record.note.unwrap().contains("niet gemaakt"));
+}
+
+#[tokio::test]
+async fn a_redirect_after_a_payment_file_is_no_refusal() {
+    redirected_bank_file("betaalbestand_maken", "POST openpost/export/betaalbestand").await;
+}
+
+#[tokio::test]
+async fn a_redirect_after_a_collection_file_is_no_refusal() {
+    redirected_bank_file("incassobestand_maken", "GET incassobestand/create").await;
+}
+
+async fn only_the_first_may_have_gone(fake: Fake, outcome: Status) {
+    let id = fake.talk().await.call("facturen_mailen", bulk()).await.id();
+    let before = fake.state.approvals.get(id).unwrap().known;
+    assert!(fake.state.approvals.decide(id, true, now_ms()));
+    assert_eq!(fake.ended(id).await.status, outcome);
+    fake.state.approvals.save().unwrap();
+    let dir = copied(&fake.dir);
+    if outcome == Status::Unknown {
+        // The last update of the backup can fail, leaving the full series there.
+        let folder = Folder::open(&dir).unwrap();
+        let mut sent = folder.all().pop().unwrap().sent.unwrap().unwrap();
+        sent.known = before;
+        folder.put_sent(id, &sent).unwrap();
+    }
+    let again = fake.started_from(dir).await;
+    let talk = again.talk().await;
+    let mut second_mail = mail();
+    second_mail["id"] = json!(13);
+    let next = talk.call("factuur_mailen", second_mail).await.id();
+    assert!(
+        second::warned(&again, next).is_none(),
+        "the second mail surely did not go"
+    );
+    let retry = talk.call("factuur_mailen", mail()).await.id();
+    let warning = second::warned(&again, retry).expect("the first mail may have gone");
+    assert!(warning.contains(&format!("voorstel {id} ")));
+}
+
+#[tokio::test]
+async fn a_refused_invoice_in_a_series_does_not_warn() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    two_invoices(&fake);
+    fake.from("POST factuur/mail", 2, json!({"__status": 400}));
+    only_the_first_may_have_gone(fake, Status::Failed).await;
+}
+
+#[tokio::test]
+async fn an_untried_invoice_after_a_lost_answer_does_not_warn() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    two_invoices(&fake);
+    fake.answer("POST factuur/mail", json!({"__status": 409}));
+    only_the_first_may_have_gone(fake, Status::Unknown).await;
+}
+
+#[tokio::test]
+async fn a_changed_invoice_that_stopped_a_series_does_not_warn() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    two_invoices(&fake);
+    fake.meanwhile(
+        "POST factuur/mail",
+        1,
+        "GET factuuritem/griditems 13",
+        json!([{"id": 13, "prijs": 900.0}]),
+    );
+    only_the_first_may_have_gone(fake, Status::Failed).await;
+}

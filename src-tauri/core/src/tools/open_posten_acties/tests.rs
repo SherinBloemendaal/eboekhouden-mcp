@@ -553,6 +553,20 @@ fn builds_a_payment_file_only_for_posten_that_can_be_paid() {
 }
 
 #[test]
+fn signing_in_again_after_the_handoff_does_not_rule_out_delivery_to_ing() {
+    for (status, body) in [(302, ""), (200, "<form><input name=txtWachtwoord></form>")] {
+        let reply = naar_ing(status, Some(body), true, None);
+        assert_eq!(reply["uitkomst"], "onbekend");
+        assert!(
+            reply["voor_de_gebruiker"]
+                .as_str()
+                .unwrap()
+                .contains("Kijk in Mijn ING")
+        );
+    }
+}
+
+#[test]
 fn sends_to_ing_only_with_what_the_export_named_and_reads_the_page_strictly() {
     let answer = json!({"filename": "BETAL_1_01-12-2026_3.xml", "aditFileName": "EBOEK_CT_20261201080103_9097", "fileId": 5, "bankKoppel": "ING", "koppelId": 301, "succesCount": 1});
     assert_eq!(
@@ -582,15 +596,6 @@ fn sends_to_ing_only_with_what_the_export_named_and_reads_the_page_strictly() {
     assert_eq!(
         naar_ing(200, Some(page), false, None)["uitkomst"],
         "verstuurd"
-    );
-    assert_eq!(
-        naar_ing(
-            200,
-            Some("<form><input name=txtWachtwoord></form>"),
-            true,
-            None
-        )["uitkomst"],
-        "niet_verstuurd"
     );
     // The words on an error page do not count, and a request that never went out was certainly not sent.
     assert_eq!(
