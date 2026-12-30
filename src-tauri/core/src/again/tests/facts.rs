@@ -4,7 +4,7 @@ use super::disk::copied;
 use super::*;
 
 /// The shapes an app gets: as `contract/books` of gideon-app has them, but for the number of a relatie and of a bank line.
-fn facts(fake: &Fake, id: u64) -> Value {
+pub(super) fn facts(fake: &Fake, id: u64) -> Value {
     json!(fake.state.approvals.get(id).unwrap().facts)
 }
 

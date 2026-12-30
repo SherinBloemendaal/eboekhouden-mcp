@@ -288,6 +288,40 @@ async fn proposals_have_the_shapes_of_the_contract() {
     assert_eq!(open.fake.sent().len(), 0);
 }
 
+/// The example of a payment is one for two relaties with one name. What it says of that is what this program says of the very same.
+#[tokio::test]
+async fn the_example_of_a_payment_is_what_it_would_say() {
+    let theirs = example("proposal-payment");
+    let fake = super::facts::with_btw(Rights::ASK).await;
+    let paid = theirs["booking"]["payments"].as_array().unwrap();
+    let cents = |one: &Value| one["amount"].as_str().unwrap().parse::<f64>().unwrap() / 100.0;
+    let number = |one: &Value| {
+        one["relation"]["id"]
+            .as_str()
+            .unwrap()
+            .parse::<u64>()
+            .unwrap()
+    };
+    for one in paid {
+        let id = number(one);
+        fake.answer(
+            &format!("GET relatie/{id}"),
+            json!({"id": id, "bedrijf": one["relation"]["name"]}),
+        );
+    }
+    let payments: Vec<Value> = paid
+        .iter()
+        .map(|one| json!({"relatie_id": number(one), "factuur": one["invoice"], "bedrag": cents(one)}))
+        .collect();
+    let call = json!({"soort": "factuurbetaling_verstuurd", "datum": "2026-12-22", "rekening": "1010", "betalingen": payments});
+    let id = fake.talk().await.call("mutatie_toevoegen", call).await.id();
+    let ours = Open::new(fake).await.proposal(id).await;
+    for name in ["about", "what", "total"] {
+        assert_eq!(ours[name], theirs[name], "{name}");
+    }
+    assert_eq!(ours["booking"]["payments"], theirs["booking"]["payments"]);
+}
+
 /// What the queue and the tool warn of, each by its kind, and in the words as well.
 #[tokio::test]
 async fn a_warning_says_what_it_warns_of() {

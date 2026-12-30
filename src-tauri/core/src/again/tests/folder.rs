@@ -265,6 +265,35 @@ async fn one_that_waits_under_another_name_or_kind_asks_again() {
     }
 }
 
+/// Most tools give no facts, and then an app shows the words. Facts that stand in the file of such a one all the same are of something else:
+/// a payment, where a relatie would go.
+#[tokio::test]
+async fn one_without_facts_does_not_go_under_those_of_another() {
+    let fake = super::facts::with_btw(Rights::ASK).await;
+    let talk = fake.talk().await;
+    let payment = json!({
+        "soort": "factuurbetaling_verstuurd", "datum": "2026-12-22", "rekening": "1010",
+        "betalingen": [{"relatie_id": 812, "factuur": "HE-1", "bedrag": 1284.29}]
+    });
+    let id = talk.call("mutatie_toevoegen", payment).await.id();
+    let theirs = super::facts::facts(&fake, id);
+    assert_eq!(theirs["what"], "Betaalde factuur");
+    let id = talk
+        .call("relatie_verwijderen", json!({"id": 3}))
+        .await
+        .id();
+    let dir = copied(&fake.dir);
+    rewritten(&dir, id, 1, |saved| {
+        assert_eq!(saved["waiting"]["shown"]["facts"], Value::Null);
+        saved["waiting"]["shown"]["facts"] = theirs.clone();
+        saved["waiting"]["seen"] = saved["waiting"]["shown"].clone();
+    });
+    let again = fake.started_from(dir).await;
+    assert!(again.state.approvals.decide(id, true, now_ms()));
+    assert_eq!(waits_again(&again.state, id).await.revision, 2);
+    assert!(again.sent().is_empty(), "{:?}", again.sent());
+}
+
 /// A copy of a proposal: under another number it is not what its name says, and with that number in it as well there would be
 /// two of the same change.
 #[tokio::test]

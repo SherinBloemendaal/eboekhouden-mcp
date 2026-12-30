@@ -82,8 +82,15 @@ impl Pasts {
         // changed is called by its number.
         let mine = whole.facts.as_ref().and_then(|facts| facts.what.as_ref());
         let plain = asked.soort.in_a_list();
-        if let (None, Some(mine), Some(last)) = (asked.changes, mine, past["last"].as_array_mut())
-            && (plain == asked.soort.naam() || mine != asked.soort.naam())
+        // By its amounts: one that 0.17.0 kept has the word of e-Boekhouden whichever way it goes.
+        let booking = whole
+            .facts
+            .as_ref()
+            .and_then(|facts| facts.booking.as_ref());
+        let goes_back =
+            booking.is_some_and(|one| one.payments.iter().any(|paid| paid.amount.0 < 0));
+        if let (None, false, Some(mine), Some(last)) =
+            (asked.changes, goes_back, mine, past["last"].as_array_mut())
         {
             for one in last.iter_mut().filter(|one| one["what"] == plain) {
                 one["what"] = json!(mine);
