@@ -1086,24 +1086,86 @@ async fn a_second_yes_that_led_to_nothing_says_its_own_reason() {
 /// Only this phone's attempt failed to start. The chat may already have carried out the very same proposal.
 #[tokio::test]
 async fn an_unwritable_try_still_reports_what_the_chat_did() {
-    for (answer, outcome) in [
-        (None, "done"),
-        (Some(json!({"__status": 409})), "not_known"),
+    for (running, answer, outcome) in [
+        (false, None, "done"),
+        (true, None, "done"),
+        (false, Some(json!({"__status": 409})), "not_known"),
     ] {
         let fake = server().await;
         std::fs::create_dir(fake.dir.join("yeses.json")).unwrap();
         let open = beside(fake, true).await;
         let talk = open.fake.talk().await;
         let put = Put::of(&talk, BOOK, booking()).await;
-        let statement = open.ask(&[open.waits()]).await;
+        let id = open.waits();
+        let statement = open.ask(&[id]).await;
+        if running {
+            hold(&open);
+        }
         if let Some(answer) = answer {
             open.fake.answer("POST mutatie", answer);
         }
         put.answer(&talk, "accept").await;
-        put.ends().await;
-        assert_eq!(open.yes_to(&statement).await, (outcome.to_owned(), None));
+        let came = if running {
+            open.is_running(id).await;
+            let let_go = async {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                open.fake.go_on.add_permits(9);
+            };
+            let (came, ()) = tokio::join!(open.yes_to(&statement), let_go);
+            put.ends().await;
+            came
+        } else {
+            put.ends().await;
+            open.yes_to(&statement).await
+        };
+        assert_eq!(came, (outcome.to_owned(), None));
         assert_eq!(open.fake.sent().len(), 1);
     }
+}
+
+/// The old server saved the list username even when the environment supplied a different one.
+/// Removing that override at upgrade makes the old hash look like a match.
+#[tokio::test]
+async fn a_server_lapses_a_legacy_proposal_even_if_the_list_username_matches() {
+    use super::disk::{copied, rewritten};
+
+    let fake = server().await;
+    let talk = fake.talk().await;
+    let id = talk.asked(BOOK, booking(), "cancel", || {}).await.id();
+    let old = crate::creds::ServerCredentials {
+        environment: HashMap::from([(
+            fake.account.id,
+            ("ander@voorbeeld.example".into(), "made up".into()),
+        )]),
+        passwords: Box::new(crate::secrets::memory::MemoryStore::default()),
+    };
+    assert_ne!(
+        old.read(&fake.account).unwrap().username,
+        fake.account.username
+    );
+    let dir = copied(&fake.dir);
+    rewritten(&dir, id, 1, |saved| {
+        let waiting = saved["waiting"].as_object_mut().unwrap();
+        waiting.remove("effectiveLogin");
+        waiting.insert(
+            "identity".into(),
+            json!(crate::proposals::sha256(fake.account.username.as_bytes())),
+        );
+    });
+    let desktop = fake.started_from(copied(&dir)).await;
+    assert_eq!(desktop.status(id), Status::Waiting);
+    let again = fake.started_as(dir, true, |_| {}).await;
+    assert_eq!(
+        again.state.signed_in_as(fake.account.id),
+        Some(crate::proposals::sha256(fake.account.username.as_bytes()))
+    );
+    assert_eq!(again.status(id), Status::Lapsed);
+    assert!(!again.state.approvals.decide(id, true, now_ms()));
+    assert!(again.sent().is_empty());
+    assert_eq!(
+        fake.killed_and_started_as_server().await.status(id),
+        Status::Waiting
+    );
 }
 
 /// Server credentials are installed once per process. Isolate this restart from the other sign-in tests.

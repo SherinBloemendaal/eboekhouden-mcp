@@ -88,6 +88,9 @@ pub struct Again {
     pub for_press: bool,
     /// Whose sign-in it was asked for (`identity`), without naming it.
     pub identity: String,
+    /// Older servers saved the list username even if a different username was used to sign in.
+    #[serde(default)]
+    pub effective_login: bool,
     /// Which others went out before without a clear answer, and are the same or do a part of it.
     #[serde(default)]
     pub tried_before: Vec<(u64, bool)>,

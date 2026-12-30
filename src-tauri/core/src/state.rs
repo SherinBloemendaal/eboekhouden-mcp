@@ -442,6 +442,7 @@ impl AppState {
         self.clock.see(now_ms());
         self.approvals.check_accounts(
             &self.accounts,
+            self.headless(),
             &|danger| self.headless() && self.client_approval().covers(danger),
             now_ms(),
         );
@@ -725,9 +726,9 @@ impl AppState {
     /// After the list, since `approve` in tools.rs reads that again once its proposal is up, so none slips through in between.
     fn end_what_is_not_allowed(&self) {
         // How what waits is asked is settled when the program starts (`take_up`).
-        let ended = self
-            .approvals
-            .check_accounts(&self.accounts, &|_| false, now_ms());
+        let ended =
+            self.approvals
+                .check_accounts(&self.accounts, self.headless(), &|_| false, now_ms());
         if ended > 0 {
             let _ = self.events.send(AppEvent::ApprovalsChanged);
         }

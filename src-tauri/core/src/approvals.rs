@@ -114,6 +114,7 @@ pub fn turned_off(rights: crate::accounts::Rights, kind: crate::accounts::Kind) 
     }
 }
 pub const LAPSED_ACCOUNT_CHANGED: &str = "De inloggegevens van het account zijn gewijzigd voordat de gebruiker antwoordde; het voorstel is vervallen. Er is niets gewijzigd.";
+const LAPSED_OLD_LOGIN: &str = "Bij dit oudere voorstel kan EB MCP niet meer nagaan met welke gebruikersnaam de server was ingelogd. Het voorstel is vervallen. Er is niets gewijzigd. Vraag de wijziging opnieuw aan als die nog nodig is.";
 /// The same of a change that had its yes, or needed none, before it left.
 pub const REFUSED_ACCOUNT_CHANGED: &str = "De inloggegevens van dit account zijn intussen gewijzigd, dus dit kan nu een andere administratie zijn. Er is niets gewijzigd. Is de wijziging nog nodig, vraag haar dan opnieuw aan.";
 pub const LAPSED_RESTART: &str = "EB MCP is opnieuw gestart voordat de gebruiker antwoordde; het voorstel is vervallen. Er is niets gewijzigd.";
@@ -1767,6 +1768,7 @@ struct Waiting {
     /// How many calls it takes to build it, as far as is known: a look after a yes begins when there is room for them (`EbApi::room_for`).
     calls: usize,
     identity: String,
+    effective_login: bool,
     /// The SHA-256 of the file it takes along.
     file_hash: Option<String>,
     /// It has no file, so it ends with the program. The user has to know.
@@ -1958,6 +1960,7 @@ impl Waiting {
             by_question: self.by_question,
             for_press: self.for_press,
             identity: self.identity.clone(),
+            effective_login: self.effective_login,
             tried_before: self
                 .tried_before
                 .as_ref()
@@ -2041,6 +2044,7 @@ impl Waiting {
             shown: BTreeSet::new(),
             calls: 0,
             identity: saved.identity,
+            effective_login: saved.effective_login,
             unkept: None,
         })
     }
@@ -2747,6 +2751,7 @@ impl Approvals {
                 shown: BTreeSet::new(),
                 calls: again.calls,
                 identity: again.identity,
+                effective_login: true,
                 kept,
                 file,
                 statement,
@@ -4092,6 +4097,7 @@ impl Approvals {
     pub fn check_accounts(
         &self,
         accounts: &crate::accounts::AccountStore,
+        server: bool,
         by_question: &dyn Fn(bool) -> bool,
         now: u64,
     ) -> usize {
@@ -4110,6 +4116,7 @@ impl Approvals {
                 continue;
             };
             let identity = waiting.identity.clone();
+            let unverified = server && !waiting.effective_login;
             let proposal = &mut inner.records[at].record.proposal;
             let danger = proposal.danger;
             let kind = Kind::of(&proposal.tool, danger);
@@ -4119,6 +4126,8 @@ impl Approvals {
                     proposal.account = readable::one_line(&account.label);
                     if account.rights.level(kind) == Level::Off {
                         Some(Answer::Refused(turned_off(account.rights, kind)))
+                    } else if unverified {
+                        Some(Answer::Lapsed(LAPSED_OLD_LOGIN.into()))
                     } else if proposals::identity(&account) != identity {
                         Some(Answer::Lapsed(LAPSED_ACCOUNT_CHANGED.into()))
                     } else {

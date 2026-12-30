@@ -1581,27 +1581,41 @@ mod end_to_end {
             }
         }
         // A checked file exists at e-Boekhouden even if the destination disappears before it is saved.
-        let gone = dir.join("gone");
-        std::fs::create_dir(&gone).unwrap();
         answers.lock().unwrap().insert(
             "GET openpost/export/betaalbestand/download".to_owned(),
             json!({"__file": pain(own, &[right])}),
         );
-        let (_, text) = client.call("betaalbestand_maken", betalen(&gone)).await;
-        let unsaved = waiting_id(&text);
-        *state.after_turn.lock().unwrap() =
-            Some(Box::new(move || std::fs::remove_dir(&gone).unwrap()));
-        assert!(state.approvals.decide(unsaved, true, 1));
-        assert_eq!(settled(&state, unsaved).await, Status::Done);
-        *state.after_turn.lock().unwrap() = None;
+        for bank in [false, true] {
+            let gone = dir.join("gone");
+            std::fs::create_dir(&gone).unwrap();
+            let mut call = betalen(&gone);
+            call["naar_bank"] = json!(bank);
+            let (_, text) = client.call("betaalbestand_maken", call).await;
+            let unsaved = waiting_id(&text);
+            *state.after_turn.lock().unwrap() = Some(Box::new(move || {
+                if gone.exists() {
+                    std::fs::remove_dir(&gone).unwrap();
+                }
+            }));
+            assert!(state.approvals.decide(unsaved, true, 1));
+            assert_eq!(settled(&state, unsaved).await, Status::Done);
+            *state.after_turn.lock().unwrap() = None;
 
-        assert_eq!(stands(unsaved), crate::yes::Ended::NOT_KNOWN);
-        let note = state.approvals.get(unsaved).unwrap().record.note.unwrap();
-        assert!(
-            note.contains("niet opgeslagen")
-                && note.contains("Betaal- of incassobestand selecteren"),
-            "{note}"
-        );
+            assert_eq!(stands(unsaved), crate::yes::Ended::NOT_KNOWN);
+            let note = state.approvals.get(unsaved).unwrap().record.note.unwrap();
+            assert!(
+                note.contains("niet opgeslagen")
+                    && note.contains("Betaal- of incassobestand selecteren"),
+                "{note}"
+            );
+
+            if bank {
+                assert!(
+                    note.contains("is niet zeker") && note.contains("Mijn ING Zakelijk"),
+                    "{note}"
+                );
+            }
+        }
 
         // A file that cannot be fetched cannot be looked at, so it does not go to the bank either.
         answers.lock().unwrap().insert(
