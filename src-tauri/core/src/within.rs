@@ -176,9 +176,11 @@ mod tests {
                 "{dir} {name}"
             );
         }
-        // Whatever a path says: what counts is where the open file is.
-        let other = File::open(data.join("bon.pdf")).unwrap();
+        // F_GETPATH may return either name of a hard link. Check the folder with a file of its own.
+        let other = File::create(data.join("other.pdf")).unwrap();
+        assert!(!has_another_name(&other).unwrap());
         assert!(!is_in(&other, &shared).unwrap() && is_in(&other, &data).unwrap());
+        std::fs::remove_file(data.join("other.pdf")).unwrap();
         // Folders on the way as well, and none through a link.
         make_folder(&shared, &shared.join("new/below")).unwrap();
         make_folder(&shared, &shared.join("new/below")).unwrap();

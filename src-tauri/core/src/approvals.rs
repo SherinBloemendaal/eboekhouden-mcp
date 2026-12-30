@@ -530,50 +530,52 @@ impl Concern {
 
     /// Older versions kept the request but no keys for the individual invoices.
     fn open_posts(account: Uuid, tool: &str, body: &Value, args: &Value) -> Vec<Self> {
-        let mut posts = Vec::new();
-        let mut add = |creditor, customer: &Value, invoice: &Value| {
-            if let (Some(id), Some(number)) = (customer.as_u64(), invoice.as_str()) {
-                let key = Self::open_post_key(creditor, id, number);
-                posts.push(Self::of(account, "open post", &key, ""));
-            }
+        let requested = args["posten"].as_array().map_or(&[][..], Vec::as_slice);
+        let rows = body.as_array().map_or(&[][..], Vec::as_slice);
+        let count = match tool {
+            "openpost_afboeken" => rows.len().max(requested.len()),
+            "openposten_verrekenen" => 2,
+            _ => return Vec::new(),
         };
-        match tool {
-            "openpost_afboeken" => {
-                for post in body.as_array().into_iter().flatten() {
-                    if let Some(creditor) = post["crediteuren"].as_bool() {
-                        add(creditor, &post["relatieId"], &post["factuurNummer"]);
-                    }
+        // Prefer the spelling in the books. A damaged or shortened row only falls back to its own argument.
+        let sent = |at: usize| {
+            let (creditor, customer, invoice) = if tool == "openpost_afboeken" {
+                let row = rows.get(at)?;
+                (
+                    row["crediteuren"].as_bool()?,
+                    &row["relatieId"],
+                    &row["factuurNummer"],
+                )
+            } else {
+                let creditor = match body["CredDeb"].as_str()? {
+                    "D" => false,
+                    "C" => true,
+                    _ => return None,
+                };
+                match at {
+                    0 => (creditor, &body["RelatieId1"], &body["FactuurNummer1"]),
+                    _ => (creditor, &body["RelatieId2"], &body["FactuurNummer2"]),
                 }
-            }
-            "openposten_verrekenen" => {
-                if let Some(side @ ("C" | "D")) = body["CredDeb"].as_str() {
-                    add(side == "C", &body["RelatieId1"], &body["FactuurNummer1"]);
-                    add(side == "C", &body["RelatieId2"], &body["FactuurNummer2"]);
-                }
-            }
-            _ => return posts,
-        }
-        // A large request can be shortened in the history. Its arguments list the posts in the same order.
-        let creditor = match &args["soort"] {
-            Value::Null => false,
-            side if side == "debiteuren" => false,
-            side if side == "crediteuren" => true,
-            _ => return posts,
+            };
+            let number = invoice.as_str().filter(|n| !n.trim().is_empty())?;
+            Some(Self::open_post_key(creditor, customer.as_u64()?, number))
         };
-        for post in args["posten"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .skip(posts.len())
-        {
-            if let (Some(id), Some(number)) =
-                (post["relatie_id"].as_u64(), post["factuur"].as_str())
-            {
-                let key = Self::open_post_key(creditor, id, number.trim());
-                posts.push(Self::of(account, "open post", &key, ""));
-            }
-        }
-        posts
+        let asked = |at: usize| {
+            let row = requested.get(at)?;
+            let creditor = match &args["soort"] {
+                Value::Null => false,
+                side if side == "debiteuren" => false,
+                side if side == "crediteuren" => true,
+                _ => return None,
+            };
+            let number = row["factuur"].as_str()?.trim();
+            let id = row["relatie_id"].as_u64()?;
+            (!number.is_empty()).then(|| Self::open_post_key(creditor, id, number))
+        };
+        (0..count)
+            .filter_map(|at| sent(at).or_else(|| asked(at)))
+            .map(|key| Self::of(account, "open post", &key, ""))
+            .collect()
     }
 
     pub fn once(account_id: Uuid, one: &crate::write::Once) -> Self {
@@ -5932,6 +5934,28 @@ mod tests {
     use super::*;
     use flate2::read::GzDecoder;
     use std::io::Read;
+
+    #[test]
+    fn old_open_posts_use_the_argument_at_the_missing_position() {
+        let account = Uuid::new_v4();
+        let args = json!({"posten": [
+            {"relatie_id": 7, "factuur": " F1 "},
+            {"relatie_id": 7, "factuur": "c1"}
+        ]});
+        let rows = json!([null, {"crediteuren": false, "relatieId": 7, "factuurNummer": "C1"}]);
+        let pair =
+            json!({"CredDeb": "D", "RelatieId1": 7, "RelatieId2": 7, "FactuurNummer2": "C1"});
+        for (tool, body) in [("openpost_afboeken", rows), ("openposten_verrekenen", pair)] {
+            let expected = ["F1", "C1"].map(|number| {
+                Concern::of(account, "open post", &format!("Debiteur 7 {number}"), "")
+            });
+            assert_eq!(
+                Concern::open_posts(account, tool, &body, &args),
+                expected,
+                "{tool}"
+            );
+        }
+    }
 
     fn ask(account_id: Uuid, title: impl Said) -> Ask {
         Ask {

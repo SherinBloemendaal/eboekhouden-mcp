@@ -1926,3 +1926,37 @@ async fn a_changed_invoice_that_stopped_a_series_does_not_warn() {
     );
     only_the_first_may_have_gone(fake, Status::Failed).await;
 }
+
+#[tokio::test]
+async fn a_lost_answer_in_the_middle_keeps_only_the_first_two_warnings() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    two_invoices(&fake);
+    fake.answer(
+        "GET factuur/14",
+        json!({"id": 14, "nummer": "F00014", "relatieId": 3, "totaal": 121.0}),
+    );
+    fake.answer(
+        "GET factuuritem/griditems 14",
+        json!([{"id": 14, "prijs": 100.0}]),
+    );
+    fake.from("POST factuur/mail", 2, json!({"__status": 409}));
+    let mut call = bulk();
+    call["ids"] = json!([12, 13, 14]);
+    let first = fake.talk().await.call("facturen_mailen", call).await.id();
+    assert!(fake.state.approvals.decide(first, true, now_ms()));
+    assert_eq!(fake.ended(first).await.status, Status::Unknown);
+    assert_eq!(fake.sent().len(), 2);
+    fake.state.approvals.save().unwrap();
+    let again = fake.killed_and_started().await;
+    let talk = again.talk().await;
+    for invoice in [12, 13, 14] {
+        let mut call = mail();
+        call["id"] = json!(invoice);
+        let id = talk.call("factuur_mailen", call).await.id();
+        let warning = second::warned(&again, id);
+        assert_eq!(warning.is_some(), invoice != 14, "invoice {invoice}");
+        if let Some(warning) = warning {
+            assert!(warning.contains(&format!("voorstel {first} ")));
+        }
+    }
+}
