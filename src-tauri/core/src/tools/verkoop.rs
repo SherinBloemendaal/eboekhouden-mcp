@@ -874,12 +874,7 @@ impl EbMcp {
                 let stopped = match this.change(&run, "POST", "factuur/mail", Some(mail)).await {
                     // e-Boekhouden answered and said it did not send: certain.
                     Ok(sent) => mail_failed(&sent).map(|why| (run.said_no(&sent, why.to_string()).text(), !some_was_done(&sent))),
-                    // A timeout or lost connection can come after the mail went out.
-                    Err(halt) => {
-                        let certain = halt.nothing_happened();
-                        let halt = if certain { halt } else { run.nobody_knows(halt.text()) };
-                        Some((halt.text(), certain))
-                    }
+                    Err(halt) => Some((halt.text(), !run.request_unclear())),
                 };
                 if let Some((why, certain)) = stopped {
                     return Err(Halt::Error(bulk_mail_stopped(&ontvangers, at, &why, certain)));

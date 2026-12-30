@@ -53,8 +53,7 @@ pub struct ApiCall {
     /// limit, no connection), so nothing can have changed there.
     #[serde(skip)]
     pub went: bool,
-    /// It left, and no answer says whether it was carried out: none came, it broke off, or it was a server
-    /// fault. A change that ends so is neither done nor failed.
+    /// It left, and no answer says whether it was carried out. A change that ends so is neither done nor failed.
     #[serde(skip)]
     pub unclear: bool,
     /// EB MCP held it back: it did not get its turn under the limit in time, or was not to leave any more by then.
@@ -78,6 +77,13 @@ pub enum Unread {
 }
 
 impl ApiCall {
+    /// Only known refusals rule out a change. A successful response still needs its body checked.
+    fn received(&mut self, status: u16) {
+        self.status = status;
+        self.went = true;
+        self.unclear = !matches!(status, 200..=299 | 400 | 401 | 403 | 404 | 429);
+    }
+
     pub fn ok(&self) -> bool {
         self.error.is_none() && (200..300).contains(&self.status)
     }
@@ -350,9 +356,7 @@ impl EbClient {
                 })
             }
             Ok(response) => {
-                call.status = response.status().as_u16();
-                call.went = true;
-                call.unclear = call.status >= 500;
+                call.received(response.status().as_u16());
                 let bytes = response.bytes().await.unwrap_or_default();
                 call.bytes = bytes.len();
                 match call.status {
@@ -615,9 +619,7 @@ impl EbClient {
                 });
             }
             Ok(response) => {
-                call.status = response.status().as_u16();
-                call.went = true;
-                call.unclear = call.status >= 500 || call.status == 408;
+                call.received(response.status().as_u16());
                 let retry = response
                     .headers()
                     .get(reqwest::header::RETRY_AFTER)
@@ -2124,6 +2126,26 @@ mod tests {
             );
             assert_eq!(call.ok(), !unclear && call.status == 200, "{answer:?}");
         }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0; 4096];
+            let _ = socket.read(&mut request).await;
+            let _ = socket
+                .write_all(b"HTTP/1.1 409 Conflict\r\nContent-Length: 0\r\n\r\n")
+                .await;
+            let _ = socket.shutdown().await;
+        });
+        let call = EbClient::with_hosts(&base, &base, &base)
+            .editor(
+                &[],
+                "POST",
+                "api/session/end/x",
+                Some(&json!({"saveChanges": true})),
+            )
+            .await;
+        assert_eq!((call.went, call.unclear), (true, true));
         // Nobody there: the request itself never left.
         let call = EbClient::new("http://127.0.0.1:9/v1/api/")
             .send(&[], "POST", "mutatie", &[], None)

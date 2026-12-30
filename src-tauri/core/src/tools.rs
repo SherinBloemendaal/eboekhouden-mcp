@@ -1183,6 +1183,13 @@ impl Run {
         }
     }
 
+    /// On a failed HTTP request use the transport verdict, even when the error text looks like a sign-out.
+    fn request_unclear(&self) -> bool {
+        self.write
+            .as_ref()
+            .is_some_and(|write| write.progress().unclear)
+    }
+
     /// e-Boekhouden took the request, and what it answered does not say whether it did it: the change ends `onbekend`.
     fn nobody_knows(&self, why: String) -> Halt {
         if let Some(write) = &self.write {
@@ -4017,7 +4024,7 @@ impl EbMcp {
     ) -> CallToolResult {
         let proposal = run.proposal();
         let now = now_ms();
-        let unclear = run.write.as_ref().is_some_and(|w| w.progress().unclear);
+        let unclear = run.request_unclear();
         let answer = match result {
             Ok(data) => {
                 let mut value = json!({ "account": run.account.label, "administratie": run.account.administration, "gedaan": done, "data": data });

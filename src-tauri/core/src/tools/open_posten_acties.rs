@@ -25,6 +25,17 @@ use built::{
     verrekenen, verrekening_onbekend, verzonden,
 };
 
+/// A different balance or a different pair can still involve the same invoice.
+fn concerns_open_posts(run: &Run, kant: Kant, posts: &[Post]) {
+    for post in posts {
+        run.concerns(
+            "open post",
+            format!("{} {} {}", kant.soort(), post.relatie_id, post.factuur),
+            &format!("factuur {} van {}", post.factuur, post.relatie),
+        );
+    }
+}
+
 /// The tools of this part that only read.
 #[cfg(test)]
 pub(super) const READS: &[&str] = &[
@@ -410,15 +421,7 @@ impl EbMcp {
                 .await
             {
                 Ok(sent) => sent,
-                Err(halt) => {
-                    let certain = halt.nothing_happened();
-                    let halt = if certain {
-                        halt
-                    } else {
-                        run.nobody_knows(halt.text())
-                    };
-                    return Err(stopped(&halt.text(), certain));
-                }
+                Err(halt) => return Err(stopped(&halt.text(), !run.request_unclear())),
             };
             let count = |key: &str| built::field(&sent, key).and_then(Value::as_u64);
             let zonder = count("noEmail").unwrap_or(0);
@@ -723,6 +726,7 @@ impl EbMcp {
                 .collect();
             let tegenrekening = pick_tegenrekening(&choices, args.tegenrekening.as_deref())?;
             let built = afboeken(kant, &posten, &tegenrekening, datum, &omschrijving, args.bedrag)?;
+            concerns_open_posts(&run, kant, &posten);
             this.approve(&run, TOOL, &built, true).await?;
             let answer = this.change(&run, "POST", "openpost/wegboeken", Some(&built.body)).await?;
             afgeboekt(&answer).map_err(|why| run.said_no(&answer, why))
@@ -755,6 +759,7 @@ impl EbMcp {
             }
             let posten = this.opa_open_posten(&run, kant, &args.posten).await?;
             let built = verrekenen(kant, &posten, args.verschil_toestaan.unwrap_or(false))?;
+            concerns_open_posts(&run, kant, &posten);
             this.approve(&run, TOOL, &built, true).await?;
             // A payment or credit may have been booked on one of the two while the proposal waited.
             let nu = this
@@ -769,7 +774,7 @@ impl EbMcp {
             }
             let answer = match this.change(&run, "POST", "openpost/verrekenen", Some(&built.body)).await {
                 Ok(answer) => Ok(answer),
-                Err(halt) if halt.nothing_happened() => {
+                Err(halt) if !run.request_unclear() => {
                     let e = halt.text();
                     return Err(Halt::Error(format!("{e}. Er is niets verrekend")));
                 }
