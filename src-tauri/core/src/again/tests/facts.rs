@@ -607,11 +607,11 @@ async fn a_label_and_a_batch_make_no_other_change() {
         call
     };
     let first = talk
-        .call("mutatie_toevoegen", named("Inkoop december", "dec", "F1"))
+        .call("mutatie_toevoegen", named("Inkoop december", "maand", "F1"))
         .await
         .id();
     let again = talk
-        .call("mutatie_toevoegen", named("Iets anders", "jan", "F1"))
+        .call("mutatie_toevoegen", named("Iets anders", "ander", "F1"))
         .await;
     assert!(
         again.error && again.text.contains(&format!("als voorstel {first}")),
@@ -619,11 +619,11 @@ async fn a_label_and_a_batch_make_no_other_change() {
         again.text
     );
     let second = talk
-        .call("mutatie_toevoegen", named("Inkoop december", "dec", "F2"))
+        .call("mutatie_toevoegen", named("Inkoop december", "maand", "F2"))
         .await
         .id();
     let other = talk
-        .call("mutatie_toevoegen", named("", "jan", "F3"))
+        .call("mutatie_toevoegen", named("", "ander", "F3"))
         .await
         .id();
     let alone = talk
@@ -633,14 +633,15 @@ async fn a_label_and_a_batch_make_no_other_change() {
     let elsewhere = fake
         .talk()
         .await
-        .call("mutatie_toevoegen", named("Inkoop december", "dec", "F5"))
+        .call("mutatie_toevoegen", named("Inkoop december", "maand", "F5"))
         .await
         .id();
     let of = |id: u64| fake.state.approvals.get(id).unwrap().record.proposal;
     assert_eq!(of(first).label, "Inkoop december");
     assert_eq!((of(other).label.as_str(), of(alone).batch), ("", None));
     let batch = of(first).batch.unwrap();
-    assert!(!batch.contains("dec") && batch.len() == 32, "{batch}");
+    // No letters of a hash, or it would stand in one by chance now and then.
+    assert!(!batch.contains("maand") && batch.len() == 32, "{batch}");
     assert_eq!(of(second).batch.as_ref(), Some(&batch));
     assert_ne!(of(other).batch.as_ref(), Some(&batch));
     assert_ne!(
