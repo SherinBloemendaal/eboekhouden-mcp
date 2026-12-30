@@ -709,7 +709,7 @@ impl EbMcp {
                         theirs(safe)
                     ))),
                     Ok(Ok(target)) => Ok(json!({"gemaakt": true, "bestand": safe, "pad": target.to_string_lossy(), "bytes": bytes.len()})),
-                    Ok(Err(e)) => Ok(json!({"gemaakt": true, "bestand": safe, "let_op": format!("Het bestand is niet op te slaan in {}: {e}. {manual}", dir.display())})),
+                    Ok(Err(e)) => Ok(json!({"gemaakt": true, "bestand": safe, "opgeslagen": false, "let_op": format!("Het bestand is niet op te slaan in {}: {e}. {manual}", dir.display())})),
                 },
                 _ => Ok(json!({"gemaakt": true, "bestand": safe, "nagekeken": false, "let_op": format!(
                     "e-Boekhouden maakte het bestand, maar EB MCP kon het niet ophalen ({}) en heeft het dus niet nagekeken: kijk zelf of de rekeningen en bedragen kloppen voor je het bij de bank aanbiedt. {manual}",

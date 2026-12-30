@@ -527,8 +527,6 @@ async fn run(
     let Some(account) = state.accounts.get(account_id) else {
         return (Step::Failed, Some("Dit account bestaat niet meer".into()));
     };
-    // Whose session it will be: the list can name another by the time it is there.
-    let who = crate::proposals::identity(&account);
     emit(view, signins, account_id, Step::Credentials, None);
     signins.trace(
         account_id,
@@ -597,6 +595,8 @@ async fn run(
     } else {
         page
     };
+    // The server can use a username from its settings instead of the one in the list.
+    let who = crate::proposals::login_identity(&account, &credentials.username);
     let mut login = state
         .client
         .login_submit(

@@ -971,7 +971,10 @@ impl EbMcp {
                             done["pad"] = json!(target.to_string_lossy());
                             done["bytes"] = json!(bytes.len());
                         }
-                        Err(e) => done["let_op"] = json!(format!("e-Boekhouden maakte het bestand, maar het is niet op te slaan in {}: {e}. {manual}", dir.display())),
+                        Err(e) => {
+                            done["opgeslagen"] = json!(false);
+                            done["let_op"] = json!(format!("e-Boekhouden maakte het bestand, maar het is niet op te slaan in {}: {e}. {manual}", dir.display()));
+                        }
                     }
                 }
                 _ => {
@@ -991,7 +994,7 @@ impl EbMcp {
                 done["naar_bank"] = match ing_verzending(&answer) {
                     None => json!({
                         "uitkomst": "niet_verstuurd",
-                        "let_op": "e-Boekhouden heeft voor dit IBAN geen ING-koppeling (of gaf de gegevens ervan niet terug), dus het bestand is niet naar een bank gestuurd. Het is wel gemaakt en opgeslagen: bied dat zelf bij de bank aan.",
+                        "let_op": "e-Boekhouden heeft voor dit IBAN geen ING-koppeling (of gaf de gegevens ervan niet terug), dus het bestand is niet naar een bank gestuurd. Maak het niet opnieuw.",
                     }),
                     Some(query) => {
                         // One request, never a second: loading this page is the sending.

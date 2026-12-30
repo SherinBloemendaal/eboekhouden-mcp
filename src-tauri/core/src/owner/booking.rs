@@ -156,13 +156,6 @@ async fn carry_out(state: Arc<AppState>, taken: Taken) -> Value {
         .map(|one| one["version"].as_u64().unwrap_or_default())
         .collect();
     let shown: Vec<(u64, u64)> = ids.iter().copied().zip(versions.iter().copied()).collect();
-    let nothing = |why| {
-        How::of(
-            ids.iter()
-                .map(|id| Part::new(*id, Ended::not_done(why)))
-                .collect(),
-        )
-    };
     // On the disk before anything can leave.
     let begins = Try {
         ticket: taken.ticket.clone(),
@@ -175,13 +168,13 @@ async fn carry_out(state: Arc<AppState>, taken: Taken) -> Value {
         ended: None,
     };
     let Some(tries) = state.tries().cloned() else {
-        return nothing("other").body();
+        return could_not_begin(&state, &shown).await;
     };
     let (begun, all) = (tries.clone(), state.clone());
     let begun = tokio::task::spawn_blocking(move || begun.begin(begins, all.believed_s())).await;
     if let Err(why) = begun.unwrap_or_else(|e| Err(e.to_string())) {
         log::error!("a yes was not carried out, since it could not be written down: {why}");
-        return nothing("other").body();
+        return could_not_begin(&state, &shown).await;
     }
     let good = Good {
         until: taken.until,
@@ -217,7 +210,7 @@ async fn carry_out(state: Arc<AppState>, taken: Taken) -> Value {
                     .iter()
                     .find(|(one, _)| *one == id)
                     .map(|(_, seen)| *seen);
-                came_of_another(&state, id, version).await
+                came_of_another(&state, id, version, CHANGED).await
             }
             Some(told) => came_of(&state, id, told).await,
         };
@@ -226,6 +219,16 @@ async fn carry_out(state: Arc<AppState>, taken: Taken) -> Value {
     let how = How::of(parts);
     ends(tries, taken.ticket, how.clone()).await;
     how.body()
+}
+
+/// This yes could not start, but the same proposal may already have gone ahead through the chat.
+async fn could_not_begin(state: &AppState, shown: &[(u64, u64)]) -> Value {
+    let mut parts = Vec::new();
+    for &(id, version) in shown {
+        let ended = came_of_another(state, id, Some(version), "other").await;
+        parts.push(Part::new(id, ended));
+    }
+    How::of(parts).body()
 }
 
 /// Writes down how a yes ended, before it is answered.
@@ -254,7 +257,12 @@ async fn came_of(state: &AppState, id: u64, told: tokio::sync::oneshot::Receiver
 
 /// What there is to say of a proposal that this yes did nothing with: it is another by now, or a yes in the chat was first. What came of that one counts, and it
 /// is waited for. `not_done` is said only when surely nothing went, of no version of it. `version`: the one this yes was for.
-async fn came_of_another(state: &AppState, id: u64, version: Option<u64>) -> Ended {
+async fn came_of_another(
+    state: &AppState,
+    id: u64,
+    version: Option<u64>,
+    waiting: &'static str,
+) -> Ended {
     if let Some(told) = state.approvals.hears_of_another(id) {
         let _ = told.await;
     }
@@ -264,7 +272,7 @@ async fn came_of_another(state: &AppState, id: u64, version: Option<u64>) -> End
         // It was done as another than was said yes to here.
         ended if ended == Ended::DONE && is_now != version => Ended::NOT_KNOWN,
         // It goes on waiting, and that is no word on whether it could be looked at.
-        ended if ended == Ended::not_done(NOT_LOOKED) => Ended::not_done(CHANGED),
+        ended if ended == Ended::not_done(NOT_LOOKED) => Ended::not_done(waiting),
         ended => ended,
     }
 }

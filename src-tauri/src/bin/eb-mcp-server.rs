@@ -689,6 +689,8 @@ fn data_of(var: &impl Fn(&str) -> Option<String>) -> Result<PathBuf, String> {
     Ok(data)
 }
 
+const BOOKINGS_OFF: &str = "De extra mogelijkheid om boekingen in Gideon goed te keuren staat uit. Goedkeuren via --owner-approval en andere acties in Gideon blijven apart geregeld.";
+
 /// What can be done with a yes in Gideon (owner/switch.rs). Also while the server runs: it looks at the disk each time.
 fn switch(env_file: Option<PathBuf>, which: Which, turn: Turn) -> Result<i32, String> {
     use eb_mcp_core::owner::{door, switch};
@@ -722,9 +724,7 @@ fn switch(env_file: Option<PathBuf>, which: Which, turn: Turn) -> Result<i32, St
         }
         (Turn::Off, Which::Bookings) => {
             switch.off(&data)?;
-            println!(
-                "Uit: in Gideon kan niemand meer iets goedkeuren. EB MCP daar stoppen kan altijd. Wat wacht blijft wachten op een antwoord in de chat. Wat te lang is voor een vraag daar kan niemand dan meer goedkeuren: vraag dat in kleinere delen."
-            );
+            println!("{BOOKINGS_OFF}");
         }
         (Turn::Off, Which::Companies) => {
             switch.off(&data)?;
@@ -1062,6 +1062,7 @@ mod tests {
     /// What it says of a yes in Gideon is how that is turned on.
     #[test]
     fn the_help_says_how_gideon_can_approve() {
+        assert!(BOOKINGS_OFF.contains("boekingen") && BOOKINGS_OFF.contains("--owner-approval"));
         assert!(USAGE.contains("pas na eb-mcp-server yes on"));
         let socket = USAGE.split("service socket on").nth(1).unwrap();
         assert!(!socket.contains("--owner-approval"), "that one is for root");

@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 /// For what is in none of the words here: it is never left out that something is missing.
 pub(super) const SOMETHING: &str = "Dit is gedaan, maar niet helemaal zoals het was gevraagd, of dat is niet zeker. Kijk in e-Boekhouden wat er staat voordat iemand het opnieuw probeert.";
 
-/// Said with a file that is made and that nobody looked into (`unchecked`).
+/// Said with a file that is made and that nobody looked into (`missing_file`).
 pub(super) const NOT_CHECKED: &str = "nagekeken";
 
 /// What e-Boekhouden refused of open posts, of subscriptions that are invoiced and of the rules over bank lines (answer.rs, `in_part`).
@@ -38,16 +38,49 @@ pub(super) fn refused(data: &Value) -> Option<String> {
     ))
 }
 
-/// A file for the bank that was made and could not be fetched: whether it pays what was said yes to, nobody looked at.
-pub(super) fn unchecked(data: &Value) -> Option<String> {
-    (data.get(NOT_CHECKED) == Some(&json!(false))).then(|| {
-        "Het bestand is gemaakt, maar EB MCP heeft niet kunnen nakijken wat erin staat. Kijk zelf of de rekeningen en bedragen kloppen voordat het naar de bank gaat.".to_owned()
-    })
+/// A made file that could not be checked or saved. The server may still have sent a checked payment file to ING.
+pub(super) fn missing_file(data: &Value) -> Option<String> {
+    let checked = data.get(NOT_CHECKED) != Some(&json!(false));
+    if checked && data.get("opgeslagen") != Some(&json!(false)) {
+        return None;
+    }
+    let why = if checked {
+        "EB MCP heeft het bestand nagekeken, maar niet opgeslagen."
+    } else {
+        "EB MCP kon het bestand niet ophalen en heeft niet kunnen nakijken wat erin staat. Controleer de rekeningen en bedragen voordat het naar de bank gaat."
+    };
+    let get = if data["gemaakt"] == true {
+        "De facturen staan niet meer klaar voor incasso. Haal het bestaande bestand op in e-Boekhouden onder Facturen > Incassobestand > Oude incassobestanden."
+    } else {
+        "Haal het bestaande bestand op in e-Boekhouden onder Boekhouden > Invoeren > Importeren > Nieuwe gegevens > Betaal- of incassobestand selecteren."
+    };
+    let sent = if data["naar_bank"]["uitkomst"] == "verstuurd" && data["naar_bank"]["bank"] == "ING"
+    {
+        " Het bestand staat klaar in Mijn ING Zakelijk. Bied het niet opnieuw aan."
+    } else {
+        ""
+    };
+    Some(format!("{why}{sent} {get}"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_local_copy_does_not_mean_ing_needs_another_file() {
+        let note = missing_file(&json!({
+            "opgeslagen": false,
+            "naar_bank": {"uitkomst": "verstuurd", "bank": "ING"}
+        }))
+        .unwrap();
+        assert!(
+            note.contains("niet opgeslagen")
+                && note.contains("Mijn ING Zakelijk")
+                && note.contains("niet opnieuw"),
+            "{note}"
+        );
+    }
 
     #[test]
     fn it_names_what_was_refused() {
@@ -77,8 +110,8 @@ mod tests {
             Value::Null,
         ] {
             assert_eq!(refused(&whole), None, "{whole}");
-            assert_eq!(unchecked(&whole), None, "{whole}");
+            assert_eq!(missing_file(&whole), None, "{whole}");
         }
-        assert!(unchecked(&json!({"gemaakt": true, "nagekeken": false})).is_some());
+        assert!(missing_file(&json!({"gemaakt": true, "nagekeken": false})).is_some());
     }
 }

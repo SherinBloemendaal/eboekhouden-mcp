@@ -1082,3 +1082,73 @@ async fn a_second_yes_that_led_to_nothing_says_its_own_reason() {
         assert!(open.fake.sent().is_empty());
     }
 }
+
+/// Only this phone's attempt failed to start. The chat may already have carried out the very same proposal.
+#[tokio::test]
+async fn an_unwritable_try_still_reports_what_the_chat_did() {
+    for (answer, outcome) in [
+        (None, "done"),
+        (Some(json!({"__status": 409})), "not_known"),
+    ] {
+        let fake = server().await;
+        std::fs::create_dir(fake.dir.join("yeses.json")).unwrap();
+        let open = beside(fake, true).await;
+        let talk = open.fake.talk().await;
+        let put = Put::of(&talk, BOOK, booking()).await;
+        let statement = open.ask(&[open.waits()]).await;
+        if let Some(answer) = answer {
+            open.fake.answer("POST mutatie", answer);
+        }
+        put.answer(&talk, "accept").await;
+        put.ends().await;
+        assert_eq!(open.yes_to(&statement).await, (outcome.to_owned(), None));
+        assert_eq!(open.fake.sent().len(), 1);
+    }
+}
+
+/// Server credentials are installed once per process. Isolate this restart from the other sign-in tests.
+#[tokio::test]
+async fn a_different_server_username_lapses_an_old_proposal() {
+    const CHILD: &str = "EB_MCP_TEST_CHANGED_LOGIN";
+    if std::env::var_os(CHILD).is_none() {
+        let name = std::thread::current().name().unwrap().to_owned();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &name])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let report = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && report.contains("1 passed"),
+            "{report}"
+        );
+        return;
+    }
+    let fake = server().await;
+    let talk = fake.talk().await;
+    let id = talk.asked(BOOK, booking(), "cancel", || {}).await.id();
+    let account = fake.account.id;
+    let changed = "ander@voorbeeld.example";
+    crate::creds::use_server(crate::creds::ServerCredentials {
+        environment: HashMap::from([(account, (changed.into(), "made up".into()))]),
+        passwords: Box::new(crate::secrets::memory::MemoryStore::default()),
+    });
+    let again = fake.killed_and_started_as_server().await;
+    assert_eq!(
+        again.state.accounts.get(account).unwrap().username,
+        fake.account.username
+    );
+    assert_eq!(again.status(id), Status::Lapsed);
+    assert!(!again.state.approvals.decide(id, true, now_ms()));
+    assert!(again.sent().is_empty());
+    assert!(
+        again
+            .state
+            .signed_in_as(account)
+            .is_some_and(|who| who == crate::proposals::sha256(changed.as_bytes()))
+    );
+    let talk = again.talk().await;
+    let next = talk.asked(BOOK, booking(), "cancel", || {}).await.id();
+    let same = again.killed_and_started_as_server().await;
+    assert_eq!(same.status(next), Status::Waiting);
+}

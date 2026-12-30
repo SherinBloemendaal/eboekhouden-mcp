@@ -4317,7 +4317,7 @@ impl EbMcp {
                         .or_else(|| not_sent_to_bank(data))
                         .or_else(|| not_all_were_sent(data))
                         .or_else(|| in_part::refused(data))
-                        .or_else(|| in_part::unchecked(data));
+                        .or_else(|| in_part::missing_file(data));
                     // The tool says that it is done, and of a part of it that is not so, or nobody knows.
                     let some =
                         part.is_some() || unclear || in_part || afschrift::without_rules(data);
@@ -5614,14 +5614,28 @@ fn not_sent_to_bank(data: &Value) -> Option<String> {
         }
         _ => return None,
     };
-    Some(
-        match bank.get("voor_de_gebruiker").and_then(Value::as_str) {
-            Some(look) if !look.trim().is_empty() => format!("{lead}. {}", look.trim()),
-            _ => format!(
-                "{lead}. Bied het bestand uit je map zelf bij de bank aan; het hoeft niet opnieuw gemaakt te worden."
-            ),
-        },
-    )
+    let look = bank["voor_de_gebruiker"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty());
+    let missing = in_part::missing_file(data);
+    let next = match (look, missing) {
+        (Some(look), Some(missing)) => format!("{} {missing}", look.trim()),
+        (Some(look), None) => look.trim().to_owned(),
+        (None, Some(missing)) => missing,
+        (None, None)
+            if bank["uitkomst"] == "niet_verstuurd"
+                && data["pad"]
+                    .as_str()
+                    .is_some_and(|path| !path.trim().is_empty()) =>
+        {
+            "Bied het bestand uit je map zelf bij de bank aan. Je hoeft het niet opnieuw te maken."
+                .to_owned()
+        }
+        _ => {
+            "Kijk eerst in e-Boekhouden en bij de bank voordat je iets opnieuw probeert.".to_owned()
+        }
+    };
+    Some(format!("{lead}. {next}"))
 }
 
 /// Makes a folder for a download, on a server only in the folder it was given (`limit`).
@@ -10789,8 +10803,11 @@ mod tests {
             ),
             None
         );
+        let unsaved =
+            not_sent_to_bank(&json!({"naar_bank": {"uitkomst": "niet_verstuurd"}})).unwrap();
+        assert!(!unsaved.contains("uit je map"), "{unsaved}");
         let not_sent = not_sent_to_bank(
-            &json!({"naar_bank": {"uitkomst": "niet_verstuurd", "let_op": "voor de client"}}),
+            &json!({"pad": "betaling.xml", "naar_bank": {"uitkomst": "niet_verstuurd", "let_op": "voor de client"}}),
         )
         .unwrap();
         assert!(

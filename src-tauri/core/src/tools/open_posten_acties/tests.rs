@@ -1580,6 +1580,29 @@ mod end_to_end {
                 assert_eq!(files(), so_far, "{why}");
             }
         }
+        // A checked file exists at e-Boekhouden even if the destination disappears before it is saved.
+        let gone = dir.join("gone");
+        std::fs::create_dir(&gone).unwrap();
+        answers.lock().unwrap().insert(
+            "GET openpost/export/betaalbestand/download".to_owned(),
+            json!({"__file": pain(own, &[right])}),
+        );
+        let (_, text) = client.call("betaalbestand_maken", betalen(&gone)).await;
+        let unsaved = waiting_id(&text);
+        *state.after_turn.lock().unwrap() =
+            Some(Box::new(move || std::fs::remove_dir(&gone).unwrap()));
+        assert!(state.approvals.decide(unsaved, true, 1));
+        assert_eq!(settled(&state, unsaved).await, Status::Done);
+        *state.after_turn.lock().unwrap() = None;
+
+        assert_eq!(stands(unsaved), crate::yes::Ended::NOT_KNOWN);
+        let note = state.approvals.get(unsaved).unwrap().record.note.unwrap();
+        assert!(
+            note.contains("niet opgeslagen")
+                && note.contains("Betaal- of incassobestand selecteren"),
+            "{note}"
+        );
+
         // A file that cannot be fetched cannot be looked at, so it does not go to the bank either.
         answers.lock().unwrap().insert(
             "GET openpost/export/betaalbestand/download".to_owned(),
@@ -1601,6 +1624,13 @@ mod end_to_end {
             "{text}"
         );
         assert_eq!(stands(id), crate::yes::Ended::NOT_KNOWN);
+        let note = state.approvals.get(id).unwrap().record.note.unwrap();
+        assert!(
+            note.contains("niet kunnen nakijken")
+                && note.contains("niet naar de bank")
+                && !note.contains("uit je map"),
+            "{note}"
+        );
         // The same when it is not for the bank: he hands in a file that nobody looked into.
         let (_, text) = client.call("betaalbestand_maken", betalen(&dir)).await;
         let id = waiting_id(&text);
