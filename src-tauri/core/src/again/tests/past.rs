@@ -220,6 +220,48 @@ async fn an_earlier_payment_is_called_what_this_one_is() {
     assert_eq!(looked["before"]["last"][0]["what"], looked["what"]);
 }
 
+/// Beside a change of a mutation, which is called by its number, each has the word of its own.
+#[tokio::test]
+async fn beside_a_change_an_earlier_payment_is_called_what_it_is_itself() {
+    let fake = super::facts::with_btw(Rights::ASK).await;
+    fake.answer(
+        "GET mutatie/nr/3908/model",
+        json!({
+            "mutatie": {"nr": 3908, "soort": 4, "datum": "2026-12-01T00:00:00", "rekening": 11, "omschrijving": "Hout", "inEx": "IN"},
+            "mutatieRegels": [{"index": 0, "tegenRekening": 16, "btwCode": "GEEN", "bedrag": 100.0, "openPostModel": {"relatieId": 812, "factuurNummer": "HE-26-4417"}}]
+        }),
+    );
+    let call = json!({"nr": 3908, "omschrijving": "Vuren"});
+    let id = fake.talk().await.call("mutatie_wijzigen", call).await.id();
+    // The one that is changed is no earlier one.
+    fake.answer(
+        "GET mutatie/gridtable",
+        mutations(&[
+            ("2026-12-01", 3908, 4, 100.0),
+            ("2026-11-30", 880, 4, 964.12),
+            ("2026-11-20", 871, 4, -20.0),
+        ]),
+    );
+    for number in [880, 871] {
+        fake.answer(&format!("GET mutatie/nr/{number}/model"), booked_on(&[16]));
+    }
+    let open = Open::new(fake).await;
+    let looked = open.looked(id).await;
+    assert_eq!(looked["what"], "Mutatie 3908 wijzigen");
+    let last = looked["before"]["last"].as_array().unwrap();
+    let said: Vec<_> = last
+        .iter()
+        .map(|one| (&one["mutation"], &one["what"]))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (&json!(880), &json!("Betaalde factuur")),
+            (&json!(871), &json!("Factuurbetaling verstuurd"))
+        ]
+    );
+}
+
 /// Two wait for a relation that is new. With the first one booked it is not new any more, and until somebody looks nothing is said.
 #[tokio::test]
 async fn a_relation_is_not_new_any_more_after_the_first_booking() {

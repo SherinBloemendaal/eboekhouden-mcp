@@ -168,7 +168,8 @@ async fn last(state: &AppState, asked: Asked, client: &str) -> Option<(bool, Vec
         json!({
             "mutation": row.number,
             "day": row.day,
-            "what": asked.soort.in_a_list(),
+            // Below zero only the word of e-Boekhouden is true, as in `write::booking_facts`.
+            "what": if row.total < 0 { asked.soort.naam() } else { asked.soort.in_a_list() },
             "total": row.total.to_string(),
             "ledgers": ledgers,
         })

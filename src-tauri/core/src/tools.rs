@@ -5126,9 +5126,9 @@ fn what_changes(changed: &[(&'static str, String, String)], relatie: &Value) -> 
             _ => (3, "Iets anders gewijzigd", "Iets"),
         };
         let number = bare(value);
-        // Nothing goes anywhere else by it, so it is no "Nieuw IBAN" and does not come first.
+        // Nothing goes anywhere else by it, so it is no "Nieuw IBAN", and it comes after all that is really another.
         if NUMBERS.contains(key) && !number.is_empty() && bare(was) == number {
-            all.push((3, format!("{gone} anders geschreven")));
+            all.push((4, format!("{gone} anders geschreven")));
             continue;
         }
         all.push((
@@ -9650,6 +9650,11 @@ mod tests {
         assert_eq!(
             says(&[same, ("bedrijf", "De Eik", "De Es")]),
             "Nieuwe naam en 1 andere wijziging"
+        );
+        // The IBAN is the first of the fields, and the BIC is what is really another.
+        assert_eq!(
+            says(&[same, ("bic", "ABNANL2A", "INGBNL2A")]),
+            "Nieuw BIC en 1 andere wijziging"
         );
         assert_eq!(
             says(&[("btwNr", "NL001234567B01", "NL 0012.34.567 B01")]),
