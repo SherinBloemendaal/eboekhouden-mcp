@@ -1505,6 +1505,9 @@ mod tests {
         yeses.write_the_stop();
         assert_eq!(yeses.stopped(), Stopped::No);
         assert!(yeses.is_kept());
+        // A later stop written by another process inherits no uncertainty from the first one.
+        write(home.path(), Some(at + 1)).unwrap();
+        assert!(yeses.is_kept());
     }
 
     /// The file cannot even be opened, as with too many open files. That is no damaged stop: it is

@@ -240,8 +240,9 @@ async fn an_open_question_goes_when_the_yes_comes_from_gideon() {
         let chat = async {
             open.is_running(id).await;
             let mut text = String::new();
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
             let taken_back = loop {
-                let chunk = tokio::time::timeout(Duration::from_secs(20), other.chunk()).await;
+                let chunk = tokio::time::timeout_at(deadline, other.chunk()).await;
                 let chunk = chunk.expect("the question is not taken back");
                 let chunk = chunk.unwrap().unwrap();
                 text.push_str(&String::from_utf8_lossy(&chunk));
@@ -251,6 +252,10 @@ async fn an_open_question_goes_when_the_yes_comes_from_gideon() {
                 }
             };
             assert_eq!(taken_back["params"]["requestId"], put.question["id"]);
+            assert_eq!(
+                taken_back["params"]["reason"],
+                "Dit voorstel is al goedgekeurd."
+            );
             assert!(open.fake.sent().is_empty(), "before anything went");
             if let Some(late) = late {
                 put.answer(&talk, late).await;
@@ -288,6 +293,11 @@ async fn an_answer_in_the_chat_that_is_first_counts() {
     let says = |outcome: &str, why: Option<&str>| (outcome.to_owned(), why.map(str::to_owned));
     for (action, answer, came) in [
         ("accept", None, says("done", None)),
+        (
+            "accept",
+            Some(json!({"__status": 409})),
+            says("not_known", None),
+        ),
         (
             "accept",
             Some(json!({"__cut": true})),
@@ -522,6 +532,30 @@ async fn another_sign_in_ends_what_is_on_its_way() {
     assert_eq!(mails, 1, "{ended:?}");
 }
 
+/// The account list changed at the last check, while the session still matches the approved company.
+#[tokio::test]
+async fn a_changed_account_alone_stops_the_request_at_its_turn() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let id = fake.talk().await.call(BOOK, booking()).await.id();
+    let (state, account) = (Arc::downgrade(&fake.state), fake.account.id);
+    let who = fake.state.signed_in_as(account).unwrap();
+    *fake.state.at_turn.lock().unwrap() = Some(Box::new(move || {
+        let state = state.upgrade().unwrap();
+        let mut other = state.accounts.get(account).unwrap().shown();
+        other.username = "ander@voorbeeld.example".into();
+        state.accounts.update_as_it_is(account, other).unwrap();
+        assert_eq!(state.signed_in_as(account).as_deref(), Some(who.as_str()));
+    }));
+    assert!(fake.state.approvals.decide(id, true, now_ms()));
+    let record = fake.ended(id).await;
+    assert!(fake.sent().is_empty(), "the old session still works");
+    assert_eq!(record.status, Status::Refused);
+    assert_eq!(
+        record.error.as_deref(),
+        Some(crate::approvals::REFUSED_ACCOUNT_CHANGED)
+    );
+}
+
 /// Another program gave the company another sign-in: the session of the one before it ends, for what is read with it is of another company.
 #[tokio::test]
 async fn a_session_of_another_sign_in_ends() {
@@ -636,6 +670,16 @@ async fn the_question_says_where_else_it_can_be_answered() {
             said.questions[0]
         );
     }
+}
+
+#[tokio::test]
+async fn gideon_is_no_second_way_when_the_client_asks_nothing() {
+    let open = beside(server().await, true).await;
+    let talk = open.fake.talk().await;
+    open.fake.state.set_client_approval(ClientApproval::Off);
+    assert!(open.fake.state.also_in_gideon());
+    let status = talk.call("status", json!({})).await.json();
+    assert_eq!(status["akkoord_ook"], Value::Null);
 }
 
 /// What is too long for the questions of a client waits for Gideon when it can be seen there. Else the agent hears at once that nobody can approve it and what

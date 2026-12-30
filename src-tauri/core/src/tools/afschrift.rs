@@ -737,6 +737,20 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn an_import_without_its_rules_is_only_partly_done() {
+        let statement = statement_of(&args(), "kaart.csv", CARD, ledgers()).unwrap();
+        let data = outcome(
+            &statement,
+            2,
+            &json!({"aangemaakt": 2, "createdImports": [5, 6]}),
+            Err(("geen verbinding", true)),
+        );
+        assert_eq!(data["ingelezen"], 2);
+        let note = missed(&data).unwrap();
+        super::super::tests::part_of_a_change("afschrift_inlezen", None, data, &note).await;
+    }
+
     #[test]
     fn says_what_came_of_it_in_numbers_and_in_words() {
         let statement = statement_of(&args(), "kaart.csv", CARD, ledgers()).unwrap();

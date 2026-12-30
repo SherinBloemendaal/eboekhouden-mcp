@@ -9966,9 +9966,7 @@ mod tests {
         }
     }
 
-    /// A change that `approve` never let go is held back at the gate, whatever tool forgot to ask.
-    #[tokio::test]
-    async fn nothing_that_was_not_approved_passes_the_gate() {
+    fn write_run() -> (EbMcp, Run) {
         let state = Arc::new(crate::state::testing::state_with(
             Arc::default(),
             "http://127.0.0.1:9/v1/api/",
@@ -9985,13 +9983,13 @@ mod tests {
                 rights: Rights::AUTO,
             })
             .unwrap();
-        let mcp = EbMcp::new(state.clone());
-        let mut run = Run {
+        let mcp = EbMcp::new(state);
+        let run = Run {
             id: 1,
             client: "Claude".into(),
             can_ask: false,
             conversation: None,
-            account: account.clone(),
+            account,
             write: Some(WriteRun {
                 args: Value::Null,
                 raw: Value::Null,
@@ -10011,6 +10009,62 @@ mod tests {
                 statement: Mutex::default(),
             }),
         };
+        (mcp, run)
+    }
+
+    /// The tool can return success for the main change even when it leaves out the result of a step.
+    pub(super) async fn part_of_a_change(tool: &str, came: Option<Came>, data: Value, note: &str) {
+        let (mcp, run) = write_run();
+        let built = Built {
+            title: "Wijziging".words(),
+            lines: Vec::new(),
+            body: json!({}),
+        };
+        assert!(mcp.approve(&run, tool, &built, false).await.is_ok());
+        let id = run.proposal().unwrap();
+        if let Some(came) = came {
+            let _ = run.came(came);
+        }
+        mcp.end_write(&run, tool, "Gedaan", Ok(data));
+        let approvals = &mcp.state.approvals;
+        let detail = approvals.get(id).unwrap();
+        assert_eq!(detail.record.status, approvals::Status::Done);
+        assert_eq!(
+            crate::owner::tries::how_it_stands(approvals, id),
+            crate::yes::Ended::NOT_KNOWN
+        );
+        assert_eq!(detail.record.note.as_deref(), Some(note));
+    }
+
+    #[tokio::test]
+    async fn a_lost_step_stays_uncertain_when_the_tool_reports_success() {
+        let lost = Came::NotKnown("Geen antwoord".into());
+        part_of_a_change(
+            "mutatie_toevoegen",
+            Some(lost),
+            json!({}),
+            in_part::SOMETHING,
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_partial_answer_counts_even_when_the_tool_omits_the_errors() {
+        let part = Came::Done(json!({"successIds": ["F1"], "errorIds": [{"factuur": "F2"}]}));
+        part_of_a_change(
+            "openpost_afboeken",
+            Some(part),
+            json!({"afgeboekt": ["F1"]}),
+            in_part::SOMETHING,
+        )
+        .await;
+    }
+
+    /// A change that `approve` never let go is held back at the gate, whatever tool forgot to ask.
+    #[tokio::test]
+    async fn nothing_that_was_not_approved_passes_the_gate() {
+        let (mcp, mut run) = write_run();
+        let (state, account) = (&mcp.state, run.account.clone());
         let Err(Halt::Error(why)) = mcp.change(&run, "POST", "mutatie", None).await else {
             panic!("it went through");
         };

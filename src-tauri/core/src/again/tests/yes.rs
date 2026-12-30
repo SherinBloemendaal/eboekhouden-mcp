@@ -586,6 +586,14 @@ async fn reminders_that_did_not_reach_all_are_not_done() {
         let said = open.confirm("/proposals", &statement).await.json();
         assert_eq!(said["parts"][0]["outcome"], outcome, "{said}");
         assert_eq!(open.proposal(id).await["state"], "done");
+        let detail = open.fake.state.approvals.get(id).unwrap();
+        let data = &detail.result.as_ref().unwrap()["data"];
+        if without > 0 {
+            let why = data["voor_de_gebruiker"].as_str().unwrap();
+            assert_eq!(detail.record.note.as_deref(), Some(why));
+        } else {
+            assert_eq!(detail.record.note, None);
+        }
         assert_eq!(open.fake.sent().len(), 1);
     }
 }
