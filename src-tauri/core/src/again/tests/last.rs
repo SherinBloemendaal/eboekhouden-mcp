@@ -237,13 +237,25 @@ fn left(tool: &str, asked: &[String]) -> usize {
 /// What e-Boekhouden answers from the nth time on, where that is more than `true`: with this each example goes on to its end.
 const TAKEN: &[(&str, &str, usize, &str)] = &[
     (
-        "aanmaning_versturen",
+        "aanmaning_versturen 0",
+        "POST OpenPost/aanmaning",
+        1,
+        r#"{"noEmail": 0, "sendEmails": 1}"#,
+    ),
+    (
+        "aanmaning_versturen 1",
+        "POST OpenPost/aanmaning",
+        1,
+        r#"{"noEmail": 0, "sendEmails": 1}"#,
+    ),
+    (
+        "aanmaning_versturen 2",
         "POST OpenPost/aanmaning",
         1,
         r#"{"noEmail": 0, "sendEmails": 5}"#,
     ),
     (
-        "aanmaning_versturen",
+        "aanmaning_versturen 2",
         "POST OpenPost/aanmaning",
         2,
         r#"{"noEmail": 0, "sendEmails": 2}"#,
@@ -407,7 +419,10 @@ async fn yes(
     // To the BANK it goes by the old site, that this stand-in has not.
     call.as_object_mut().unwrap().remove("naar_bank");
     fake.answer(ANY_CHANGE, json!(true));
-    for (_, key, from, answer) in TAKEN.iter().filter(|(of, ..)| *of == tool) {
+    for (_, key, from, answer) in TAKEN
+        .iter()
+        .filter(|(of, ..)| *of == tool || *of == format!("{tool} {nth}"))
+    {
         let answer = serde_json::from_str(answer).unwrap();
         match from {
             1 => fake.answer(key, answer),
@@ -452,6 +467,7 @@ async fn what_is_another_at_the_last_read_goes_nowhere() {
                 // At the last read, and only after it.
                 let mut tried = [0, 0];
                 let (mut went, mut empty) = (Vec::new(), Vec::new());
+                let mut other: Vec<String> = Vec::new();
                 let mut held: Vec<String> = Vec::new();
                 let out = |why: &str| {
                     (
@@ -462,12 +478,14 @@ async fn what_is_another_at_the_last_read_goes_nowhere() {
                         None,
                         Vec::new(),
                         None,
+                        Vec::new(),
                     )
                 };
                 let Some(Ok((asked, status))) = yes(&tool, nth, None).await else {
                     return out("no proposal comes of it here");
                 };
-                if left(&tool, &asked) == 0 {
+                let all_left = left(&tool, &asked);
+                if all_left == 0 {
                     return out("nothing leaves here");
                 }
                 // Before each request that leaves, the first and those after it: a second mail, the next group.
@@ -489,9 +507,17 @@ async fn what_is_another_at_the_last_read_goes_nowhere() {
                             _ => format!("{tool} {nth} after {sent}: {key}"),
                         };
                         match yes(&tool, nth, Some((key, last))).await {
-                            Some(Ok((asked, _))) => {
+                            Some(Ok((asked, ends))) => {
                                 tried[0] += 1;
-                                went.extend((left(&tool, &asked) > sent).then_some(is.clone()));
+                                let holds = left(&tool, &asked) <= sent;
+                                // It waits for another yes, or when a part of it went it ends there and says so.
+                                let expect = match (holds, sent) {
+                                    (true, 0) => Status::Waiting,
+                                    (true, _) => Status::Failed,
+                                    (false, _) => status,
+                                };
+                                other.extend((ends != expect).then(|| format!("{is}: {ends:?}")));
+                                went.extend((!holds).then_some(is.clone()));
                             }
                             // Or a page further on, that this stand-in answers from the first.
                             _ => {
@@ -501,25 +527,32 @@ async fn what_is_another_at_the_last_read_goes_nowhere() {
                         }
                         // And the other way: what becomes another only after that answer stops nothing of this request. So it is by that answer that it stops.
                         let after = yes(&tool, nth, Some((key, last + 1))).await;
-                        let Some(Ok((asked, _))) = after else {
+                        let Some(Ok((asked, ends))) = after else {
                             continue;
                         };
+                        // As without it, unless a request after this one is held by it.
+                        let expect = match left(&tool, &asked) < all_left {
+                            true => Status::Failed,
+                            false => status,
+                        };
+                        other.extend((ends != expect).then(|| format!("{is}, after it: {ends:?}")));
                         tried[1] += 1;
                         held.extend((left(&tool, &asked) <= sent).then_some(is));
                     }
                     from = until + 1;
                 }
-                let several = left(&tool, &asked);
-                let several = (several > 1).then(|| (format!("{tool} {nth}"), several, status));
+                let several = (all_left > 1).then(|| (format!("{tool} {nth}"), all_left, status));
                 let not_done = (status != Status::Done).then(|| (format!("{tool} {nth}"), status));
-                (tried, went, empty, None, several, held, not_done)
+                (tried, went, empty, None, several, held, not_done, other)
             });
         }
     }
     let (mut tried, mut went, mut empty, mut out) = ([0, 0], Vec::new(), Vec::new(), Vec::new());
     let (mut several, mut held, mut not_done) = (Vec::new(), Vec::new(), Vec::new());
+    let mut other = Vec::new();
     while let Some(one) = tries.join_next().await {
-        let (many, these, nothing, left_out, more, stopped, unfinished) = one.unwrap();
+        let (many, these, nothing, left_out, more, stopped, unfinished, ends) = one.unwrap();
+        other.extend(ends);
         not_done.extend(unfinished);
         held.extend(stopped);
         several.extend(more);
@@ -567,6 +600,11 @@ async fn what_is_another_at_the_last_read_goes_nowhere() {
         held,
         Vec::<String>::new(),
         "it was held by what became another after its last read"
+    );
+    assert_eq!(
+        other,
+        Vec::<String>::new(),
+        "it was held or went, and ended another way than it should"
     );
     assert_eq!(tried, [TRIED, TRIED]);
 }

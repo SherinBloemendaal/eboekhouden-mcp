@@ -16,7 +16,7 @@ mod built;
 mod tests;
 
 use built::{
-    Aanmaansjabloon, Begunstigde, BerichtActie, Groep, Kant, MAX_IN_EEN_KEER, MAX_MET_BIJLAGE,
+    Aanmaansjabloon, Begunstigde, BerichtActie, Groep, Kant, MAX_IN_EEN_KEER, MAX_MET_BIJLAGE, Om,
     Ontvanger, Post, TWEE_POSTEN, Tegenrekening, WasGelezen, aanmaning, accountant, afboeken,
     afgeboekt, antwoord_onderwerp, berichten_actie, betaalbestand, betaalbestand_gemaakt,
     check_wanted, controle_aanvraag, controle_beoordeling, field, file_pays, find_posten,
@@ -421,7 +421,7 @@ impl EbMcp {
                 }
             };
             // Of who has no address none goes, as the words said. Of the others it has to say something.
-            match Groep::van(&sent, groep.len()) {
+            match Groep::van(&sent, Om::van(seen.posten, groep, seen.kopie)) {
                 Ok(said) => {
                     if said.verstuurd == 0 {
                         run.nothing_done();
@@ -619,14 +619,14 @@ impl EbMcp {
             }
             this.approve(&run, TOOL, &built, true).await?;
             if !few {
-                let seen = WasGelezen { posten: &posten, relaties: relaties.iter().copied().zip(&gelezen).collect(), sjabloon: (id, &found) };
+                let seen = WasGelezen { posten: &posten, relaties: relaties.iter().copied().zip(&gelezen).collect(), sjabloon: (id, &found), kopie: args.kopie_naar.as_deref() };
                 return this.herinneringen_in_groepen(&run, &built.body, seen).await;
             }
             let sent = this.change(&run, "POST", "OpenPost/aanmaning", Some(&built.body)).await?;
             // Only an answer that says so means nothing went out; anything else may have sent mail, and is
             // reported as unknown so nobody sends the same reminder twice.
             let groep: Vec<(u64, &Value)> = relaties.iter().copied().zip(&gelezen).collect();
-            match Groep::van(&sent, groep.len()) {
+            match Groep::van(&sent, Om::van(&posten, &groep, args.kopie_naar.as_deref())) {
                 Ok(said) => herinneringen_gedaan(&posten, &[&groep], &[said]),
                 Err((why, true)) => Err(why),
                 Err((_, false)) => verzonden(&sent),

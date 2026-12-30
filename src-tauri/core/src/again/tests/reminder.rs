@@ -966,9 +966,23 @@ async fn one_request_says_whom_it_did_not_reach() {
                 "Onbekend welke wel en welke niet: {first}. e-Boekhouden meldt 4 verstuurd"
             )),
         ),
-        // Of one relatie it is known who got it, whatever is counted.
-        (1, 2, 0, None),
-        (1, 1, 1, None),
+        // Of one relatie with one invoice there is one.
+        (1, 1, 0, None),
+        (
+            1,
+            2,
+            0,
+            Some(
+                "Onbekend of deze is verstuurd: «F001» van «Klant 1». e-Boekhouden meldt 2 verstuurd en 0 zonder e-mailadres, en het gaat om 1 relatie met 1 factuur"
+                    .to_owned(),
+            ),
+        ),
+        (
+            1,
+            1,
+            1,
+            Some("Onbekend of deze is verstuurd: «F001» van «Klant 1»".to_owned()),
+        ),
     ] {
         let (fake, mut call) = twelve().await;
         call["posten"] = json!(call["posten"].as_array().unwrap()[..many].to_vec());
@@ -980,7 +994,7 @@ async fn one_request_says_whom_it_did_not_reach() {
         assert!(fake.state.approvals.decide(id, true, now_ms()));
         let ended = fake.ended(id).await;
         assert_eq!(went_to(&fake).len(), 1);
-        let ends = match sent + none == many as i32 || many == 1 {
+        let ends = match sent + none == many as i32 {
             true => Status::Done,
             false => Status::Unknown,
         };
@@ -1043,7 +1057,15 @@ async fn what_may_have_gone_is_told_the_next_time() {
         let id = talk.call(REMINDER, call.clone()).await.id();
         assert!(fake.state.approvals.decide(id, true, now_ms()));
         let ends = if warns { Status::Unknown } else { Status::Done };
-        assert_eq!(fake.ended(id).await.status, ends, "{sent}");
+        let ended = fake.ended(id).await;
+        assert_eq!(ended.status, ends, "{sent}");
+        // As many as there are invoices can be all of them, and it can be another count: that is said.
+        let note = ended.note.unwrap_or_default();
+        assert_eq!(
+            note.contains("Onbekend welke") && note.contains("3 relaties met 4 facturen"),
+            sent != 3,
+            "{sent}: {note}"
+        );
         let mut part = call.clone();
         part["posten"] = json!([call["posten"][1]]);
         for again in [call, part] {
@@ -1061,4 +1083,155 @@ async fn what_may_have_gone_is_told_the_next_time() {
             fake.state.approvals.decide(id, false, now_ms());
         }
     }
+}
+
+/// Of one relatie with three invoices it is known who got something, and not about which of them. So the number has to be of the relatie or of all of its
+/// invoices, and with a copy of each mail that can be in it. Else it is not known how it ended, and who asks for a part of it again is told so first.
+#[tokio::test]
+async fn one_relatie_with_more_invoices() {
+    let copy = Some("boekhouder@example.nl");
+    for (sent, none, copy, ends, says) in [
+        (1, 0, None, Status::Done, false),
+        (3, 0, None, Status::Done, false),
+        (2, 0, None, Status::Unknown, true),
+        (4, 0, None, Status::Unknown, true),
+        (6, 0, None, Status::Unknown, true),
+        // Of all three something is said, and not of which what.
+        (2, 1, None, Status::Done, true),
+        (1, 1, None, Status::Unknown, true),
+        (1, 0, copy, Status::Done, false),
+        (3, 0, copy, Status::Done, false),
+        (2, 0, copy, Status::Done, false),
+        (6, 0, copy, Status::Done, false),
+        (4, 0, copy, Status::Unknown, true),
+        (5, 0, copy, Status::Unknown, true),
+        (2, 0, Some(" "), Status::Unknown, true),
+    ] {
+        let numbers = ["F001", "F002", "F003"];
+        let fake = with_reminders(&numbers).await;
+        fake.answer(
+            "POST OpenPost/aanmaning",
+            json!({"sendEmails": sent, "noEmail": none}),
+        );
+        let mut call = reminder(&numbers, false);
+        call["kopie_naar"] = json!(copy);
+        let of = format!("{sent} {none} {copy:?}");
+        let talk = fake.talk().await;
+        let id = talk.call(REMINDER, call.clone()).await.id();
+        assert!(fake.state.approvals.decide(id, true, now_ms()));
+        let ended = fake.ended(id).await;
+        assert_eq!(went_to(&fake), [[7, 7, 7]], "{of}");
+        assert_eq!(ended.status, ends, "{of}: {ended:?}");
+        let note = ended.note.unwrap_or_default();
+        assert_eq!(
+            note.contains("Onbekend welke wel en welke niet: «F001» van")
+                && note.contains("en het gaat om 1 relatie met 3 facturen"),
+            says,
+            "{of}: {note}"
+        );
+        assert_eq!(note.is_empty(), !says, "{of}: {note}");
+        for again in [call, reminder(&["F002"], false)] {
+            let id = talk.call(REMINDER, again).await.id();
+            let whole = fake.state.approvals.get(id).unwrap();
+            let first = &whole.record.proposal.lines[0];
+            assert_eq!(
+                first.label.contains("Let op"),
+                ends == Status::Unknown,
+                "{of}: {first:?}"
+            );
+            fake.state.approvals.decide(id, false, now_ms());
+        }
+    }
+}
+
+/// The last group is of one relatie with two invoices, and it goes by the same rule.
+#[tokio::test]
+async fn the_last_group_is_one_relatie_with_more_invoices() {
+    for (sent, copy, ends) in [
+        (1, false, Status::Done),
+        (2, false, Status::Done),
+        (3, false, Status::Unknown),
+        (4, false, Status::Unknown),
+        (4, true, Status::Done),
+        (3, true, Status::Unknown),
+    ] {
+        let (fake, mut call) = twelve().await;
+        let mut posts = fake.answers.lock().unwrap()[POSTS].clone();
+        let mut second = posts["data"][5].clone();
+        second[0] = json!("F099");
+        posts["data"].as_array_mut().unwrap().push(second);
+        fake.answer(POSTS, posts);
+        let mut asked = call["posten"].as_array().unwrap()[..6].to_vec();
+        asked.push(json!({"factuur": "F099", "relatie_id": 106}));
+        call["posten"] = json!(asked);
+        if copy {
+            call["kopie_naar"] = json!("boekhouder@example.nl");
+        }
+        fake.from(
+            "POST OpenPost/aanmaning",
+            2,
+            json!({"sendEmails": sent, "noEmail": 0}),
+        );
+        let id = fake.talk().await.call(REMINDER, call).await.id();
+        assert!(fake.state.approvals.decide(id, true, now_ms()));
+        let ended = fake.ended(id).await;
+        assert_eq!(went_to(&fake).len(), 2);
+        assert_eq!(ended.status, ends, "{sent} {copy}: {ended:?}");
+        let note = ended.note.unwrap_or_default();
+        assert_eq!(
+            note.contains("het gaat om 1 relatie met 2 facturen"),
+            ends == Status::Unknown,
+            "{sent} {copy}: {note}"
+        );
+    }
+}
+
+/// The copies are counted in it for one relatie alone: of three with a copy, six can be all of them, and also not.
+#[tokio::test]
+async fn copies_hide_somebody_among_more_relaties() {
+    let (fake, mut call) = twelve().await;
+    call["posten"] = json!(call["posten"].as_array().unwrap()[..3].to_vec());
+    call["kopie_naar"] = json!("boekhouder@example.nl");
+    fake.answer(
+        "POST OpenPost/aanmaning",
+        json!({"sendEmails": 6, "noEmail": 0}),
+    );
+    let id = fake.talk().await.call(REMINDER, call).await.id();
+    assert!(fake.state.approvals.decide(id, true, now_ms()));
+    let ended = fake.ended(id).await;
+    assert_eq!(ended.status, Status::Unknown, "{ended:?}");
+    let note = ended.note.unwrap();
+    assert!(note.contains("Onbekend welke wel"), "{note}");
+}
+
+/// That none went is certain, whatever it counts without an address: in the last group as in a request of its own.
+#[tokio::test]
+async fn a_last_group_of_which_none_went_is_not_unknown() {
+    let (fake, mut call) = twelve().await;
+    let mut posts = fake.answers.lock().unwrap()[POSTS].clone();
+    for number in ["F098", "F099"] {
+        let mut another = posts["data"][5].clone();
+        another[0] = json!(number);
+        posts["data"].as_array_mut().unwrap().push(another);
+    }
+    fake.answer(POSTS, posts);
+    let mut asked = call["posten"].as_array().unwrap()[..6].to_vec();
+    for number in ["F098", "F099"] {
+        asked.push(json!({"factuur": number, "relatie_id": 106}));
+    }
+    call["posten"] = json!(asked);
+    fake.from(
+        "POST OpenPost/aanmaning",
+        2,
+        json!({"sendEmails": 0, "noEmail": 2}),
+    );
+    let id = fake.talk().await.call(REMINDER, call).await.id();
+    assert!(fake.state.approvals.decide(id, true, now_ms()));
+    let ended = fake.ended(id).await;
+    assert_eq!(ended.status, Status::Done, "{ended:?}");
+    let note = ended.note.unwrap();
+    assert!(
+        note.contains("Niet verstuurd: «F006» van «Klant 6»") && !note.contains("Onbekend"),
+        "{note}"
+    );
 }
