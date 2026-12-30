@@ -1091,7 +1091,7 @@ async fn what_may_have_gone_is_told_the_next_time() {
             };
             assert_eq!(first.label.as_str(), says, "{sent}: {first:?}");
             assert!(
-                first.value.contains("«factuur F002 van Klant 2»"),
+                first.value.contains("«Klant 2» (factuur «F002»)"),
                 "{first:?}"
             );
             fake.state.approvals.decide(id, false, now_ms());
@@ -1298,9 +1298,12 @@ async fn who_got_one_this_week_is_told_first() {
     );
     let line = proposal.lines[0].value.to_string();
     assert!(
-        line.contains("«factuur F002 van Klant 2»") && !line.contains("Klant 7"),
+        line.contains("«Klant 2» (factuur «F002»)") && !line.contains("Klant 7"),
         "{line}"
     );
+    // Nor does a yes that was given to the one before it.
+    let old = fake.state.approvals.approve_shown(waits, 1, now_ms());
+    assert_eq!(old, Err(NotApproved::Changed(2)));
     fake.state.approvals.decide(waits, false, now_ms());
 
     // All of it.
@@ -1313,26 +1316,26 @@ async fn who_got_one_this_week_is_told_first() {
     assert!(line.ends_with("Na akkoord gaat er nog een uit"), "{line}");
     for n in 1..=5 {
         assert!(
-            line.contains(&format!("«factuur F{n:03} van Klant {n}»")),
+            line.contains(&format!("«Klant {n}» (factuur «F{n:03}»)")),
             "{line}"
         );
     }
-    assert!(!line.contains("factuur F006"), "it got none: {line}");
+    assert!(!line.contains("«Klant 6»"), "it got none: {line}");
     assert!(line.contains("Zo eindigde het: ") && line.contains("Niet verstuurd: F006"));
     // A part of it, and beside another relatie.
     for posten in [json!([of(3)]), json!([of(3), of(8)])] {
         let line = first_line(&fake, posten).await;
-        assert!(line.contains(", voor «factuur F003 van Klant 3»"), "{line}");
+        assert!(line.contains(", voor «Klant 3» (factuur «F003»)"), "{line}");
         assert!(!line.contains("Klant 8"), "{line}");
     }
     // Another invoice of the first relatie.
     let line = first_line(&fake, json!([other, of(8)])).await;
-    assert!(line.contains("«een andere factuur van Klant 1»"), "{line}");
+    assert!(line.contains("«Klant 1» (factuur «F001»)"), "{line}");
     assert!(!line.contains("Klant 8"), "{line}");
     // And of both that one is named once, by the invoice that went.
     let line = first_line(&fake, json!([other, of(1)])).await;
-    assert!(line.contains("«factuur F001 van Klant 1»"), "{line}");
-    assert!(!line.contains("andere factuur"), "{line}");
+    assert!(line.contains("«Klant 1» (factuur «F001»)"), "{line}");
+    assert_eq!(line.matches("«Klant 1»").count(), 1, "{line}");
     // Who surely got none, and who was not in it.
     for posten in [json!([of(6)]), json!([of(8)])] {
         let line = first_line(&fake, posten).await;
@@ -1372,14 +1375,16 @@ async fn who_was_not_tried_is_not_told() {
 /// As 0.17.0 wrote it: a reminder known by its invoices alone, in the history and as one that waits.
 fn as_of_0_17(known: &mut Value) {
     let concerns = known["concerns"].as_array_mut().unwrap();
-    concerns.retain(|one| {
-        !one["name"]
-            .as_str()
-            .unwrap()
-            .starts_with("een andere factuur")
-    });
-    assert!(!concerns.is_empty());
+    let whole = |one: &Value| one.get("part_of").is_none();
+    let relaties: Vec<Value> = concerns.extract_if(.., |one| whole(one)).collect();
+    assert!(!relaties.is_empty() && !concerns.is_empty());
     for one in concerns {
+        let mut of = relaties
+            .iter()
+            .filter(|other| other["key"] == one["part_of"]);
+        let name = of.next().unwrap()["name"].as_str().unwrap();
+        let factuur = one["name"].as_str().unwrap();
+        one["name"] = json!(format!("factuur {factuur} van {name}"));
         let one = one.as_object_mut().unwrap();
         one.remove("lately").unwrap();
         one.remove("part_of").unwrap();
@@ -1420,8 +1425,8 @@ async fn what_an_older_version_sent_is_told_too() {
     let last = fake.started_from(super::disk::copied(&dir)).await;
     let again = fake.started_from(dir).await;
     for (posten, name) in [
-        (of(1), "«factuur F001 van Klant 1»"),
-        (other, "«een andere factuur van Klant 1»"),
+        (of(1), "«Klant 1» (factuur «F001»)"),
+        (other, "«Klant 1» (factuur «F001»)"),
     ] {
         let line = first_line(&again, posten).await;
         assert!(line.contains("Let op") && line.contains(name), "{line}");
@@ -1438,7 +1443,7 @@ async fn what_an_older_version_sent_is_told_too() {
     again.ended(next).await;
     let one = again.state.approvals.get(waits).unwrap().record.proposal;
     let line = one.lines[0].value.to_string();
-    assert!(line.contains("«een andere factuur van Klant 2»"), "{line}");
+    assert!(line.contains("«Klant 2» (factuur «F091»)"), "{line}");
     assert_eq!(one.revision, 2);
 
     // Or the very invoice that waits, with another one beside it.
@@ -1448,7 +1453,7 @@ async fn what_an_older_version_sent_is_told_too() {
     last.ended(next).await;
     let one = last.state.approvals.get(waits).unwrap().record.proposal;
     let line = one.lines[0].value.to_string();
-    assert!(line.contains("«factuur F002 van Klant 2»"), "{line}");
+    assert!(line.contains("«Klant 2» (factuur «F002»)"), "{line}");
     assert!(!line.contains("Klant 3"), "{line}");
     assert_eq!(one.revision, 2);
 }
@@ -1475,7 +1480,7 @@ async fn what_went_for_a_part_stays_in_a_full_history() {
             let line = first_line(&fake, of(n)).await;
             assert_eq!(line.contains("Let op"), told, "{cleared} {n}: {line}");
             assert_eq!(
-                line.contains(&format!("«factuur F{n:03} van Klant {n}»")),
+                line.contains(&format!("«Klant {n}» (factuur «F{n:03}»)")),
                 told,
                 "{cleared} {n}: {line}"
             );
@@ -1486,4 +1491,141 @@ async fn what_went_for_a_part_stays_in_a_full_history() {
     let left = serde_json::to_string(&approvals.get(id).unwrap()).unwrap();
     assert!(!left.contains("Klant") && !left.contains("F001"), "{left}");
     names(true).await;
+}
+
+/// To more than five, and it stops before the first group: nothing went, and it waits again for all of them. So it hears of another one that goes to one of
+/// them, and a yes to what it was before that counts no more.
+#[tokio::test]
+async fn one_that_waits_again_is_still_about_everybody() {
+    let (fake, call) = twelve().await;
+    let state = &fake.state;
+    state.open_yeses(&fake.dir, None);
+    let approvals = &state.approvals;
+    let talk = fake.talk().await;
+    let id = talk.call(REMINDER, call.clone()).await.id();
+    state.yeses().unwrap().stop().unwrap();
+    assert!(approvals.decide(id, true, now_ms()));
+    waits_again(state, id).await;
+    assert!(fake.sent().is_empty());
+    crate::admin::resume(&fake.dir).unwrap();
+    let before = approvals.get(id).unwrap().record.proposal.revision;
+
+    fake.answer(
+        "POST OpenPost/aanmaning",
+        json!({"sendEmails": 1, "noEmail": 0}),
+    );
+    let one = json!({"posten": [call["posten"][8]]});
+    let other = talk.call(REMINDER, one).await.id();
+    assert!(approvals.decide(other, true, now_ms()));
+    assert_eq!(fake.ended(other).await.status, Status::Done);
+    let waits = approvals.get(id).unwrap().record.proposal;
+    let told = |lines: &[crate::approvals::Line]| {
+        let mut all = lines
+            .iter()
+            .filter(|line| line.label.as_str() == "Let op, al gedaan");
+        all.next().map(|line| line.value.to_string())
+    };
+    let line = told(&waits.lines).unwrap();
+    assert!(line.contains("«Klant 9» (factuur «F009»)"), "{line}");
+    assert_eq!(waits.revision, before + 1);
+    let old = approvals.approve_shown(id, before, now_ms());
+    assert_eq!(old, Err(NotApproved::Changed(before + 1)));
+    assert_eq!(went_to(&fake), [[109]]);
+}
+
+/// Each yes looks once more right before it goes, also one in a window of EB MCP, that nobody asked a question for: when something went since that it says
+/// nothing of, nothing goes, and it waits with that in it. A yes to that version does go.
+#[tokio::test]
+async fn a_yes_in_a_window_looks_first_as_well() {
+    let (fake, call) = twelve().await;
+    fake.answer(
+        "POST OpenPost/aanmaning",
+        json!({"sendEmails": 1, "noEmail": 0}),
+    );
+    let approvals = &fake.state.approvals;
+    let talk = fake.talk().await;
+    let one = |posten: &[usize]| {
+        let posten: Vec<_> = posten.iter().map(|n| call["posten"][*n].clone()).collect();
+        json!({"posten": posten})
+    };
+    let id = talk.call(REMINDER, one(&[0])).await.id();
+    // It does not know any more whom it is about, and only making it anew tells that.
+    approvals.about_nothing_for_test(id);
+    let other = talk.call(REMINDER, one(&[0, 1])).await.id();
+    assert!(approvals.decide(other, true, now_ms()));
+    fake.ended(other).await;
+    let before = approvals.get(id).unwrap().record.proposal.revision;
+    assert_eq!(before, 1, "it heard nothing");
+
+    assert_eq!(approvals.approve_shown(id, before, now_ms()), Ok(()));
+    let waits = waits_again(&fake.state, id).await;
+    assert_eq!(fake.sent().len(), 1, "only the other one");
+    assert_eq!(waits.revision, before + 1);
+    let line = waits.lines[0].value.to_string();
+    assert!(line.contains("«Klant 1» (factuur «F001»)"), "{line}");
+    assert_eq!(approvals.approve_shown(id, before + 1, now_ms()), Ok(()));
+    assert_eq!(fake.ended(id).await.status, Status::Done);
+    assert_eq!(fake.sent().len(), 2);
+}
+
+/// However much is done after it, a reminder of this week stays, also after a restart. One of before that goes as anything else.
+#[tokio::test]
+async fn a_reminder_of_this_week_stays_whatever_comes_after() {
+    let (fake, call) = twelve().await;
+    fake.answer(
+        "POST OpenPost/aanmaning",
+        json!({"sendEmails": 1, "noEmail": 0}),
+    );
+    let of = |n: usize| json!([call["posten"][n - 1]]);
+    let talk = fake.talk().await;
+    let mut went = Vec::new();
+    for n in [1, 2] {
+        let id = talk.call(REMINDER, json!({"posten": of(n)})).await.id();
+        assert!(fake.state.approvals.decide(id, true, now_ms()));
+        fake.ended(id).await;
+        went.push(id);
+    }
+    const WEEK: u64 = 7 * 24 * 60 * 60 * 1000;
+    fake.state
+        .approvals
+        .ended_before_for_test(went[1], WEEK + 60_000);
+    // Until it is in the history on the disk it has a file of its own.
+    fake.state.approvals.save().unwrap();
+    fake.state.approvals.fill_after_for_test();
+    fake.state.approvals.save().unwrap();
+    let again = fake.killed_and_started().await;
+    again.state.approvals.fill_after_for_test();
+    for (which, fake) in [("before", &fake), ("after", &again)] {
+        let there = went
+            .clone()
+            .into_iter()
+            .map(|id| fake.state.approvals.get(id).is_some());
+        assert_eq!(there.collect::<Vec<_>>(), [true, false], "{which}");
+        let line = first_line(fake, of(1)).await;
+        assert!(line.contains("«Klant 1» (factuur «F001»)"), "{line}");
+    }
+}
+
+/// The second group got no answer, and the third was not tried. After a restart that is still so, whether the history was written before it or not.
+#[tokio::test]
+async fn who_was_not_tried_is_not_told_after_a_restart() {
+    for saved in [true, false] {
+        let (fake, call) = twelve().await;
+        fake.from("POST OpenPost/aanmaning", 2, json!({"__cut": true}));
+        let id = fake.talk().await.call(REMINDER, call.clone()).await.id();
+        assert!(fake.state.approvals.decide(id, true, now_ms()));
+        assert_eq!(fake.ended(id).await.status, Status::Unknown);
+        if saved {
+            fake.state.approvals.save().unwrap();
+        }
+        let again = fake.killed_and_started().await;
+        assert_eq!(
+            again.state.approvals.get(id).unwrap().record.status,
+            Status::Unknown
+        );
+        for (n, told) in [(1, true), (6, true), (11, false), (12, false)] {
+            let line = first_line(&again, json!([call["posten"][n - 1]])).await;
+            assert_eq!(line.contains("Let op"), told, "{saved} {n}: {line}");
+        }
+    }
 }

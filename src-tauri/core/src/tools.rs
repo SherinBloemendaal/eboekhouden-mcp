@@ -3747,7 +3747,8 @@ impl EbMcp {
         if moved || !again::differs(&redo.job.kept.shown, &shown).is_empty() {
             return stop(Report::Differs(Box::new(shown), made.map(Box::new)));
         }
-        if !redo.send() {
+        // A yes says yes to what it said. That holds for each, in a window or anywhere else.
+        if !redo.send() || self.state.approvals.did_not_say(id) {
             return stop(Report::Same);
         }
         *write.statement.lock().unwrap_or_else(|e| e.into_inner()) = statement;

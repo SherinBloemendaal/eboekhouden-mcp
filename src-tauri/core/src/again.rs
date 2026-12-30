@@ -7,7 +7,8 @@
 //! it did the first time, up to `EbMcp::approve` (tools.rs), and there, in one place for every tool, what it built is
 //! compared with what was shown (`differs`):
 //!
-//! - the same: `approve` lets it go on, and it sends its change;
+//! - the same: `approve` lets it go on, and it sends its change. Unless something was done since, or may have been, of which the proposal says nothing
+//!   (`Approvals::did_not_say`): then nothing goes out, and it goes on waiting as its next revision, that says it;
 //! - something else: nothing goes out. The proposal goes on waiting as its next revision, with what differs;
 //! - it could not look (nobody signed in, no answer, too busy): nothing goes out, and the proposal goes on
 //!   waiting as it is. That yes is used up.
@@ -62,7 +63,7 @@ pub(crate) struct Redo {
 pub(crate) enum Report {
     /// It went out, or it needed nothing sent: how it ended is in the history already.
     Ended { error: bool, text: String },
-    /// It is what was shown; nothing was sent, since this was only a look.
+    /// It is what was shown. Nothing was sent, since this was only a look, or since the proposal has something to say first.
     Same,
     /// It is something else now. With the statement this run made, for a proposal that has one.
     Differs(Box<Shown>, Option<Box<Statement>>),
