@@ -235,6 +235,7 @@ pub fn fits(title: &Words, account: &str, others: &[Line], lines: &[Line]) -> bo
         times: 1000,
         elsewhere: true,
         gideon: false,
+        at: 0,
     };
     parts(&proposal, put, 7 * 24 * 60 * 60 * 1000).is_some()
 }
@@ -947,6 +948,7 @@ mod tests {
                     times,
                     elsewhere,
                     gideon: false,
+                    at: 1,
                 },
                 1,
             )

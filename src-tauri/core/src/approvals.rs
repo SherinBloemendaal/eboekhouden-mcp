@@ -2210,6 +2210,8 @@ pub struct Put {
     pub elsewhere: bool,
     /// He can answer in Gideon as well.
     pub gideon: bool,
+    /// When it was counted. The words say how long it waits by this moment.
+    pub at: u64,
 }
 
 /// A change that was on its way when EB MCP stopped: nobody knows whether it came through.
@@ -3940,6 +3942,7 @@ impl Approvals {
                 _ => false,
             },
             gideon: false,
+            at: now_ms(),
         };
         if rest.is_none() {
             let last = std::time::Instant::now();

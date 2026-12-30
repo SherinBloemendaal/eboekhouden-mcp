@@ -1018,8 +1018,8 @@ async fn a_later_call_that_does_not_fit_leaves_the_open_question() {
             times: 2,
             ..Default::default()
         };
-        let detail = fake.state.approvals.get(id).unwrap();
-        crate::question::parts(&detail.record.proposal, put, now_ms()).is_some()
+        let proposal = fake.state.approvals.get(id).unwrap().record.proposal;
+        crate::question::parts(&proposal, put, now_ms()).is_some()
     };
     // The longest mail that can be asked once, a row at a time.
     let mail = |rows: usize| {

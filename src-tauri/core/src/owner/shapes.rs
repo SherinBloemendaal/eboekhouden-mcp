@@ -135,6 +135,7 @@ impl Ways {
             times: u32::MAX,
             elsewhere: true,
             gideon: false,
+            at: self.now,
         };
         let fits = || crate::question::parts(proposal, most, self.now).is_some();
         let client = self.client.covers(proposal.danger) && fits();

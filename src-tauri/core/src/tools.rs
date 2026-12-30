@@ -3080,9 +3080,10 @@ impl EbMcp {
                 return refused(rests(id, rest));
             }
         };
-        // One that cannot be put whole takes no question away either. The words can be longer than the last time: they say how often it was asked.
+        // One that cannot be put whole takes no question away either. The words can be longer than the last time: they say how often it was asked, and
+        // how long it waits. Of the same moment as those that are put (`Put::at`): what fits here fits there, however long the look takes.
         let fits = |d: approvals::Detail| {
-            crate::question::parts(&d.record.proposal, put, now_ms()).is_some()
+            crate::question::parts(&d.record.proposal, put, put.at).is_some()
         };
         if approvals.question_is_open(id) && !approvals.get(id).is_some_and(fits) {
             approvals.question_not_put(id, here.as_deref());
@@ -3244,7 +3245,7 @@ impl EbMcp {
             }
         };
         tokio::pin!(elsewhere);
-        let parts = crate::question::parts(&shown, put, now_ms());
+        let parts = crate::question::parts(&shown, put, put.at);
         // There it is shown whole. One that waits already stays: he may be looking at it on his phone at this moment.
         if parts.is_none() && (self.state.draws_in_gideon() || !matches!(source, Question::New)) {
             if !open.has_its_answer() {
