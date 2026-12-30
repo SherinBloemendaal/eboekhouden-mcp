@@ -3863,7 +3863,35 @@ impl Approvals {
     /// up on the first, or went away in the middle of it, and nothing says so here: it takes the question over. `None`: it is open in
     /// another conversation, or was answered (`question_is_taken`).
     pub fn begin_question(&self, id: u64, conversation: Option<&str>) -> Option<OpenQuestion<'_>> {
+        self.take_place(&mut self.lock(), id, conversation)
+    }
+
+    /// The same for a question that follows the card of this version. A card is for one question, however that ends, and is used up as
+    /// the place is taken: else an agent could go on asking with one card. `None` as well when none was shown here since the last question.
+    pub fn begin_question_of_card(
+        &self,
+        id: u64,
+        version: u64,
+        conversation: Option<&str>,
+    ) -> Option<OpenQuestion<'_>> {
         let mut inner = self.lock();
+        let card = (conversation.map(str::to_owned), version);
+        if !inner.pending.get(&id)?.shown.contains(&card) {
+            return None;
+        }
+        let open = self.take_place(&mut inner, id, conversation)?;
+        if let Some(waiting) = inner.pending.get_mut(&id) {
+            waiting.shown.clear();
+        }
+        Some(open)
+    }
+
+    fn take_place(
+        &self,
+        inner: &mut Inner,
+        id: u64,
+        conversation: Option<&str>,
+    ) -> Option<OpenQuestion<'_>> {
         let open = inner.open_questions.get(&id);
         if open.is_some_and(|asker| !asker.gives_way_to(conversation)) {
             return None;

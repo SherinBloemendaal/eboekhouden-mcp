@@ -1292,3 +1292,79 @@ async fn a_call_that_is_taken_over_while_it_looks_asks_nothing() {
     }
     assert!(!said.contains("elicitation/create") && text.contains("900,00"));
 }
+
+/// A card is for one question. The next one needs a card again, in every conversation, so nobody goes on asking with one card.
+#[tokio::test]
+async fn a_card_is_for_one_question() {
+    for action in ["decline", "cancel", "late"] {
+        let fake = card_first().await;
+        fake.state.approvals.set_rest(Duration::ZERO);
+        let talk = fake.talk_of(shows()).await;
+        let other = fake.talk_of(shows()).await;
+        let id = talk.call("mutatie_toevoegen", booking()).await.id();
+        let card = json!({"voorstel_id": id});
+        let ask = json!({"voorstel_id": id, "versie": 1});
+        talk.card("voorstel_tonen", card.clone()).await;
+        other.card("voorstel_tonen", card.clone()).await;
+        let answer = match action {
+            "late" => {
+                *fake.state.answer_wait.lock().unwrap() = Some(Duration::ZERO);
+                "accept"
+            }
+            action => action,
+        };
+        let first = talk
+            .asked("akkoord_opnieuw_vragen", ask.clone(), answer, || {})
+            .await;
+        assert_eq!(first.questions.len(), 1, "{action}");
+        *fake.state.answer_wait.lock().unwrap() = None;
+        for conversation in [&talk, &other] {
+            let again = conversation
+                .asked("akkoord_opnieuw_vragen", ask.clone(), "accept", || {})
+                .await;
+            assert!(
+                again.questions.is_empty() && again.text.contains("voorstel_tonen"),
+                "{action}: {}",
+                again.text
+            );
+        }
+        assert!(fake.sent().is_empty());
+        // With a new card the user can still say yes.
+        talk.card("voorstel_tonen", card).await;
+        let yes = talk
+            .asked("akkoord_opnieuw_vragen", ask, "accept", || {})
+            .await;
+        assert_eq!(yes.questions.len(), 1, "{action}: {}", yes.text);
+        assert_eq!(fake.sent().len(), 1, "{action}");
+    }
+}
+
+/// The card is used up as the question takes its place, so a call that takes the question over, or is cancelled before it asked, needs a card of its own.
+#[tokio::test]
+async fn a_later_call_does_not_ask_with_the_card_of_the_first() {
+    let fake = card_first().await;
+    fake.state.approvals.set_rest(Duration::ZERO);
+    let talk = fake.talk_of(shows()).await;
+    let id = talk.call("mutatie_toevoegen", booking()).await.id();
+    let card = json!({"voorstel_id": id});
+    let ask = json!({"voorstel_id": id, "versie": 1});
+    let approvals = &fake.state.approvals;
+    let here = Some(talk.session.as_str());
+    assert!(approvals.begin_question_of_card(id, 1, here).is_none());
+    talk.card("voorstel_tonen", card.clone()).await;
+    assert!(approvals.begin_question_of_card(id, 2, here).is_none());
+    let open = approvals.begin_question_of_card(id, 1, here).unwrap();
+    let second = talk
+        .asked("akkoord_opnieuw_vragen", ask.clone(), "accept", || {})
+        .await;
+    assert!(second.questions.is_empty() && second.text.contains("voorstel_tonen"));
+    assert!(!open.is_taken_over() && fake.sent().is_empty());
+    // With a new card it has the question, also while the first one is still open: its client may be gone.
+    talk.card("voorstel_tonen", card).await;
+    let third = talk
+        .asked("akkoord_opnieuw_vragen", ask, "accept", || {})
+        .await;
+    assert_eq!(third.questions.len(), 1, "{}", third.text);
+    assert!(open.is_taken_over());
+    assert_eq!(fake.sent().len(), 1);
+}

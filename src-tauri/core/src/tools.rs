@@ -1599,7 +1599,7 @@ fn card_goes_first(id: u64, shown: bool, cards: kaarten::Cards) -> String {
 const ALREADY_ASKING: &str =
     "De vraag voor dit voorstel staat al open, of is net beantwoord. Wacht op de uitkomst.";
 const TAKEN_OVER: &str = "Een latere aanroep in dit gesprek stelde de vraag opnieuw, dus alleen het antwoord daarop telt nog. Hier is niets gewijzigd. Vraag niet nog eens om akkoord.";
-const SHOW_AGAIN: &str = "Deze versie is niet getoond of het voorstel is intussen veranderd. Toon de actuele versie met voorstel_tonen en vraag daarna opnieuw akkoord voor die versie.";
+const SHOW_AGAIN: &str = "Voor deze vraag is nog geen kaart van deze versie getoond, of het voorstel is intussen veranderd. Toon de actuele versie met voorstel_tonen en vraag daarna opnieuw akkoord voor die versie. Heeft de gebruiker de vorige vraag geweigerd of gesloten, doe dat dan alleen als die er zelf om vraagt.";
 
 enum Question {
     New,
@@ -3090,8 +3090,18 @@ impl EbMcp {
             return refused(ALREADY_ASKING.into());
         }
         // Only now: one that rests takes no question away that the user has before him.
-        let Some(open) = approvals.begin_question(id, here.as_deref()) else {
+        let open = match source {
+            Question::Card(version) => {
+                approvals.begin_question_of_card(id, version, here.as_deref())
+            }
+            _ => approvals.begin_question(id, here.as_deref()),
+        };
+        let Some(open) = open else {
             approvals.question_not_put(id, here.as_deref());
+            // Another call used the card up meanwhile, and is over already.
+            if card_first && !approvals.question_is_taken(id, here.as_deref()) {
+                return self.waiting(id, None, Some(SHOW_AGAIN.into()));
+            }
             return refused(ALREADY_ASKING.into());
         };
         let mut progress = progress.of(id, Waits::ToLook);

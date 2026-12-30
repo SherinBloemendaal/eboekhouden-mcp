@@ -9,7 +9,9 @@
 //! The end of a stop and a trial have none ([`always`]): a stop is always taken, so its end is taken wherever a yes can be checked.
 //!
 //! What they hold against is a mistake, and somebody at the page of Gideon who does not have the phone or the password. They are no guard against a program
-//! that runs as the user of the server: that can write these files, and the list of companies as well (docs/OWNER.md).
+//! that runs as the user of the server: that can write these files, and the list of companies as well (docs/OWNER.md). So whoever is that user can put
+//! `yes` on, an agent too, and that gives nobody a yes: whether one is good is said by the program of root (`gideon-yes`), which that user
+//! cannot change, and that program looks itself whether its list of keys is of root.
 
 use std::path::{Path, PathBuf};
 
