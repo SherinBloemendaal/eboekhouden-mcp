@@ -440,6 +440,12 @@ pub struct Concern {
     /// For an invoice, booked or paid: hashes of its relatie with its number, each way it can be written (`write::loose`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     numbers: Vec<String>,
+    /// It is a reminder to a relatie, who does not want another one so soon: it is told for a week, however well it went.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    lately: bool,
+    /// The key of the wider thing it is a part of: the relatie of an invoice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    part_of: Option<String>,
     /// It is only an amount on a day: the least there is to know a booking by.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     is_amount: bool,
@@ -457,9 +463,42 @@ impl Concern {
             had: false,
             is_bank_line: false,
             numbers: Vec::new(),
+            lately: false,
+            part_of: None,
             is_amount: false,
             bankregel: None,
         }
+    }
+
+    /// A reminder of this invoice to this relatie: the invoice, and the relatie for whom another invoice would be a second reminder as well.
+    pub fn of_reminder(account_id: Uuid, relatie: u64, name: &str, factuur: &str) -> [Self; 2] {
+        let of = |which: String, name: String| Self {
+            lately: true,
+            ..Self::of(account_id, "herinneren", &which, &name)
+        };
+        let whole = of(relatie.to_string(), name.to_owned());
+        let part = of(format!("{relatie} {factuur}"), factuur.to_owned());
+        let part = Self {
+            part_of: Some(whole.key.clone()),
+            ..part
+        };
+        [part, whole]
+    }
+
+    /// The same from the request, for one of an older version, that knew each by its invoice alone. `said`: what it is known by, for the names.
+    fn of_reminders(account_id: Uuid, body: &Value, said: &[Self]) -> Vec<Self> {
+        let posten = body["OpenPosten"].as_array().into_iter().flatten();
+        let of = |post: &Value| {
+            let (relatie, factuur) = (post["relatieId"].as_u64()?, post["factuur"].as_str()?);
+            let [part, _] = Self::of_reminder(account_id, relatie, "", factuur);
+            let name = said.iter().find(|one| one.key == part.key).and_then(|one| {
+                let before = format!("factuur {factuur} van ");
+                one.name.strip_prefix(&before)
+            });
+            let name = name.map_or_else(|| format!("relatie {relatie}"), str::to_owned);
+            Some(Self::of_reminder(account_id, relatie, &name, factuur))
+        };
+        posten.filter_map(of).flatten().collect()
     }
 
     pub fn once(account_id: Uuid, one: &crate::write::Once) -> Self {
@@ -628,6 +667,35 @@ impl Known {
             .filter(|c| !c.had && other.concerns.iter().any(|o| o.is(c)))
             .map(|c| c.name.as_str())
             .collect()
+    }
+
+    /// The relaties that both remind, each once, with the invoices for which `other` did, as far as those are still known.
+    fn both_remind<'a>(&'a self, other: &'a Known) -> Vec<(&'a str, Vec<&'a str>)> {
+        let relaties = |known: &'a Known| {
+            let all = known.concerns.iter();
+            all.filter(|one| one.lately && one.part_of.is_none())
+        };
+        let mut both: Vec<(&str, &str)> = Vec::new();
+        for one in relaties(self) {
+            let there = both.iter().any(|(key, _)| *key == one.key);
+            if !there && relaties(other).any(|theirs| theirs.key == one.key) {
+                both.push((&one.key, &one.name));
+            }
+        }
+        let named = |one: &'a Concern| {
+            // Leegmaken took the names of that one, and the same invoice has it here.
+            let here = self.concerns.iter().find(|c| c.key == one.key);
+            let names = [Some(one), here].into_iter().flatten();
+            names.map(|c| c.name.as_str()).find(|name| !name.is_empty())
+        };
+        let invoices = |key: &str| {
+            let all = other.concerns.iter();
+            all.filter(|one| one.part_of.as_deref() == Some(key))
+                .filter_map(named)
+                .collect()
+        };
+        let with = |(key, name): (&str, &'a str)| (name, invoices(key));
+        both.into_iter().map(with).collect()
     }
 
     /// The invoices it is about, as the user knows them.
@@ -1117,8 +1185,11 @@ impl Detail {
         made.or_else(|| self.args["nr"].as_u64())
     }
 
-    /// A booking of an older EB MCP, or one that an older one wrote back, does not say what it booked. Its request does.
-    fn know_what_it_booked(&mut self) {
+    /// A booking of an older EB MCP, or one that an older one wrote back, does not say what it booked, and a reminder not to whom it went. Its request does.
+    fn know_what_it_did(&mut self) {
+        let body = std::mem::take(&mut self.body);
+        self.know_whom_it_reminded(&body);
+        self.body = body;
         let proposal = &self.record.proposal;
         if self.known.concerns.is_empty()
             && !(self.known.is_known() && proposal.tool == "mutatie_wijzigen")
@@ -1127,6 +1198,31 @@ impl Detail {
         {
             self.known.concerns = concerns;
         }
+    }
+
+    /// Where it says so itself, that stays: then it left out who surely got none.
+    fn know_whom_it_reminded(&mut self, body: &Value) {
+        let (proposal, said) = (&self.record.proposal, &self.known.concerns);
+        if proposal.tool == REMINDS && !said.iter().any(|one| one.lately) {
+            let these = Concern::of_reminders(proposal.account_id, body, said);
+            // In the place of those: each invoice has the same key, and only one of the two would be told.
+            if !these.is_empty() {
+                self.known.concerns = these;
+            }
+        }
+    }
+
+    /// Whether it is a reminder that went, or a part of it, in the last week. Who asks for the next one hears of it, so it stays that long.
+    fn reminded_lately(&self, now: u64) -> bool {
+        let week = now.saturating_sub(RECENT.as_millis() as u64);
+        self.did_something()
+            && self.ended_at() >= week
+            && self.known.concerns.iter().any(|one| one.lately)
+    }
+
+    /// Whether something of it happened, whatever came of the rest.
+    fn did_something(&self) -> bool {
+        self.record.status == Status::Done || self.some_done
     }
 
     /// "mutatie 3908 van 06-11-2026, ", when the change made one.
@@ -1529,6 +1625,8 @@ struct Waiting {
     chat: Until,
     /// Its first request was let go under that yes, so nobody can stop it any more.
     left: bool,
+    /// What is surely not done under that yes (`Approvals::not_done_with`). When it waits again it is about these as well.
+    not_done: Vec<Concern>,
     /// Its question was put to the user by an AI client, or is left for a press on its card: only an answer to that question, or a
     /// window, may approve it, and never the client's own word (`akkoord_geven`).
     by_question: bool,
@@ -1654,6 +1752,14 @@ struct Questions {
 /// Of which kind a mutation is, from the request that books it.
 fn soort_of(body: &Value) -> Option<Soort> {
     Soort::from_nr(body["mutatie"]["soort"].as_u64()?)
+}
+
+/// The first so many characters of a text.
+fn cut_short(text: &str, most: usize) -> String {
+    match text.chars().count() > most {
+        true => text.chars().take(most).chain(['…']).collect(),
+        false => text.to_owned(),
+    }
 }
 
 /// Lines as the user reads them: a label is one line that ends at its own colon.
@@ -1798,6 +1904,7 @@ impl Waiting {
             until: None,
             chat: Now::here().of_before(asked_at, CHAT_APPROVAL_MAX),
             left: false,
+            not_done: Vec::new(),
             by_question: saved.by_question,
             for_press: saved.for_press,
             asked: saved.asked,
@@ -1943,6 +2050,9 @@ const SECOND: &str = "Let op, een tweede";
 
 /// The label of the line that says that an invoice it pays is no booking yet.
 const UNBOOKED: &str = "Let op, nog niet geboekt";
+
+/// The tool whose requests are reminders.
+const REMINDS: &str = "aanmaning_versturen";
 
 /// The label of the line that says that the same was done already.
 const DONE_ALREADY: &str = "Let op, al gedaan";
@@ -2138,6 +2248,7 @@ fn believed(detail: &mut Detail, waiting: &mut Waiting, now: u64) {
             waiting.kept.source.as_ref(),
         )
         .concerning(concerns);
+    detail.know_whom_it_reminded(&waiting.kept.shown.body);
 }
 
 impl Inner {
@@ -2161,19 +2272,18 @@ impl Inner {
             // The oldest of what was not carried out, then of what was, and then of what is `onbekend`, was looked at, and is not of this week. What nobody looked at
             // stays, however many there are: it says that something may have happened.
             let now = now_ms();
-            let oldest = |which: &dyn Fn(&Record) -> bool| {
-                self.records.iter().position(|d| which(&d.record))
-            };
-            let unknown = |r: &Record| r.status == Status::Unknown;
+            let oldest = |which: &dyn Fn(&Detail) -> bool| self.records.iter().position(which);
+            let unknown = |d: &Detail| d.record.status == Status::Unknown;
             let week = RECENT.as_millis() as u64;
-            let done = |r: &Record| r.status == Status::Done;
-            // First what never happened: what was done tells that the same was booked already.
-            let found = oldest(&|r| !r.status.open() && !unknown(r) && !done(r))
-                .or_else(|| oldest(&done))
+            let done = |d: &Detail| d.did_something() && !d.record.status.open() && !unknown(d);
+            // First what never happened: what was done, or a part of it, tells that the same went already. A reminder of this week stays, however many there are.
+            let found = oldest(&|d| !d.record.status.open() && !unknown(d) && !done(d))
+                .or_else(|| oldest(&|d| done(d) && !d.reminded_lately(now)))
                 .or_else(|| {
-                    oldest(&|r| {
-                        unknown(r)
-                            && r.settled_at
+                    oldest(&|d| {
+                        unknown(d)
+                            && d.record
+                                .settled_at
                                 .is_some_and(|at| now >= at.saturating_add(week))
                     })
                 });
@@ -2493,6 +2603,7 @@ impl Approvals {
                 until: None,
                 chat: Now::here().within(CHAT_APPROVAL_MAX),
                 left: false,
+                not_done: Vec::new(),
                 file_hash: kept.source.as_ref().map(|s| hex(&s.bytes)),
                 by_question: again.by_question,
                 for_press: false,
@@ -2832,8 +2943,9 @@ impl Approvals {
         })
     }
 
-    /// Who did, or is doing, what this change does: the very same since it was asked at `since`, or the same thing that is
-    /// done once, whenever that was. It warns and forbids nothing: two real invoices can have one amount and one day.
+    /// Who did, or is doing, what this change does: the very same since it was asked at `since`, the same thing that is
+    /// done once, whenever that was, or something that went to the same one in the week before that (`Concern::lately`). It warns and forbids nothing: two
+    /// real invoices can have one amount and one day.
     /// `knowing`: those that look alike and that the user reads of already as ones that wait.
     fn already(
         inner: &Inner,
@@ -2844,6 +2956,7 @@ impl Approvals {
     ) -> Option<Already> {
         let mut by = Vec::new();
         let mut told = Vec::new();
+        let mut only_reminders = true;
         for detail in &inner.records {
             let record = &detail.record;
             let done = record.status == Status::Done;
@@ -2859,6 +2972,11 @@ impl Approvals {
             let same = detail.known.is(known)
                 && (!done || detail.finished_at.is_some_and(|at| at >= since))
                 && !Self::deleted(inner, detail);
+            if let Some(reminded) = Self::reminded(detail, known, since) {
+                by.push((record.proposal.id, done));
+                told.push(reminded);
+                continue;
+            }
             if once.is_none() && !same {
                 continue;
             }
@@ -2867,6 +2985,7 @@ impl Approvals {
                 None => ("precies dezelfde wijziging".words(), "gedaan"),
             };
             let who = Self::named(&[(record.proposal.id, record.proposal.asked_at)]);
+            only_reminders = false;
             by.push((record.proposal.id, done));
             told.push(if done {
                 ours!(
@@ -2885,11 +3004,84 @@ impl Approvals {
             line: line(
                 DONE_ALREADY,
                 ours!(
-                    "{}\nNa akkoord gebeurt het nog een keer",
-                    Words::join(told, "\n")
+                    "{}\n{}",
+                    Words::join(told, "\n"),
+                    match only_reminders {
+                        true => "Na akkoord gaat er nog een uit",
+                        false => "Na akkoord gebeurt het nog een keer",
+                    }
                 ),
             ),
         })
+    }
+
+    /// Which reminders of `known` went in the week before `since`, or may have gone, by this change: to whom, when, and how that ended when there is
+    /// something to say of it. One rule for each way it can have ended, so that nobody gets a second one without a word.
+    fn reminded(detail: &Detail, known: &Known, since: u64) -> Option<Words> {
+        /// The user reads it in a question.
+        const NAMED: usize = 25;
+        const INVOICES: usize = 3;
+        const ENDED: usize = 400;
+        let record = &detail.record;
+        let runs = record.status == Status::Running;
+        let week = since.saturating_sub(RECENT.as_millis() as u64);
+        let at = detail.ended_at();
+        if !runs && !(at >= week && (detail.did_something() || Self::in_doubt(detail))) {
+            return None;
+        }
+        let both = known.both_remind(&detail.known);
+        if both.is_empty() {
+            return None;
+        }
+        // Each relatie counts once, however many invoices it has.
+        let one = |(name, invoices): &(&str, Vec<&str>)| {
+            let mut told: Vec<Words> = invoices.iter().take(INVOICES).map(theirs).collect();
+            if let Some(more) = invoices.len().checked_sub(INVOICES + 1) {
+                told.push(ours!("en nog {}", more + 1));
+            }
+            match told.is_empty() {
+                true => Self::called(name),
+                false => {
+                    ours!(
+                        "{} ({} {})",
+                        Self::called(name),
+                        match invoices.len() {
+                            1 => "factuur",
+                            _ => "facturen",
+                        },
+                        Words::join(told, ", ")
+                    )
+                }
+            }
+        };
+        let mut told: Vec<Words> = both.iter().take(NAMED).map(one).collect();
+        if let Some(more) = both.len().checked_sub(NAMED + 1) {
+            told.push(ours!("en nog {} andere", more + 1));
+        }
+        let (id, told) = (record.proposal.id, Words::join(told, ", "));
+        let how = match record.status {
+            Status::Running => {
+                return Some(ours!(
+                    "op dit moment gaat er al een herinnering uit, als voorstel {}, voor {}",
+                    id,
+                    told
+                ));
+            }
+            Status::Done => "ging er al een herinnering uit",
+            Status::Failed => "gingen er al herinneringen uit, en toen stopte het",
+            _ => "ging er misschien al een herinnering uit, zonder duidelijk antwoord",
+        };
+        let ended = record.note.as_deref().or(record.error.as_deref());
+        let ended =
+            ended.map(|ended| ours!("\nZo eindigde het: {}", message(cut_short(ended, ENDED))));
+        Some(ours!(
+            "op {} {}. Dat was voorstel {}, voor {}{}",
+            when(at),
+            how,
+            id,
+            told,
+            ended.unwrap_or_default()
+        ))
     }
 
     /// What a waiting proposal says of others from now on: `now`, as the history has it, after it said `before`. What was over stays
@@ -3010,15 +3202,29 @@ impl Approvals {
     /// What the user reads when this change, or a part of it, went out not long ago and nobody knows whether it came through.
     fn warning(inner: &Inner, tool: &str, known: &Known, now: u64) -> Option<Already> {
         let look = crate::tools::where_to_look(tool);
-        let tried = Self::unknown_same(inner, known, now);
-        let mut by: Vec<(u64, bool)> = tried.iter().map(|(id, _)| (*id, true)).collect();
         let mut told = Vec::new();
+        // Of reminders each says to whom it went, also when it is the very same.
+        let mut by: Vec<(u64, bool)> = Vec::new();
+        for detail in inner.records.iter().filter(|d| Self::in_doubt(d)) {
+            if let Some(reminded) = Self::reminded(detail, known, now) {
+                by.push((detail.record.proposal.id, true));
+                told.push(ours!("{}\nKijk eerst {}", reminded, look));
+            }
+        }
+        let reminded: BTreeSet<u64> = by.iter().map(|(id, _)| *id).collect();
+        let tried = Self::unknown_same(inner, known, now);
+        let tried: Vec<_> = tried
+            .into_iter()
+            .filter(|(id, _)| !reminded.contains(id))
+            .collect();
+        by.extend(tried.iter().map(|(id, _)| (*id, true)));
         // One of which a part went says which part, in the words it ended with.
         let part_of = |id: u64| {
             let detail = inner.records.iter().find(|d| d.record.proposal.id == id);
             detail.filter(|d| d.record.status == Status::Failed)
         };
-        let shared_all = Self::unknown_shared(inner, known, now);
+        let mut shared_all = Self::unknown_shared(inner, known, now);
+        shared_all.retain(|(id, ..)| !reminded.contains(id));
         let ids: BTreeSet<u64> = tried
             .iter()
             .map(|(id, _)| *id)
@@ -3027,11 +3233,7 @@ impl Approvals {
         for one in ids.iter().filter_map(|id| part_of(*id)) {
             /// More than enough to name hundreds of invoices, and never a whole question.
             const MOST: usize = 1_500;
-            let ended = one.record.error.as_deref().unwrap_or_default();
-            let ended: String = match ended.chars().count() > MOST {
-                true => ended.chars().take(MOST).chain(['…']).collect(),
-                false => ended.to_owned(),
-            };
+            let ended = cut_short(one.record.error.as_deref().unwrap_or_default(), MOST);
             told.push(ours!(
                 "een deel hiervan is al uitgevoerd: {} stopte onderweg. Dat deel gebeurt nu nog een keer, als het hier weer bij staat. Zo eindigde het: {}",
                 Self::named(&[(one.record.proposal.id, one.record.proposal.asked_at)]),
@@ -3313,6 +3515,55 @@ impl Approvals {
         Ok(())
     }
 
+    /// As if so much was done after all this that there was no room for it.
+    #[cfg(test)]
+    pub fn fill_after_for_test(&self) {
+        let mut inner = self.lock();
+        let mut done = inner.records[0].clone();
+        done.record.status = Status::Done;
+        done.finished_at = Some(now_ms());
+        (done.some_done, done.known) = (false, Known::default());
+        for _ in 0..CAPACITY + 5 {
+            done.record.proposal.id = inner.next;
+            inner.next += 1;
+            inner.push(done.clone());
+        }
+        drop(inner);
+        self.changed();
+    }
+
+    /// What it is about falls away, as with a version that did not know that yet.
+    #[cfg(test)]
+    pub fn about_nothing_for_test(&self, id: u64) {
+        self.lock().record_mut(id).unwrap().known.concerns.clear();
+    }
+
+    /// As if so much was done before all this that there is no room for more, and then one more thing is.
+    #[cfg(test)]
+    pub fn fill_for_test(&self) {
+        let mut inner = self.lock();
+        let mut done = inner.records[0].clone();
+        done.record.status = Status::Done;
+        (done.some_done, done.known) = (false, Known::default());
+        for n in 0.. {
+            done.record.proposal.id = u64::from(u32::MAX) + n;
+            if inner.records.len() >= CAPACITY {
+                break;
+            }
+            inner.records.push_front(done.clone());
+        }
+        inner.push(done);
+        assert_eq!(inner.records.len(), CAPACITY);
+    }
+
+    /// As if it ended so much earlier.
+    #[cfg(test)]
+    pub fn ended_before_for_test(&self, id: u64, ms: u64) {
+        let mut inner = self.lock();
+        let at = &mut inner.record_mut(id).unwrap().finished_at;
+        *at = at.map(|at| at - ms);
+    }
+
     /// As if the machine slept since it was asked, or its clock was set back.
     #[cfg(test)]
     pub fn asked_long_ago(&self, id: u64) {
@@ -3567,7 +3818,7 @@ impl Approvals {
 
     /// Leegmaken: removes what is over, in memory and on the disk, at once. What waits, runs or is `onbekend` stays. So does that a
     /// change was carried out while another one waited, without its contents: that one may turn out to be the same
-    /// (`already`). How many went. Compressing takes time: async code calls this through `spawn_blocking`.
+    /// (`already`). And that a reminder went this week. How many went. Compressing takes time: async code calls this through `spawn_blocking`.
     pub fn clear(&self) -> Result<usize, String> {
         let gone = {
             let mut inner = self.lock();
@@ -3586,7 +3837,9 @@ impl Approvals {
                     return true;
                 }
                 let done = detail.record.status == Status::Done;
-                if done && since.is_some_and(|since| detail.finished_at >= Some(since)) {
+                let reminded = detail.reminded_lately(now_ms());
+                if reminded || done && since.is_some_and(|since| detail.finished_at >= Some(since))
+                {
                     let mut known = detail.known.without_names();
                     known.mutation = detail.mutation_key();
                     *detail = detail.without_contents();
@@ -4329,10 +4582,12 @@ impl Approvals {
         };
         let Some(mut waiting) = taken else { return };
         let mut another = false;
+        let not_done = std::mem::take(&mut waiting.not_done);
         if let Some(detail) = inner.record_mut(id) {
             let proposal = &mut detail.record.proposal;
             another = change(&mut waiting, proposal);
             let account = proposal.account_id;
+            detail.known.concerns.extend(not_done);
             detail.known = std::mem::take(&mut detail.known).built(
                 proposal.account_id,
                 &proposal.tool,
@@ -4451,8 +4706,63 @@ impl Approvals {
             && let Some(detail) = inner.record_mut(id)
         {
             detail.known.concerns = concerns;
+            if let Some(waiting) = inner.running.get_mut(&id) {
+                waiting.not_done.clear();
+            }
             Self::keep_the_bank_line(&mut inner, id);
         }
+    }
+
+    /// These are surely not done by a change that runs: nobody is told of them later.
+    pub fn not_done_with(&self, id: u64, which: &[Concern]) {
+        let mut inner = self.lock();
+        if inner.running.contains_key(&id)
+            && let Some(detail) = inner.record_mut(id)
+        {
+            let not = |one: &mut Concern| which.iter().any(|not| not.key == one.key);
+            let taken: Vec<Concern> = detail.known.concerns.extract_if(.., not).collect();
+            let left = inner.running.get_mut(&id).is_some_and(|waiting| {
+                waiting.not_done.extend(taken);
+                waiting.left
+            });
+            // When the program stops here, that is what is found of it. Where it cannot be written the one before it stays, that says no less.
+            let detail = inner.records.iter().find(|d| d.record.proposal.id == id);
+            if left && let (Some(folder), Some(detail)) = (self.folder.get(), detail) {
+                let _ = folder.put_sent(id, &detail.for_folder());
+            }
+        }
+    }
+
+    /// Whether something was done since, or went out without a clear answer, of which this one says nothing. The last look of every yes, wherever it was
+    /// given, once the tool said what it is about: then nothing leaves, and it waits as the next version. What waits or runs beside it is after it.
+    pub fn did_not_say(&self, id: u64) -> bool {
+        let inner = self.lock();
+        let Some(waiting) = inner.running.get(&id) else {
+            return false;
+        };
+        let Some(detail) = inner.records.iter().find(|d| d.record.proposal.id == id) else {
+            return false;
+        };
+        let proposal = &detail.record.proposal;
+        let said = (waiting.done.as_ref(), waiting.tried_before.as_ref());
+        let knowing = waiting.knowing();
+        let since = proposal.asked_at;
+        let (done, tried) = Self::told_by_now(
+            &inner,
+            id,
+            &detail.known,
+            &proposal.tool,
+            since,
+            said,
+            &knowing,
+        );
+        let known = |other: u64| {
+            let all = said.0.into_iter().chain(said.1).flat_map(|one| &one.by);
+            all.clone().any(|(id, _)| *id == other)
+        };
+        let all = done.iter().chain(&tried).flat_map(|one| &one.by);
+        let mut over = all.filter(|(_, over)| *over);
+        over.any(|(other, _)| !known(*other))
     }
 
     /// The tool cannot build it any more, for the reason in `stopped`. What waits is still the version before.
@@ -5044,7 +5354,7 @@ impl Approvals {
             .iter_mut()
             .chain(found.as_mut().map(|f| &mut f.saved.detail))
         {
-            detail.know_what_it_booked();
+            detail.know_what_it_did();
         }
         let state = found.as_ref().map(|f| f.saved.state);
         let in_file = found.as_ref().map(|f| &f.saved.detail);
@@ -5113,7 +5423,11 @@ impl Approvals {
                 let mut detail = match (status, from_file) {
                     // The history has it whole, but for what an older one left out.
                     (Status::Unknown, Some(from_file)) => Detail {
-                        known: from_file.known,
+                        // It says itself who surely got none.
+                        known: match over.known.concerns.iter().any(|one| one.lately) {
+                            true => over.known.clone(),
+                            false => from_file.known,
+                        },
                         ..over.clone()
                     },
                     (_, Some(from_file)) => from_file,
@@ -5363,7 +5677,7 @@ impl Approvals {
                 | Status::Withdrawn
                 | Status::Returned => {}
             }
-            detail.know_what_it_booked();
+            detail.know_what_it_did();
             // One from a version before this can have a secret in its words, and is written without it.
             masked |= !matches!(hidden::kept(&detail), Ok(None));
             inner.push(detail);
@@ -6993,6 +7307,56 @@ mod tests {
         let listed = approvals.history(None);
         assert!(listed.iter().any(|r| r.proposal.id == open));
         assert_eq!(approvals.history(Some(3)).len(), 3);
+    }
+
+    /// A reminder of exactly seven days ago is told, and one of a moment before that is not. Each relatie counts once in what is told, with the invoices
+    /// for which it went then.
+    #[tokio::test]
+    async fn whom_a_reminder_went_to() {
+        let (approvals, _work) = running();
+        let account = Uuid::new_v4();
+        let known = |of: &[(u64, &str, &str)]| {
+            let one = |(id, name, invoice): &(u64, &str, &str)| {
+                Concern::of_reminder(account, *id, name, invoice)
+            };
+            Known::default().concerning(of.iter().flat_map(one).collect())
+        };
+        let numbers: Vec<String> = (0..40).map(|n| format!("F{n:03}")).collect();
+        // Twenty-five invoices of the first one, and one of each of the others.
+        let mut went: Vec<(u64, &str, &str)> = numbers[..25]
+            .iter()
+            .map(|n| (7, "De Eik", n.as_str()))
+            .collect();
+        let names: Vec<String> = (0..26).map(|n| format!("Klant {n}")).collect();
+        for (n, name) in names.iter().enumerate() {
+            went.push((100 + n as u64, name, "F900"));
+        }
+        let id = auto(&approvals, ask(account, "Herinneren"), technical(), 1);
+        approvals.finish(id, Ok(&json!({})), 2);
+        let mut detail = approvals.get(id).unwrap();
+        detail.known = known(&went);
+        let week = RECENT.as_millis() as u64;
+        detail.finished_at = Some(5_000);
+        let told = |of: &Known, now: u64| {
+            Approvals::reminded(&detail, of, now).map(|words| words.to_string())
+        };
+        let another = known(&[(101, "Klant 1", "F901")]);
+        let words = told(&another, 5_000 + week).unwrap();
+        assert!(
+            words.contains("voor «Klant 1» (factuur «F900»)") && !words.contains("F901"),
+            "{words}"
+        );
+        assert_eq!(told(&another, 5_001 + week), None);
+        assert_eq!(told(&known(&[(99, "Klant 1", "F900")]), 5_000), None);
+        let words = told(&known(&went), 5_000).unwrap();
+        assert!(
+            words.contains("voor «De Eik» (facturen «F000», «F001», «F002», en nog 22), «Klant 0»"),
+            "{words}"
+        );
+        assert!(
+            words.contains("«Klant 23» (factuur «F900»), en nog 2 andere"),
+            "{words}"
+        );
     }
 
     /// Asking and taking back, over and over, pushes nothing out that was carried out.

@@ -621,7 +621,7 @@ async fn an_amount_that_changes_while_the_relaties_are_read_sends_no_reminder() 
             .lines
             .iter()
             .any(|l| l.label == "Let op, al eerder verstuurd"
-                && l.value.contains("factuur F001 van Bakkerij Jansen")),
+                && l.value.contains("«Bakkerij Jansen» (factuur «F001»)")),
         "{:?}",
         waits.lines
     );

@@ -8,6 +8,23 @@ const DAY: u64 = 24 * 60 * 60 * 1000;
 /// The history as EB MCP 0.9 leaves it when it ran in between: what waited or ran lapsed, and all it does not know of a
 /// record is gone. (The real one was run by hand, docs/APPROVAL.md.)
 pub(super) fn older_ran(dir: &std::path::Path, change: impl Fn(&mut Value)) {
+    changed_history(dir, |history| {
+        for record in history["records"].as_array_mut().unwrap() {
+            let record = record.as_object_mut().unwrap();
+            for unknown in ["known", "revision", "stopped", "expiresAt"] {
+                record.remove(unknown);
+            }
+            if ["waiting", "running"].contains(&record["status"].as_str().unwrap()) {
+                record.insert("status".into(), json!("lapsed"));
+                record.insert("error".into(), json!("Er is niets gewijzigd."));
+            }
+        }
+        change(history);
+    });
+}
+
+/// Writes the history on the disk anew, with something else in it.
+pub(super) fn changed_history(dir: &std::path::Path, change: impl Fn(&mut Value)) {
     let file = history_file(dir);
     let mut text = String::new();
     std::io::Read::read_to_string(
@@ -16,16 +33,6 @@ pub(super) fn older_ran(dir: &std::path::Path, change: impl Fn(&mut Value)) {
     )
     .unwrap();
     let mut history: Value = serde_json::from_str(&text).unwrap();
-    for record in history["records"].as_array_mut().unwrap() {
-        let record = record.as_object_mut().unwrap();
-        for unknown in ["known", "revision", "stopped", "expiresAt"] {
-            record.remove(unknown);
-        }
-        if ["waiting", "running"].contains(&record["status"].as_str().unwrap()) {
-            record.insert("status".into(), json!("lapsed"));
-            record.insert("error".into(), json!("Er is niets gewijzigd."));
-        }
-    }
     change(&mut history);
     crate::logstore::write_gz(&file, &history).unwrap();
 }

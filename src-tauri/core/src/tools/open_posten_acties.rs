@@ -16,11 +16,11 @@ mod built;
 mod tests;
 
 use built::{
-    Aanmaansjabloon, Begunstigde, BerichtActie, Groep, Kant, MAX_IN_EEN_KEER, MAX_MET_BIJLAGE,
+    Aanmaansjabloon, Begunstigde, BerichtActie, Groep, Kant, MAX_IN_EEN_KEER, MAX_MET_BIJLAGE, Om,
     Ontvanger, Post, TWEE_POSTEN, Tegenrekening, WasGelezen, aanmaning, accountant, afboeken,
     afgeboekt, antwoord_onderwerp, berichten_actie, betaalbestand, betaalbestand_gemaakt,
     check_wanted, controle_aanvraag, controle_beoordeling, field, file_pays, find_posten,
-    herinneringen_gestopt, ing_verzending, is_accountant, moment, naar_ing, niet_alle,
+    herinneringen_gedaan, herinneringen_gestopt, ing_verzending, is_accountant, moment, naar_ing,
     nog_zoals_voorgesteld, payments, pick_tegenrekening, relatie_ids, rows, text, verrekend,
     verrekenen, verrekening_onbekend, verzonden,
 };
@@ -351,6 +351,9 @@ impl EbMcp {
                 })
                 .collect();
             let stopped = |why: &str, certain: bool| {
+                // Of these it is certain that they got nothing.
+                let first = weg.len() + usize::from(!certain);
+                self.niet_herinnerd(run, seen.posten, groepen.get(first..).unwrap_or_default());
                 Halt::Error(herinneringen_gestopt(
                     seen.posten,
                     &groepen,
@@ -420,37 +423,36 @@ impl EbMcp {
                     return Err(stopped(&halt.text(), certain));
                 }
             };
-            let count = |key: &str| built::field(&sent, key).and_then(Value::as_u64);
-            let zonder = count("noEmail").unwrap_or(0);
-            match count("sendEmails") {
-                // Of who has no address none goes, as the words said. Of the others it says nothing.
-                Some(0) if zonder < groep.len() as u64 => {
-                    let why = "e-Boekhouden heeft geen herinnering verstuurd en gaf geen uitleg";
-                    return Err(stopped(&run.said_no(&sent, why.to_owned()).text(), true));
-                }
-                Some(verstuurd) => {
-                    if verstuurd == 0 {
+            // Of who has no address none goes, as the words said. Of the others it has to say something.
+            match Groep::van(&sent, Om::van(seen.posten, groep, seen.kopie)) {
+                Ok(said) => {
+                    if said.verstuurd == 0 {
                         run.nothing_done();
+                        self.niet_herinnerd(run, seen.posten, &[groep]);
                     }
-                    weg.push(Groep { verstuurd, zonder });
+                    weg.push(said);
                 }
-                None => {
-                    let why = "e-Boekhouden zei niet hoeveel herinneringen er zijn verstuurd";
-                    return Err(stopped(&run.nobody_knows(why.to_owned()).text(), false));
-                }
+                Err((why, true)) => return Err(stopped(&run.said_no(&sent, why).text(), true)),
+                Err((why, false)) => return Err(stopped(&run.nobody_knows(why).text(), false)),
             }
         }
-        let sum = |of: fn(&Groep) -> u64| weg.iter().map(of).sum::<u64>();
-        let all = json!({"sendEmails": sum(|g| g.verstuurd), "noEmail": sum(|g| g.zonder)});
-        let mut done = verzonden(&all).map_err(|why| run.said_no(&all, why))?;
-        let not_all = niet_alle(seen.posten, &groepen, &weg);
-        if !not_all.is_empty() {
-            done["let_op"] = json!(not_all.join(" "));
-            // He has no tools.
-            done["voor_de_gebruiker"] =
-                json!(not_all.join(" ").replace(" (aanmaning_historie)", ""));
+        herinneringen_gedaan(seen.posten, &groepen, &weg)
+            .map_err(|why| run.said_no(&Value::Null, why))
+    }
+
+    /// Who surely got none is not told of when somebody asks again.
+    fn niet_herinnerd(&self, run: &Run, posten: &[Post], groepen: &[&[(u64, &Value)]]) {
+        let in_it = |post: &&Post| {
+            let mut all = groepen.iter().copied().flatten();
+            all.any(|(id, _)| *id == post.relatie_id)
+        };
+        let these = posten.iter().filter(in_it);
+        let these: Vec<_> = these
+            .flat_map(|post| run.reminded(post.relatie_id, &post.relatie, &post.factuur))
+            .collect();
+        if let Some(id) = run.proposal() {
+            self.state.approvals.not_done_with(id, &these);
         }
-        Ok(done)
     }
 
     /// Whether the signed-in user is an accountant, from `POST auth`: the check e-Boekhouden's own app makes at
@@ -632,17 +634,23 @@ impl EbMcp {
                 ));
             }
             for post in &posten {
-                run.concerns("herinneren", format!("{} {}", post.relatie_id, post.factuur), &format!("factuur {} van {}", post.factuur, post.relatie));
+                run.reminds(post.relatie_id, &post.relatie, &post.factuur);
             }
             this.approve(&run, TOOL, &built, true).await?;
             if !few {
-                let seen = WasGelezen { posten: &posten, relaties: relaties.iter().copied().zip(&gelezen).collect(), sjabloon: (id, &found) };
+                let seen = WasGelezen { posten: &posten, relaties: relaties.iter().copied().zip(&gelezen).collect(), sjabloon: (id, &found), kopie: args.kopie_naar.as_deref() };
                 return this.herinneringen_in_groepen(&run, &built.body, seen).await;
             }
             let sent = this.change(&run, "POST", "OpenPost/aanmaning", Some(&built.body)).await?;
             // Only an answer that says so means nothing went out; anything else may have sent mail, and is
             // reported as unknown so nobody sends the same reminder twice.
-            verzonden(&sent).map_err(|why| run.said_no(&sent, why))
+            let groep: Vec<(u64, &Value)> = relaties.iter().copied().zip(&gelezen).collect();
+            match Groep::van(&sent, Om::van(&posten, &groep, args.kopie_naar.as_deref())) {
+                Ok(said) => herinneringen_gedaan(&posten, &[&groep], &[said]),
+                Err((why, true)) => Err(why),
+                Err((_, false)) => verzonden(&sent),
+            }
+            .map_err(|why| run.said_no(&sent, why))
         })
         .await
     }

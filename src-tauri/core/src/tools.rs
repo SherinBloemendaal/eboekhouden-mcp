@@ -1118,6 +1118,18 @@ impl Run {
         }
     }
 
+    /// A reminder of this invoice to this relatie. Who asks for another one within a week hears of it, also for another invoice of the same one.
+    fn reminds(&self, relatie: u64, name: &str, factuur: &str) {
+        if let Some(write) = &self.write {
+            let mut all = write.concerns.lock().unwrap_or_else(|e| e.into_inner());
+            all.extend(self.reminded(relatie, name, factuur));
+        }
+    }
+
+    fn reminded(&self, relatie: u64, name: &str, factuur: &str) -> [approvals::Concern; 2] {
+        approvals::Concern::of_reminder(self.account.id, relatie, name, factuur)
+    }
+
     /// For a change that decides what goes to customers later, with nobody asked then: it asks now, also where the account lets this kind go
     /// without. It stays of its kind, so it is no matter for the right to send or to reach far.
     fn always_asks(&self) {
@@ -3735,7 +3747,8 @@ impl EbMcp {
         if moved || !again::differs(&redo.job.kept.shown, &shown).is_empty() {
             return stop(Report::Differs(Box::new(shown), made.map(Box::new)));
         }
-        if !redo.send() {
+        // A yes says yes to what it said. That holds for each, in a window or anywhere else.
+        if !redo.send() || self.state.approvals.did_not_say(id) {
             return stop(Report::Same);
         }
         *write.statement.lock().unwrap_or_else(|e| e.into_inner()) = statement;
@@ -5223,7 +5236,7 @@ fn nobody_knows(message: &str) -> String {
     )
 }
 
-/// Of reminders in groups that all were taken: whom it did not reach, or perhaps not (`open_posten_acties::niet_alle`).
+/// Of reminders that all were taken, in one request or in groups: whom it did not reach, or perhaps not (`open_posten_acties::niet_alle`).
 fn not_all_were_sent(data: &Value) -> Option<String> {
     let sent = data.get("uitkomst").and_then(Value::as_str) == Some("verstuurd");
     let told = data.get("voor_de_gebruiker").filter(|_| sent)?;

@@ -234,43 +234,158 @@ fn left(tool: &str, asked: &[String]) -> usize {
     asked.iter().filter(|one| leaves(tool, one)).count()
 }
 
-/// What e-Boekhouden answers to a change that goes in more than one request, for without that it ends at the first.
-const TAKEN: &[(&str, &str, &str)] = &[
+/// What e-Boekhouden answers from the nth time on, where that is more than `true`: with this each example goes on to its end.
+const TAKEN: &[(&str, &str, usize, &str)] = &[
     (
-        "aanmaning_versturen",
+        "aanmaning_versturen 0",
         "POST OpenPost/aanmaning",
+        1,
+        r#"{"noEmail": 0, "sendEmails": 1}"#,
+    ),
+    (
+        "aanmaning_versturen 1",
+        "POST OpenPost/aanmaning",
+        1,
+        r#"{"noEmail": 0, "sendEmails": 1}"#,
+    ),
+    (
+        "aanmaning_versturen 2",
+        "POST OpenPost/aanmaning",
+        1,
         r#"{"noEmail": 0, "sendEmails": 5}"#,
     ),
-    ("offerte_toevoegen", "POST offerte", r#"{"id": 9}"#),
-    ("offerte_toevoegen", "POST offerteregel", "true"),
+    (
+        "aanmaning_versturen 2",
+        "POST OpenPost/aanmaning",
+        2,
+        r#"{"noEmail": 0, "sendEmails": 2}"#,
+    ),
+    ("offerte_toevoegen", "POST offerte", 1, r#"{"id": 9}"#),
+    ("offerte_toevoegen", "POST offerteregel", 1, "true"),
     (
         "offerte_toevoegen",
         "GET offerte/9",
+        1,
         r#"{"id": 9, "nummer": "OF-00009"}"#,
     ),
-    ("offerte_wijzigen", "PUT offerte", "true"),
-    ("offerte_wijzigen", "POST offerteregel", "true"),
-    ("offerte_wijzigen", "DELETE offerteregel/71", "true"),
-    ("offerte_wijzigen", "DELETE offerteregel/72", "true"),
-    ("icp_opgave_wijzigen", "GET icpopgave/2026/K/3", OPGAVE),
-    ("icp_opgave_wijzigen", "PUT icpopgave", "true"),
-    ("icp_regel_toevoegen", "GET icpopgave/2026/K/3", OPGAVE),
-    ("icp_regel_toevoegen", "POST icpopgave/regels", "true"),
+    ("offerte_wijzigen", "PUT offerte", 1, "true"),
+    ("offerte_wijzigen", "POST offerteregel", 1, "true"),
+    ("offerte_wijzigen", "DELETE offerteregel/71", 1, "true"),
+    ("offerte_wijzigen", "DELETE offerteregel/72", 1, "true"),
+    (
+        "factuur_verwerken",
+        "POST factuur/bulkverwerk",
+        1,
+        r#"{"verwerkt": 1}"#,
+    ),
+    (
+        "mutatie_verwijderen",
+        "POST mutatie/bulk/delete",
+        1,
+        r#"{"removedIds": [777]}"#,
+    ),
+    (
+        "openpost_afboeken",
+        "POST openpost/wegboeken",
+        1,
+        r#"{"successIds": [1], "errorIds": []}"#,
+    ),
+    (
+        "openposten_verrekenen",
+        "POST openpost/verrekenen",
+        1,
+        r#"{"mutatieNummer1": 5001, "mutatieNummer2": 5002}"#,
+    ),
+    // The files themselves this stand-in has not: then the change is done, with a note.
+    (
+        "betaalbestand_maken",
+        "POST openpost/export/betaalbestand",
+        1,
+        r#"{"fileId": 4411, "succesCount": 1}"#,
+    ),
+    (
+        "incassobestand_maken",
+        "GET incassobestand/create",
+        1,
+        r#""incasso.xml""#,
+    ),
+    (
+        "btwaangifte_betaallink",
+        "GET aangifte/pay/5",
+        1,
+        r#"{"startPaymentUrl": "https://betalen.example/5"}"#,
+    ),
+    ("icp_opgave_openen", "GET icpopgave/2026/K/3", 1, OPGAVE),
+    (
+        "icp_opgave_openen",
+        "GET icpopgave/regels/2026K3/1A/gridtable",
+        1,
+        NO_ROWS,
+    ),
+    (
+        "icp_opgave_openen",
+        "GET icpopgave/regels/2026K3/1B/gridtable",
+        1,
+        NO_ROWS,
+    ),
+    (
+        "icp_opgave_openen",
+        "GET icpopgave/regels/2026K3/2/gridtable",
+        1,
+        NO_ROWS,
+    ),
+    (
+        "icp_opgave_openen",
+        "GET icpopgave/regels/2026K3/3A/gridtable",
+        1,
+        NO_ROWS,
+    ),
+    (
+        "icp_opgave_openen",
+        "GET icpopgave/regels/2026K3/3B/gridtable",
+        1,
+        NO_ROWS,
+    ),
+    (
+        "icp_opgave_openen",
+        "GET icpopgave/regels/2026K3/4/gridtable",
+        1,
+        NO_ROWS,
+    ),
+    (
+        "icp_opgave_openen",
+        "GET aangifte/2026K3/gridtable",
+        1,
+        NO_ROWS,
+    ),
+    ("icp_opgave_wijzigen", "GET icpopgave/2026/K/3", 1, OPGAVE),
+    ("icp_opgave_wijzigen", "PUT icpopgave", 1, "true"),
+    ("icp_regel_toevoegen", "GET icpopgave/2026/K/3", 1, OPGAVE),
+    ("icp_regel_toevoegen", "POST icpopgave/regels", 1, "true"),
     (
         "afschrift_inlezen",
         "POST importfile/uploadfile",
+        1,
         r#"{"fileId": 5, "customFileId": 6}"#,
     ),
     (
         "afschrift_inlezen",
         "GET importfile/csv/response",
+        1,
         r#"{"request": {}, "response": {"requiredTargetColumns": ["Datum", "Omschrijving", "Bedrag"]}}"#,
     ),
 ];
+const NO_ROWS: &str = r#"{"colMetadata": [], "data": [], "rowCount": 0}"#;
 const OPGAVE: &str = r#"{"id": 55, "bedrijf": "Studio Noord", "btwNummer": "NL001234567B01", "contactpersoon": "Lisa", "eaPeriod": "2026K3",
     "jaar": 2026, "onderdeelFiscaleEenheid": "", "period": 3, "periodType": "K", "telefoon": ""}"#;
 
-/// The examples that go in more than one request, in how many, and how they end here. Of a job over the hub this stand-in has only the first call.
+/// All of them end as done, but for these two: a job over the hub, of which this stand-in has only the first call.
+const NOT_DONE: &[(&str, Status)] = &[
+    ("abonnementen_factureren 0", Status::Waiting),
+    ("afschrift_inlezen 0", Status::Failed),
+];
+
+/// The examples that go in more than one request, in how many, and how they end here.
 const SEVERAL: &[(&str, usize, Status)] = &[
     ("aanmaning_versturen 2", 2, Status::Done),
     ("afschrift_inlezen 0", 2, Status::Failed),
@@ -283,7 +398,7 @@ const SEVERAL: &[(&str, usize, Status)] = &[
     ("offerte_wijzigen 0", 3, Status::Done),
 ];
 
-/// How often something was another, in all.
+/// How often something was another, in all: once at its last read, and once only after that.
 const TRIED: usize = 417;
 
 /// There is nothing in it that can be another.
@@ -303,8 +418,16 @@ async fn yes(
     fake.state.set_fresh(Duration::from_secs(60 * 60));
     // To the BANK it goes by the old site, that this stand-in has not.
     call.as_object_mut().unwrap().remove("naar_bank");
-    for (_, key, answer) in TAKEN.iter().filter(|(of, ..)| *of == tool) {
-        fake.answer(key, serde_json::from_str(answer).unwrap());
+    fake.answer(ANY_CHANGE, json!(true));
+    for (_, key, from, answer) in TAKEN
+        .iter()
+        .filter(|(of, ..)| *of == tool || *of == format!("{tool} {nth}"))
+    {
+        let answer = serde_json::from_str(answer).unwrap();
+        match from {
+            1 => fake.answer(key, answer),
+            _ => fake.from(key, *from, answer),
+        }
     }
     let said = fake.talk().await.call(tool, call).await;
     if said.error {
@@ -341,14 +464,19 @@ async fn what_is_another_at_the_last_read_goes_nowhere() {
         for nth in 0..examples.as_array().unwrap().len() {
             let tool = tool.clone();
             tries.spawn(async move {
-                let (mut tried, mut went, mut empty) = (0, Vec::new(), Vec::new());
+                // At the last read, and only after it.
+                let mut tried = [0, 0];
+                let (mut went, mut empty) = (Vec::new(), Vec::new());
+                let mut other: Vec<String> = Vec::new();
                 let mut held: Vec<String> = Vec::new();
                 let out = |why: &str| {
                     (
-                        0,
+                        [0, 0],
                         Vec::new(),
                         Vec::new(),
                         Some(format!("{tool} {nth}: {why}")),
+                        None,
+                        Vec::new(),
                         None,
                         Vec::new(),
                     )
@@ -356,7 +484,8 @@ async fn what_is_another_at_the_last_read_goes_nowhere() {
                 let Some(Ok((asked, status))) = yes(&tool, nth, None).await else {
                     return out("no proposal comes of it here");
                 };
-                if left(&tool, &asked) == 0 {
+                let all_left = left(&tool, &asked);
+                if all_left == 0 {
                     return out("nothing leaves here");
                 }
                 // Before each request that leaves, the first and those after it: a second mail, the next group.
@@ -378,9 +507,17 @@ async fn what_is_another_at_the_last_read_goes_nowhere() {
                             _ => format!("{tool} {nth} after {sent}: {key}"),
                         };
                         match yes(&tool, nth, Some((key, last))).await {
-                            Some(Ok((asked, _))) => {
-                                tried += 1;
-                                went.extend((left(&tool, &asked) > sent).then_some(is.clone()));
+                            Some(Ok((asked, ends))) => {
+                                tried[0] += 1;
+                                let holds = left(&tool, &asked) <= sent;
+                                // It waits for another yes, or when a part of it went it ends there and says so.
+                                let expect = match (holds, sent) {
+                                    (true, 0) => Status::Waiting,
+                                    (true, _) => Status::Failed,
+                                    (false, _) => status,
+                                };
+                                other.extend((ends != expect).then(|| format!("{is}: {ends:?}")));
+                                went.extend((!holds).then_some(is.clone()));
                             }
                             // Or a page further on, that this stand-in answers from the first.
                             _ => {
@@ -389,27 +526,37 @@ async fn what_is_another_at_the_last_read_goes_nowhere() {
                             }
                         }
                         // And the other way: what becomes another only after that answer stops nothing of this request. So it is by that answer that it stops.
-                        if let Some(Ok((asked, _))) = yes(&tool, nth, Some((key, last + 1))).await
-                            && left(&tool, &asked) <= sent
-                        {
-                            held.push(is);
-                        }
+                        let after = yes(&tool, nth, Some((key, last + 1))).await;
+                        let Some(Ok((asked, ends))) = after else {
+                            continue;
+                        };
+                        // As without it, unless a request after this one is held by it.
+                        let expect = match left(&tool, &asked) < all_left {
+                            true => Status::Failed,
+                            false => status,
+                        };
+                        other.extend((ends != expect).then(|| format!("{is}, after it: {ends:?}")));
+                        tried[1] += 1;
+                        held.extend((left(&tool, &asked) <= sent).then_some(is));
                     }
                     from = until + 1;
                 }
-                let several = left(&tool, &asked);
-                let several = (several > 1).then(|| (format!("{tool} {nth}"), several, status));
-                (tried, went, empty, None, several, held)
+                let several = (all_left > 1).then(|| (format!("{tool} {nth}"), all_left, status));
+                let not_done = (status != Status::Done).then(|| (format!("{tool} {nth}"), status));
+                (tried, went, empty, None, several, held, not_done, other)
             });
         }
     }
-    let (mut tried, mut went, mut empty, mut out) = (0, Vec::new(), Vec::new(), Vec::new());
-    let (mut several, mut held) = (Vec::new(), Vec::new());
+    let (mut tried, mut went, mut empty, mut out) = ([0, 0], Vec::new(), Vec::new(), Vec::new());
+    let (mut several, mut held, mut not_done) = (Vec::new(), Vec::new(), Vec::new());
+    let mut other = Vec::new();
     while let Some(one) = tries.join_next().await {
-        let (many, these, nothing, left_out, more, stopped) = one.unwrap();
+        let (many, these, nothing, left_out, more, stopped, unfinished, ends) = one.unwrap();
+        other.extend(ends);
+        not_done.extend(unfinished);
         held.extend(stopped);
         several.extend(more);
-        tried += many;
+        tried = [tried[0] + many[0], tried[1] + many[1]];
         went.extend(these);
         empty.extend(nothing);
         out.extend(left_out);
@@ -435,6 +582,15 @@ async fn what_is_another_at_the_last_read_goes_nowhere() {
             "{what}: {new:?}, and not any more: {old:?}"
         );
     }
+    not_done.sort_by(|a, b| a.0.cmp(&b.0));
+    let listed = NOT_DONE
+        .iter()
+        .map(|(one, ends)| ((*one).to_owned(), *ends));
+    assert_eq!(
+        not_done,
+        listed.collect::<Vec<_>>(),
+        "it did not go on to its end"
+    );
     several.sort_by(|a, b| a.0.cmp(&b.0));
     let listed = SEVERAL
         .iter()
@@ -445,7 +601,12 @@ async fn what_is_another_at_the_last_read_goes_nowhere() {
         Vec::<String>::new(),
         "it was held by what became another after its last read"
     );
-    assert_eq!(tried, TRIED);
+    assert_eq!(
+        other,
+        Vec::<String>::new(),
+        "it was held or went, and ended another way than it should"
+    );
+    assert_eq!(tried, [TRIED, TRIED]);
 }
 
 /// The booking of an invoice names only its id. The list is read last, and says by then that it is of another day, for another one or of another amount.
