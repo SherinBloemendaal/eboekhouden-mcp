@@ -70,6 +70,14 @@ impl Open {
         }
     }
 
+    pub(super) fn socket(&self) -> std::path::PathBuf {
+        self.door.socket()
+    }
+
+    pub(super) fn secret_file(&self) -> std::path::PathBuf {
+        self.door.secret_file()
+    }
+
     fn secret(&self) -> String {
         std::fs::read_to_string(self.door.secret_file()).unwrap()
     }

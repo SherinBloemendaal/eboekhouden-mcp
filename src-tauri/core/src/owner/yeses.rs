@@ -234,7 +234,10 @@ pub(super) async fn prepare_resume(
     let prepare = async {
         let [] = query(given.as_deref(), [])?;
         let form = prepares(&state, &[RESUME], draws).await?;
-        let (says, by) = off(&state, move |yeses| (yeses.resumes(form), yeses.resumed_by())).await?;
+        let (says, by) = off(&state, move |yeses| {
+            (yeses.resumes(form), yeses.resumed_by())
+        })
+        .await?;
         let by_the_server = |why: &str| Refused::new(StatusCode::FORBIDDEN, "stopped", why);
         let says = says.map_err(|why| match why {
             NotStopped::Goes => {

@@ -16,11 +16,20 @@ async fn beside(fake: Fake, on: bool) -> Open {
 }
 
 async fn with(fake: Fake, on: bool, otherwise: &str) -> Open {
+    let checker = checker(&fake, otherwise);
+    with_checker(fake, on, &checker).await
+}
+
+pub(super) async fn with_checker(fake: Fake, on: bool, checker: &crate::yes::Checker) -> Open {
     fake.state.approvals.set_rest(Duration::ZERO);
     let sure = |_: &std::path::Path| Ok(());
+    let the_same = || crate::yes::Checker {
+        program: checker.program.clone(),
+        wait: checker.wait,
+    };
     let apart = vec![
-        BOOKINGS.apart_with(&fake.dir, checker(&fake, otherwise), sure),
-        always_with(checker(&fake, otherwise), sure),
+        BOOKINGS.apart_with(&fake.dir, the_same(), sure),
+        always_with(the_same(), sure),
     ];
     fake.state.open_yeses_for(&fake.dir, None, apart, LIFE);
     if on {
@@ -760,7 +769,9 @@ async fn a_stop_that_no_phone_ends_names_the_command() {
         assert_eq!(said["resumes"], "server");
         assert_eq!(said["stopped_at"].is_null(), damaged);
         // The owner is told so before his finger.
-        let said = open.give("/resume/prepare", &test_draws().to_string()).await;
+        let said = open
+            .give("/resume/prepare", &test_draws().to_string())
+            .await;
         assert_eq!(said.refused(), is(403, "stopped"));
         let status = open.get("/status").await["yes"].clone();
         assert_eq!(

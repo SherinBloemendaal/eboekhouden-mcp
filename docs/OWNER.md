@@ -292,6 +292,16 @@ It is built and stays off ("As which user it runs" above says why).
 - **A yes that could not be carried out** (nobody signed in, a stop, over by then) says that: there was a yes, it is used up, and why nothing went. Never that nobody answered.
 - **Off counts at once**, also for a yes that is being checked at that moment: it is looked at once more when the program answered, and the ticket stays. One that was taken before goes on.
 
+### To try it
+
+The real server with its socket, its yes and its stop, and a stand-in in the place of e-Boekhouden. It is a test that runs by hand, so it is in no release, and nothing leaves the computer:
+
+```sh
+cd src-tauri && cargo test -p eb-mcp-core --lib -- --ignored --nocapture a_server_to_try_it_with
+```
+
+It says where its socket is, the file with its secret, and a folder. A file in that folder with a word for its name does something, and is gone when it is done: `on` and `off` (a yes to a booking), `cannot-write` (a stop that comes after it cannot be written down, so `kept` is false) and `can-write`, `damage`, `go-on` (as `eb-mcp-server resume`), `more` (a booking and a mail that wait) and `end`. With `EB_MCP_TRIAL_CHECKER=<path>` that program checks each yes, as `gideon-yes` does; without it a yes is good when its signature is the word `good`.
+
 ## Step F: taking a company away
 
 The form is `contract/manage` of gideon-app, form 1 of `books`: `POST /manage/prepare`, `/manage/confirm` and `/manage/less` (`owner/away.rs`). It is a yes as those of step D, with the same tickets and the same stop, and with two things of its own.

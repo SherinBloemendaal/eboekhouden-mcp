@@ -85,6 +85,8 @@ mod socket;
 mod starts;
 /// The total of an invoice that has none itself.
 mod total;
+/// A server to try that with, by hand.
+mod trial;
 /// Each way of a yes is for the version that was shown.
 mod which;
 /// The yes of the owner over that socket, and the stop.

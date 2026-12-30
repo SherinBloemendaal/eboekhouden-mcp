@@ -2688,7 +2688,8 @@ impl EbMcp {
             return Ok(match self.state.approvals.put_question(id, conversation) {
                 Ok(put) => {
                     let progress = progress.of(id, Waits::ForTheUser);
-                    self.ask_client(progress, &run.client, id, put, told, true).await
+                    self.ask_client(progress, &run.client, id, put, told, true)
+                        .await
                 }
                 // Withdrawn and asked anew: it is the same question.
                 Err(rest) => self.waiting(id, None, Some(rests(id, rest))),
@@ -2989,7 +2990,8 @@ impl EbMcp {
         let Some(told) = self.state.approvals.listen(id) else {
             return not_waiting(self.state.approvals.get(id));
         };
-        self.ask_client(progress, client, id, put, told, false).await
+        self.ask_client(progress, client, id, put, told, false)
+            .await
     }
 
     /// For a yes in the chat, or a question, after the one in Gideon: that it has its yes, and how it stands. It is no error, for an agent tries those again.
