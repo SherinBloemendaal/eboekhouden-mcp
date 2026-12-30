@@ -572,7 +572,7 @@ async fn a_no_of_e_boekhouden_leaves_nothing_half_done() {
         (
             "openpost_afboeken",
             "POST openpost/wegboeken",
-            json!({"successIds": [], "errorIds": [{"factuur": "F1", "errorMessage": "De periode is afgesloten"}]}),
+            json!({"successIds": [], "errorIds": [{"factuur": "F001", "errorMessage": "De periode is afgesloten"}]}),
         ),
     ] {
         let (fake, call) = example(tool, 0).await;

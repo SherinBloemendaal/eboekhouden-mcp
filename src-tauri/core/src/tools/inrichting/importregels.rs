@@ -804,7 +804,7 @@ impl EbMcp {
                 let ctx = this.regel_context(&run).await?;
                 let built = importregel_gewijzigd(&args, &now, &ctx)?;
                 this.approve(&run, TOOL, &built, false).await?;
-                this.change_done(&run, "PUT", "importregel", Some(&built.body))
+                this.change(&run, "PUT", "importregel", Some(&built.body))
                     .await
             },
         )
@@ -848,7 +848,7 @@ impl EbMcp {
                 let built = importregel_weg(&now, &ctx)?;
                 run.also("de importregel", &now);
                 this.approve(&run, TOOL, &built, true).await?;
-                this.change_done(&run, "DELETE", &format!("importregel/{}", args.id), None)
+                this.change(&run, "DELETE", &format!("importregel/{}", args.id), None)
                     .await
             },
         )
@@ -937,7 +937,7 @@ impl EbMcp {
                     .await?;
                 let built = bankregel_opmerking_built(&bankregel, &model, &args.opmerking)?;
                 this.approve(&run, TOOL, &built, false).await?;
-                this.change_done(&run, "PUT", "import/opmerking", Some(&built.body))
+                this.change(&run, "PUT", "import/opmerking", Some(&built.body))
                     .await
             },
         )

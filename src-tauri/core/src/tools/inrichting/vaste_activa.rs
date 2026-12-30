@@ -958,7 +958,7 @@ impl EbMcp {
                     run.also("het afschrijfschema", &json!(schema.rows));
                 }
                 this.approve(&run, TOOL, &built, recalc).await?;
-                this.change_query_done(
+                this.change_query(
                     &run,
                     "PUT",
                     "vasteactiva",
@@ -1002,7 +1002,7 @@ impl EbMcp {
                 run.also("het vast actief", &json!(now));
                 run.also("het afschrijfschema", &json!(schema.rows));
                 this.approve(&run, TOOL, &built, true).await?;
-                this.change_done(&run, "DELETE", &format!("vasteactiva/{}", args.id), None)
+                this.change(&run, "DELETE", &format!("vasteactiva/{}", args.id), None)
                     .await
             },
         )

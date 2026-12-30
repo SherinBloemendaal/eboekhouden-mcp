@@ -428,7 +428,7 @@ impl EbMcp {
                 let built =
                     build::grootboekrekening_nieuw(&args, &rekeningen, &categorieen, &groepen)?;
                 this.approve(&run, TOOL, &built, false).await?;
-                this.change_done(&run, "POST", "grootboekrekening", Some(&built.body))
+                this.change(&run, "POST", "grootboekrekening", Some(&built.body))
                     .await
             },
         )
@@ -477,7 +477,7 @@ impl EbMcp {
                     rgs,
                 )?;
                 this.approve(&run, TOOL, &built, serious).await?;
-                this.change_done(&run, "PUT", "grootboekrekening", Some(&built.body))
+                this.change(&run, "PUT", "grootboekrekening", Some(&built.body))
                     .await
             },
         )
@@ -517,7 +517,7 @@ impl EbMcp {
                 let built = build::grootboekrekening_weg(&now, &categorieen);
                 run.also("de rekening", &now);
                 this.approve(&run, TOOL, &built, true).await?;
-                this.change_done(&run, "DELETE", &format!("grootboekrekening/{id}"), None)
+                this.change(&run, "DELETE", &format!("grootboekrekening/{id}"), None)
                     .await
             },
         )
@@ -553,7 +553,7 @@ impl EbMcp {
                 let groepen = this.groepen(&run).await?;
                 let built = build::rekeninggroep_nieuw(&args, &groepen)?;
                 this.approve(&run, TOOL, &built, false).await?;
-                this.change_done(&run, "POST", "rekeninggroep", Some(&built.body))
+                this.change(&run, "POST", "rekeninggroep", Some(&built.body))
                     .await
             },
         )
@@ -593,7 +593,7 @@ impl EbMcp {
                 let (built, serious) =
                     build::rekeninggroep_gewijzigd(&args, &now, &groepen, &rekeningen)?;
                 this.approve(&run, TOOL, &built, serious).await?;
-                this.change_done(&run, "PUT", "rekeninggroep", Some(&built.body))
+                this.change(&run, "PUT", "rekeninggroep", Some(&built.body))
                     .await
             },
         )
@@ -633,7 +633,7 @@ impl EbMcp {
                 let built = build::rekeninggroep_weg(args.id, &now, &rekeningen)?;
                 run.also("de groep", &now);
                 this.approve(&run, TOOL, &built, true).await?;
-                this.change_done(&run, "DELETE", &format!("rekeninggroep/{}", args.id), None)
+                this.change(&run, "DELETE", &format!("rekeninggroep/{}", args.id), None)
                     .await
             },
         )
@@ -669,7 +669,7 @@ impl EbMcp {
                 let lijst = this.kostenplaats_lijst(&run).await?;
                 let built = build::kostenplaats_nieuw(&args, &lijst)?;
                 this.approve(&run, TOOL, &built, false).await?;
-                this.change_done(&run, "POST", "kostenplaats", Some(&built.body))
+                this.change(&run, "POST", "kostenplaats", Some(&built.body))
                     .await
             },
         )
@@ -703,7 +703,7 @@ impl EbMcp {
                 let lijst = this.kostenplaats_lijst(&run).await?;
                 let built = build::kostenplaats_gewijzigd(&args, &lijst)?;
                 this.approve(&run, TOOL, &built, false).await?;
-                this.change_done(&run, "PUT", "kostenplaats", Some(&built.body))
+                this.change(&run, "PUT", "kostenplaats", Some(&built.body))
                     .await
             },
         )
@@ -737,7 +737,7 @@ impl EbMcp {
                 let lijst = this.kostenplaats_lijst(&run).await?;
                 let built = build::kostenplaats_weg(args.id, &lijst)?;
                 this.approve(&run, TOOL, &built, true).await?;
-                this.change_done(&run, "DELETE", &format!("kostenplaats/{}", args.id), None)
+                this.change(&run, "DELETE", &format!("kostenplaats/{}", args.id), None)
                     .await
             },
         )

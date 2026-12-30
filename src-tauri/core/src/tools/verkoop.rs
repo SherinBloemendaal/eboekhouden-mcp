@@ -223,12 +223,8 @@ impl EbMcp {
                 built.lines.extend(lines);
             }
             this.approve(&run, TOOL, &built, true).await?;
-            let sent = this
-                .change(&run, "POST", &format!("offerte/verstuur/{}/{pdf}", args.id), Some(&built.body))
+            this.change(&run, "POST", &format!("offerte/verstuur/{}/{pdf}", args.id), Some(&built.body))
                 .await?;
-            if let Some(why) = mail_failed(&sent) {
-                return Err(run.said_no(&sent, format!("e-Boekhouden kon de offerte niet versturen: {why}")));
-            }
             Ok(json!({"verstuurd_aan": mail.aan, "offerte": nummer}))
         })
         .await
@@ -441,7 +437,7 @@ impl EbMcp {
                     .await?;
                 let built = voortgang_gewijzigd(&args, &now, &nummer, &soorten)?;
                 this.approve(&run, TOOL, &built, false).await?;
-                this.change_done(&run, "PUT", "offertevoortgang", Some(&built.body))
+                this.change(&run, "PUT", "offertevoortgang", Some(&built.body))
                     .await
             },
         )
@@ -480,7 +476,7 @@ impl EbMcp {
             };
             run.also("wat er verdwijnt", &now);
             this.approve(&run, TOOL, &built, true).await?;
-            this.change_done(&run, "DELETE", &format!("offertevoortgang/{}", args.id), None).await
+            this.change(&run, "DELETE", &format!("offertevoortgang/{}", args.id), None).await
         })
         .await
     }
@@ -596,7 +592,7 @@ impl EbMcp {
                 let users = this.fetch(&run, "user/selectlist", Vec::new()).await?;
                 let built = agenda_gewijzigd(&args, &now, &nummer, &users)?;
                 this.approve(&run, TOOL, &built, false).await?;
-                this.change_done(&run, "PUT", "offerteagenda", Some(&built.body))
+                this.change(&run, "PUT", "offerteagenda", Some(&built.body))
                     .await
             },
         )
@@ -636,7 +632,7 @@ impl EbMcp {
             };
             run.also("wat er verdwijnt", &now);
             this.approve(&run, TOOL, &built, true).await?;
-            this.change_done(&run, "DELETE", &format!("offerteagenda/{}", args.id), None).await
+            this.change(&run, "DELETE", &format!("offerteagenda/{}", args.id), None).await
         })
         .await
     }
@@ -693,9 +689,7 @@ impl EbMcp {
                     let e = halt.text();
                     return Err(Halt::Error(format!("e-Boekhouden heeft het incassobestand niet gemaakt: {e}")));
                 }
-                Err(Halt::Error(e) | Halt::Refused(e) | Halt::Held(e)) => {
-                    return Err(run.nobody_knows(e));
-                }
+                Err(halt) => return Err(run.nobody_knows(halt.text())),
             };
             let name = made.as_str().unwrap_or_default().to_owned();
             // From here the file exists at e-Boekhouden: whatever happens with the download, the change is done.
@@ -857,11 +851,22 @@ impl EbMcp {
             built.lines.extend(regels);
             this.approve(&run, TOOL, &built, true).await?;
             for (at, mail) in rows(&built.body["mails"]).iter().enumerate() {
+                let stopped = |why: &str, certain: bool| {
+                    // Keep the current invoice too if its mail may have gone out.
+                    let first = at + usize::from(!certain);
+                    if let Some(id) = run.proposal() {
+                        let unsent: Vec<_> = ontvangers[first..].iter().map(|o| {
+                            approvals::Concern::of(run.account.id, MAILS_INVOICE, &o.factuur_id.to_string(), "")
+                        }).collect();
+                        this.state.approvals.not_done_with(id, &unsent);
+                    }
+                    Halt::Error(bulk_mail_stopped(&ontvangers, at, why, certain))
+                };
                 // The mails go one by one, after all of the invoices were read: so each invoice is read once more
                 // right before its own mail, the first one too, and the mail goes right after that or not.
                 // The invoice, its lines, its relatie, and the mail.
                 if let Err(why) = this.decides_next(&run, 4).await {
-                    return Err(Halt::Error(bulk_mail_stopped(&ontvangers, at, &why, true)));
+                    return Err(stopped(&why, true));
                 }
                 let why = match this.whole_invoice(&run, ontvangers[at].factuur_id).await {
                     Ok(nu) if nu == facturen[at] => None,
@@ -869,20 +874,13 @@ impl EbMcp {
                     Err(e) => Some(format!("de factuur is niet opnieuw na te kijken: {e}")),
                 };
                 if let Some(why) = why {
-                    return Err(Halt::Error(bulk_mail_stopped(&ontvangers, at, &why, true)));
+                    return Err(stopped(&why, true));
                 }
-                let stopped = match this.change(&run, "POST", "factuur/mail", Some(mail)).await {
-                    // e-Boekhouden answered and said it did not send: certain.
-                    Ok(sent) => mail_failed(&sent).map(|why| (run.said_no(&sent, why.to_string()).text(), !some_was_done(&sent))),
-                    // A timeout or lost connection can come after the mail went out.
-                    Err(halt) => {
-                        let certain = halt.nothing_happened();
-                        let halt = if certain { halt } else { run.nobody_knows(halt.text()) };
-                        Some((halt.text(), certain))
-                    }
-                };
-                if let Some((why, certain)) = stopped {
-                    return Err(Halt::Error(bulk_mail_stopped(&ontvangers, at, &why, certain)));
+                // Whatever is not surely sent ends the series. A timeout or a lost connection can come after the mail went out.
+                if let Err(halt) = this.change(&run, "POST", "factuur/mail", Some(mail)).await {
+                    let certain = run.write.as_ref().is_some_and(|write| write.progress().last_did_nothing(&halt));
+                    let halt = if certain { halt } else { run.nobody_knows(halt.text()) };
+                    return Err(stopped(&halt.text(), certain));
                 }
             }
             Ok(json!({"verstuurd": ontvangers.iter().map(|o| json!({"factuur": o.nummer, "aan": o.mail.aan})).collect::<Vec<_>>()}))
@@ -978,7 +976,8 @@ impl EbMcp {
             run.also("waar het bestand aan gekoppeld is", &links);
             this.approve(&run, TOOL, &built, danger).await?;
             for (n, id) in ids.iter().enumerate() {
-                if let Err(Halt::Error(e) | Halt::Refused(e) | Halt::Held(e)) = this.change_done(&run, "DELETE", &format!("folderkoppel/{id}"), None).await {
+                if let Err(halt) = this.change(&run, "DELETE", &format!("folderkoppel/{id}"), None).await {
+                    let e = halt.text();
                     return Err(Halt::Error(if n == 0 {
                         e
                     } else {

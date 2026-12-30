@@ -288,7 +288,7 @@ const TAKEN: &[(&str, &str, usize, &str)] = &[
         "openpost_afboeken",
         "POST openpost/wegboeken",
         1,
-        r#"{"successIds": [1], "errorIds": []}"#,
+        r#"{"successIds": ["F001"], "errorIds": []}"#,
     ),
     (
         "openposten_verrekenen",

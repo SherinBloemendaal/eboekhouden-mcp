@@ -239,8 +239,13 @@ fn import_request(
     Ok(Value::Object(request))
 }
 
-/// What the tool answers once the lines are in.
-fn outcome(statement: &Statement, sent: usize, done: &Value, rules: Result<&Value, &str>) -> Value {
+/// What the tool answers once the lines are in. `rules`: what came of the import rules, or why nothing did, and whether that is certain.
+fn outcome(
+    statement: &Statement,
+    sent: usize,
+    done: &Value,
+    rules: Result<&Value, (&str, bool)>,
+) -> Value {
     let count = |value: &Value, key: &str| value.get(key).and_then(Value::as_u64).unwrap_or(0);
     let created = count(done, "aangemaakt");
     let (double, maybe) = (count(done, "dubbel"), count(done, "mogelijkDubbel"));
@@ -268,7 +273,17 @@ fn outcome(statement: &Statement, sent: usize, done: &Value, rules: Result<&Valu
                 ));
             }
         }
-        Err(why) => {
+        // They may have booked some of them.
+        Err((why, false)) => {
+            answer["uitkomst"] = json!("onbekend");
+            answer["voor_de_gebruiker"] = json!(
+                "De regels zijn ingelezen. Of de automatische importregels er iets van hebben geboekt, is niet zeker. Kijk bij de mutaties en de onverwerkte bankregels voordat iemand er een boekt, en lees het bestand niet opnieuw in."
+            );
+            notes.push(format!(
+                "De regels zijn ingelezen. Of de automatische importregels er iets van hebben geboekt, is niet zeker ({why}): kijk bij mutaties en bankregels voordat je er een boekt."
+            ));
+        }
+        Err((why, true)) => {
             answer["onverwerkt"] = json!(created);
             notes.push(format!(
                 "De regels zijn ingelezen, maar de automatische importregels zijn er niet overheen gegaan ({why}). Ze staan bij de onverwerkte bankregels."
@@ -285,11 +300,6 @@ fn outcome(statement: &Statement, sent: usize, done: &Value, rules: Result<&Valu
         notes.push(format!(
             "e-Boekhouden noemt {maybe} {} mogelijk dubbel: kijk die na bij de onverwerkte bankregels.",
             if maybe == 1 { "regel" } else { "regels" }
-        ));
-    }
-    if created + double != sent as u64 {
-        notes.push(format!(
-            "Er gingen {sent} regels heen en e-Boekhouden meldt er {created} ingelezen en {double} dubbel: kijk bij bankregels wat er staat."
         ));
     }
     if !notes.is_empty() {
@@ -410,6 +420,7 @@ impl EbMcp {
             .rsplit_once('.')
             .map_or(statement.file_name.as_str(), |(stem, _)| stem);
         let upload_name = format!("eb-mcp-{stem}.csv");
+        let nothing_in = "Er is niets ingelezen.";
         let uploaded = self
             .change(
                 run,
@@ -422,25 +433,15 @@ impl EbMcp {
                     "fileType": "text/csv",
                 })),
             )
-            .await?;
+            .await
+            .map_err(|halt| match halt {
+                Halt::SaidNo(why) => Halt::SaidNo(format!("{why}. {nothing_in}")),
+                other => other,
+            })?;
         // Nothing of it is in the books by that.
         run.nothing_done();
-        let nothing_in = "Er is niets ingelezen.";
-        let (Some(file_id), Some(custom_id)) = (
-            uploaded.get("fileId").and_then(Value::as_u64),
-            uploaded
-                .get("customFileId")
-                .and_then(Value::as_u64)
-                .filter(|id| *id > 0),
-        ) else {
-            return Err(Halt::Error(format!(
-                "e-Boekhouden nam het bestand aan maar herkende het niet als csv ({}). {nothing_in}",
-                uploaded
-                    .get("fileFormat")
-                    .and_then(Value::as_str)
-                    .unwrap_or("onbekend formaat")
-            )));
-        };
+        let number = |name: &str| uploaded[name].as_u64().unwrap_or_default();
+        let (file_id, custom_id) = (number("fileId"), number("customFileId"));
         let handed = self
             .fetch(
                 run,
@@ -450,37 +451,22 @@ impl EbMcp {
             .await
             .map_err(|e| Halt::Error(format!("{e} {nothing_in}")))?;
         let request = import_request(&handed, file_id, custom_id, ledger, statement.dedupe)?;
-        // From here lines may be in while the answer is not: an error no longer means that nothing happened.
-        let job = self
-            .sending(
-                run,
-                self.state.api_hub(
-                    run.account.id,
-                    "ImportFile",
-                    "import",
-                    &request,
-                    Some(run.id),
-                    &run.client,
-                ),
-            )
-            .await
-            .map_err(|halt| match halt {
-                Halt::Held(why) => {
-                    Halt::Held(format!("{}. {nothing_in}", why.trim_end_matches('.')))
-                }
-                other => other,
-            })?;
-        if !job.ok() {
-            let why = job
-                .error
-                .unwrap_or_else(|| "e-Boekhouden gaf een fout bij het inlezen".into());
+        // From here lines may be in while the answer is not: an error no longer means that nothing happened. Only when it says of each line what became of it
+        // the rules go over the new ones.
+        let many = chosen.len() as u64;
+        let done = self.job(run, "ImportFile", "import", &request, many).await;
+        let done = done.map_err(|halt| {
             // Refused in words, or never handed over. Else the change ends `onbekend`, and that says where to look.
-            return Err(Halt::Error(match job.unclear {
-                true => why,
-                false => format!("{why}. {nothing_in}"),
-            }));
-        }
-        let done = job.json.unwrap_or(Value::Null);
+            let nothing = halt.nothing_happened() || !run.is_unclear();
+            let told = |why: String| match nothing {
+                true => format!("{}. {nothing_in}", why.trim_end_matches('.')),
+                false => why,
+            };
+            match halt {
+                Halt::Held(why) => Halt::Held(told(why)),
+                halt => Halt::Error(told(halt.text())),
+            }
+        })?;
         let created: Vec<Value> = done
             .get("createdImports")
             .and_then(Value::as_array)
@@ -497,10 +483,12 @@ impl EbMcp {
                 Some(&json!({"importIds": created})),
             )
             .await;
-        Ok(match &ran {
-            Ok(ran) => outcome(statement, chosen.len(), &done, Ok(ran)),
-            Err(Halt::Error(why) | Halt::Refused(why) | Halt::Held(why)) => {
-                outcome(statement, chosen.len(), &done, Err(why))
+        Ok(match ran {
+            Ok(ran) => outcome(statement, chosen.len(), &done, Ok(&ran)),
+            Err(halt) => {
+                let certain = halt.nothing_happened() || !run.is_unclear();
+                let why = halt.text();
+                outcome(statement, chosen.len(), &done, Err((&why, certain)))
             }
         })
     }
@@ -763,7 +751,7 @@ mod tests {
             &statement,
             3,
             &json!({"dubbel": 2, "mogelijkDubbel": 1, "aangemaakt": 1, "createdImports": [4]}),
-            Err("geen verbinding"),
+            Err(("geen verbinding", true)),
         );
         let note = missed(&double).unwrap();
         assert!(note.contains("herkende 2 regels als al aanwezig"), "{note}");
@@ -775,17 +763,25 @@ mod tests {
             "{note}"
         );
         assert_eq!(double["onverwerkt"], 1);
-        let short = outcome(
+        let few = outcome(
             &statement,
-            3,
-            &json!({"aangemaakt": 2, "createdImports": [5, 6]}),
-            Ok(&json!({"countErrors": 1})),
+            2,
+            &json!({"aangemaakt": 2, "dubbel": 0, "mogelijkDubbel": 0, "createdImports": [5, 6]}),
+            Ok(&json!({"countImport": 2, "countMutatie": 0, "countErrors": 1})),
         );
-        let note = missed(&short).unwrap();
-        assert!(
-            note.contains("Er gingen 3 regels heen") && note.contains("Bij 1 regel mislukte"),
-            "{note}"
+        let note = missed(&few).unwrap();
+        assert!(note.contains("Bij 1 regel mislukte"), "{note}");
+        // The rules may have booked some of them: then nothing says that they are all still there.
+        let lost = outcome(
+            &statement,
+            2,
+            &json!({"aangemaakt": 2, "dubbel": 0, "mogelijkDubbel": 0, "createdImports": [5, 6]}),
+            Err(("geen antwoord", false)),
         );
+        assert_eq!(lost["uitkomst"], "onbekend");
+        assert!(lost.get("onverwerkt").is_none(), "{lost}");
+        let note = missed(&lost).unwrap();
+        assert!(note.contains("is niet zeker (geen antwoord)"), "{note}");
         // Not an answer of this tool: no note.
         assert_eq!(missed(&json!({"let_op": "iets anders"})), None);
     }

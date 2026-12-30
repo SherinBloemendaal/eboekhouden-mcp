@@ -468,7 +468,7 @@ impl EbMcp {
                 let keuzes = this.artikelen_sf_keuzes(&run).await?;
                 let built = standaardfactuur_gewijzigd(&args, &now, &items, &keuzes)?;
                 this.approve(&run, TOOL, &built, false).await?;
-                this.change_done(&run, "PUT", "standaardfactuur/model", Some(&built.body))
+                this.change(&run, "PUT", "standaardfactuur/model", Some(&built.body))
                     .await
             },
         )
@@ -517,7 +517,7 @@ impl EbMcp {
                 run.also("de standaard factuur", &now);
                 run.also("de regels", &items);
                 this.approve(&run, TOOL, &built, true).await?;
-                this.change_done(
+                this.change(
                     &run,
                     "DELETE",
                     &format!("standaardfactuur/{}", args.id),

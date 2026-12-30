@@ -3244,40 +3244,6 @@ pub fn factuur_klaar(factuur: &Value) -> Option<Line> {
     (!on.is_empty()).then(|| line("Staat aan op de factuur", Words::join(on, ", ")))
 }
 
-/// What `factuur/bulkverwerk` answered for one invoice: `{verwerkt, errors, invoicesWithDivergentGbid}`. An error when it was not
-/// processed, and `false` when the answer does not say it.
-pub fn factuur_verwerkt(answer: &Value, nummer: &str) -> Result<bool, String> {
-    if answer
-        .get("invoicesWithDivergentGbid")
-        .and_then(Value::as_u64)
-        .unwrap_or(0)
-        > 0
-    {
-        return Err(format!(
-            "e-Boekhouden meldt dat er voor factuur {nummer} al een mutatie bestaat die door het verwerken zou wijzigen. EB MCP heeft dat niet bevestigd, dus er is niets verwerkt. Bekijk die mutatie eerst (mutaties met factuur {nummer}); verwerken kan dan in e-Boekhouden zelf, bij Facturen.",
-            nummer = theirs(nummer)
-        ));
-    }
-    let errors: Vec<Words> = answer
-        .get("errors")
-        .and_then(Value::as_array)
-        .map(|errors| {
-            errors
-                .iter()
-                .map(|e| theirs(e.as_str().map_or_else(|| e.to_string(), str::to_owned)))
-                .collect()
-        })
-        .unwrap_or_default();
-    if !errors.is_empty() {
-        return Err(format!(
-            "e-Boekhouden heeft factuur {nummer} niet verwerkt: {}",
-            Words::join(errors, "; "),
-            nummer = theirs(nummer)
-        ));
-    }
-    Ok(answer.get("verwerkt").and_then(Value::as_u64) == Some(1))
-}
-
 /// The number of the mutatie Factuur verstuurd (soort 2) of this invoice in a page of `mutatie/gridtable`.
 pub fn factuur_mutatie_nr(page: &Value, id: u64) -> Option<u64> {
     page.get("data")
@@ -4994,39 +4960,6 @@ mod tests {
         let nameless =
             factuur_verwerk(1, &json!({"id": 1, "verwerkt": null}), None, &books()).unwrap_err();
         assert!(nameless.contains("onbekende vorm"), "{nameless}");
-    }
-
-    #[test]
-    fn the_answer_to_processing_counts_only_when_this_invoice_was_processed() {
-        assert_eq!(
-            factuur_verwerkt(
-                &json!({"verwerkt": 1, "errors": [], "invoicesWithDivergentGbid": 0}),
-                "F01237"
-            ),
-            Ok(true)
-        );
-        assert_eq!(
-            factuur_verwerkt(&json!({"verwerkt": 1}), "F01237"),
-            Ok(true)
-        );
-        let divergent = factuur_verwerkt(
-            &json!({"verwerkt": 0, "invoicesWithDivergentGbid": 1}),
-            "F01237",
-        )
-        .unwrap_err();
-        assert!(divergent.contains("er is niets verwerkt"), "{divergent}");
-        let refused = factuur_verwerkt(
-            &json!({"verwerkt": 0, "errors": ["Factuur F01237: de periode is afgesloten"]}),
-            "F01237",
-        )
-        .unwrap_err();
-        assert_eq!(
-            refused,
-            "e-Boekhouden heeft factuur «F01237» niet verwerkt: «Factuur F01237: de periode is afgesloten»"
-        );
-        for vague in [json!({"verwerkt": 0}), json!(null), json!({"verwerkt": 2})] {
-            assert_eq!(factuur_verwerkt(&vague, "F01237"), Ok(false), "{vague}");
-        }
     }
 
     #[test]

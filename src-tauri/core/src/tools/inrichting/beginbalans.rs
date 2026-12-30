@@ -425,7 +425,7 @@ impl EbMcp {
                 }
                 let built = beginbalans_gewijzigd(&args, &now, &nieuw, open)?;
                 this.approve(&run, TOOL, &built, true).await?;
-                this.change_done(&run, "PUT", "beginbalans/beginbalans", Some(&built.body))
+                this.change(&run, "PUT", "beginbalans/beginbalans", Some(&built.body))
                     .await
             },
         )

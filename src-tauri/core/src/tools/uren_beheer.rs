@@ -922,7 +922,7 @@ impl EbMcp {
                 let built = uur_weg(args.id, &now, &namen);
                 run.also("de urenregel", &now);
                 this.approve(&run, TOOL, &built, true).await?;
-                this.change_done(&run, "DELETE", &format!("uur/{}", args.id), None)
+                this.change(&run, "DELETE", &format!("uur/{}", args.id), None)
                     .await
             },
         )
@@ -1095,7 +1095,7 @@ impl EbMcp {
                 };
                 run.also("het project", &project);
                 this.approve(&run, TOOL, &built, true).await?;
-                this.change_done(&run, "DELETE", &format!("project/{}", args.id), None)
+                this.change(&run, "DELETE", &format!("project/{}", args.id), None)
                     .await
             },
         )
@@ -1273,7 +1273,7 @@ impl EbMcp {
                 };
                 run.also("de activiteit", &activiteit);
                 this.approve(&run, TOOL, &built, true).await?;
-                this.change_done(&run, "DELETE", &format!("activiteit/{}", args.id), None)
+                this.change(&run, "DELETE", &format!("activiteit/{}", args.id), None)
                     .await
             },
         )
@@ -1481,7 +1481,7 @@ impl EbMcp {
                 }
                 run.also("de urenregels", &json!(uren));
                 this.approve(&run, TOOL, &built, true).await?;
-                this.change_done(&run, "POST", "uur/bestaand/factureren", Some(&built.body))
+                this.change(&run, "POST", "uur/bestaand/factureren", Some(&built.body))
                     .await
             },
         )

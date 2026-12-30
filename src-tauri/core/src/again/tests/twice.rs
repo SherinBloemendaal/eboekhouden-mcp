@@ -603,7 +603,7 @@ async fn an_invoice_made_of_another_mutation_is_known() {
         false
     ]));
     fake.answer("GET grootboekrekening/gridtable", ledger);
-    fake.answer("PUT mutatie", json!({}));
+    fake.answer("PUT mutatie", json!(true));
     let edit = json!({"nr": 3908, "soort": "factuur_ontvangen", "relatie_id": 812, "factuur": "2026-0141"});
     let edit = talk.call("mutatie_wijzigen", edit).await.id();
     assert!(fake.state.approvals.decide(edit, true, now_ms()));
@@ -698,7 +698,7 @@ async fn an_edited_invoice_is_known_by_what_it_became() {
                 "mutatieRegels": [{"index": 0, "tegenRekening": 45, "btwCode": "GEEN", "bedrag": 1284.29}]
             }),
         );
-        fake.answer("PUT mutatie", json!({}));
+        fake.answer("PUT mutatie", json!(true));
         let edit = json!({"nr": 3908, "factuur": "2026-0141"});
         let edit = talk.call("mutatie_wijzigen", edit).await;
         assert!(!edit.error, "{}", edit.text);
@@ -808,7 +808,7 @@ async fn an_edited_booking_keeps_its_bank_line() {
             "mutatieRegels": [{"index": 0, "tegenRekening": 45, "btwCode": "GEEN", "bedrag": 2}]
         }),
     );
-    fake.answer("PUT mutatie", json!({}));
+    fake.answer("PUT mutatie", json!(true));
     let edit = json!({"nr": 3908, "datum": "2026-11-07"});
     assert!(!talk.call("mutatie_wijzigen", edit).await.error);
     // Another line, of the day and the amount it has now.
@@ -991,7 +991,7 @@ async fn a_payment_that_was_taken_out_is_not_there() {
             "mutatieRegels": [row(812, "F1"), row(900, "F9")]
         }),
     );
-    fake.answer("PUT mutatie", json!({}));
+    fake.answer("PUT mutatie", json!(true));
     let edit = json!({"nr": 3908, "betalingen": [one(812, "F1")]});
     let edit = talk.call("mutatie_wijzigen", edit).await;
     assert!(!edit.error, "{}", edit.text);
@@ -1033,35 +1033,35 @@ async fn an_answer_that_does_not_say_it_is_no_refusal() {
     });
     let refused = json!({"errorMessages": ["De periode is afgesloten"], "removedIds": []});
     let unsaved = json!({"saved": false});
-    let told = json!({"errorMessage": "Te groot"});
+    let told = json!({"errorMessage": "Te groot", "saved": false});
     for (tool, call, sends, no, says) in [
         (
             "mutatie_verwijderen",
             json!({"nr": 3908}),
             "POST mutatie/bulk/delete",
-            vec![refused, json!({"removedIds": []})],
-            "zei niet of de mutatie is verwijderd",
+            vec![refused],
+            "zei niet duidelijk of de mutatie is verwijderd",
         ),
         (
             "archief_uploaden",
             json!({"pad": file.to_str().unwrap()}),
             "POST folder/upload",
             vec![unsaved, told],
-            "zei niet of het bestand is opgeslagen",
+            "zei niet duidelijk of het bestand is opgeslagen",
         ),
         (
             "offerte_toevoegen",
             quote,
             "POST offerte",
             vec![json!({"__status": 400})],
-            "gaf de nieuwe offerte niet terug",
+            "zei niet duidelijk of de offerte is gemaakt",
         ),
         (
             "bedrijfsgegevens_wijzigen",
             json!({"website": "www.studionoord.example"}),
             "PUT administratie/mijngegevens",
             vec![json!({"__status": 400})],
-            "bevestigde het opslaan niet",
+            "zei niet duidelijk of de bedrijfsgegevens zijn opgeslagen",
         ),
     ] {
         let approvals = &fake.state.approvals;
@@ -1130,7 +1130,7 @@ async fn an_edit_does_not_silence_an_equal_one() {
             "mutatieRegels": [{"index": 0, "tegenRekening": 45, "btwCode": "GEEN", "bedrag": 2}]
         }),
     );
-    fake.answer("PUT mutatie", json!({}));
+    fake.answer("PUT mutatie", json!(true));
     let edit = json!({"nr": 3908, "datum": "2026-11-07"});
     let edit = talk.call("mutatie_wijzigen", edit).await.id();
     assert!(approvals.decide(edit, true, now_ms()));
@@ -1326,7 +1326,7 @@ async fn an_edit_that_leaves_nothing_frees_what_it_was() {
             "mutatieRegels": [{"index": 0, "tegenRekening": 45, "btwCode": "GEEN", "bedrag": 2}]
         }),
     );
-    fake.answer("PUT mutatie", json!({}));
+    fake.answer("PUT mutatie", json!(true));
     let edit = json!({"nr": 3908, "soort": "memoriaal", "regels": [{"tegenrekening": "4550", "bedrag": 5}, {"tegenrekening": "4550", "bedrag": -5}]});
     let edit = talk.call("mutatie_wijzigen", edit).await;
     assert!(!edit.error, "{}", edit.text);
@@ -1413,7 +1413,7 @@ async fn an_edit_and_a_payment_count_their_numbers_too() {
             "mutatieRegels": [{"index": 0, "tegenRekening": 45, "btwCode": "GEEN", "bedrag": 5}]
         }),
     );
-    fake.answer("PUT mutatie", json!({}));
+    fake.answer("PUT mutatie", json!(true));
     let edit = json!({"nr": 3908, "regels": [{"tegenrekening": "4550", "bedrag": 1284.29}]});
     let edit = talk.call("mutatie_wijzigen", edit).await.id();
     let done = approvals.decide_all_shown(&[(waits, Some(1)), (edit, Some(1))], true, now_ms());
@@ -1450,7 +1450,7 @@ async fn a_bank_line_stays_used_when_the_history_is_cleared() {
     assert!(done_already(&fake, waits).unwrap().contains("bankregel 7"));
     approvals.clear().unwrap();
     fake.edits("F1");
-    fake.answer("PUT mutatie", json!({}));
+    fake.answer("PUT mutatie", json!(true));
     let edit = json!({"nr": 3908, "factuur": "F2", "datum": "2026-11-08"});
     let edit = talk.call("mutatie_wijzigen", edit).await.id();
     assert!(approvals.decide(edit, true, now_ms()));
@@ -1538,6 +1538,57 @@ async fn taking_back_what_failed_does_not_say_that_nothing_was_changed() {
     );
 }
 
+/// It names the mutation as deleted, and says that it did not go: then nobody knows, and it is no deletion that stands.
+#[tokio::test]
+async fn a_deletion_that_went_wrong_as_well_is_not_known() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    fake.edits("2026-0141");
+    fake.deletes();
+    let odd = json!({"removedIds": [41], "errorMessages": ["De periode is afgesloten"]});
+    fake.answer("POST mutatie/bulk/delete", odd);
+    let call = json!({"nr": 3908});
+    let id = fake
+        .talk()
+        .await
+        .call("mutatie_verwijderen", call)
+        .await
+        .id();
+    assert!(fake.state.approvals.decide(id, true, now_ms()));
+    assert_eq!(fake.ended(id).await.status, Status::Unknown);
+}
+
+/// The booking stands and its file is in the archive, and whether the two were linked nobody knows: then that is what everybody hears. When e-Boekhouden said no
+/// they are not.
+#[tokio::test]
+async fn a_link_of_which_nobody_knows_is_told_as_that() {
+    for (answer, unsure) in [
+        (json!({"__cut": true}), true),
+        (json!({}), true),
+        (json!(false), false),
+    ] {
+        let fake = Fake::new(Rights::ASK).await.serve(false).await;
+        fake.answer("POST folderkoppel/koppel/item", answer.clone());
+        let mut call = booking();
+        call["bijlage_base64"] = json!("JVBERi0xLjQ=");
+        call["bijlage_naam"] = json!("bon.pdf");
+        let id = fake.talk().await.call("mutatie_toevoegen", call).await.id();
+        assert!(fake.state.approvals.decide(id, true, now_ms()));
+        let record = fake.ended(id).await;
+        assert_eq!(record.status, Status::Done, "{answer}: the booking stands");
+        let result = fake.state.approvals.get(id).unwrap().result.unwrap();
+        let file = &result["data"]["bijlage"];
+        let (said, note) = (file["let_op"].as_str().unwrap(), record.note.unwrap());
+        assert_eq!(file["uitkomst"] == "onbekend", unsure, "{answer}: {file}");
+        assert_eq!(said.contains("niet zeker"), unsure, "{answer}: {said}");
+        assert_eq!(note.contains("niet zeker"), unsure, "{answer}: {note}");
+        assert_eq!(
+            note.contains("Ze zijn niet aan elkaar gekoppeld"),
+            !unsure,
+            "{answer}: {note}"
+        );
+    }
+}
+
 /// The booking stands, and of its file nobody knows whether it is in the archive: then nobody is told to upload it again before looking. When
 /// e-Boekhouden said no to it, it is not there.
 #[tokio::test]
@@ -1549,6 +1600,10 @@ async fn a_file_that_may_be_in_the_archive_is_looked_for_first() {
         (json!({"saved": true}), true),
         // It says no and names a file all the same.
         (json!({"errorMessage": "vol", "fileId": 5}), true),
+        // Or that it kept it, or under which number.
+        (json!({"errorMessage": "vol", "saved": true}), true),
+        (json!({"errorMessage": "vol", "folderId": 77}), true),
+        (json!({"saved": false, "folderId": 77}), true),
         (json!({"saved": false}), false),
         (no, false),
     ] {
@@ -1593,4 +1648,315 @@ async fn a_mail_with_an_odd_answer_may_have_gone() {
         "{note}"
     );
     assert_eq!(fake.sent().len(), 1);
+}
+
+#[tokio::test]
+async fn an_unrecognised_http_error_warns_on_the_next_proposal() {
+    for (tool, path, status) in [
+        ("factuur_mailen", "POST factuur/mail", 409),
+        ("offerte_mailen", "POST offerte/verstuur/7/false", 422),
+        ("aanmaning_versturen", "POST OpenPost/aanmaning", 409),
+        ("openpost_afboeken", "POST openpost/wegboeken", 409),
+    ] {
+        let (fake, call) = goes_out::example(tool, 0).await;
+        fake.answer(path, json!({"__status": status}));
+        let talk = fake.talk().await;
+        let first = talk.call(tool, call.clone()).await.id();
+        assert!(fake.state.approvals.decide(first, true, now_ms()));
+        assert_eq!(fake.ended(first).await.status, Status::Unknown, "{tool}");
+        let next = talk.call(tool, call).await.id();
+        assert!(second::warned(&fake, next).is_some(), "{tool}");
+        assert_eq!(fake.sent().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_redirect_after_a_mail_does_not_prove_it_was_refused() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    two_invoices(&fake);
+    fake.answer("POST factuur/mail", json!({"__status": 302}));
+    let id = fake.talk().await.call("facturen_mailen", bulk()).await.id();
+    assert!(fake.state.approvals.decide(id, true, now_ms()));
+    let record = fake.ended(id).await;
+    assert_eq!(record.status, Status::Unknown);
+    assert!(record.note.unwrap().contains("mogelijk verstuurd"));
+    assert_eq!(fake.sent().len(), 1);
+}
+
+#[tokio::test]
+async fn a_partial_write_off_warns_even_when_the_balance_changed() {
+    let tool = "openpost_afboeken";
+    let (fake, mut call) = goes_out::example(tool, 0).await;
+    call["bedrag"] = json!(10);
+    let talk = fake.talk().await;
+    let first = talk.call(tool, call.clone()).await.id();
+    fake.answer("POST openpost/wegboeken", json!({"__cut": true}));
+    let approvals = &fake.state.approvals;
+    assert!(approvals.decide(first, true, now_ms()));
+    assert_eq!(fake.ended(first).await.status, Status::Unknown);
+
+    fake.answer(
+        "GET openpost/gridtable/openpost",
+        grid(
+            &["mutFactuur", "relatieId", "bedrijf", "teOntvangen"],
+            json!([["F001", 7, "Jansen", 90], ["F001", 8, "Smit", 90]]),
+        ),
+    );
+    call["soort"] = json!("debiteuren");
+    let mut other = call.clone();
+    other["posten"][0]["relatie_id"] = json!(8);
+    let id = talk.call(tool, other).await.id();
+    assert!(second::warned(&fake, id).is_none());
+    let mut other = call.clone();
+    other["soort"] = json!("crediteuren");
+    let id = talk.call(tool, other).await.id();
+    assert!(second::warned(&fake, id).is_none());
+
+    let next = talk.call(tool, call).await.id();
+    let warning = second::warned(&fake, next).expect("the same invoice at the same customer");
+    assert!(warning.contains("F001") && warning.contains(&format!("voorstel {first} ")));
+    assert_eq!(fake.sent().len(), 1);
+    fake.answer("POST openpost/wegboeken", json!({"successIds": ["F001"]}));
+    assert!(approvals.decide(next, true, now_ms()));
+    assert_eq!(fake.ended(next).await.status, Status::Done);
+    assert_eq!(fake.sent().len(), 2);
+}
+
+#[tokio::test]
+async fn a_settlement_warns_for_either_post_in_another_pair() {
+    let tool = "openposten_verrekenen";
+    let (fake, mut call) = goes_out::example(tool, 0).await;
+    let talk = fake.talk().await;
+    let first = talk.call(tool, call.clone()).await.id();
+    fake.answer("POST openpost/verrekenen", json!({"__cut": true}));
+    assert!(fake.state.approvals.decide(first, true, now_ms()));
+    assert_eq!(fake.ended(first).await.status, Status::Unknown);
+    fake.answer(
+        "GET openpost/gridtable/openpost",
+        grid(
+            &["mutFactuur", "relatieId", "bedrijf", "teOntvangen", "mutNr"],
+            json!([
+                ["F001", 7, "Jansen", 100, 1],
+                ["C001", 7, "Jansen", -100, 2],
+                ["F002", 7, "Jansen", 100, 3],
+                ["C002", 7, "Jansen", -100, 4]
+            ]),
+        ),
+    );
+    call["soort"] = json!("debiteuren");
+    for (a, b, same) in [("F001", "C002", "F001"), ("F002", "C001", "C001")] {
+        call["posten"][0]["factuur"] = json!(a);
+        call["posten"][1]["factuur"] = json!(b);
+        let id = talk.call(tool, call.clone()).await.id();
+        let warning = second::warned(&fake, id).expect("one invoice was in the earlier pair");
+        assert!(warning.contains(same) && warning.contains(&format!("voorstel {first} ")));
+    }
+    assert_eq!(fake.sent().len(), 1);
+}
+
+#[tokio::test]
+async fn clearing_history_keeps_the_warning_for_a_partly_sent_series() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    two_invoices(&fake);
+    fake.from(
+        "POST factuur/mail",
+        2,
+        json!({"sendCount": 0, "errorCount": 1}),
+    );
+    let id = fake.talk().await.call("facturen_mailen", bulk()).await.id();
+    let approvals = &fake.state.approvals;
+    assert!(approvals.decide(id, true, now_ms()));
+    assert_eq!(fake.ended(id).await.status, Status::Failed);
+    assert!(approvals.get(id).unwrap().some_done);
+    approvals.clear().unwrap();
+    let again = fake.killed_and_started().await;
+    let next = again.talk().await.call("factuur_mailen", mail()).await.id();
+    let warning = second::warned(&again, next).expect("the first invoice went out");
+    assert!(
+        warning.contains(&format!("voorstel {id} ")) && warning.contains("gewist"),
+        "{warning}"
+    );
+    let kept = again.state.approvals.get(id).unwrap();
+    assert!(kept.record.forgotten);
+    assert!(!serde_json::to_string(&kept).unwrap().contains("F00012"));
+    approvals.ended_before_for_test(id, 8 * 24 * 60 * 60 * 1000);
+    approvals.clear().unwrap();
+    assert!(approvals.get(id).is_none());
+}
+
+/// Both the history and its backup of a request in flight predate the per-invoice keys.
+async fn old_open_posts(tool: &str, path: &str) {
+    let (fake, mut call) = goes_out::example(tool, 0).await;
+    if tool == "openpost_afboeken" {
+        call["bedrag"] = json!(10);
+    }
+    fake.answer(path, json!({"__cut": true}));
+    let first = fake.talk().await.call(tool, call.clone()).await.id();
+    assert!(fake.state.approvals.decide(first, true, now_ms()));
+    assert_eq!(fake.ended(first).await.status, Status::Unknown);
+    fake.state.approvals.save().unwrap();
+    let dir = copied(&fake.dir);
+    let old = |record: &mut Value| {
+        record["version"] = json!("0.17.0");
+        record["known"]
+            .as_object_mut()
+            .unwrap()
+            .remove("concerns")
+            .unwrap();
+    };
+    super::folder::changed_history(&dir, |history| {
+        history["appVersion"] = json!("0.17.0");
+        old(&mut history["records"][0]);
+    });
+    let folder = Folder::open(&dir).unwrap();
+    let sent = folder.all().pop().unwrap().sent.unwrap().unwrap();
+    let mut sent = serde_json::to_value(sent).unwrap();
+    old(&mut sent);
+    folder
+        .put_sent(first, &serde_json::from_value(sent).unwrap())
+        .unwrap();
+    drop(folder);
+
+    let again = fake.started_from(dir).await;
+    assert_eq!(again.status(first), Status::Unknown);
+    let key = "GET openpost/gridtable/openpost";
+    let mut posts = again.answers.lock().unwrap()[key].clone();
+    posts["data"][0][5] = json!(90);
+    if tool == "openposten_verrekenen" {
+        posts["data"][1][5] = json!(-90);
+    }
+    again.answer(key, posts);
+    call["soort"] = json!("debiteuren");
+    let next = again.talk().await.call(tool, call).await.id();
+    let warning = second::warned(&again, next).expect("the old attempt concerns this invoice");
+    assert!(warning.contains("F001") && warning.contains(&format!("voorstel {first} ")));
+    if tool == "openposten_verrekenen" {
+        assert!(warning.contains("C001"));
+    }
+    assert_eq!(again.sent().len(), 1);
+}
+
+#[tokio::test]
+async fn an_old_write_off_still_warns_after_a_restart() {
+    old_open_posts("openpost_afboeken", "POST openpost/wegboeken").await;
+}
+
+#[tokio::test]
+async fn an_old_settlement_still_warns_after_a_restart() {
+    old_open_posts("openposten_verrekenen", "POST openpost/verrekenen").await;
+}
+
+async fn redirected_bank_file(tool: &str, path: &str) {
+    let (fake, mut call) = goes_out::example(tool, 0).await;
+    call["map"] = json!(fake.dir);
+    if tool == "betaalbestand_maken" {
+        call["naar_bank"] = json!(false);
+    }
+    fake.answer(path, json!({"__status": 302}));
+    let id = fake.talk().await.call(tool, call).await.id();
+    assert!(fake.state.approvals.decide(id, true, now_ms()));
+    let record = fake.ended(id).await;
+    assert_eq!(record.status, Status::Unknown);
+    assert!(!record.note.unwrap().contains("niet gemaakt"));
+}
+
+#[tokio::test]
+async fn a_redirect_after_a_payment_file_is_no_refusal() {
+    redirected_bank_file("betaalbestand_maken", "POST openpost/export/betaalbestand").await;
+}
+
+#[tokio::test]
+async fn a_redirect_after_a_collection_file_is_no_refusal() {
+    redirected_bank_file("incassobestand_maken", "GET incassobestand/create").await;
+}
+
+async fn only_the_first_may_have_gone(fake: Fake, outcome: Status) {
+    let id = fake.talk().await.call("facturen_mailen", bulk()).await.id();
+    let before = fake.state.approvals.get(id).unwrap().known;
+    assert!(fake.state.approvals.decide(id, true, now_ms()));
+    assert_eq!(fake.ended(id).await.status, outcome);
+    fake.state.approvals.save().unwrap();
+    let dir = copied(&fake.dir);
+    if outcome == Status::Unknown {
+        // The last update of the backup can fail, leaving the full series there.
+        let folder = Folder::open(&dir).unwrap();
+        let mut sent = folder.all().pop().unwrap().sent.unwrap().unwrap();
+        sent.known = before;
+        folder.put_sent(id, &sent).unwrap();
+    }
+    let again = fake.started_from(dir).await;
+    let talk = again.talk().await;
+    let mut second_mail = mail();
+    second_mail["id"] = json!(13);
+    let next = talk.call("factuur_mailen", second_mail).await.id();
+    assert!(
+        second::warned(&again, next).is_none(),
+        "the second mail surely did not go"
+    );
+    let retry = talk.call("factuur_mailen", mail()).await.id();
+    let warning = second::warned(&again, retry).expect("the first mail may have gone");
+    assert!(warning.contains(&format!("voorstel {id} ")));
+}
+
+#[tokio::test]
+async fn a_refused_invoice_in_a_series_does_not_warn() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    two_invoices(&fake);
+    fake.from("POST factuur/mail", 2, json!({"__status": 400}));
+    only_the_first_may_have_gone(fake, Status::Failed).await;
+}
+
+#[tokio::test]
+async fn an_untried_invoice_after_a_lost_answer_does_not_warn() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    two_invoices(&fake);
+    fake.answer("POST factuur/mail", json!({"__status": 409}));
+    only_the_first_may_have_gone(fake, Status::Unknown).await;
+}
+
+#[tokio::test]
+async fn a_changed_invoice_that_stopped_a_series_does_not_warn() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    two_invoices(&fake);
+    fake.meanwhile(
+        "POST factuur/mail",
+        1,
+        "GET factuuritem/griditems 13",
+        json!([{"id": 13, "prijs": 900.0}]),
+    );
+    only_the_first_may_have_gone(fake, Status::Failed).await;
+}
+
+#[tokio::test]
+async fn a_lost_answer_in_the_middle_keeps_only_the_first_two_warnings() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    two_invoices(&fake);
+    fake.answer(
+        "GET factuur/14",
+        json!({"id": 14, "nummer": "F00014", "relatieId": 3, "totaal": 121.0}),
+    );
+    fake.answer(
+        "GET factuuritem/griditems 14",
+        json!([{"id": 14, "prijs": 100.0}]),
+    );
+    fake.from("POST factuur/mail", 2, json!({"__status": 409}));
+    let mut call = bulk();
+    call["ids"] = json!([12, 13, 14]);
+    let first = fake.talk().await.call("facturen_mailen", call).await.id();
+    assert!(fake.state.approvals.decide(first, true, now_ms()));
+    assert_eq!(fake.ended(first).await.status, Status::Unknown);
+    assert_eq!(fake.sent().len(), 2);
+    fake.state.approvals.save().unwrap();
+    let again = fake.killed_and_started().await;
+    let talk = again.talk().await;
+    for invoice in [12, 13, 14] {
+        let mut call = mail();
+        call["id"] = json!(invoice);
+        let id = talk.call("factuur_mailen", call).await.id();
+        let warning = second::warned(&again, id);
+        assert_eq!(warning.is_some(), invoice != 14, "invoice {invoice}");
+        if let Some(warning) = warning {
+            assert!(warning.contains(&format!("voorstel {first} ")));
+        }
+    }
 }

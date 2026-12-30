@@ -720,15 +720,6 @@ fn rebuild(
     Ok(Value::Object(body))
 }
 
-/// Whether a save was done by its answer: e-Boekhouden's screen counts it only when it is something (`true`).
-fn saved(answer: &Value) -> bool {
-    match answer {
-        Value::Null | Value::Bool(false) => false,
-        Value::String(s) => !s.is_empty(),
-        _ => true,
-    }
-}
-
 #[tool_router(router = mijn_gegevens_router, vis = "pub(super)")]
 impl EbMcp {
     #[tool(
@@ -878,9 +869,6 @@ impl EbMcp {
                 let answer = this
                     .change_query(&run, "PUT", MIJN_GEGEVENS, &adm(), Some(&body))
                     .await?;
-                if !saved(&answer) {
-                    return Err(run.nobody_knows("e-Boekhouden bevestigde het opslaan niet".into()));
-                }
                 let now = this.fetch(&run, MIJN_GEGEVENS, adm()).await.ok();
                 Ok(json!({"opgeslagen": answer, "bedrijfsgegevens": now}))
             },

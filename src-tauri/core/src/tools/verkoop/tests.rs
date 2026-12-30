@@ -121,13 +121,6 @@ fn a_quote_mail_takes_the_template_then_the_relatie_and_the_user() {
             .unwrap_err()
             .contains("110")
     );
-
-    assert_eq!(mail_failed(&json!({"sendCount": 1, "errorCount": 0})), None);
-    assert_eq!(
-        mail_failed(&json!({"sendCount": 0, "errorCount": 1, "errorMessage": "SMTP"})).as_deref(),
-        Some("«SMTP»")
-    );
-    assert!(mail_failed(&json!({"sendCount": 0})).is_some());
 }
 
 fn factureren(id: u64) -> OfferteFacturerenArgs {
@@ -1426,6 +1419,9 @@ fn answer(
         ("GET", "factuur/16") => {
             json(json!({"id": 16, "nummer": "F00016", "relatieId": 3, "totaal": 10.0}))
         }
+        ("GET", "factuur/17") => {
+            json(json!({"id": 17, "nummer": "F00017", "relatieId": 5, "totaal": 10.0}))
+        }
         ("GET", "factuur/12/print") => pdf("F00012.pdf"),
         ("GET", "factuur/14/print") => pdf("F00014.pdf"),
         ("GET", "peppol/getpeppolaccount") if flags.contains("geen_peppol") => json(Value::Null),
@@ -1433,12 +1429,14 @@ fn answer(
         ("GET", "factuur/haspeppolverzending/12") => {
             json(json!(flags.contains("peppol_al_verstuurd")))
         }
-        ("POST", "peppol/send") => Some(axum::http::StatusCode::OK.into_response()),
+        ("POST", "peppol/send") => json(json!(true)),
         ("POST", "factuur/mail") => match body["factuurId"].as_u64() {
             // Invoice 15: e-Boekhouden answers that it did not send. Invoice 16: the request times out at the gateway.
             Some(15) => json(json!({"errorCount": 1, "errorMessage": "Mailbox vol"})),
             Some(16) => Some(axum::http::StatusCode::GATEWAY_TIMEOUT.into_response()),
-            _ => json(json!({"errorCount": 0, "errorMessage": ""})),
+            // Invoice 17: it says nothing of what became of it.
+            Some(17) => json(json!({})),
+            _ => json(json!({"sendCount": 1, "errorCount": 0, "errorMessage": ""})),
         },
         _ => None,
     }
@@ -1995,7 +1993,7 @@ async fn invoice_mail_sends_the_filled_text_that_was_shown() {
     let record = h.decide(proposal.id, true).await;
     assert_eq!(record.status, Status::Failed);
     let error = record.error.unwrap_or_default();
-    assert!(error.contains("Factuur «F00015» is niet verstuurd: «Mailbox vol». Verstuurd: «F00012». Niet geprobeerd: «F00014»."), "{error}");
+    assert!(error.contains("Factuur «F00015» is niet verstuurd: e-Boekhouden kon de mail niet versturen: «Mailbox vol». Verstuurd: «F00012». Niet geprobeerd: «F00014»."), "{error}");
     assert_eq!(h.changes().len(), 5, "12 and 15 went out, 14 was not tried");
     // A gateway timeout for invoice 16: unknown, maybe sent.
     let proposal = h
@@ -2011,6 +2009,34 @@ async fn invoice_mail_sends_the_filled_text_that_was_shown() {
         error.contains("Factuur «F00016»: onbekend, mogelijk verstuurd")
             && error.contains("Niet geprobeerd: «F00014»."),
         "{error}"
+    );
+    // An answer that does not say what became of the mail ends the row there. It says of each invoice where it stands, so nobody sends all of them again: which
+    // went, of which one it is not known, and which were not tried.
+    let before = h.changes().len();
+    let proposal = h
+        .waits(
+            "facturen_mailen",
+            json!({"ids": [12, 17, 14, 15], "onderwerp": "Uw factuur", "bericht": "Hierbij"}),
+        )
+        .await;
+    let record = h.decide(proposal.id, true).await;
+    assert_eq!(record.status, Status::Unknown);
+    let told = record.note.unwrap_or_default();
+    for says in [
+        "Factuur «F00017»: onbekend, mogelijk verstuurd",
+        "Verstuurd: «F00012».",
+        "Niet geprobeerd: «F00014», «F00015».",
+    ] {
+        assert!(told.contains(says), "{told}");
+    }
+    assert_eq!(h.changes().len(), before + 2, "12 and 17");
+    // Whoever reads it later by its number hears the same.
+    let (_, status) = h
+        .call("akkoord_status", json!({"voorstel_id": proposal.id}))
+        .await;
+    assert!(
+        status.contains("Verstuurd: «F00012»") && status.contains("Niet geprobeerd: «F00014»"),
+        "{status}"
     );
 }
 

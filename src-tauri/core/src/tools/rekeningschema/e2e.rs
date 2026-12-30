@@ -92,13 +92,13 @@ async fn eboekhouden(changes: Changes, kostenplaatsen_aan: Arc<AtomicBool>) -> S
         .route(
             "/v1/api/grootboekrekening",
             post(sent(c.clone(), "POST", "grootboekrekening", json!({"id": 46, "code": "4560", "omschrijving": "Telefoonkosten"})))
-                .put(sent(c.clone(), "PUT", "grootboekrekening", Value::Null)),
+                .put(sent(c.clone(), "PUT", "grootboekrekening", json!(true))),
         )
         .route(
             "/v1/api/rekeninggroep",
             get(|| async { axum::Json(json!([{"id": 7, "code": "KOST", "naam": "Kosten"}, {"id": 8, "code": "OMZ", "naam": "Omzet"}])) })
                 .post(sent(c.clone(), "POST", "rekeninggroep", json!({"id": 9, "code": "REIS", "naam": "Reiskosten"})))
-                .put(sent(c.clone(), "PUT", "rekeninggroep", Value::Null)),
+                .put(sent(c.clone(), "PUT", "rekeninggroep", json!(true))),
         )
         .route(
             "/v1/api/rekeninggroep/gridtable",
@@ -121,7 +121,7 @@ async fn eboekhouden(changes: Changes, kostenplaatsen_aan: Arc<AtomicBool>) -> S
                 ]))
             })
             .post(sent(c.clone(), "POST", "kostenplaats", json!({"id": 504})))
-            .put(sent(c.clone(), "PUT", "kostenplaats", Value::Null)),
+            .put(sent(c.clone(), "PUT", "kostenplaats", json!(true))),
         )
         .route(
             "/v1/api/kostenplaats/{id}",

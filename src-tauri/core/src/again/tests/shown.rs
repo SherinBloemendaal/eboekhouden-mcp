@@ -458,8 +458,7 @@ async fn every_one_of_many_differences_is_shown() {
     }
 }
 
-/// After a bulk mail nobody knows the outcome of, each of its invoices may be mailed: one of them on its own says so,
-/// and so does another set with one of them in it.
+/// The first mail went out and the second may have. Both warn, on their own or in another series.
 #[tokio::test]
 async fn each_invoice_of_a_bulk_mail_without_an_answer_is_remembered() {
     let fake = Fake::new(Rights::AUTO).await.serve(false).await;
@@ -472,11 +471,12 @@ async fn each_invoice_of_a_bulk_mail_without_an_answer_is_remembered() {
         "GET factuuritem/griditems 14",
         json!([{"id": 14, "prijs": 100.0}]),
     );
-    fake.answer("POST factuur/mail", json!({"__status": 500}));
+    fake.from("POST factuur/mail", 2, json!({"__status": 500}));
     let talk = fake.talk().await;
     let id = talk.call("facturen_mailen", bulk()).await.id();
     assert!(fake.state.approvals.decide(id, true, 1));
     assert_eq!(fake.ended(id).await.status, Status::Unknown);
+    assert_eq!(fake.sent().len(), 2);
 
     let warned = |id: u64| {
         let waits = fake.state.approvals.get(id).unwrap().record.proposal;
@@ -527,7 +527,7 @@ async fn a_later_mail_of_a_bulk_mail_does_not_leave_long_after_its_invoice_was_r
     let fake = Fake::new(Rights::ASK).await.serve(false).await;
     two_invoices(&fake);
     let id = fake.talk().await.call("facturen_mailen", bulk()).await.id();
-    let sent = json!({"errorCount": 0});
+    let sent = json!({"sendCount": 1, "errorCount": 0});
     fake.answer("POST factuur/mail", json!({"__wait": true, "then": sent}));
     assert!(fake.state.approvals.decide(id, true, 1));
     while fake.sent().is_empty() {

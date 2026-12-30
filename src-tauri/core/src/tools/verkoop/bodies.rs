@@ -305,15 +305,6 @@ fn mail_lines(mail: &Mail, bijlage: Words) -> Result<Vec<Line>, String> {
     Ok(lines)
 }
 
-/// What e-Boekhouden answers on a mail: a failure it reports is a failure of the tool.
-pub(super) fn mail_failed(sent: &Value) -> Option<Words> {
-    let errors = sent.get("errorCount").and_then(Value::as_u64).unwrap_or(0);
-    let said = filled(sent, "errorMessage");
-    let none_sent = sent.get("sendCount").and_then(Value::as_u64) == Some(0);
-    (errors > 0 || said.is_some() || none_sent)
-        .then(|| theirs_or(said.unwrap_or_default(), "geen uitleg gegeven"))
-}
-
 // ---------------------------------------------------------------- offerte factureren
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]

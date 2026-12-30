@@ -25,8 +25,6 @@ pub(super) struct WasGelezen<'a> {
     pub kopie: Option<&'a str>,
 }
 
-const GEEN_UITLEG: &str = "e-Boekhouden heeft geen herinnering verstuurd en gaf geen uitleg";
-
 /// What e-Boekhouden said of a group of reminders that it took.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Groep {
@@ -57,31 +55,13 @@ impl Om {
 }
 
 impl Groep {
-    /// What it answered to a request. `Err`: it does not say how many went (`false`: they may have gone), or it says that none did and not why of each of them
-    /// (`true`).
-    pub fn van(answer: &Value, om: Om) -> Result<Groep, (String, bool)> {
-        let many = om.relaties;
-        let count = |key: &str| field(answer, key).and_then(Value::as_u64);
-        let zonder = count("noEmail").unwrap_or(0);
-        match count("sendEmails") {
-            None => Err((
-                "e-Boekhouden zei niet hoeveel herinneringen er zijn verstuurd".to_owned(),
-                false,
-            )),
-            Some(0) if zonder < many => Err((
-                match zonder {
-                    0 => GEEN_UITLEG.to_owned(),
-                    _ => format!(
-                        "e-Boekhouden heeft geen herinnering verstuurd: het meldt er {zonder} zonder e-mailadres, terwijl het om {many} relaties gaat, en voor de rest gaf het geen uitleg"
-                    ),
-                },
-                true,
-            )),
-            Some(verstuurd) => Ok(Groep {
-                verstuurd,
-                zonder,
-                om,
-            }),
+    /// What it answered to a request, by an answer that says it of everybody (answer.rs).
+    pub fn van(answer: &Value, om: Om) -> Groep {
+        let count = |key: &str| answer[key].as_u64().unwrap_or_default();
+        Groep {
+            verstuurd: count("sendEmails"),
+            zonder: count("noEmail"),
+            om,
         }
     }
 
@@ -101,13 +81,6 @@ impl Groep {
 
     fn none(self) -> bool {
         self.verstuurd == 0
-    }
-
-    /// Whether its numbers are of everybody. It counts relaties or invoices, and it is not known which. When they come to neither, somebody was left
-    /// out without a word, or it counts something else. That none went is of everybody, whatever it counts.
-    fn of_everybody(self) -> bool {
-        let told = self.verstuurd + self.zonder;
-        told == self.om.relaties || told == self.om.facturen || self.all() || self.none()
     }
 
     /// "5 relaties", "3 relaties met 4 facturen": so that who reads the numbers can hold them against both.
@@ -188,8 +161,7 @@ pub(super) fn herinneringen_gedaan(
     weg: &[Groep],
 ) -> Result<Value, String> {
     let sum = |of: fn(&Groep) -> u64| weg.iter().map(of).sum::<u64>();
-    let mut done =
-        verzonden(&json!({"sendEmails": sum(|g| g.verstuurd), "noEmail": sum(|g| g.zonder)}))?;
+    let mut done = verzonden(sum(|g| g.verstuurd), sum(|g| g.zonder))?;
     let mut not_all = niet_alle(posten, groepen, weg);
     if !not_all.is_empty() {
         let whole = heel(groepen, weg);
@@ -203,10 +175,6 @@ pub(super) fn herinneringen_gedaan(
         done["let_op"] = json!(not_all.join(" "));
         // He has no tools.
         done["voor_de_gebruiker"] = json!(not_all.join(" ").replace(" (aanmaning_historie)", ""));
-    }
-    // Then it is not known how this ended, and who sends the same again is told so first.
-    if weg.iter().any(|said| !said.of_everybody()) {
-        done["uitkomst"] = json!("onbekend");
     }
     Ok(done)
 }
@@ -789,42 +757,22 @@ pub(super) fn afboeken(
     })
 }
 
-/// What e-Boekhouden answered on `openpost/wegboeken`: `Ok` with the result for the AI client when at least one
-/// post was written off or the answer does not say it, `Err` when none was.
+/// What came of `openpost/wegboeken`, by an answer that says it of each (answer.rs). `Err` when none was written off.
 pub(super) fn afgeboekt(answer: &Value) -> Result<Value, String> {
-    let gelukt = answer
-        .get("successIds")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let fouten: Vec<String> = answer
-        .get("errorIds")
-        .and_then(Value::as_array)
-        .map(|errors| {
-            errors
-                .iter()
-                .map(|e| {
-                    ours!(
-                        "factuur {}: {}",
-                        theirs(text(e, "factuur")),
-                        theirs(text(e, "errorMessage"))
-                    )
-                    .to_string()
-                })
-                .collect()
+    let list = |name: &str| answer[name].as_array().cloned().unwrap_or_default();
+    let gelukt = list("successIds");
+    let fouten: Vec<String> = list("errorIds")
+        .iter()
+        .map(|e| {
+            let (factuur, why) = (text(e, "factuur"), text(e, "errorMessage"));
+            ours!("factuur {}: {}", theirs(factuur), theirs(why)).to_string()
         })
-        .unwrap_or_default();
-    if gelukt.is_empty() && !fouten.is_empty() {
+        .collect();
+    if gelukt.is_empty() {
         return Err(format!(
             "e-Boekhouden heeft niets afgeboekt: {}",
             fouten.join("; ")
         ));
-    }
-    if gelukt.is_empty() {
-        return Ok(json!({
-            "uitkomst": "onbekend",
-            "voor_de_gebruiker": "Of er iets is afgeboekt, is niet zeker. Kijk bij de open posten of de facturen er nog staan voordat je het opnieuw laat proberen.",
-        }));
     }
     Ok(json!({"afgeboekt": gelukt, "fouten": fouten}))
 }
@@ -1233,34 +1181,6 @@ pub(super) fn file_pays(bytes: &[u8], eigen: &str, payments: &[Payment]) -> Resu
     crate::sepa::holds(bytes, crate::sepa::Order::Pay, eigen, None, payments)
 }
 
-/// What e-Boekhouden answered on the export: the id of the file to download and how many betaalopdrachten went
-/// in, or its errors, with which nothing was exported (the web app says so in those words).
-pub(super) fn betaalbestand_gemaakt(answer: &Value) -> Result<(u64, u64), String> {
-    if let Some(errors) = field(answer, "errors").filter(|e| !e.is_null()) {
-        let one = |e: &Value| theirs(e.as_str().map_or_else(|| e.to_string(), str::to_owned));
-        let details: Vec<Words> = match errors {
-            Value::Array(list) => list.iter().map(one).collect(),
-            other => vec![one(other)],
-        };
-        if !details.is_empty() {
-            return Err(format!(
-                "e-Boekhouden heeft geen betaalopdrachten geëxporteerd: {}",
-                Words::join(details, "; ")
-            ));
-        }
-    }
-    let id = field(answer, "fileId")
-        .and_then(Value::as_u64)
-        .filter(|id| *id > 0);
-    let count = field(answer, "succesCount")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    match id {
-        Some(id) => Ok((id, count)),
-        None => Err("onbekend".into()),
-    }
-}
-
 /// The page that hands a made betaalbestand to ING, as the web app opens it in a frame when the export's answer
 /// names an ING koppeling (`bankKoppel: "ING"`; `handleBankKoppelResponse` in the public bundle, and seen on a
 /// real administration on 2026-12-01): `bh/mingz.asp` with the file's name, the name ING gets and the id of the
@@ -1295,16 +1215,15 @@ pub(super) fn ing_verzending(answer: &Value) -> Option<Vec<(String, String)>> {
     ])
 }
 
-/// What the ING page said. Only its own words count as sent ("Verzending voltooid", seen on 2026-12-01); the
-/// login page means the classic session was gone and nothing went out; anything else is unknown, since the file
-/// may be at the bank.
+/// Only an explicit confirmation counts as sent. A login page can follow the handoff itself.
 pub(super) fn naar_ing(
     status: u16,
     body: Option<&str>,
     asks_login: bool,
     error: Option<&str>,
 ) -> Value {
-    let sent = (200..300).contains(&status)
+    let sent = !asks_login
+        && (200..300).contains(&status)
         && body.is_some_and(|b| b.to_lowercase().contains("verzending voltooid"));
     if sent {
         return json!({
@@ -1313,9 +1232,9 @@ pub(super) fn naar_ing(
             "let_op": "Het bestand staat bij ING klaar om te signeren. Er is nog niets betaald: de gebruiker signeert de opdracht zelf in Mijn ING Zakelijk.",
         });
     }
-    // No request went out at all (the session was already gone here), or the page asked to sign in.
+    // The local session check stopped the request before it went out.
     let never_asked = status == 0 && error.is_some_and(|e| e.starts_with("Niet ingelogd"));
-    if asks_login || never_asked {
+    if never_asked {
         return json!({
             "uitkomst": "niet_verstuurd",
             "bank": "ING",
@@ -1333,34 +1252,18 @@ pub(super) fn naar_ing(
     })
 }
 
-/// What e-Boekhouden answered on `OpenPost/aanmaning`. `Err` only when the answer says that nothing was sent
-/// (`sendEmails` is there and 0). Any other answer that does not say how many went out may still have sent mail:
-/// it comes back as an unknown outcome with the advice to look at the history first, never as a plain error
-/// that invites sending the same reminder again.
-pub(super) fn verzonden(answer: &Value) -> Result<Value, String> {
-    let zonder = field(answer, "noEmail")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    match field(answer, "sendEmails").map(Value::as_u64) {
-        Some(Some(0)) => Err(if zonder > 0 {
-            format!(
-                "e-Boekhouden heeft geen herinnering verstuurd: het meldt er {zonder} zonder e-mailadres"
-            )
-        } else {
-            GEEN_UITLEG.to_owned()
-        }),
-        Some(Some(verstuurd)) => Ok(json!({
-            "uitkomst": "verstuurd",
-            "verstuurd": verstuurd,
-            "niet_verstuurd_zonder_emailadres": zonder,
-        })),
-        _ => Ok(json!({
-            "uitkomst": "onbekend",
-            "antwoord_van_e_boekhouden": answer,
-            "let_op": "e-Boekhouden nam de opdracht aan maar zei niet hoeveel herinneringen er zijn verstuurd. Er kan dus al e-mail zijn verstuurd. Probeer het niet opnieuw voordat de historie (aanmaning_historie per factuur) is bekeken, en vertel de gebruiker dat de uitkomst onbekend is.",
-            "voor_de_gebruiker": "Of de herinneringen zijn verstuurd, is niet zeker. Kijk in de historie van de facturen bij de open posten voordat je het opnieuw laat proberen.",
-        })),
+/// How reminders ended, by how many went and how many have no address. `Err`: none went.
+fn verzonden(verstuurd: u64, zonder: u64) -> Result<Value, String> {
+    if verstuurd == 0 {
+        return Err(format!(
+            "e-Boekhouden heeft geen herinnering verstuurd: het meldt er {zonder} zonder e-mailadres"
+        ));
     }
+    Ok(json!({
+        "uitkomst": "verstuurd",
+        "verstuurd": verstuurd,
+        "niet_verstuurd_zonder_emailadres": zonder,
+    }))
 }
 
 /// Whether the answer of `POST auth` says the signed-in user is an accountant (`isAccountant`), as
