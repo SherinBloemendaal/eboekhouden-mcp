@@ -1538,6 +1538,25 @@ async fn taking_back_what_failed_does_not_say_that_nothing_was_changed() {
     );
 }
 
+/// It names the mutation as deleted, and says that it did not go: then nobody knows, and it is no deletion that stands.
+#[tokio::test]
+async fn a_deletion_that_went_wrong_as_well_is_not_known() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    fake.edits("2026-0141");
+    fake.deletes();
+    let odd = json!({"removedIds": [41], "errorMessages": ["De periode is afgesloten"]});
+    fake.answer("POST mutatie/bulk/delete", odd);
+    let call = json!({"nr": 3908});
+    let id = fake
+        .talk()
+        .await
+        .call("mutatie_verwijderen", call)
+        .await
+        .id();
+    assert!(fake.state.approvals.decide(id, true, now_ms()));
+    assert_eq!(fake.ended(id).await.status, Status::Unknown);
+}
+
 /// The booking stands, and of its file nobody knows whether it is in the archive: then nobody is told to upload it again before looking. When
 /// e-Boekhouden said no to it, it is not there.
 #[tokio::test]
@@ -1549,6 +1568,10 @@ async fn a_file_that_may_be_in_the_archive_is_looked_for_first() {
         (json!({"saved": true}), true),
         // It says no and names a file all the same.
         (json!({"errorMessage": "vol", "fileId": 5}), true),
+        // Or that it kept it, or under which number.
+        (json!({"errorMessage": "vol", "saved": true}), true),
+        (json!({"errorMessage": "vol", "folderId": 77}), true),
+        (json!({"saved": false, "folderId": 77}), true),
         (json!({"saved": false}), false),
         (no, false),
     ] {

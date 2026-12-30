@@ -2056,14 +2056,50 @@ impl Halt {
     }
 }
 
-/// Whether an answer that says that something went wrong also says that something of it was done.
+/// What an answer says under this name, whatever its capitals. `null` says nothing.
+fn said_of<'a>(answer: &'a Value, name: &str) -> Option<&'a Value> {
+    let mut all = answer.as_object()?.iter();
+    let one = all.find(|(key, _)| key.eq_ignore_ascii_case(name));
+    one.map(|(_, said)| said).filter(|said| !said.is_null())
+}
+
+/// How e-Boekhouden counts, under one name or another, what it did.
+const DID: [&str; 6] = [
+    "sendCount",
+    "sentCount",
+    "sendEmails",
+    "succesCount",
+    "successCount",
+    "verwerkt",
+];
+
+/// Whether an answer that says that something went wrong also says that something of it was done. Whatever is not a plain nothing counts as something.
 fn some_was_done(answer: &Value) -> bool {
-    let counts = ["sendCount", "succesCount", "fileId"];
-    answer.as_object().is_some_and(|answer| {
-        answer.iter().any(|(name, said)| {
-            let counts = counts.iter().any(|one| one.eq_ignore_ascii_case(name));
-            counts && !said.is_null() && said.as_u64() != Some(0)
-        })
+    let done = ["fileId", "folderId", "saved", "successIds", "removedIds"];
+    let nothing = |said: &Value| match said {
+        Value::Array(all) => all.is_empty(),
+        Value::Bool(done) => !done,
+        said => said.as_u64() == Some(0),
+    };
+    let mut all = DID.iter().chain(&done);
+    all.any(|name| said_of(answer, name).is_some_and(|said| !nothing(said)))
+}
+
+/// Whether an answer says that something of it went wrong: by its count of errors, or in words. A count that cannot be read is no nought.
+fn some_went_wrong(answer: &Value) -> bool {
+    let errors = said_of(answer, "errorCount").is_some_and(|said| said.as_u64() != Some(0));
+    let words = said_of(answer, "errorMessage");
+    errors || words.is_some_and(|said| said.as_str().is_none_or(|said| !said.trim().is_empty()))
+}
+
+/// What e-Boekhouden answers on a mail: why it did not go, by its own words. Beside that it can say that something went after all (`Run::said_no`): then
+/// nobody knows. None when nothing of the answer speaks against it.
+fn mail_failed(sent: &Value) -> Option<Words> {
+    let counts = || DID.iter().filter_map(|name| said_of(sent, name));
+    let none_sent = counts().any(|said| said.as_u64().is_none_or(|sent| sent == 0));
+    (some_went_wrong(sent) || none_sent || *sent == Value::Bool(false)).then(|| {
+        let said = said_of(sent, "errorMessage").and_then(Value::as_str);
+        theirs_or(said.unwrap_or_default().trim(), "geen uitleg gegeven")
     })
 }
 
@@ -8075,8 +8111,9 @@ impl EbMcp {
                 .get("removedIds")
                 .and_then(Value::as_array)
                 .is_some_and(|ids| ids.iter().any(|v| v.as_u64() == Some(id)));
-            if !removed {
-                let said = done.get("errorMessages").and_then(Value::as_array).and_then(|m| m.first());
+            let said = done.get("errorMessages").and_then(Value::as_array).and_then(|m| m.first());
+            // It is gone, and beside that something went wrong with the one that was asked: then nobody knows.
+            if !removed || said.is_some() {
                 let said = said.map(|m| theirs(m.as_str().map(str::to_owned).unwrap_or_else(|| m.to_string())));
                 // A list of what is gone that does not have it is an answer as well.
                 let not_there = done.get("removedIds").is_some_and(Value::is_array);
@@ -8286,10 +8323,8 @@ impl EbMcp {
             run.concerns(MAILS_INVOICE, args.id, &format!("factuur {nummer}"));
             this.approve(&run, TOOL, &built, true).await?;
             let sent = this.change(&run, "POST", "factuur/mail", Some(&built.body)).await?;
-            let failed = sent.get("errorCount").and_then(Value::as_u64).unwrap_or(0) > 0;
-            let said = sent.get("errorMessage").and_then(Value::as_str).filter(|m| !m.is_empty());
-            if failed || said.is_some() {
-                return Err(run.said_no(&sent, format!("e-Boekhouden kon de mail niet versturen: {}", theirs_or(said.unwrap_or_default(), "geen uitleg gegeven"))));
+            if let Some(why) = mail_failed(&sent) {
+                return Err(run.said_no(&sent, format!("e-Boekhouden kon de mail niet versturen: {why}")));
             }
             Ok(json!({"verstuurd_aan": aan, "factuur": nummer}))
         })

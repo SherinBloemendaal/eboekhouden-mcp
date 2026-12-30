@@ -1,7 +1,7 @@
 //! The request bodies and approval summaries of this part, built from what the tools read first. Pure functions,
 //! so the tests can check every body and every line without e-Boekhouden.
 
-use super::super::{email, message_lines};
+use super::super::{DID, email, message_lines, said_of, some_was_done, some_went_wrong};
 use crate::approvals::line;
 use crate::sepa::{Payment, iban_schoon};
 use crate::words::{Said, Words, figures, theirs, theirs_or};
@@ -26,6 +26,27 @@ pub(super) struct WasGelezen<'a> {
 }
 
 const GEEN_UITLEG: &str = "e-Boekhouden heeft geen herinnering verstuurd en gaf geen uitleg";
+
+const TEGENSTRIJDIG: &str =
+    "e-Boekhouden sprak zichzelf tegen over hoeveel herinneringen er zijn verstuurd";
+
+/// Whether what e-Boekhouden counts of reminders does not agree with itself: then none of it says who got one, and not that nobody did.
+fn tegenstrijdig(answer: &Value) -> bool {
+    let Some(sent) = said_of(answer, "sendEmails") else {
+        // It does not say how many went, and that is not known already.
+        return false;
+    };
+    let others = DID.iter().filter(|name| **name != "sendEmails");
+    let another = others
+        .filter_map(|name| said_of(answer, name))
+        .any(|other| other != sent);
+    let against = match sent.as_u64() {
+        Some(0) => some_was_done(answer),
+        _ => some_went_wrong(answer),
+    };
+    let without = said_of(answer, "noEmail").is_some_and(|said| said.as_u64().is_none());
+    another || without || against
+}
 
 /// What e-Boekhouden said of a group of reminders that it took.
 #[derive(Clone, Copy, Debug)]
@@ -61,6 +82,9 @@ impl Groep {
     /// (`true`).
     pub fn van(answer: &Value, om: Om) -> Result<Groep, (String, bool)> {
         let many = om.relaties;
+        if tegenstrijdig(answer) {
+            return Err((TEGENSTRIJDIG.to_owned(), false));
+        }
         let count = |key: &str| field(answer, key).and_then(Value::as_u64);
         let zonder = count("noEmail").unwrap_or(0);
         match count("sendEmails") {
@@ -789,44 +813,56 @@ pub(super) fn afboeken(
     })
 }
 
+/// How many of the invoices that were asked these are. One that is named twice is one, unless two of that number were asked: two relaties can have the same.
+fn hoeveel(genoemd: &[String], gevraagd: &[Post]) -> usize {
+    let same = |all: &[String], one: &str| all.iter().filter(|n| same_invoice(n, one)).count();
+    let first = |at: &usize| same(&genoemd[..*at], &genoemd[*at]) == 0;
+    let many = |at: usize| {
+        let asked = gevraagd.iter().map(|post| post.factuur.trim());
+        let asked = asked.filter(|one| same_invoice(one, &genoemd[at])).count();
+        same(genoemd, &genoemd[at]).min(asked.max(1))
+    };
+    (0..genoemd.len()).filter(first).map(many).sum()
+}
+
 /// What e-Boekhouden answered on `openpost/wegboeken`: `Ok` with the result for the AI client when at least one
-/// post was written off or the answer does not say it, `Err` when none was.
-pub(super) fn afgeboekt(answer: &Value) -> Result<Value, String> {
-    let gelukt = answer
-        .get("successIds")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let fouten: Vec<String> = answer
-        .get("errorIds")
-        .and_then(Value::as_array)
-        .map(|errors| {
-            errors
-                .iter()
-                .map(|e| {
-                    ours!(
-                        "factuur {}: {}",
-                        theirs(text(e, "factuur")),
-                        theirs(text(e, "errorMessage"))
-                    )
-                    .to_string()
-                })
-                .collect()
+/// post was written off or the answer does not say it, `Err` when none was. It is known only when it says one thing of each that was asked.
+pub(super) fn afgeboekt(answer: &Value, gevraagd: &[Post]) -> Result<Value, String> {
+    let list = |name: &str| said_of(answer, name).and_then(Value::as_array);
+    let gelukt = list("successIds").cloned().unwrap_or_default();
+    let mislukt = list("errorIds").cloned().unwrap_or_default();
+    let fouten: Vec<String> = mislukt
+        .iter()
+        .map(|e| {
+            let (factuur, why) = (text(e, "factuur"), text(e, "errorMessage"));
+            ours!("factuur {}: {}", theirs(factuur), theirs(why)).to_string()
         })
-        .unwrap_or_default();
-    if gelukt.is_empty() && !fouten.is_empty() {
+        .collect();
+    let named = |one: &Value| match one {
+        Value::String(one) => one.trim().to_owned(),
+        other => other.to_string(),
+    };
+    let wel: Vec<String> = gelukt.iter().map(named).collect();
+    let niet: Vec<String> = mislukt.iter().map(|e| text(e, "factuur")).collect();
+    let (aantal_wel, aantal_niet) = (hoeveel(&wel, gevraagd), hoeveel(&niet, gevraagd));
+    // One that is in both is there once too often.
+    let all = [wel, niet].concat();
+    let known =
+        aantal_wel + aantal_niet == gevraagd.len() && hoeveel(&all, gevraagd) == gevraagd.len();
+    if gelukt.is_empty() && known {
         return Err(format!(
             "e-Boekhouden heeft niets afgeboekt: {}",
             fouten.join("; ")
         ));
     }
-    if gelukt.is_empty() {
-        return Ok(json!({
-            "uitkomst": "onbekend",
-            "voor_de_gebruiker": "Of er iets is afgeboekt, is niet zeker. Kijk bij de open posten of de facturen er nog staan voordat je het opnieuw laat proberen.",
-        }));
+    let mut done = json!({"afgeboekt": gelukt, "fouten": fouten});
+    if !known {
+        done["uitkomst"] = json!("onbekend");
+        done["voor_de_gebruiker"] = json!(
+            "Welke facturen zijn afgeboekt, is niet zeker. Kijk bij de open posten welke er nog staan voordat je het opnieuw laat proberen."
+        );
     }
-    Ok(json!({"afgeboekt": gelukt, "fouten": fouten}))
+    Ok(done)
 }
 
 /// `POST openpost/verrekenen`, as e-Boekhouden's open posten list sends it for "De geselecteerde facturen met
@@ -1338,10 +1374,11 @@ pub(super) fn naar_ing(
 /// it comes back as an unknown outcome with the advice to look at the history first, never as a plain error
 /// that invites sending the same reminder again.
 pub(super) fn verzonden(answer: &Value) -> Result<Value, String> {
+    let sent = field(answer, "sendEmails").filter(|_| !tegenstrijdig(answer));
     let zonder = field(answer, "noEmail")
         .and_then(Value::as_u64)
         .unwrap_or(0);
-    match field(answer, "sendEmails").map(Value::as_u64) {
+    match sent.map(Value::as_u64) {
         Some(Some(0)) => Err(if zonder > 0 {
             format!(
                 "e-Boekhouden heeft geen herinnering verstuurd: het meldt er {zonder} zonder e-mailadres"
@@ -1357,7 +1394,7 @@ pub(super) fn verzonden(answer: &Value) -> Result<Value, String> {
         _ => Ok(json!({
             "uitkomst": "onbekend",
             "antwoord_van_e_boekhouden": answer,
-            "let_op": "e-Boekhouden nam de opdracht aan maar zei niet hoeveel herinneringen er zijn verstuurd. Er kan dus al e-mail zijn verstuurd. Probeer het niet opnieuw voordat de historie (aanmaning_historie per factuur) is bekeken, en vertel de gebruiker dat de uitkomst onbekend is.",
+            "let_op": "e-Boekhouden nam de opdracht aan maar zei niet duidelijk hoeveel herinneringen er zijn verstuurd. Er kan dus al e-mail zijn verstuurd. Probeer het niet opnieuw voordat de historie (aanmaning_historie per factuur) is bekeken, en vertel de gebruiker dat de uitkomst onbekend is.",
             "voor_de_gebruiker": "Of de herinneringen zijn verstuurd, is niet zeker. Kijk in de historie van de facturen bij de open posten voordat je het opnieuw laat proberen.",
         })),
     }

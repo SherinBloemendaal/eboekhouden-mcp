@@ -1665,3 +1665,140 @@ async fn one_that_an_older_version_cleared_is_known_by_its_invoice() {
     let line = first_line(&again, of(2)).await;
     assert!(!line.contains("Let op"), "{line}");
 }
+
+/// A long request is kept with its first posts alone. Whoever stands after those in one of 0.17.0 got a reminder as well, for that invoice and for another one.
+#[tokio::test]
+async fn a_request_that_was_cut_short_hides_nobody() {
+    let (fake, call) = twelve().await;
+    let mut posts = fake.answers.lock().unwrap()[POSTS].clone();
+    let mut other = posts["data"][8].clone();
+    other[0] = json!("F099");
+    posts["data"].as_array_mut().unwrap().push(other);
+    fake.answer(POSTS, posts);
+    let went = fake.talk().await.call(REMINDER, call.clone()).await.id();
+    assert!(fake.state.approvals.decide(went, true, now_ms()));
+    assert_eq!(fake.ended(went).await.status, Status::Done);
+    fake.state.approvals.save().unwrap();
+    let dir = super::disk::copied(&fake.dir);
+    super::folder::changed_history(&dir, |history| {
+        let record = &mut history["records"][0];
+        as_of_0_17(&mut record["known"]);
+        let posts = record["body"]["OpenPosten"].as_array_mut().unwrap();
+        posts.truncate(2);
+        posts.push(json!("… nog 10 items"));
+    });
+    let again = fake.started_from(dir).await;
+    let of = |n: usize| call["posten"][n - 1].clone();
+    let other = json!({"factuur": "F099", "relatie_id": 109});
+    for (post, name) in [
+        (of(1), "«Klant 1» (factuur «F001»)"),
+        (of(9), "«Klant 9» (factuur «F009»)"),
+        (of(12), "«Klant 12» (factuur «F012»)"),
+        (other, "«Klant 9» (factuur «F009»)"),
+    ] {
+        let line = first_line(&again, json!([post])).await;
+        assert!(line.contains("Let op") && line.contains(name), "{line}");
+    }
+    let line = first_line(&again, call["posten"].clone()).await;
+    assert_eq!(line.matches("(factuur ").count(), 12, "each once: {line}");
+}
+
+/// The same of one that waits: its own request is whole, whatever its record has.
+#[tokio::test]
+async fn one_that_waits_with_a_request_cut_short_hears_of_everybody() {
+    let (fake, call) = twelve().await;
+    let waits = fake.talk().await.call(REMINDER, call.clone()).await.id();
+    let dir = super::disk::copied(&fake.dir);
+    super::disk::rewritten(&dir, waits, 1, |kept| {
+        as_of_0_17(&mut kept["detail"]["known"]);
+        let posts = kept["detail"]["body"]["OpenPosten"].as_array_mut().unwrap();
+        posts.truncate(2);
+        posts.push(json!("… nog 10 items"));
+    });
+    let again = fake.started_from(dir).await;
+    again.answer(
+        "POST OpenPost/aanmaning",
+        json!({"sendEmails": 1, "noEmail": 0}),
+    );
+    let one = json!({"posten": [call["posten"][8]]});
+    let next = again.talk().await.call(REMINDER, one).await.id();
+    assert!(again.state.approvals.decide(next, true, now_ms()));
+    again.ended(next).await;
+    let one = again.state.approvals.get(waits).unwrap().record.proposal;
+    assert_eq!(one.revision, 2);
+    let line = one.lines[0].value.to_string();
+    assert!(line.contains("«Klant 9» (factuur «F009»)"), "{line}");
+}
+
+/// Counts that do not agree with each other say nothing of who got one: it is not known, and each of them is named the next time. Whoever was not tried is not.
+#[tokio::test]
+async fn counts_that_do_not_agree_are_not_known() {
+    for odd in [
+        json!({"sendEmails": 0, "noEmail": 0, "sendCount": 1}),
+        json!({"sendEmails": 0, "noEmail": 5, "sendCount": 1}),
+        json!({"sendEmails": 0, "noEmail": 5, "SuccessCount": 2}),
+        json!({"sendEmails": 0, "noEmail": 5, "successIds": [1]}),
+        json!({"sendEmails": 5, "noEmail": 0, "sendCount": 3}),
+        json!({"sendEmails": 5, "noEmail": 0, "sendCount": 0}),
+        json!({"sendEmails": 5, "noEmail": 0, "errorCount": 2}),
+        json!({"sendEmails": 5, "noEmail": 0, "errorMessage": "SMTP"}),
+        json!({"sendEmails": 5, "noEmail": "geen"}),
+    ] {
+        for many in [5, 12] {
+            let (fake, mut call) = twelve().await;
+            call["posten"] = json!(call["posten"].as_array().unwrap()[..many].to_vec());
+            fake.answer("POST OpenPost/aanmaning", odd.clone());
+            let id = fake.talk().await.call(REMINDER, call.clone()).await.id();
+            assert!(fake.state.approvals.decide(id, true, now_ms()));
+            let ended = fake.ended(id).await;
+            assert_eq!(ended.status, Status::Unknown, "{many} {odd}: {ended:?}");
+            assert_eq!(went_to(&fake).len(), 1, "it goes no further");
+            let told = format!("{:?} {:?}", ended.note, ended.error);
+            assert!(!told.contains("niet verstuurd"), "{odd}: {told}");
+            let of = |n: usize| json!([call["posten"][n - 1]]);
+            for (n, told) in [(1, true), (5, true), (6, false), (12, false)] {
+                if n <= many {
+                    let line = first_line(&fake, of(n)).await;
+                    assert_eq!(line.contains("Let op"), told, "{many} {odd} {n}: {line}");
+                }
+            }
+        }
+    }
+}
+
+/// The same of a mail with an invoice, one and several: what it says of itself decides whether it went, did not, or nobody knows.
+#[tokio::test]
+async fn a_mail_whose_answer_does_not_agree_is_not_known() {
+    for (said, ends) in [
+        (json!({"sendCount": 1, "errorCount": 0}), Status::Done),
+        (
+            json!({"sendCount": 0, "errorCount": 1, "errorMessage": "SMTP"}),
+            Status::Failed,
+        ),
+        (json!({"sendCount": 0, "errorCount": 0}), Status::Failed),
+        (json!(false), Status::Failed),
+        (json!({"errorCount": "1"}), Status::Failed),
+        (json!({"sendCount": 1, "errorCount": 1}), Status::Unknown),
+        (json!({"sendCount": 0, "sendEmails": 1}), Status::Unknown),
+        (json!({"sendCount": "1", "errorCount": 0}), Status::Unknown),
+        (
+            json!({"SendCount": 1, "ErrorMessage": "SMTP"}),
+            Status::Unknown,
+        ),
+    ] {
+        for bulk_mail in [false, true] {
+            let fake = Fake::new(Rights::ASK).await.serve(false).await;
+            let (tool, call) = match bulk_mail {
+                true => {
+                    two_invoices(&fake);
+                    ("facturen_mailen", bulk())
+                }
+                false => ("factuur_mailen", mail()),
+            };
+            fake.answer("POST factuur/mail", said.clone());
+            let id = fake.talk().await.call(tool, call).await.id();
+            assert!(fake.state.approvals.decide(id, true, now_ms()));
+            assert_eq!(fake.ended(id).await.status, ends, "{tool} {said}");
+        }
+    }
+}

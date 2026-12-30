@@ -733,7 +733,7 @@ impl EbMcp {
             let built = afboeken(kant, &posten, &tegenrekening, datum, &omschrijving, args.bedrag)?;
             this.approve(&run, TOOL, &built, true).await?;
             let answer = this.change(&run, "POST", "openpost/wegboeken", Some(&built.body)).await?;
-            afgeboekt(&answer).map_err(|why| run.said_no(&answer, why))
+            afgeboekt(&answer, &posten).map_err(|why| run.said_no(&answer, why))
         })
         .await
     }

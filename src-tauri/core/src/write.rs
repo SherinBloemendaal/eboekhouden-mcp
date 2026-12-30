@@ -3247,27 +3247,36 @@ pub fn factuur_klaar(factuur: &Value) -> Option<Line> {
 /// What `factuur/bulkverwerk` answered for one invoice: `{verwerkt, errors, invoicesWithDivergentGbid}`. An error when it was not
 /// processed, and `false` when the answer does not say it.
 pub fn factuur_verwerkt(answer: &Value, nummer: &str) -> Result<bool, String> {
-    if answer
-        .get("invoicesWithDivergentGbid")
-        .and_then(Value::as_u64)
-        .unwrap_or(0)
-        > 0
-    {
+    let said = |name: &str| answer.get(name).filter(|said| !said.is_null());
+    let done = said("verwerkt").is_some_and(|many| many.as_u64() != Some(0));
+    // Its reason says that nothing was done, and that is not so then.
+    let odd = || {
+        let nummer = theirs(nummer);
+        format!(
+            "e-Boekhouden sprak zichzelf tegen over factuur {nummer}: het meldt haar als verwerkt, en ook dat het niet lukte"
+        )
+    };
+    // A count that cannot be read is no nought.
+    if said("invoicesWithDivergentGbid").is_some_and(|many| many.as_u64() != Some(0)) {
+        if done {
+            return Err(odd());
+        }
         return Err(format!(
             "e-Boekhouden meldt dat er voor factuur {nummer} al een mutatie bestaat die door het verwerken zou wijzigen. EB MCP heeft dat niet bevestigd, dus er is niets verwerkt. Bekijk die mutatie eerst (mutaties met factuur {nummer}); verwerken kan dan in e-Boekhouden zelf, bij Facturen.",
             nummer = theirs(nummer)
         ));
     }
-    let errors: Vec<Words> = answer
-        .get("errors")
-        .and_then(Value::as_array)
-        .map(|errors| {
-            errors
-                .iter()
-                .map(|e| theirs(e.as_str().map_or_else(|| e.to_string(), str::to_owned)))
-                .collect()
-        })
-        .unwrap_or_default();
+    let errors: Vec<&Value> = match said("errors") {
+        Some(Value::Array(all)) => all.iter().collect(),
+        one => one.filter(|said| *said != "").into_iter().collect(),
+    };
+    let errors: Vec<Words> = errors
+        .into_iter()
+        .map(|e| theirs(e.as_str().map_or_else(|| e.to_string(), str::to_owned)))
+        .collect();
+    if !errors.is_empty() && done {
+        return Err(odd());
+    }
     if !errors.is_empty() {
         return Err(format!(
             "e-Boekhouden heeft factuur {nummer} niet verwerkt: {}",
@@ -5024,6 +5033,14 @@ mod tests {
             refused,
             "e-Boekhouden heeft factuur «F01237» niet verwerkt: «Factuur F01237: de periode is afgesloten»"
         );
+        // What is said in another shape is said all the same.
+        for odd in [
+            json!({"verwerkt": 1, "errors": "de periode is afgesloten"}),
+            json!({"verwerkt": 1, "invoicesWithDivergentGbid": "1"}),
+        ] {
+            let said = factuur_verwerkt(&odd, "F01237").unwrap_err();
+            assert!(said.contains("sprak zichzelf tegen"), "{odd}: {said}");
+        }
         for vague in [json!({"verwerkt": 0}), json!(null), json!({"verwerkt": 2})] {
             assert_eq!(factuur_verwerkt(&vague, "F01237"), Ok(false), "{vague}");
         }

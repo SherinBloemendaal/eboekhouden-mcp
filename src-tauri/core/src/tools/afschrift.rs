@@ -292,6 +292,15 @@ fn outcome(statement: &Statement, sent: usize, done: &Value, rules: Result<&Valu
             "Er gingen {sent} regels heen en e-Boekhouden meldt er {created} ingelezen en {double} dubbel: kijk bij bankregels wat er staat."
         ));
     }
+    // How many came in is known only when it says so, and names as many.
+    let named = done.get("createdImports").and_then(Value::as_array);
+    let says = done.get("aangemaakt").and_then(Value::as_u64);
+    if says.is_none_or(|says| says != named.map_or(0, |all| all.len() as u64)) {
+        answer["uitkomst"] = json!("onbekend");
+        answer["voor_de_gebruiker"] = json!(
+            "Hoeveel regels zijn ingelezen, is niet zeker. Kijk bij de onverwerkte bankregels voordat je het bestand opnieuw laat inlezen."
+        );
+    }
     if !notes.is_empty() {
         answer["let_op"] = json!(notes.join(" "));
     }
@@ -786,6 +795,14 @@ mod tests {
             note.contains("Er gingen 3 regels heen") && note.contains("Bij 1 regel mislukte"),
             "{note}"
         );
+        for odd in [
+            json!({}),
+            json!({"aangemaakt": 0, "dubbel": 3, "createdImports": [5]}),
+            json!({"aangemaakt": 3, "createdImports": []}),
+        ] {
+            let said = outcome(&statement, 3, &odd, Ok(&json!({})));
+            assert_eq!(said["uitkomst"], "onbekend", "{odd}");
+        }
         // Not an answer of this tool: no note.
         assert_eq!(missed(&json!({"let_op": "iets anders"})), None);
     }

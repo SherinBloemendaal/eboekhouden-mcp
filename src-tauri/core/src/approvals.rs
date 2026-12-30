@@ -485,6 +485,13 @@ impl Concern {
         [part, whole]
     }
 
+    /// "F001" of "factuur F001 van Klant 1", as 0.17.0 called a reminder, when it is one to a relatie of this name.
+    fn invoice_of(&self, relatie: &str) -> Option<&str> {
+        let whole = self.lately && self.part_of.is_none() && !relatie.is_empty();
+        let rest = self.name.strip_prefix("factuur ").filter(|_| whole)?;
+        rest.strip_suffix(relatie)?.strip_suffix(" van ")
+    }
+
     /// The same from the request, for one of an older version, that knew each by its invoice alone. `said`: what it is known by, for the names.
     fn of_reminders(account_id: Uuid, body: &Value, said: &[Self]) -> Vec<Self> {
         let posten = body["OpenPosten"].as_array().into_iter().flatten();
@@ -676,19 +683,23 @@ impl Known {
             all.filter(|one| one.lately && one.part_of.is_none())
         };
         // Whether that is a reminder of an invoice of this relatie, by what it says itself or by what is known of that invoice here.
-        let is_of = |theirs: &Concern, relatie: &str| {
+        // One of 0.17.0 that has neither says the name of its relatie at least, and too many warnings are better than none.
+        let is_of = |theirs: &Concern, relatie: &Concern| {
             let here = || self.concerns.iter().find(|one| one.key == theirs.key);
             let part_of = theirs.part_of.as_deref();
-            part_of.or_else(|| here()?.part_of.as_deref()) == Some(relatie)
+            match part_of.or_else(|| here()?.part_of.as_deref()) {
+                Some(whole) => whole == relatie.key,
+                None => theirs.invoice_of(&relatie.name).is_some(),
+            }
         };
-        let mut both: Vec<(&str, &str)> = Vec::new();
+        let mut both: Vec<&Concern> = Vec::new();
         for one in relaties(self) {
-            let there = both.iter().any(|(key, _)| *key == one.key);
+            let there = both.iter().any(|other| other.key == one.key);
             // One of 0.17.0 that was cleared there is known by its invoices alone.
             let of_it = || relaties(other).any(|theirs| theirs.key == one.key);
-            let by_invoice = || other.concerns.iter().any(|theirs| is_of(theirs, &one.key));
+            let by_invoice = || other.concerns.iter().any(|theirs| is_of(theirs, one));
             if !there && (of_it() || by_invoice()) {
-                both.push((&one.key, &one.name));
+                both.push(one);
             }
         }
         let named = |one: &'a Concern| {
@@ -697,13 +708,13 @@ impl Known {
             let names = [Some(one), here].into_iter().flatten();
             names.map(|c| c.name.as_str()).find(|name| !name.is_empty())
         };
-        let invoices = |key: &str| {
+        let invoices = |relatie: &Concern| {
             let all = other.concerns.iter();
-            all.filter(|one| is_of(one, key))
-                .filter_map(named)
+            all.filter(|one| is_of(one, relatie))
+                .filter_map(|one| one.invoice_of(&relatie.name).or_else(|| named(one)))
                 .collect()
         };
-        let with = |(key, name): (&str, &'a str)| (name, invoices(key));
+        let with = |relatie: &'a Concern| (relatie.name.as_str(), invoices(relatie));
         both.into_iter().map(with).collect()
     }
 
@@ -1214,16 +1225,17 @@ impl Detail {
         let (proposal, said) = (&self.record.proposal, &self.known.concerns);
         if proposal.tool == REMINDS && !said.iter().any(|one| one.lately) {
             let these = Concern::of_reminders(proposal.account_id, body, said);
-            // In the place of those: each invoice has the same key, and only one of the two would be told.
-            if !these.is_empty() {
-                self.known.concerns = these;
-            } else {
-                // It was cleared, and has no request any more. It is a reminder all the same, so it stays its week.
-                self.known
-                    .concerns
-                    .iter_mut()
-                    .for_each(|one| one.lately = true);
-            }
+            // In the place of those: each invoice has the same key, and only one of the two would be told. What the request does not have any more stays
+            // as it was, and is a reminder all the same: one that was cleared has no request left, and a very large one (`reqlog::shorten`) only its first fifty.
+            let left = said
+                .iter()
+                .filter(|one| !these.iter().any(|new| new.key == one.key));
+            let left = left.map(|one| Concern {
+                lately: true,
+                ..one.clone()
+            });
+            let left: Vec<Concern> = left.collect();
+            self.known.concerns = [these, left].concat();
         }
     }
 
@@ -5363,6 +5375,12 @@ impl Approvals {
         let mut sent = kept.sent.and_then(Result::ok);
         let damaged = matches!(kept.waiting, Some(Err(_)));
         let mut found = kept.waiting.and_then(Result::ok);
+        if let Some(found) = &mut found
+            && let Some(again) = &found.saved.waiting
+        {
+            // Its own request, that is whole: the one of its record can be cut short.
+            found.saved.detail.know_whom_it_reminded(&again.shown.body);
+        }
         for detail in sent
             .iter_mut()
             .chain(found.as_mut().map(|f| &mut f.saved.detail))

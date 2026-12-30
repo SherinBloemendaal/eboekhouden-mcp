@@ -462,19 +462,49 @@ fn an_own_amount_stays_within_what_is_open_and_in_its_direction() {
 
 #[test]
 fn reads_what_was_written_off() {
+    let two = [post("F1", 812, 121.0), post("F2", 812, 121.0)];
     assert_eq!(
-        afgeboekt(&json!({"successIds": ["F1"], "errorIds": [{"factuur": "F2", "errorMessage": "Periode is afgesloten"}]})).unwrap(),
+        afgeboekt(&json!({"successIds": ["F1"], "errorIds": [{"factuur": "F2", "errorMessage": "Periode is afgesloten"}]}), &two).unwrap(),
         json!({"afgeboekt": ["F1"], "fouten": ["factuur «F2»: «Periode is afgesloten»"]})
     );
-    let none = afgeboekt(&json!({"successIds": [], "errorIds": [{"factuur": "F2", "errorMessage": "Periode is afgesloten"}]})).unwrap_err();
+    let none = afgeboekt(&json!({"successIds": [], "errorIds": [{"factuur": "F2", "errorMessage": "Periode is afgesloten"}]}), &two[1..]).unwrap_err();
     assert!(none.contains("niets afgeboekt") && none.contains("afgesloten"));
     for vague in [
         json!({}),
         json!(null),
         json!({"successIds": [], "errorIds": []}),
     ] {
-        assert_eq!(afgeboekt(&vague).unwrap()["uitkomst"], "onbekend");
+        assert_eq!(
+            afgeboekt(&vague, &two[..1]).unwrap()["uitkomst"],
+            "onbekend"
+        );
     }
+    // It has to say one thing of each of them. Of the last one nothing is said, or two things.
+    let no = |of: &[&str]| -> Vec<Value> {
+        let no = |one: &&str| json!({"factuur": one, "errorMessage": "Periode is afgesloten"});
+        of.iter().map(no).collect()
+    };
+    for (gelukt, mislukt, known) in [
+        (json!(["F1", "F2"]), no(&[]), true),
+        (json!([7001, 7002]), no(&[]), true),
+        (json!([7001]), no(&["F2"]), true),
+        (json!(["F1"]), no(&[]), false),
+        (json!([]), no(&["F1"]), false),
+        (json!([]), no(&["F1", "f1"]), false),
+        (json!(["F1", "F2"]), no(&["F1"]), false),
+        (json!(["F1"]), no(&["F1"]), false),
+        (json!(["F1", "F1"]), no(&[]), false),
+    ] {
+        let answer = json!({"successIds": gelukt, "errorIds": mislukt});
+        let said = afgeboekt(&answer, &two).unwrap();
+        assert_eq!(said.get("uitkomst").is_none(), known, "{answer}: {said}");
+    }
+    // Two relaties can have the same number, and then it is named twice.
+    let same = [post("F1", 812, 121.0), post("F1", 900, 121.0)];
+    let none = json!({"successIds": [], "errorIds": no(&["F1", "F1"])});
+    assert!(afgeboekt(&none, &same).is_err());
+    let one = json!({"successIds": [], "errorIds": no(&["F1"])});
+    assert_eq!(afgeboekt(&one, &same).unwrap()["uitkomst"], "onbekend");
 }
 
 #[test]
