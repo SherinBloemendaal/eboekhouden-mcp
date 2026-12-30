@@ -274,7 +274,7 @@ jobs:
         with:
           name: eb-mcp-macos-universal
           path: dist/*
-          retention-days: 2
+          retention-days: 1
           if-no-files-found: error
 
   # eb-mcp-server, the server without windows (src-tauri/core/src/server.rs), as a program to run without Docker:
@@ -476,7 +476,7 @@ jobs:
         with:
           name: eb-mcp-server-${{ matrix.name }}
           path: dist/*
-          retention-days: 2
+          retention-days: 1
           if-no-files-found: error
 
   release:
