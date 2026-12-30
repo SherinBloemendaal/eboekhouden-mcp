@@ -106,8 +106,17 @@ pub fn too_long(tool: &str) -> String {
 }
 
 /// The questions for a proposal as it is now, in their order, with how often it was put before. The yes to the last one, after a yes to each before it, is the
-/// yes to the proposal. `None` when it does not fit.
+/// yes to the proposal. `None` when it does not fit. That it can be answered in Gideon as well stands in it when that takes no question more: it says nothing of the change.
 pub fn parts(proposal: &Proposal, put: Put, now: u64) -> Option<Vec<String>> {
+    let of = |gideon| parts_of(proposal, Put { gideon, ..put }, now);
+    let without = of(false)?;
+    // It costs him no extra question.
+    let with = put.gideon.then(|| of(true)).flatten();
+    let with = with.filter(|with| with.len() == without.len());
+    Some(with.unwrap_or(without))
+}
+
+fn parts_of(proposal: &Proposal, put: Put, now: u64) -> Option<Vec<String>> {
     let mut whole = Vec::new();
     let title = ours!("Met ja: {}", proposal.title);
     let mut top = rows_of(&bounded(&title, "Wijziging", true, &mut whole));
@@ -151,6 +160,11 @@ pub fn parts(proposal: &Proposal, put: Put, now: u64) -> Option<Vec<String>> {
             moment(proposal.asked_at),
             readable::ago(proposal.asked_at, now)
         )));
+    }
+    if put.gideon {
+        top.extend(rows_of(
+            "Je kunt dit ook in Gideon goedkeuren, op je telefoon",
+        ));
     }
     let (warnings, others): (Vec<&Line>, Vec<&Line>) =
         rest.into_iter().partition(|line| warns(line));
@@ -220,6 +234,7 @@ pub fn fits(title: &Words, account: &str, others: &[Line], lines: &[Line]) -> bo
     let put = Put {
         times: 1000,
         elsewhere: true,
+        gideon: false,
     };
     parts(&proposal, put, 7 * 24 * 60 * 60 * 1000).is_some()
 }
@@ -625,6 +640,34 @@ mod tests {
         ours.collect()
     }
 
+    /// That he can answer in Gideon as well stands in a question where it fits, and never makes one more of them.
+    #[test]
+    fn gideon_is_named_where_it_costs_no_question() {
+        const SAYS: &str = "▸ Je kunt dit ook in Gideon goedkeuren";
+        let of = |length: usize, gideon| {
+            let one = proposal(vec![line("Tekst", theirs("woord ".repeat(length)))]);
+            let put = Put {
+                gideon,
+                ..Put::default()
+            };
+            super::parts(&one, put, 1).unwrap()
+        };
+        assert!(of(3, true)[0].contains(SAYS) && !of(3, false)[0].contains(SAYS));
+        let (mut named, mut left_out) = (0, 0);
+        for length in 300..460 {
+            let (with, without) = (of(length, true), of(length, false));
+            assert_eq!(with.len(), without.len(), "{length}");
+            match with[0].contains(SAYS) {
+                true => named += 1,
+                false => {
+                    left_out += 1;
+                    assert_eq!(with, without, "{length}");
+                }
+            }
+        }
+        assert!(named > 0 && left_out > 0, "{named} {left_out}");
+    }
+
     #[test]
     fn what_fits_is_one_question() {
         let lines = vec![
@@ -898,7 +941,16 @@ mod tests {
         let short = proposal(vec![line("Aan", theirs("info@deeik.example"))]);
         let long = proposal(vec![line("Bericht", theirs("woord ".repeat(900)))]);
         let of = |proposal: &Proposal, times, elsewhere| {
-            super::parts(proposal, Put { times, elsewhere }, 1).unwrap()
+            super::parts(
+                proposal,
+                Put {
+                    times,
+                    elsewhere,
+                    gideon: false,
+                },
+                1,
+            )
+            .unwrap()
         };
         for proposal in [&short, &long] {
             for part in of(proposal, 1, false) {

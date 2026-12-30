@@ -253,10 +253,11 @@ begins, and for a booking in the step in which its first request leaves. Set bac
 **`right`**, a pull request of its own: one company, and for each kind that goes up `from` and `to`, for all of them or for none. It counts only when each level is still `from`. `send` and `heavy` never above `asks`, as everywhere. **`mark` is over how often agents were given less in that
 company**, also when a level was only said once more: when the owner takes a right back, a yes to give more that is still on its way is worth nothing. So each lowering puts another word there (`Account::less`), in the file with the rights, under the lock of step C, whatever way it came: the window, `account rights` or Gideon.
 
-**The stop.** `POST /stop` throws every ticket away, and from then on nothing leaves by any way: no yes in a question or in the chat, and no change without a yes. It is on the disk before it is answered, and is asked once more right before each request, not only the first: of twenty mails the second one does not go either, also when the stop was lifted before its turn. Only `resume` undoes it, or
-`eb-mcp-server resume` when it cannot be read.
+**The stop.** `POST /stop?only=on` is taken only while a yes is, by either switch of step E: where nobody can say yes, nobody could end it in Gideon. Else it is 403 `confirm_off`, with nothing written and no ticket gone. `/stop` without it is the same; the word is there so that a server of before, that stopped whatever its switch said, refuses the call. Another
+value, the name twice or another name is 400, before anything is looked at. The switch is looked at under the lock in which the stop is written, and `yes off` takes that lock as well, so the two never cross (`Yeses::stop_while_on`). The status says `"stops": "only_on"` always: what this version can. It throws every ticket away, and from then on nothing leaves by any way: no yes in a question or in the chat, and no change without a yes. It is on the disk before it is answered, and is asked once more right before each request, not only the first: of twenty mails the second one does not go either, also when the stop was lifted before its turn. Only `resume` undoes it, or
+`eb-mcp-server resume` when it cannot be read, or when the switch went off meanwhile: the stop stays then, and what an agent hears of it names that command.
 
-**Off** means: no setting and no file of this server turns it on. `prepare` works, `confirm` says `confirm_off` before it looks at anything, and a test holds that. What turns it on is step E.
+**Off** means: `prepare` works, `confirm` says `confirm_off` before it looks at anything, and a test holds that. What turns it on are the two switches of step E: `--owner-approval`, that no setting and no file of this server is, and `yes on`, for a few actions.
 
 ## Step E: the switch, and its ground
 
@@ -275,12 +276,24 @@ company**, also when a level was only said once more: when the owner takes a rig
 
 It is built and stays off ("As which user it runs" above says why).
 
+### Beside the question in the chat
+
+`eb-mcp-server yes on` is the other switch, decided 29 December 2026: the server keeps running as the user of the agents, the question in the chat stays, and a yes in Gideon is a second way. **The first of the two counts.**
+
+- **It is for `booking`, `test` and `resume`** (`owner/switch.rs`, `BOOKINGS`; `yes.json` in the data folder), and `Yeses::checker_of` is the one place that chooses, as for step F. `right` is not in it, so `confirm` of that stays `confirm_off`. It is no `--owner-approval`: `Yeses::alone` stays false, so nothing of the chat closes.
+- **One lock.** A yes takes the proposal out of what waits, whoever gives it (`Approvals::approve`). The second finds nothing: Gideon hears `changed`, and a client hears that the proposal has its yes, given in Gideon and when. That is no error, for an agent tries those again.
+- **The question that is open** hears of the yes at once (`Approvals::hears_a_yes`), before the change went out, and is taken back with `notifications/cancelled`. rmcp sends that over the stream that is of no one call, as a rule, and not over the one of the question. A client that has no such stream open sees the question go when the call ends. A yes in a window or in another conversation does the same.
+- **What the question says of it** ("Je kunt dit ook in Gideon goedkeuren, op je telefoon") stands in it only while a yes counts there and the socket is on (`AppState::also_in_gideon`), and only when it takes no question more.
+- **Too long for a question** is refused, as before, unless the yes is on: then it waits, for Gideon shows it whole. So the switch goes on only after the app on the phone draws a booking (`DRAWN` in gideon-app). This server cannot see whether it does.
+- **A yes that could not be carried out** (nobody signed in, a stop, over by then) says that: there was a yes, it is used up, and why nothing went. Never that nobody answered.
+- **Off counts at once**, also for a yes that is being checked at that moment: it is looked at once more when the program answered, and the ticket stays. One that was taken before goes on.
+
 ## Step F: taking a company away
 
 The form is `contract/manage` of gideon-app, form 1 of `books`: `POST /manage/prepare`, `/manage/confirm` and `/manage/less` (`owner/away.rs`). It is a yes as those of step D, with the same tickets and the same stop, and with two things of its own.
 
-- **A check and a switch apart** (`owner/manage.rs`, `yes::Apart`). `Yeses::checker_of` is the one place that says with what a yes to an action is checked: `manage_books` has its own, and every other action has the one of `--owner-approval`. So neither being on lets anything through of the other, and a
-  test tries each action against both. The switch is `manage.json` in the data folder, that `eb-mcp-server manage on` writes. It counts only while nobody but root can change `gideon-yes`. `GET /companies` says whether it is on, as `takes_away`.
+- **A check and a switch apart** (`owner/switch.rs`, `yes::Apart`). `Yeses::checker_of` is the one place that says with what a yes to an action is checked: `manage_books` has its own, and every other action has the one of `--owner-approval`, or of `yes on` where that is for it. So neither being on lets anything through of the other, and a
+  test tries each action against each of the three. The switch is `manage.json` in the data folder, that `eb-mcp-server manage on` writes. It counts only while nobody but root can change `gideon-yes`. `GET /companies` says whether it is on, as `takes_away`.
 - **What it is worth.** A program that runs as the user of the server can write that file, and the list of companies as well. So it adds no way for such a program, and guards nothing against one. It is there for a mistake, and for somebody at the page of Gideon without the password.
 
 **What was shown is what goes.** The statement says the company, how many proposals wait, each right that agents have and whether it is signed in. Its `mark` is over which proposals wait in which version, over the levels and how often one went down. At the yes all of it is made anew under the lock of the list and the lock of the

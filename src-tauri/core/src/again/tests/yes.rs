@@ -7,7 +7,7 @@ use super::*;
 use crate::yes::{Checker, LIFE};
 
 /// A checker that finds the signature "good" good, and gives another one this answer.
-fn checker(fake: &Fake, otherwise: &str) -> Checker {
+pub(super) fn checker(fake: &Fake, otherwise: &str) -> Checker {
     let program = fake.dir.join("gideon-yes");
     let text = format!(
         "#!/bin/sh\n[ \"$1\" = check ] || exit 3\nread -r all\ncase \"$all\" in\n*'\"signature\":\"good\"'*) echo '{{\"good\": true, \"device\": \"iPhone van Sherin\"}}' ;;\n*) {otherwise} ;;\nesac\n"
@@ -20,7 +20,7 @@ fn checker(fake: &Fake, otherwise: &str) -> Checker {
     }
 }
 
-const NO: &str = "echo '{\"good\": false, \"why\": \"signature\"}'";
+pub(super) const NO: &str = "echo '{\"good\": false, \"why\": \"signature\"}'";
 
 async fn on(fake: Fake) -> Open {
     let checker = checker(&fake, NO);
@@ -29,12 +29,12 @@ async fn on(fake: Fake) -> Open {
 }
 
 /// What the app gives back on a statement.
-fn given(statement: &Value, signature: &str) -> String {
+pub(super) fn given(statement: &Value, signature: &str) -> String {
     let ticket = &statement["ticket"];
     json!({"ticket": ticket, "device": "6c65dyz6h5etjc8v9ff1", "signature": signature}).to_string()
 }
 
-fn outcome(answer: &Answer) -> (Value, Value) {
+pub(super) fn outcome(answer: &Answer) -> (Value, Value) {
     let body = answer.json();
     assert_eq!(answer.status, 200, "{body}");
     (body["outcome"].clone(), body["why"].clone())
@@ -42,7 +42,7 @@ fn outcome(answer: &Answer) -> (Value, Value) {
 
 impl Open {
     /// The statement of a `prepare`, read.
-    async fn prepare(&self, path: &str, body: Value) -> Value {
+    pub(super) async fn prepare(&self, path: &str, body: Value) -> Value {
         let answer = self
             .give(&format!("{path}/prepare"), &body.to_string())
             .await;
@@ -51,13 +51,13 @@ impl Open {
         serde_json::from_str(body["statement"].as_str().unwrap()).unwrap()
     }
 
-    async fn confirm(&self, path: &str, statement: &Value) -> Answer {
+    pub(super) async fn confirm(&self, path: &str, statement: &Value) -> Answer {
         self.give(&format!("{path}/confirm"), &given(statement, "good"))
             .await
     }
 
     /// A statement for these proposals as they are now.
-    async fn ask(&self, ids: &[u64]) -> Value {
+    pub(super) async fn ask(&self, ids: &[u64]) -> Value {
         let mut proposals = Vec::new();
         for id in ids {
             let one = self.proposal(*id).await;
@@ -68,13 +68,13 @@ impl Open {
         self.prepare("/proposals", body).await
     }
 
-    async fn tries(&self) -> Vec<Value> {
+    pub(super) async fn tries(&self) -> Vec<Value> {
         let all = self.get("/proposals").await;
         all["last_tries"].as_array().unwrap().clone()
     }
 }
 
-fn test_draws() -> Value {
+pub(super) fn test_draws() -> Value {
     json!({"draws": ["books/test/1", "books/resume/1"]})
 }
 
@@ -95,7 +95,7 @@ async fn without_a_checker_there_is_no_yes() {
     let yes = open.get("/status").await["yes"].clone();
     assert_eq!(
         yes,
-        json!({"on": false, "stopped": false, "stopped_at": null})
+        json!({"on": false, "stopped": false, "stopped_at": null, "stops": "only_on"})
     );
     let statement = open.ask(&[first]).await;
     for path in ["/proposals", "/test", "/resume"] {
@@ -241,7 +241,7 @@ async fn a_yes_that_is_over_says_so_once() {
         let checker = checker(&fake, otherwise);
         let life = Duration::from_secs(life);
         fake.state
-            .open_yeses_for(&fake.dir, Some(checker), None, life);
+            .open_yeses_for(&fake.dir, Some(checker), Vec::new(), life);
         let open = Open::new(fake).await;
         let statement = open.ask(&[id]).await;
         tokio::time::sleep(Duration::from_millis(pause)).await;
@@ -560,7 +560,7 @@ async fn a_yes_that_is_over_does_not_leave() {
     let checker = checker(&fake, NO);
     let line = json!([[7, "2026-11-06T00:00:00", -2.0, "Parkeergarage", 11]]);
     fake.state
-        .open_yeses_for(&fake.dir, Some(checker), None, Duration::from_secs(2));
+        .open_yeses_for(&fake.dir, Some(checker), Vec::new(), Duration::from_secs(2));
     let open = Open::new(fake).await;
     let statement = open.ask(&[first]).await;
     open.fake.answer(
@@ -644,7 +644,7 @@ async fn a_stop_holds_for_everything_that_leaves() {
     );
     assert_eq!(
         open.get("/status").await["yes"],
-        json!({"on": true, "stopped": true, "stopped_at": at})
+        json!({"on": true, "stopped": true, "stopped_at": at, "stops": "only_on"})
     );
     // No yes is prepared or taken, but for the two that go through it.
     let one = open.proposal(first).await;
@@ -896,7 +896,7 @@ async fn at_its_turn_it_is_looked_at_once_more() {
         let checker = checker(&fake, NO);
         let life = Duration::from_secs(if stops { 60 } else { 2 });
         fake.state
-            .open_yeses_for(&fake.dir, Some(checker), None, life);
+            .open_yeses_for(&fake.dir, Some(checker), Vec::new(), life);
         let open = Open::new(fake).await;
         let statement = open.ask(&[first]).await;
         let state = Arc::downgrade(&open.fake.state);
@@ -986,7 +986,7 @@ async fn a_damaged_stop_is_for_the_administrator() {
     let yes = open.get("/status").await["yes"].clone();
     assert_eq!(
         yes,
-        json!({"on": true, "stopped": true, "stopped_at": null})
+        json!({"on": true, "stopped": true, "stopped_at": null, "stops": "only_on"})
     );
     let said = open
         .give("/resume/prepare", &test_draws().to_string())

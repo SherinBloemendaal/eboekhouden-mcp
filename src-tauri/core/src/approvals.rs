@@ -1864,6 +1864,8 @@ struct Questions {
     last: std::time::Instant,
     /// The same by the clock, for how long it is remembered.
     at: u64,
+    /// Both of the time before that one.
+    before: Option<(std::time::Instant, u64)>,
 }
 
 /// Of which kind a mutation is, from the request that books it.
@@ -2136,6 +2138,8 @@ struct Inner {
     yeses: u64,
     /// The calls that stay open for a proposal.
     listeners: BTreeMap<u64, Vec<oneshot::Sender<Told>>>,
+    /// The questions that are open for a proposal, and hear at once when it gets its yes another way.
+    asking: BTreeMap<u64, Vec<oneshot::Sender<()>>>,
     /// The numbers whose records were cleared: their files go once the history on the disk is without them (`save`).
     cleared: Vec<u64>,
     /// The looks the owner asked for that still go on (`look_only`).
@@ -2184,6 +2188,8 @@ pub struct Put {
     pub times: u32,
     /// It is known that the change was asked for in another conversation than this one.
     pub elsewhere: bool,
+    /// He can answer in Gideon as well.
+    pub gideon: bool,
 }
 
 /// A change that was on its way when EB MCP stopped: nobody knows whether it came through.
@@ -2442,6 +2448,7 @@ impl Default for Approvals {
                 running: BTreeMap::new(),
                 yeses: 0,
                 listeners: BTreeMap::new(),
+                asking: BTreeMap::new(),
                 cleared: Vec::new(),
                 looking: BTreeMap::new(),
                 questions: Vec::new(),
@@ -3804,12 +3811,14 @@ impl Approvals {
                 (Some(first), Some(now)) => first != now,
                 _ => false,
             },
+            gideon: false,
         };
         if rest.is_none() {
             let last = std::time::Instant::now();
             match here {
                 Some(here) => {
                     here.times = here.times.saturating_add(1);
+                    here.before = Some((here.last, here.at));
                     here.last = last;
                     here.at = now_ms();
                 }
@@ -3819,6 +3828,7 @@ impl Approvals {
                     times: 1,
                     last,
                     at: now_ms(),
+                    before: None,
                 }),
             }
         }
@@ -3827,6 +3837,26 @@ impl Approvals {
             self.forget(inner, id, Unkept::Disk);
         }
         rest.map_or(Ok(put), Err)
+    }
+
+    /// Its question was not put after all, for it is too long: it does not count as one that was, and rests nowhere.
+    pub fn question_not_put(&self, id: u64, conversation: Option<&str>) {
+        let mut inner = self.lock();
+        let inner = &mut *inner;
+        let Some(known) = inner.record_mut(id).map(|d| d.known.clone()) else {
+            return;
+        };
+        let here = |q: &Questions| q.known.is(&known) && q.conversation.as_deref() == conversation;
+        for questions in inner.questions.iter_mut().filter(|q| here(q)) {
+            questions.times = questions.times.saturating_sub(1);
+            if let Some(before) = questions.before.take() {
+                (questions.last, questions.at) = before;
+            }
+        }
+        inner.questions.retain(|q| !(here(q) && q.times == 0));
+        if let Some(waiting) = inner.pending.get_mut(&id) {
+            waiting.asked = waiting.asked.saturating_sub(1);
+        }
     }
 
     /// Its question was closed without a yes or a no in this conversation: from now on it rests there.
@@ -4095,6 +4125,7 @@ impl Approvals {
 
     /// Tells the calls that stay open for a proposal.
     fn tell(inner: &mut Inner, id: u64, told: &Told) {
+        inner.asking.remove(&id);
         for listener in inner.listeners.remove(&id).unwrap_or_default() {
             let _ = listener.send(told.clone());
         }
@@ -4109,6 +4140,21 @@ impl Approvals {
         let (sender, receiver) = oneshot::channel();
         inner.listeners.entry(id).or_default().push(sender);
         Some(receiver)
+    }
+
+    /// Hears that a proposal that waits got its yes, before anything comes of that. Nothing comes when it ends another way, or did not wait.
+    pub fn hears_a_yes(&self, id: u64) -> oneshot::Receiver<()> {
+        let mut inner = self.lock();
+        let (sender, receiver) = oneshot::channel();
+        if inner.running.contains_key(&id) {
+            // It has its yes by now.
+            let _ = sender.send(());
+        } else if inner.pending.contains_key(&id) {
+            let asking = inner.asking.entry(id).or_default();
+            asking.retain(|one| !one.is_closed());
+            asking.push(sender);
+        }
+        receiver
     }
 
     /// Ends a proposal without its change: one that waits, or one the runner found it may not send any more.
@@ -4247,6 +4293,9 @@ impl Approvals {
             waiting.seen = waiting.kept.shown.clone();
             waiting.answered = true;
             inner.running.insert(id, waiting);
+        }
+        for asking in inner.asking.remove(&id).unwrap_or_default() {
+            let _ = asking.send(());
         }
         // He answered, so what has to be asked after this is asked at once.
         if let Some(known) = inner.record_mut(id).map(|d| d.known.clone()) {
@@ -4714,6 +4763,11 @@ impl Approvals {
         if let Some(detail) = inner.record_mut(id) {
             let proposal = &mut detail.record.proposal;
             another = change(&mut waiting, proposal);
+            if had_yes && !another && !waiting.blocked {
+                // He said yes to what had become another. What he has to hear now is why that yes led to nothing.
+                let at = proposal.stopped.as_ref().map_or_else(now_ms, |one| one.at);
+                proposal.stopped = waiting.changed(at);
+            }
             let account = proposal.account_id;
             detail.known.concerns.extend(not_done);
             detail.known = std::mem::take(&mut detail.known).built(
@@ -7541,6 +7595,30 @@ mod tests {
         let detail = approvals.get(id).unwrap();
         assert_eq!(detail.record.status, Status::Waiting);
         assert_eq!(detail.known.concerns, all);
+    }
+
+    /// A question that was not put after all leaves the one before it as it was: how often, and since when it rests. In another conversation nothing changes.
+    #[tokio::test]
+    async fn a_question_that_was_not_put_counts_for_nothing() {
+        let (approvals, _work) = running();
+        let second = std::time::Duration::from_millis(400);
+        approvals.set_rest(second);
+        let account = Uuid::new_v4();
+        let technical = || Technical {
+            known: Known::asked(account, "Mail", &json!({"n": 1})),
+            ..technical()
+        };
+        let (one, _heard) = up(&approvals, ask(account, "Mail"), technical(), 1);
+        let put = |here: &str| approvals.put_question(one.id, Some(here));
+        assert_eq!(put("a").unwrap().times, 1);
+        assert_eq!(put("b").unwrap().times, 2);
+        assert!(put("a").is_err(), "it rests");
+        tokio::time::sleep(second * 5 / 4).await;
+        assert_eq!(put("a").unwrap().times, 3);
+        approvals.question_not_put(one.id, Some("a"));
+        // As it was: it rested long enough, and is the third time again.
+        assert_eq!(put("a").unwrap().times, 3);
+        assert!(put("a").is_err(), "and that one rests");
     }
 
     /// Asking and taking back, over and over, pushes nothing out that was carried out.

@@ -134,6 +134,7 @@ impl Ways {
         let most = Put {
             times: u32::MAX,
             elsewhere: true,
+            gideon: false,
         };
         let fits = || crate::question::parts(proposal, most, self.now).is_some();
         let client = self.client.covers(proposal.danger) && fits();
@@ -167,6 +168,10 @@ pub fn proposal(state: &AppState, ways: &Ways, whole: &Whole) -> Value {
     let record = &whole.record;
     all["ended_at"] = json!(whole.ended_at.map(moment));
     all["said"] = json!(said(record));
+    // As e-Boekhouden calls it, beside the name in EB MCP. Null before the first sign-in. It is not in what is shown and held against.
+    let account = state.accounts.get(record.proposal.account_id);
+    let administration = account.and_then(|account| account.administration);
+    all["company"]["administration"] = json!(administration.as_deref().map(readable::one_line));
     all["settled_at"] = json!(record.settled_at.map(moment));
     all
 }

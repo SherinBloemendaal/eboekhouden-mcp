@@ -121,8 +121,13 @@ pub(super) fn same_shape(ours: &Value, theirs: &Value, at: &str) {
         (Value::Object(a), Value::Object(b)) => {
             let names =
                 |map: &serde_json::Map<String, Value>| map.keys().cloned().collect::<Vec<_>>();
-            assert_eq!(names(a), names(b), "{at}");
-            for (name, value) in a {
+            let mut a = a.clone();
+            // Agreed with Gideon, whose examples of a proposal do not have it yet.
+            if at.ends_with(".company") && !b.contains_key("administration") {
+                a.remove("administration");
+            }
+            assert_eq!(names(&a), names(b), "{at}");
+            for (name, value) in &a {
                 same_shape(value, &b[name], &format!("{at}.{name}"));
             }
         }
@@ -772,6 +777,8 @@ async fn what_nobody_looked_at_never_drops_out() {
     for field in ["id", "shown", "made_at", "ended_at"] {
         theirs[field] = one[field].clone();
     }
+    // Not in the examples of Gideon yet (`same_shape`).
+    theirs["company"]["administration"] = Value::Null;
     assert_eq!(one, theirs);
     let settle = format!("/proposals/{id}/settle");
     assert_eq!(again.call("POST", &settle).await.status, 200);

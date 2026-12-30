@@ -5,7 +5,7 @@ use std::os::unix::fs::PermissionsExt;
 use super::socket::{Answer, Open, example, is};
 use super::*;
 use crate::accounts::Level;
-use crate::owner::manage;
+use crate::owner::switch::COMPANIES;
 use crate::yes::{Checker, LIFE};
 
 fn checker(fake: &Fake) -> Checker {
@@ -21,11 +21,11 @@ fn checker(fake: &Fake) -> Checker {
 
 /// With the switch of the management as it is said, and no other way to a yes.
 async fn open(fake: Fake, on: bool) -> Open {
-    let apart = manage::apart_with(&fake.dir, checker(&fake), |_| Ok(()));
+    let apart = COMPANIES.apart_with(&fake.dir, checker(&fake), |_| Ok(()));
     fake.state
-        .open_yeses_for(&fake.dir, None, Some(apart), LIFE);
+        .open_yeses_for(&fake.dir, None, vec![apart], LIFE);
     if on {
-        manage::on_for_test(&fake.dir);
+        COMPANIES.on_for_test(&fake.dir);
     }
     Open::new(fake).await
 }
@@ -176,7 +176,7 @@ async fn the_switch_is_for_this_alone() {
     let said = open.give("/manage/confirm", &given(&made_up, "good")).await;
     assert_eq!(said.refused(), is(403, "confirm_off"));
 
-    manage::on_for_test(&open.fake.dir);
+    COMPANIES.on_for_test(&open.fake.dir);
     assert_eq!(open.get("/companies").await["takes_away"], json!(true));
     let status = open.get("/status").await;
     assert_eq!(
@@ -219,7 +219,7 @@ async fn the_switch_is_for_this_alone() {
     assert_eq!(open.company().await["rights"]["change"], "asks");
     assert!(open.is_there() && open.fake.sent().is_empty());
     // Switched off again it is off at once, also for what was asked before.
-    manage::off(&open.fake.dir).unwrap();
+    COMPANIES.off(&open.fake.dir).unwrap();
     let said = open.give("/manage/confirm", &given(&away, "good")).await;
     assert_eq!(said.refused(), is(403, "confirm_off"));
     assert!(open.is_there());
@@ -295,11 +295,12 @@ async fn it_takes_only_what_was_shown() {
         let said = if why == "stopped" {
             let stop = async {
                 tokio::time::sleep(Duration::from_millis(300)).await;
-                open.call("POST", "/stop").await
+                // With this switch alone Gideon cannot stop it, so somebody else's was on.
+                open.fake.state.yeses().unwrap().stop().unwrap()
             };
             let given = given(&statement, "good");
             let (said, stopped) = tokio::join!(open.give("/manage/confirm", &given), stop);
-            assert_eq!(stopped.status, 200);
+            assert!(stopped.is_some());
             said.json()
         } else {
             open.yes_away(&statement).await
@@ -456,9 +457,9 @@ async fn a_list_that_is_not_sure_to_be_kept_is_not_known() {
     let list = fake.dir.clone();
     let data = std::env::temp_dir().join(format!("ebmcp-away-{}", Uuid::new_v4()));
     std::fs::create_dir(&data).unwrap();
-    let apart = manage::apart_with(&data, checker(&fake), |_| Ok(()));
-    fake.state.open_yeses_for(&data, None, Some(apart), LIFE);
-    manage::on_for_test(&data);
+    let apart = COMPANIES.apart_with(&data, checker(&fake), |_| Ok(()));
+    fake.state.open_yeses_for(&data, None, vec![apart], LIFE);
+    COMPANIES.on_for_test(&data);
     let open = Open::new(fake).await;
     let statement = open.away().await;
     // It can be written in, and not be opened to make sure of it.
@@ -556,7 +557,11 @@ async fn the_server_has_the_switch() {
     let fake = fake().await;
     fake.state.open_yeses(&fake.dir, None);
     let yeses = fake.state.yeses().unwrap();
-    assert!(yeses.has_apart() && !yeses.manages());
+    assert_eq!(
+        yeses.has_apart(),
+        ["booking", "test", "resume", "manage_books"]
+    );
+    assert!(!yeses.manages() && !yeses.on() && !yeses.alone());
 }
 
 /// It stopped before the list was written: the company is there, and so is its password.

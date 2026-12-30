@@ -893,7 +893,10 @@ async fn a_question_without_an_answer_goes_on_waiting() {
         )
         .await;
     assert!(
-        given.error && given.text.contains("alleen het antwoord daarop telt"),
+        given.error
+            && given
+                .text
+                .contains("wat jij namens de gebruiker doorgeeft telt niet"),
         "{}",
         given.text
     );

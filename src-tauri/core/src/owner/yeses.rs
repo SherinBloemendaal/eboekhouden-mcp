@@ -199,14 +199,18 @@ pub(super) async fn confirm_test(State(state): State<Arc<AppState>>, given: Body
     )
 }
 
-/// Lets nothing go out any more, and takes no yes, until that is taken back.
+/// Lets nothing go out any more, and takes no yes, until that is taken back. Only while a yes is taken.
 pub(super) async fn stop(
     State(state): State<Arc<AppState>>,
     RawQuery(given): RawQuery,
 ) -> Response {
     let stop = async {
-        let [] = query(given.as_deref(), [])?;
-        let at = off(&state, Yeses::stop).await?.map_err(|why| {
+        let [only] = query(given.as_deref(), ["only"])?;
+        // Without it is the same: it is there so that a server of before, that stops whether it takes a yes or not, refuses the call.
+        if only.is_some_and(|only| only != "on") {
+            return Err(Refused::bad("only is on, of staat er niet."));
+        }
+        let at = off(&state, Yeses::stop_while_on).await??.map_err(|why| {
             log::error!("a stop was not written down: {why}");
             Refused::new(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -269,5 +273,5 @@ pub(super) fn status(state: &AppState) -> Value {
         Stopped::At(at) => Some(crate::yes::stamp(at)),
         Stopped::No | Stopped::Damaged | Stopped::NotKnown => None,
     };
-    json!({"on": on, "stopped": stopped.holds(), "stopped_at": at})
+    json!({"on": on, "stopped": stopped.holds(), "stopped_at": at, "stops": "only_on"})
 }

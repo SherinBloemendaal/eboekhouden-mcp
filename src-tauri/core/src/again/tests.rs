@@ -58,6 +58,8 @@ mod twice;
 mod always;
 /// Taking a company away in Gideon.
 mod away;
+/// The yes in Gideon beside the question in the chat.
+mod beside;
 /// The cards in the chat, as an app gets them.
 mod cards;
 /// When the ten seconds after a yes begin.

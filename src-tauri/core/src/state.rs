@@ -365,10 +365,11 @@ impl AppState {
     }
 
     /// From here on a stop holds for everything that leaves, and yeses of the owner are kept. Once, before anything is taken up. Without
-    /// a `checker` no such yes is ever taken, but for the one to the management: that has its own switch (`owner::manage`).
+    /// a `checker` such a yes is taken only for what has a switch of its own that is on (`owner::switch`), and then the other ways to a yes stay.
     pub fn open_yeses(&self, data: &std::path::Path, checker: Option<crate::yes::Checker>) {
-        let apart = crate::owner::manage::apart(data);
-        self.open_yeses_for(data, checker, Some(apart), crate::yes::LIFE);
+        use crate::owner::switch::{BOOKINGS, COMPANIES};
+        let apart = vec![BOOKINGS.apart(data), COMPANIES.apart(data)];
+        self.open_yeses_for(data, checker, apart, crate::yes::LIFE);
     }
 
     /// The same with statements that are good for this long.
@@ -376,7 +377,7 @@ impl AppState {
         &self,
         data: &std::path::Path,
         checker: Option<crate::yes::Checker>,
-        apart: Option<crate::yes::Apart>,
+        apart: Vec<crate::yes::Apart>,
         life: Duration,
     ) {
         self.data.get_or_init(|| data.to_path_buf());
@@ -535,6 +536,17 @@ impl AppState {
     /// Whether the owner approves in Gideon, and nobody anywhere else (`serve --owner-approval`).
     pub fn asks_owner(&self) -> bool {
         self.yeses().is_some_and(|yeses| yeses.alone())
+    }
+
+    /// Whether he can approve in Gideon at this moment, beside the other ways (`eb-mcp-server yes on`). Not while there is a stop, nor without the socket, for
+    /// then Gideon sees nothing of it. It looks at the disk.
+    pub fn also_in_gideon(&self) -> bool {
+        let sees = |data| matches!(crate::owner::door::door(data), Ok(Some(_)));
+        if !self.data().is_some_and(sees) {
+            return false;
+        }
+        self.yeses()
+            .is_some_and(|yeses| !yeses.alone() && yeses.on() && !yeses.stopped().holds())
     }
 
     /// Where the user approves what waits.
