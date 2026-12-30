@@ -1649,3 +1649,137 @@ async fn a_mail_with_an_odd_answer_may_have_gone() {
     );
     assert_eq!(fake.sent().len(), 1);
 }
+
+#[tokio::test]
+async fn an_unrecognised_http_error_warns_on_the_next_proposal() {
+    for (tool, path, status) in [
+        ("factuur_mailen", "POST factuur/mail", 409),
+        ("offerte_mailen", "POST offerte/verstuur/7/false", 422),
+        ("aanmaning_versturen", "POST OpenPost/aanmaning", 409),
+        ("openpost_afboeken", "POST openpost/wegboeken", 409),
+    ] {
+        let (fake, call) = goes_out::example(tool, 0).await;
+        fake.answer(path, json!({"__status": status}));
+        let talk = fake.talk().await;
+        let first = talk.call(tool, call.clone()).await.id();
+        assert!(fake.state.approvals.decide(first, true, now_ms()));
+        assert_eq!(fake.ended(first).await.status, Status::Unknown, "{tool}");
+        let next = talk.call(tool, call).await.id();
+        assert!(second::warned(&fake, next).is_some(), "{tool}");
+        assert_eq!(fake.sent().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_redirect_after_a_mail_does_not_prove_it_was_refused() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    two_invoices(&fake);
+    fake.answer("POST factuur/mail", json!({"__status": 302}));
+    let id = fake.talk().await.call("facturen_mailen", bulk()).await.id();
+    assert!(fake.state.approvals.decide(id, true, now_ms()));
+    let record = fake.ended(id).await;
+    assert_eq!(record.status, Status::Unknown);
+    assert!(record.note.unwrap().contains("mogelijk verstuurd"));
+    assert_eq!(fake.sent().len(), 1);
+}
+
+#[tokio::test]
+async fn a_partial_write_off_warns_even_when_the_balance_changed() {
+    let tool = "openpost_afboeken";
+    let (fake, mut call) = goes_out::example(tool, 0).await;
+    call["bedrag"] = json!(10);
+    let talk = fake.talk().await;
+    let first = talk.call(tool, call.clone()).await.id();
+    fake.answer("POST openpost/wegboeken", json!({"__cut": true}));
+    let approvals = &fake.state.approvals;
+    assert!(approvals.decide(first, true, now_ms()));
+    assert_eq!(fake.ended(first).await.status, Status::Unknown);
+
+    fake.answer(
+        "GET openpost/gridtable/openpost",
+        grid(
+            &["mutFactuur", "relatieId", "bedrijf", "teOntvangen"],
+            json!([["F001", 7, "Jansen", 90], ["F001", 8, "Smit", 90]]),
+        ),
+    );
+    call["soort"] = json!("debiteuren");
+    let mut other = call.clone();
+    other["posten"][0]["relatie_id"] = json!(8);
+    let id = talk.call(tool, other).await.id();
+    assert!(second::warned(&fake, id).is_none());
+    let mut other = call.clone();
+    other["soort"] = json!("crediteuren");
+    let id = talk.call(tool, other).await.id();
+    assert!(second::warned(&fake, id).is_none());
+
+    let next = talk.call(tool, call).await.id();
+    let warning = second::warned(&fake, next).expect("the same invoice at the same customer");
+    assert!(warning.contains("F001") && warning.contains(&format!("voorstel {first} ")));
+    assert_eq!(fake.sent().len(), 1);
+    fake.answer("POST openpost/wegboeken", json!({"successIds": ["F001"]}));
+    assert!(approvals.decide(next, true, now_ms()));
+    assert_eq!(fake.ended(next).await.status, Status::Done);
+    assert_eq!(fake.sent().len(), 2);
+}
+
+#[tokio::test]
+async fn a_settlement_warns_for_either_post_in_another_pair() {
+    let tool = "openposten_verrekenen";
+    let (fake, mut call) = goes_out::example(tool, 0).await;
+    let talk = fake.talk().await;
+    let first = talk.call(tool, call.clone()).await.id();
+    fake.answer("POST openpost/verrekenen", json!({"__cut": true}));
+    assert!(fake.state.approvals.decide(first, true, now_ms()));
+    assert_eq!(fake.ended(first).await.status, Status::Unknown);
+    fake.answer(
+        "GET openpost/gridtable/openpost",
+        grid(
+            &["mutFactuur", "relatieId", "bedrijf", "teOntvangen", "mutNr"],
+            json!([
+                ["F001", 7, "Jansen", 100, 1],
+                ["C001", 7, "Jansen", -100, 2],
+                ["F002", 7, "Jansen", 100, 3],
+                ["C002", 7, "Jansen", -100, 4]
+            ]),
+        ),
+    );
+    call["soort"] = json!("debiteuren");
+    for (a, b, same) in [("F001", "C002", "F001"), ("F002", "C001", "C001")] {
+        call["posten"][0]["factuur"] = json!(a);
+        call["posten"][1]["factuur"] = json!(b);
+        let id = talk.call(tool, call.clone()).await.id();
+        let warning = second::warned(&fake, id).expect("one invoice was in the earlier pair");
+        assert!(warning.contains(same) && warning.contains(&format!("voorstel {first} ")));
+    }
+    assert_eq!(fake.sent().len(), 1);
+}
+
+#[tokio::test]
+async fn clearing_history_keeps_the_warning_for_a_partly_sent_series() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    two_invoices(&fake);
+    fake.from(
+        "POST factuur/mail",
+        2,
+        json!({"sendCount": 0, "errorCount": 1}),
+    );
+    let id = fake.talk().await.call("facturen_mailen", bulk()).await.id();
+    let approvals = &fake.state.approvals;
+    assert!(approvals.decide(id, true, now_ms()));
+    assert_eq!(fake.ended(id).await.status, Status::Failed);
+    assert!(approvals.get(id).unwrap().some_done);
+    approvals.clear().unwrap();
+    let again = fake.killed_and_started().await;
+    let next = again.talk().await.call("factuur_mailen", mail()).await.id();
+    let warning = second::warned(&again, next).expect("the first invoice went out");
+    assert!(
+        warning.contains(&format!("voorstel {id} ")) && warning.contains("gewist"),
+        "{warning}"
+    );
+    let kept = again.state.approvals.get(id).unwrap();
+    assert!(kept.record.forgotten);
+    assert!(!serde_json::to_string(&kept).unwrap().contains("F00012"));
+    approvals.ended_before_for_test(id, 8 * 24 * 60 * 60 * 1000);
+    approvals.clear().unwrap();
+    assert!(approvals.get(id).is_none());
+}

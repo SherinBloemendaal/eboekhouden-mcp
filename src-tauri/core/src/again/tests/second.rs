@@ -721,7 +721,7 @@ async fn a_preview_has_the_name_of_the_call() {
     }
 }
 
-fn warned(fake: &Fake, id: u64) -> Option<String> {
+pub(super) fn warned(fake: &Fake, id: u64) -> Option<String> {
     let lines = fake.state.approvals.get(id).unwrap().record.proposal.lines;
     let line = lines
         .into_iter()

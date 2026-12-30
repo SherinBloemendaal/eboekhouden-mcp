@@ -993,3 +993,24 @@ fn whatever_passes_the_gate_is_read() {
     let known: BTreeSet<String> = known.map(str::to_owned).into();
     assert_eq!(ways, known);
 }
+
+#[test]
+fn the_same_number_at_two_customers_cannot_identify_one_success() {
+    let posts =
+        json!([{"relatieId": 7, "factuurNummer": "F1"}, {"relatieId": 8, "factuurNummer": "F1"}]);
+    let outcome = |answer: Value| {
+        read(
+            "POST",
+            "openpost/wegboeken",
+            Some(&posts),
+            None,
+            Some(&answer),
+        )
+    };
+    let mixed = json!({"successIds": ["F1"], "errorIds": [{"factuur": "F1"}]});
+    assert!(matches!(outcome(mixed), Came::NotKnown(_)));
+    assert!(matches!(
+        outcome(json!({"successIds": ["F1", "F1"]})),
+        Came::Done(_)
+    ));
+}

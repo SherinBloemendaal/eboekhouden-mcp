@@ -53,8 +53,7 @@ pub struct ApiCall {
     /// limit, no connection), so nothing can have changed there.
     #[serde(skip)]
     pub went: bool,
-    /// It left, and no answer says whether it was carried out: none came, it broke off, or it was a server
-    /// fault. A change that ends so is neither done nor failed.
+    /// It left, and no answer says whether it was carried out. A change that ends so is neither done nor failed.
     #[serde(skip)]
     pub unclear: bool,
     /// EB MCP held it back: it did not get its turn under the limit in time, or was not to leave any more by then.
@@ -78,6 +77,13 @@ pub enum Unread {
 }
 
 impl ApiCall {
+    /// Only known refusals rule out a change. A successful response still needs its body checked.
+    fn received(&mut self, status: u16) {
+        self.status = status;
+        self.went = true;
+        self.unclear = !matches!(status, 200..=299 | 400 | 401 | 403 | 404 | 429);
+    }
+
     pub fn ok(&self) -> bool {
         self.error.is_none() && (200..300).contains(&self.status)
     }
@@ -351,9 +357,7 @@ impl EbClient {
                 })
             }
             Ok(response) => {
-                call.status = response.status().as_u16();
-                call.went = true;
-                call.unclear = call.status >= 500;
+                call.received(response.status().as_u16());
                 let bytes = response.bytes().await;
                 let broke_off = bytes.is_err();
                 let bytes = bytes.unwrap_or_default();
@@ -629,9 +633,7 @@ impl EbClient {
                 });
             }
             Ok(response) => {
-                call.status = response.status().as_u16();
-                call.went = true;
-                call.unclear = call.status >= 500 || call.status == 408;
+                call.received(response.status().as_u16());
                 let retry = response
                     .headers()
                     .get(reqwest::header::RETRY_AFTER)
@@ -2145,6 +2147,11 @@ mod tests {
         // Closed without saving nothing changes, and what it says of that is no matter.
         for (answer, body, unclear) in [
             (NOTHING, &saves, false),
+            (
+                "HTTP/1.1 409 Conflict\r\nContent-Length: 0\r\n\r\n",
+                &saves,
+                true,
+            ),
             (PAGE, &saves, true),
             (CUT, &saves, true),
             (NOTHING, &closes, false),

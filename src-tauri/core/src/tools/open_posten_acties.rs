@@ -25,6 +25,17 @@ use built::{
     verrekening_onbekend,
 };
 
+/// A different balance or a different pair can still involve the same invoice.
+fn concerns_open_posts(run: &Run, kant: Kant, posts: &[Post]) {
+    for post in posts {
+        run.concerns(
+            "open post",
+            format!("{} {} {}", kant.soort(), post.relatie_id, post.factuur),
+            &format!("factuur {} van {}", post.factuur, post.relatie),
+        );
+    }
+}
+
 /// The tools of this part that only read.
 #[cfg(test)]
 pub(super) const READS: &[&str] = &[
@@ -719,6 +730,7 @@ impl EbMcp {
                 .collect();
             let tegenrekening = pick_tegenrekening(&choices, args.tegenrekening.as_deref())?;
             let built = afboeken(kant, &posten, &tegenrekening, datum, &omschrijving, args.bedrag)?;
+            concerns_open_posts(&run, kant, &posten);
             this.approve(&run, TOOL, &built, true).await?;
             let answer = this.change(&run, "POST", "openpost/wegboeken", Some(&built.body)).await?;
             afgeboekt(&answer).map_err(|why| run.said_no(why))
@@ -751,6 +763,7 @@ impl EbMcp {
             }
             let posten = this.opa_open_posten(&run, kant, &args.posten).await?;
             let built = verrekenen(kant, &posten, args.verschil_toestaan.unwrap_or(false))?;
+            concerns_open_posts(&run, kant, &posten);
             this.approve(&run, TOOL, &built, true).await?;
             // A payment or credit may have been booked on one of the two while the proposal waited.
             let nu = this

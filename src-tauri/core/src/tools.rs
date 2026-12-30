@@ -4030,9 +4030,17 @@ impl EbMcp {
             let answer = call.json.as_ref();
             return run.came(crate::answer::read(method, path, sent, many, answer));
         }
-        Err(Halt::Error(call.error.unwrap_or_else(|| {
-            format!("e-Boekhouden gaf {} op {path}", call.status)
-        })))
+        let why = call
+            .error
+            .unwrap_or_else(|| format!("e-Boekhouden gaf {} op {path}", call.status));
+        // A series must use the same verdict as history, even when a redirect looks like a sign-out.
+        Err(if call.unclear {
+            Halt::NotKnown(why)
+        } else if call.went {
+            Halt::SaidNo(why)
+        } else {
+            Halt::Error(why)
+        })
     }
 
     /// Ends a write tool: its log entry and, when the change got that far, its record in the history. The

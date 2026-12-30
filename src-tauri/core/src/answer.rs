@@ -715,6 +715,15 @@ fn written_off(asked: &Asked<'_>, answer: Option<&Value>) -> Read<Came> {
     for one in &done {
         said.push(one.as_str().ok_or(Odd)?.to_owned());
     }
+    // A number shared by two customers identifies neither if only one write-off succeeded.
+    let wanted = times(wanted.iter().map(String::as_str));
+    let successes = times(said.iter().map(String::as_str));
+    if successes
+        .iter()
+        .any(|(id, count)| wanted.get(id) != Some(count))
+    {
+        return Err(Odd);
+    }
     let mut why = Vec::new();
     for one in &failed {
         let mut one = Fields::of(Some(one))?;
@@ -725,8 +734,9 @@ fn written_off(asked: &Asked<'_>, answer: Option<&Value>) -> Read<Came> {
         said.push(invoice);
     }
     // Each that was asked, once, and nothing else. Two relaties can have the same number, and then it is there twice.
-    let same = |all: &[String]| times(all.iter().map(String::as_str));
-    (same(&said) == same(&wanted)).then_some(()).ok_or(Odd)?;
+    (times(said.iter().map(String::as_str)) == wanted)
+        .then_some(())
+        .ok_or(Odd)?;
     Ok(Came::Done(json!({"successIds": done, "errorIds": why})))
 }
 

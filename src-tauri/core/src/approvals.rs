@@ -1269,12 +1269,13 @@ impl Detail {
         }
     }
 
-    /// Whether it is a reminder that went, or a part of it, in the last week. Who asks for the next one hears of it, so it stays that long.
-    fn reminded_lately(&self, now: u64) -> bool {
+    /// Keep a week of repeat warnings for reminders and interrupted series of invoice mails.
+    fn warns_lately(&self, now: u64) -> bool {
         let week = now.saturating_sub(RECENT.as_millis() as u64);
         self.did_something()
             && self.ended_at() >= week
-            && self.known.concerns.iter().any(|one| one.lately)
+            && (self.known.concerns.iter().any(|one| one.lately)
+                || self.some_done && self.record.proposal.tool == "facturen_mailen")
     }
 
     /// Whether something of it happened, whatever came of the rest.
@@ -2332,9 +2333,9 @@ impl Inner {
             let unknown = |d: &Detail| d.record.status == Status::Unknown;
             let week = RECENT.as_millis() as u64;
             let done = |d: &Detail| d.did_something() && !d.record.status.open() && !unknown(d);
-            // First what never happened: what was done, or a part of it, tells that the same went already. A reminder of this week stays, however many there are.
+            // First what never happened: what was done, or a part of it, tells that the same went already. Recent mail warnings stay, however many there are.
             let found = oldest(&|d| !d.record.status.open() && !unknown(d) && !done(d))
-                .or_else(|| oldest(&|d| done(d) && !d.reminded_lately(now)))
+                .or_else(|| oldest(&|d| done(d) && !d.warns_lately(now)))
                 .or_else(|| {
                     oldest(&|d| {
                         unknown(d)
@@ -3297,11 +3298,15 @@ impl Approvals {
         for one in ids.iter().filter_map(|id| part_of(*id)) {
             /// More than enough to name hundreds of invoices, and never a whole question.
             const MOST: usize = 1_500;
-            let ended = cut_short(one.record.error.as_deref().unwrap_or_default(), MOST);
+            let ended = match one.record.error.as_deref() {
+                Some(error) => ours!("Zo eindigde het: {}", message(cut_short(error, MOST))),
+                None => "De details zijn gewist. Kijk eerst in e-Boekhouden wat er al is gedaan."
+                    .words(),
+            };
             told.push(ours!(
-                "een deel hiervan is al uitgevoerd: {} stopte onderweg. Dat deel gebeurt nu nog een keer, als het hier weer bij staat. Zo eindigde het: {}",
+                "een deel hiervan is al uitgevoerd: {} stopte onderweg. Dat deel gebeurt nu nog een keer, als het hier weer bij staat. {}",
                 Self::named(&[(one.record.proposal.id, one.record.proposal.asked_at)]),
-                message(ended)
+                ended
             ));
         }
         by.extend(
@@ -3882,7 +3887,7 @@ impl Approvals {
 
     /// Leegmaken: removes what is over, in memory and on the disk, at once. What waits, runs or is `onbekend` stays. So does that a
     /// change was carried out while another one waited, without its contents: that one may turn out to be the same
-    /// (`already`). And that a reminder went this week. How many went. Compressing takes time: async code calls this through `spawn_blocking`.
+    /// (`already`). Recent mail warnings stay as well. How many went. Compressing takes time: async code calls this through `spawn_blocking`.
     pub fn clear(&self) -> Result<usize, String> {
         let gone = {
             let mut inner = self.lock();
@@ -3901,8 +3906,8 @@ impl Approvals {
                     return true;
                 }
                 let done = detail.record.status == Status::Done;
-                let reminded = detail.reminded_lately(now_ms());
-                if reminded || done && since.is_some_and(|since| detail.finished_at >= Some(since))
+                if detail.warns_lately(now_ms())
+                    || done && since.is_some_and(|since| detail.finished_at >= Some(since))
                 {
                     let mut known = detail.known.without_names();
                     known.mutation = detail.mutation_key();
