@@ -222,6 +222,53 @@ async fn one_that_waits_in_the_words_of_before_needs_no_second_yes() {
     }
 }
 
+/// A payment that waits in the words of 0.17.0, and the same invoice was paid since without a word of it there: its yes does not go out, and the next version
+/// says so. The old words ask nothing more, so with one yes to that it goes.
+#[tokio::test]
+async fn one_in_the_words_of_before_says_first_what_was_done_since() {
+    let fake = super::facts::with_btw(Rights::ASK).await;
+    let call = json!({
+        "soort": "factuurbetaling_verstuurd", "datum": "2026-12-22", "rekening": "1010",
+        "betalingen": [{"relatie_id": 812, "factuur": "HE-1", "bedrag": 1284.29}]
+    });
+    let id = fake
+        .talk()
+        .await
+        .call("mutatie_toevoegen", call.clone())
+        .await
+        .id();
+    let dir = copied(&fake.dir);
+    rewritten(&dir, id, 1, |saved| {
+        let facts = &mut saved["waiting"]["shown"]["facts"];
+        facts["what"] = json!("Factuurbetaling verstuurd");
+        saved["waiting"]["seen"] = saved["waiting"]["shown"].clone();
+    });
+    let again = fake.started_from(dir).await;
+    let approvals = &again.state.approvals;
+    approvals.about_nothing_for_test(id);
+    let mut other = call;
+    other["omschrijving"] = json!("Nog eens");
+    let other = again
+        .talk()
+        .await
+        .call("mutatie_toevoegen", other)
+        .await
+        .id();
+    assert!(approvals.decide(other, true, now_ms()));
+    assert_eq!(again.ended(other).await.status, Status::Done);
+    let before = approvals.get(id).unwrap().record.proposal.revision;
+    assert_eq!(before, 1, "it heard nothing");
+    assert!(approvals.decide(id, true, now_ms()));
+    let waits = waits_again(&again.state, id).await;
+    assert_eq!(waits.revision, 2);
+    let first = &waits.lines[0];
+    assert_eq!(first.label.as_str(), "Let op, al gedaan", "{first:?}");
+    assert_eq!(again.sent().len(), 1, "only the other one");
+    assert_eq!(approvals.approve_shown(id, 2, now_ms()), Ok(()));
+    assert_eq!(again.ended(id).await.status, Status::Done);
+    assert_eq!(again.sent().len(), 2);
+}
+
 /// The name and the kind are what somebody goes by who says yes in a list. When a kept file has others than this very change ever had, they
 /// have to be read once more, and nothing goes out.
 #[tokio::test]
