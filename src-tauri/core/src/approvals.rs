@@ -675,10 +675,19 @@ impl Known {
             let all = known.concerns.iter();
             all.filter(|one| one.lately && one.part_of.is_none())
         };
+        // Whether that is a reminder of an invoice of this relatie, by what it says itself or by what is known of that invoice here.
+        let is_of = |theirs: &Concern, relatie: &str| {
+            let here = || self.concerns.iter().find(|one| one.key == theirs.key);
+            let part_of = theirs.part_of.as_deref();
+            part_of.or_else(|| here()?.part_of.as_deref()) == Some(relatie)
+        };
         let mut both: Vec<(&str, &str)> = Vec::new();
         for one in relaties(self) {
             let there = both.iter().any(|(key, _)| *key == one.key);
-            if !there && relaties(other).any(|theirs| theirs.key == one.key) {
+            // One of 0.17.0 that was cleared there is known by its invoices alone.
+            let of_it = || relaties(other).any(|theirs| theirs.key == one.key);
+            let by_invoice = || other.concerns.iter().any(|theirs| is_of(theirs, &one.key));
+            if !there && (of_it() || by_invoice()) {
                 both.push((&one.key, &one.name));
             }
         }
@@ -690,7 +699,7 @@ impl Known {
         };
         let invoices = |key: &str| {
             let all = other.concerns.iter();
-            all.filter(|one| one.part_of.as_deref() == Some(key))
+            all.filter(|one| is_of(one, key))
                 .filter_map(named)
                 .collect()
         };
@@ -1208,6 +1217,12 @@ impl Detail {
             // In the place of those: each invoice has the same key, and only one of the two would be told.
             if !these.is_empty() {
                 self.known.concerns = these;
+            } else {
+                // It was cleared, and has no request any more. It is a reminder all the same, so it stays its week.
+                self.known
+                    .concerns
+                    .iter_mut()
+                    .for_each(|one| one.lately = true);
             }
         }
     }
@@ -2248,7 +2263,6 @@ fn believed(detail: &mut Detail, waiting: &mut Waiting, now: u64) {
             waiting.kept.source.as_ref(),
         )
         .concerning(concerns);
-    detail.know_whom_it_reminded(&waiting.kept.shown.body);
 }
 
 impl Inner {
@@ -7356,6 +7370,30 @@ mod tests {
             words.contains("«Klant 23» (factuur «F900»), en nog 2 andere"),
             "{words}"
         );
+    }
+
+    /// A yes that has to look twice says each time anew what it is about. What the first look found surely not done is not there twice when it waits again.
+    #[tokio::test]
+    async fn after_two_looks_it_is_about_each_once() {
+        let (approvals, mut work) = running();
+        let account = Uuid::new_v4();
+        let of = |id: u64| Concern::of_reminder(account, id, "Klant", "F001");
+        let all: Vec<Concern> = [1, 2].into_iter().flat_map(of).collect();
+        let (one, _heard) = up(&approvals, ask(account, "Herinneren"), technical(), 1);
+        assert!(approvals.decide(one.id, true, 2));
+        let Some(Work::Yes(id, yes)) = work.recv().await else {
+            panic!("no yes");
+        };
+        let turn = Turn::Yes(yes);
+        for _ in 0..2 {
+            approvals.concerns(id, turn, all.clone());
+            approvals.not_done_with(id, &of(2));
+            assert_eq!(approvals.get(id).unwrap().known.concerns, of(1));
+        }
+        approvals.not_looked(id, turn, Unread::NoAnswer, "te laat".into());
+        let detail = approvals.get(id).unwrap();
+        assert_eq!(detail.record.status, Status::Waiting);
+        assert_eq!(detail.known.concerns, all);
     }
 
     /// Asking and taking back, over and over, pushes nothing out that was carried out.

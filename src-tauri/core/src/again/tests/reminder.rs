@@ -1094,6 +1094,8 @@ async fn what_may_have_gone_is_told_the_next_time() {
                 first.value.contains("«Klant 2» (factuur «F002»)"),
                 "{first:?}"
             );
+            // Once, and not in the words for other changes as well.
+            assert!(!first.value.contains("een deel hiervan"), "{first:?}");
             fake.state.approvals.decide(id, false, now_ms());
         }
     }
@@ -1628,4 +1630,38 @@ async fn who_was_not_tried_is_not_told_after_a_restart() {
             assert_eq!(line.contains("Let op"), told, "{saved} {n}: {line}");
         }
     }
+}
+
+/// A reminder that went in 0.17.0 and was cleared there while another change waited: its invoice is all that is known of it.
+#[tokio::test]
+async fn one_that_an_older_version_cleared_is_known_by_its_invoice() {
+    let (fake, call) = twelve().await;
+    fake.answer(
+        "POST OpenPost/aanmaning",
+        json!({"sendEmails": 1, "noEmail": 0}),
+    );
+    let of = |n: usize| json!([call["posten"][n - 1]]);
+    let talk = fake.talk().await;
+    talk.call(REMINDER, json!({"posten": of(5)})).await.id();
+    let went = talk.call(REMINDER, json!({"posten": of(1)})).await.id();
+    assert!(fake.state.approvals.decide(went, true, now_ms()));
+    fake.ended(went).await;
+    fake.state.approvals.clear().unwrap();
+    let dir = super::disk::copied(&fake.dir);
+    super::folder::changed_history(&dir, |history| {
+        let mut all = history["records"].as_array_mut().unwrap().iter_mut();
+        let record = all.find(|one| one["id"] == went).unwrap();
+        assert_eq!(record["body"], Value::Null);
+        as_of_0_17(&mut record["known"]);
+        for one in record["known"]["concerns"].as_array_mut().unwrap() {
+            one["name"] = json!("");
+        }
+    });
+    let again = fake.started_from(dir).await;
+    // Nor does it go from a full history before its week is over.
+    again.state.approvals.fill_after_for_test();
+    let line = first_line(&again, of(1)).await;
+    assert!(line.contains("«Klant 1» (factuur «F001»)"), "{line}");
+    let line = first_line(&again, of(2)).await;
+    assert!(!line.contains("Let op"), "{line}");
 }
