@@ -1006,7 +1006,8 @@ mod tests {
             .map(|v| v.to_str().unwrap().to_owned());
         let instructions = init.text().await.unwrap();
         assert!(
-            instructions.contains("AKKOORD GAAT VIA DE CHAT"),
+            instructions.contains("AKKOORD GAAT VIA DE CHAT")
+                && instructions.contains("Codex en Copilot"),
             "{instructions}"
         );
         post(

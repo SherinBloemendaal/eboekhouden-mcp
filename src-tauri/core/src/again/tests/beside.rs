@@ -1,6 +1,8 @@
 //! `eb-mcp-server yes on`: a yes in Gideon is a second way beside the question in the chat, and the first of the two counts. With a made-up checker, and with
 //! what reached the stand-in as the measure: each change once, whoever was first.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use super::socket::{Open, is};
 use super::yes::{NO, checker, given, outcome, test_draws, yes_is};
 use super::*;
@@ -51,6 +53,7 @@ fn hold(open: &Open) {
 
 /// A call whose question is on the screen of the user.
 struct Put {
+    id: u64,
     call: reqwest::Response,
     text: String,
     question: Value,
@@ -63,9 +66,12 @@ impl Put {
     }
 
     async fn of(talk: &Talk<'_>, tool: &str, arguments: Value) -> Put {
+        // Two of them can be open in one conversation, and each has a number of its own.
+        static IDS: AtomicU64 = AtomicU64::new(1_000);
+        let id = IDS.fetch_add(1, Ordering::Relaxed);
         let mut call = talk
             .fake
-            .post(Some(&talk.session), json!({"jsonrpc": "2.0", "id": 77, "method": "tools/call", "params": {"name": tool, "arguments": arguments}}))
+            .post(Some(&talk.session), json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": tool, "arguments": arguments}}))
             .await;
         let mut text = String::new();
         loop {
@@ -75,6 +81,7 @@ impl Put {
             let put = |one: &Value| one["method"] == "elicitation/create";
             if let Some(question) = messages(&text).into_iter().find(put) {
                 return Put {
+                    id,
                     call,
                     text,
                     question,
@@ -98,7 +105,7 @@ impl Put {
             self.text.push_str(&String::from_utf8_lossy(&chunk));
         }
         let mut all = messages(&self.text).into_iter();
-        let done = all.find(|m| m["id"] == 77 && m.get("method").is_none());
+        let done = all.find(|m| m["id"] == self.id && m.get("method").is_none());
         let done = done.unwrap_or_else(|| panic!("no answer in {}", self.text));
         let texts = done["result"]["content"].as_array().unwrap();
         let text = |one: &Value| one["text"].as_str().unwrap().to_owned();
@@ -1213,4 +1220,138 @@ async fn a_different_server_username_lapses_an_old_proposal() {
     let next = talk.asked(BOOK, booking(), "cancel", || {}).await.id();
     let same = again.killed_and_started_as_server().await;
     assert_eq!(same.status(next), Status::Waiting);
+}
+
+#[tokio::test]
+async fn two_conversations_cannot_open_a_second_question() {
+    let fake = server().await;
+    let shows = || json!({"elicitation": {}, "extensions": {crate::kaart::EXTENSION: {"mimeTypes": [crate::kaart::MIME]}}});
+    let talk = fake.talk_of(shows()).await;
+    let other = fake.talk_of(shows()).await;
+    let id = talk
+        .asked("mutatie_toevoegen", booking(), "cancel", || {})
+        .await
+        .id();
+    for retry in [
+        json!({"voorstel_id":id}),
+        json!({"voorstel_id":id,"versie":1}),
+    ] {
+        let open = Put::of_waiting(&talk, id).await;
+        let chat = other
+            .asked("akkoord_opnieuw_vragen", retry.clone(), "accept", || {})
+            .await;
+        assert!(chat.questions.is_empty() && chat.text.contains("al open"));
+        open.answer(&talk, "cancel").await;
+        open.ends().await;
+    }
+    assert!(fake.sent().is_empty());
+}
+
+#[tokio::test]
+async fn a_card_names_gideon_only_while_available() {
+    for on in [false, true] {
+        let open = beside(server().await, on).await;
+        open.fake
+            .state
+            .accounts
+            .set_card_first(open.fake.account.id, true)
+            .unwrap();
+        let caps = json!({"elicitation": {}, "extensions": {crate::kaart::EXTENSION: {"mimeTypes": [crate::kaart::MIME]}}});
+        let talk = open.fake.talk_of(caps).await;
+        let id = talk.call(BOOK, booking()).await.id();
+        talk.call("voorstel_tonen", json!({"voorstel_id":id})).await;
+        let no = talk
+            .asked(
+                "akkoord_opnieuw_vragen",
+                json!({"voorstel_id":id,"versie":1}),
+                "decline",
+                || {},
+            )
+            .await;
+        assert_eq!(no.questions.len(), 1);
+        assert_eq!(
+            no.json()["let_op"]
+                .as_str()
+                .unwrap()
+                .contains("in Gideon staan"),
+            on
+        );
+        assert_eq!(open.waits(), id);
+    }
+}
+
+/// A client that went away in the middle says nothing of it. The next call of its conversation has the question, and the old one counts no more.
+#[tokio::test]
+async fn the_same_conversation_takes_its_question_over() {
+    let fake = server().await;
+    let talk = fake.talk().await;
+    let id = talk
+        .asked("mutatie_toevoegen", booking(), "cancel", || {})
+        .await
+        .id();
+    let old = Put::of_waiting(&talk, id).await;
+    let new = Put::of_waiting(&talk, id).await;
+    old.answer(&talk, "accept").await;
+    let (error, said) = old.ends().await;
+    assert!(!error && said[0].contains("latere aanroep"), "{said:?}");
+    assert!(fake.sent().is_empty());
+    assert_eq!(fake.status(id), Status::Waiting);
+    // The place is that of the new one, also after the old call ended.
+    let other = fake.talk().await;
+    let chat = other
+        .asked(
+            "akkoord_opnieuw_vragen",
+            json!({"voorstel_id": id}),
+            "accept",
+            || {},
+        )
+        .await;
+    assert!(chat.questions.is_empty() && chat.text.contains("al open"));
+    new.answer(&talk, "accept").await;
+    assert!(!new.ends().await.0);
+    assert_eq!(fake.sent().len(), 1);
+}
+
+/// A call that comes too soon asks nothing, and leaves the question that is open.
+#[tokio::test]
+async fn a_call_that_comes_too_soon_takes_no_question_over() {
+    let fake = server().await;
+    let talk = fake.talk().await;
+    let id = talk
+        .asked("mutatie_toevoegen", booking(), "cancel", || {})
+        .await
+        .id();
+    let open = Put::of_waiting(&talk, id).await;
+    fake.state.approvals.set_rest(Duration::from_secs(60));
+    let soon = talk
+        .call("akkoord_opnieuw_vragen", json!({"voorstel_id": id}))
+        .await;
+    assert!(soon.error && soon.text.contains("net nog"), "{}", soon.text);
+    open.answer(&talk, "accept").await;
+    assert!(!open.ends().await.0);
+    assert_eq!(fake.sent().len(), 1);
+}
+
+/// The one lock says whose question it is: an answer that is there keeps the place, and one that was taken over has none to give.
+#[tokio::test]
+async fn an_answer_and_a_later_call_do_not_both_count() {
+    let fake = server().await;
+    let talk = fake.talk().await;
+    let id = talk.asked(BOOK, booking(), "cancel", || {}).await.id();
+    let approvals = &fake.state.approvals;
+    let mut first = approvals.begin_question(id, Some("a")).unwrap();
+    assert!(approvals.question_is_taken(id, Some("b")));
+    assert!(approvals.begin_question(id, Some("b")).is_none());
+    let mut second = approvals.begin_question(id, Some("a")).unwrap();
+    first.taken_over().await;
+    assert!(first.is_taken_over() && !first.has_its_answer());
+    // The end of the first leaves the place of the second.
+    drop(first);
+    assert!(!second.is_taken_over() && second.has_its_answer());
+    assert!(approvals.question_is_taken(id, Some("a")));
+    assert!(approvals.begin_question(id, Some("a")).is_none());
+    assert!(!second.is_taken_over());
+    drop(second);
+    assert!(!approvals.question_is_taken(id, Some("b")));
+    assert!(approvals.begin_question(id, Some("b")).is_some());
 }

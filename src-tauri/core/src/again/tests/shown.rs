@@ -1005,3 +1005,71 @@ async fn a_yes_that_comes_too_late_goes_nowhere_and_is_told() {
     assert!(said.error, "{}", said.text);
     assert_eq!(fake.state.approvals.count(), 0);
 }
+
+/// Asked once more the words are a row longer, for they say how often. When that does not fit any more the later call asks nothing, and the question that is
+/// open stays: it is the only place where a yes can be given.
+#[tokio::test]
+async fn a_later_call_that_does_not_fit_leaves_the_open_question() {
+    let fake = Fake::new(Rights::ASK).await.serve(true).await;
+    fake.state.approvals.set_rest(Duration::ZERO);
+    let talk = fake.talk().await;
+    let again = |fake: &Fake, id: u64| {
+        let put = crate::approvals::Put {
+            times: 2,
+            ..Default::default()
+        };
+        let proposal = fake.state.approvals.get(id).unwrap().record.proposal;
+        crate::question::parts(&proposal, put, now_ms()).is_some()
+    };
+    // The longest mail that can be asked once, a row at a time.
+    let mail = |rows: usize| {
+        let text = "<p>Een regel van de brief.</p>".repeat(rows);
+        json!({"id": 12, "onderwerp": "Uw factuur", "bericht": text})
+    };
+    let (mut fits, mut too_long) = (1, 2_000);
+    let mut found = None;
+    while too_long - fits > 1 {
+        let rows = (fits + too_long) / 2;
+        let said = talk
+            .asked("factuur_mailen", mail(rows), "cancel", || {})
+            .await;
+        if said.error {
+            too_long = rows;
+            continue;
+        }
+        fits = rows;
+        let id = said.id();
+        if !again(&fake, id) {
+            found = Some(rows);
+        }
+        fake.state.approvals.refuse(id, now_ms());
+        if found.is_some() {
+            break;
+        }
+    }
+    let rows = found.expect("a mail that is a row too long the second time");
+    // Where it was never asked its question is open, and the client goes away.
+    let fake = Fake::new(Rights::ASK).await.serve(true).await;
+    fake.state.approvals.set_rest(Duration::ZERO);
+    let gone = fake.talk().await;
+    let call = json!({"jsonrpc": "2.0", "id": 500, "method": "tools/call", "params": {"name": "factuur_mailen", "arguments": mail(rows)}});
+    let mut open = fake.post(Some(&gone.session), call).await;
+    let mut text = String::new();
+    while !text.contains("elicitation/create") {
+        text.push_str(&String::from_utf8_lossy(
+            &open.chunk().await.unwrap().unwrap(),
+        ));
+    }
+    let id = fake.state.approvals.last_id();
+    assert!(!again(&fake, id));
+    let later = gone
+        .call("akkoord_opnieuw_vragen", json!({"voorstel_id": id}))
+        .await;
+    assert!(
+        later.error && later.text.contains("al open"),
+        "{}",
+        later.text
+    );
+    assert!(fake.state.approvals.question_is_open(id));
+    assert!(!text.contains("notifications/cancelled"));
+}

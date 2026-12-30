@@ -118,11 +118,7 @@
   },
   "bank-line": {
     "gezien": "een woord over wat er staat",
-    "knop": {
-      "onder": "Je krijgt één vraag met alle gegevens. Pas na je ja wordt er geboekt.",
-      "tekst": "Boeken in de chat",
-      "zin": "Ik drukte in de kaart op de knop bij voorstel 4421, versie 1. Roep nu één keer e_boekhouden__akkoord_opnieuw_vragen aan met voorstel_id 4421, zodat EB MCP mij de vraag hier stelt. Dit bericht is geen akkoord: alleen mijn antwoord op die vraag is dat. Is het intussen al uitgevoerd of veranderd, stop dan en zeg het me. Doe verder niets met dit voorstel."
-    },
+    "knop": null,
     "kop": [
       {
         "label": "Bedrijf",
@@ -332,11 +328,7 @@
   },
   "booking": {
     "gezien": "een woord over wat er staat",
-    "knop": {
-      "onder": "Je krijgt één vraag met alle gegevens. Pas na je ja wordt er geboekt.",
-      "tekst": "Boeken in de chat",
-      "zin": "Ik drukte in de kaart op de knop bij voorstel 4417, versie 1. Roep nu één keer e_boekhouden__akkoord_opnieuw_vragen aan met voorstel_id 4417, zodat EB MCP mij de vraag hier stelt. Dit bericht is geen akkoord: alleen mijn antwoord op die vraag is dat. Is het intussen al uitgevoerd of veranderd, stop dan en zeg het me. Doe verder niets met dit voorstel."
-    },
+    "knop": null,
     "kop": [
       {
         "label": "Bedrijf",
@@ -495,11 +487,7 @@
   },
   "changed": {
     "gezien": "een woord over wat er staat",
-    "knop": {
-      "onder": "Je krijgt één vraag met alle gegevens. Pas na je ja gaat de mail weg.",
-      "tekst": "Versturen in de chat",
-      "zin": "Ik drukte in de kaart op de knop bij voorstel 4428, versie 2. Roep nu één keer e_boekhouden__akkoord_opnieuw_vragen aan met voorstel_id 4428, zodat EB MCP mij de vraag hier stelt. Dit bericht is geen akkoord: alleen mijn antwoord op die vraag is dat. Is het intussen al uitgevoerd of veranderd, stop dan en zeg het me. Doe verder niets met dit voorstel."
-    },
+    "knop": null,
     "kop": [
       {
         "label": "Bedrijf",
@@ -944,11 +932,7 @@
       {
         "kaart": {
           "gezien": "een woord over wat er staat",
-          "knop": {
-            "onder": "Je krijgt één vraag met alle gegevens. Pas na je ja wordt er geboekt.",
-            "tekst": "Boeken in de chat",
-            "zin": "Ik drukte in de kaart op de knop bij voorstel 4417, versie 1. Roep nu één keer e_boekhouden__akkoord_opnieuw_vragen aan met voorstel_id 4417, zodat EB MCP mij de vraag hier stelt. Dit bericht is geen akkoord: alleen mijn antwoord op die vraag is dat. Is het intussen al uitgevoerd of veranderd, stop dan en zeg het me. Doe verder niets met dit voorstel."
-          },
+          "knop": null,
           "kop": [
             {
               "label": "Bedrijf",
@@ -1107,11 +1091,7 @@
       {
         "kaart": {
           "gezien": "een woord over wat er staat",
-          "knop": {
-            "onder": "Je krijgt één vraag met alle gegevens. Pas na je ja wordt er geboekt.",
-            "tekst": "Boeken in de chat",
-            "zin": "Ik drukte in de kaart op de knop bij voorstel 4425, versie 1. Roep nu één keer e_boekhouden__akkoord_opnieuw_vragen aan met voorstel_id 4425, zodat EB MCP mij de vraag hier stelt. Dit bericht is geen akkoord: alleen mijn antwoord op die vraag is dat. Is het intussen al uitgevoerd of veranderd, stop dan en zeg het me. Doe verder niets met dit voorstel."
-          },
+          "knop": null,
           "kop": [
             {
               "label": "Bedrijf",
@@ -1376,11 +1356,7 @@
   },
   "mail": {
     "gezien": "een woord over wat er staat",
-    "knop": {
-      "onder": "Je krijgt één vraag met alle gegevens. Pas na je ja gaat de mail weg.",
-      "tekst": "Versturen in de chat",
-      "zin": "Ik drukte in de kaart op de knop bij voorstel 4427, versie 1. Roep nu één keer e_boekhouden__akkoord_opnieuw_vragen aan met voorstel_id 4427, zodat EB MCP mij de vraag hier stelt. Dit bericht is geen akkoord: alleen mijn antwoord op die vraag is dat. Is het intussen al uitgevoerd of veranderd, stop dan en zeg het me. Doe verder niets met dit voorstel."
-    },
+    "knop": null,
     "kop": [
       {
         "label": "Bedrijf",
@@ -1792,11 +1768,7 @@
   },
   "payment": {
     "gezien": "een woord over wat er staat",
-    "knop": {
-      "onder": "Je krijgt één vraag met alle gegevens. Pas na je ja wordt er geboekt.",
-      "tekst": "Boeken in de chat",
-      "zin": "Ik drukte in de kaart op de knop bij voorstel 4425, versie 1. Roep nu één keer e_boekhouden__akkoord_opnieuw_vragen aan met voorstel_id 4425, zodat EB MCP mij de vraag hier stelt. Dit bericht is geen akkoord: alleen mijn antwoord op die vraag is dat. Is het intussen al uitgevoerd of veranderd, stop dan en zeg het me. Doe verder niets met dit voorstel."
-    },
+    "knop": null,
     "kop": [
       {
         "label": "Bedrijf",
@@ -2057,11 +2029,7 @@
   },
   "words": {
     "gezien": "een woord over wat er staat",
-    "knop": {
-      "onder": "Je krijgt één vraag met alle gegevens. Pas na je ja wordt het uitgevoerd.",
-      "tekst": "Uitvoeren in de chat",
-      "zin": "Ik drukte in de kaart op de knop bij voorstel 4431, versie 1. Roep nu één keer e_boekhouden__akkoord_opnieuw_vragen aan met voorstel_id 4431, zodat EB MCP mij de vraag hier stelt. Dit bericht is geen akkoord: alleen mijn antwoord op die vraag is dat. Is het intussen al uitgevoerd of veranderd, stop dan en zeg het me. Doe verder niets met dit voorstel."
-    },
+    "knop": null,
     "kop": [
       {
         "label": "Bedrijf",

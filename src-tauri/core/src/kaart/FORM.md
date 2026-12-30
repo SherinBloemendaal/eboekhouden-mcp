@@ -13,7 +13,7 @@ pages. `structuredContent` is small: `{"voorstel_id", "versie", "status"}` or wh
   "kop": [{"label": "Bedrijf", "waarde": "Noordduin Verhuur", "vet": false}],
   "vel": [ ...blocks ],
   "noten": [{"tekst": "...", "lezen": true}],
-  "knop": {"tekst": "Boeken in de chat", "onder": "Je krijgt een vraag met alle gegevens. ...", "zin": "one fixed sentence for the chat"},
+  "knop": null,
   "melding": {"tekst": "Dit voorstel wacht niet meer: ...", "fout": true},
   "kaarten": [{"kop": "Houthandel De Eik", "onder": "Betaalde factuur", "rechts": "€ 500,00", "stand": "Wacht op je akkoord", "kaart": { ...a card without "opnieuw" }}],
   "opnieuw": {"tool": "voorstel_tonen", "argumenten": {"voorstel_id": 4417}},
@@ -23,12 +23,10 @@ pages. `structuredContent` is small: `{"voorstel_id", "versie", "status"}` or wh
 
 - `kop`: facts of the server itself. What somebody else chose stands in `vel`, and in `kop` only as the value beside a label of the server.
 - `noten`: small, below the sheet. `lezen` is one that has to be read: in the colour of the text and bold.
-- `knop`: null when there is nothing to press. `onder` is said below it. The page puts `zin` in the chat and does nothing else.
-- `melding`: said in the place of what stands under the buttons, null when there is none. `fout`: in the colour of a warning.
+- `knop` stays null for compatibility. The page ignores actions even when an older result supplies them.
+- `melding` shows the status below the sheet. A true `fout` marks a warning.
 - `kaarten`: for several at once. Each is a row that opens and closes its own card; one is open at a time or none. `vel` is empty then.
-- `opnieuw`: how the page reads the same again, with the name the app knows the tool by. `gezien` is a word over all that is shown: when it is
-  another one, what stood there changed.
-  A card in `kaarten` has its own `gezien`, since a press on it looks at that one alone.
+- Older pages use `opnieuw` and `gezien` for a read-only refresh. The current page never calls a tool.
 - `titel` is for a screen reader. What has to be seen stands in `kop` or `vel`.
 - Every field can be missing, and is then as null or empty. An unknown block is not drawn, and the page says that something could not be shown.
 

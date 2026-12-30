@@ -5,8 +5,7 @@
 //! amount in it comes from here, amounts out of whole cents. What a proposal says comes from the same JSON that Gideon gets
 //! (`owner::shapes`), so both say the same.
 //!
-//! A card only shows. Its button puts one fixed sentence of this file in the chat, and that is no yes: the question comes after it, as it
-//! always does. What somebody else wrote stands inside the sheet, or beside a label of ours, and never in that sentence.
+//! The page only draws. A separate tool asks the user about the version shown.
 
 use std::borrow::Cow;
 
@@ -239,14 +238,13 @@ struct Card {
     head: Vec<Value>,
     sheet: Vec<Value>,
     notes: Vec<Value>,
-    button: Value,
     said: Value,
 }
 
 impl Card {
     fn done(self) -> Value {
         json!({
-            "vorm": 1, "titel": self.title, "kop": self.head, "vel": self.sheet, "noten": self.notes, "knop": self.button,
+            "vorm": 1, "titel": self.title, "kop": self.head, "vel": self.sheet, "noten": self.notes, "knop": null,
             "melding": self.said,
         })
     }
@@ -284,11 +282,9 @@ fn fit(card: &mut Value) {
                 }
                 all.iter_mut().for_each(|one| walk(one, longest, rows, cut));
             }
-            // The sentence for the chat is ours, some 400 characters, and never cut.
             Value::Object(map) => map
-                .iter_mut()
-                .filter(|(name, _)| *name != "zin")
-                .for_each(|(_, one)| walk(one, longest, rows, cut)),
+                .values_mut()
+                .for_each(|one| walk(one, longest, rows, cut)),
             _ => {}
         }
     }
@@ -330,13 +326,6 @@ fn fit(card: &mut Value) {
 
 // ---------------------------------------------------------------------------------------------- a proposal
 
-/// What is done, in our words, by what the shapes say. Never what somebody else chose.
-struct Doing {
-    what: Cow<'static, str>,
-    button: &'static str,
-    after: &'static str,
-}
-
 /// Of a payment what e-Boekhouden calls it, and what is done: by the name it has in a list (`write::Soort::in_a_list`, and with how many in
 /// `write::booking_facts`), and by the one of e-Boekhouden, that a proposal of before still has. A number is all it takes over.
 fn payment(what: &str) -> Option<(&'static str, Cow<'static, str>)> {
@@ -362,31 +351,15 @@ fn payment(what: &str) -> Option<(&'static str, Cow<'static, str>)> {
     }
 }
 
-fn doing(one: &Value) -> Doing {
-    let (what, button, after) = match (
+fn doing(one: &Value) -> Cow<'static, str> {
+    match (
         one["right"].as_str(),
         one["what"].as_str().unwrap_or_default(),
     ) {
-        _ if one["mail"].is_object() => (
-            "Factuur mailen".into(),
-            "Versturen in de chat",
-            "gaat de mail weg",
-        ),
-        (Some("send"), _) => (
-            "Iets versturen vanuit e-Boekhouden".into(),
-            "Versturen in de chat",
-            "gaat het weg",
-        ),
-        (Some("remove"), _) => (
-            "Iets verwijderen in e-Boekhouden".into(),
-            "Verwijderen in de chat",
-            "wordt het verwijderd",
-        ),
-        (Some("heavy"), _) => (
-            "Een ingrijpende wijziging".into(),
-            "Uitvoeren in de chat",
-            "wordt het uitgevoerd",
-        ),
+        _ if one["mail"].is_object() => "Factuur mailen".into(),
+        (Some("send"), _) => "Iets versturen vanuit e-Boekhouden".into(),
+        (Some("remove"), _) => "Iets verwijderen in e-Boekhouden".into(),
+        (Some("heavy"), _) => "Een ingrijpende wijziging".into(),
         (_, what) if one["booking"].is_object() => {
             let ours = match what {
                 "Factuur ontvangen" => "Inkoopfactuur boeken",
@@ -403,23 +376,13 @@ fn doing(one: &Value) -> Doing {
                     .as_str()
                     .is_some_and(|amount| amount.starts_with('-'))
             });
-            let what = match payment(what) {
+            match payment(what) {
                 Some((soort, _)) if goes_back => format!("{soort} boeken").into(),
                 Some((_, what)) => what,
                 None => ours.into(),
-            };
-            (what, "Boeken in de chat", "wordt er geboekt")
+            }
         }
-        _ => (
-            "Een wijziging in e-Boekhouden".into(),
-            "Uitvoeren in de chat",
-            "wordt het uitgevoerd",
-        ),
-    };
-    Doing {
-        what,
-        button,
-        after,
+        _ => "Een wijziging in e-Boekhouden".into(),
     }
 }
 
@@ -499,9 +462,7 @@ fn drawn(one: &Value, place: &Place) -> Value {
         true => card
             .sheet
             .push(json!({"soort": "tekst", "tekst": one["what"]})),
-        false => card
-            .head
-            .push(fact("Wat", format!("{}. {back}", doing.what))),
+        false => card.head.push(fact("Wat", format!("{}. {back}", doing))),
     }
     stopped(one, &mut card);
     for warns in list(&one["warnings"]) {
@@ -542,7 +503,7 @@ fn drawn(one: &Value, place: &Place) -> Value {
     if one["mail"].is_object() {
         card.notes.push(note("De factuur is hier getekend uit de gegevens van e-Boekhouden. De ontvanger krijgt de pdf met jullie eigen opmaak.", false));
     }
-    answer(one, &doing, place, &mut card);
+    answer(one, place, &mut card);
     card.done()
 }
 
@@ -1143,8 +1104,7 @@ fn before(before: &Value, booking: &Value, card: &mut Card) {
     );
 }
 
-/// The button to the chat with its sentence, or what there is to say in its place.
-fn answer(one: &Value, doing: &Doing, place: &Place, card: &mut Card) {
+fn answer(one: &Value, place: &Place, card: &mut Card) {
     let said = one["said"]
         .as_str()
         .map_or_else(String::new, |said| format!(" {said}"));
@@ -1175,16 +1135,12 @@ fn answer(one: &Value, doing: &Doing, place: &Place, card: &mut Card) {
         .iter()
         .filter_map(Value::as_str)
         .collect();
-    let sentence = one["id"]
-        .as_str()
-        .zip(one["version"].as_u64())
-        .and_then(|(id, version)| sentence(place.prefix, id, version, &ways));
-    if let Some(sentence) = sentence {
-        card.button = json!({
-            "tekst": doing.button,
-            "onder": format!("Je krijgt één vraag met alle gegevens. Pas na je ja {}.", doing.after),
-            "zin": sentence,
-        });
+    if one["declined_here"] == true {
+        card.said =
+            json!({"tekst": "Geweigerd in de chat. Het voorstel blijft wachten.", "fout": false});
+        return;
+    }
+    if ways.contains(&"client") || ways.contains(&"chat") {
         return;
     }
     let text = match place.approves_in {
@@ -1198,26 +1154,6 @@ fn answer(one: &Value, doing: &Doing, place: &Place, card: &mut Card) {
         _ => "Dit kan nu niet vanuit de chat worden goedgekeurd.".into(),
     };
     card.said = json!({"tekst": text, "fout": false});
-}
-
-/// What the button puts in the chat. It lands there as words of the user, so it holds nothing anybody else wrote, and it is no yes.
-fn sentence(prefix: &str, id: &str, version: u64, ways: &[&str]) -> Option<String> {
-    let is_number = (1..=19).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit());
-    if !is_number || tool_prefix(prefix).ok()? != prefix {
-        return None;
-    }
-    let pressed = format!("Ik drukte in de kaart op de knop bij voorstel {id}, versie {version}.");
-    let no_yes = "Dit bericht is geen akkoord";
-    if ways.contains(&"client") {
-        return Some(format!(
-            "{pressed} Roep nu één keer {prefix}akkoord_opnieuw_vragen aan met voorstel_id {id}, zodat EB MCP mij de vraag hier stelt. {no_yes}: alleen mijn antwoord op die vraag is dat. Is het intussen al uitgevoerd of veranderd, stop dan en zeg het me. Doe verder niets met dit voorstel."
-        ));
-    }
-    ways.contains(&"chat").then(|| {
-        format!(
-            "{pressed} Haal het op met {prefix}akkoord_status en voorstel_id {id}, laat me hier zien wat het doet en vraag of het goed is. {no_yes}: roep {prefix}akkoord_geven pas aan na mijn ja op die vraag. Is het intussen al uitgevoerd of veranderd, stop dan en zeg het me. Doe verder niets met dit voorstel."
-        )
-    })
 }
 
 /// For a row of a list. The card in it has the whole of it.
@@ -1238,7 +1174,7 @@ fn did(one: &Value) -> String {
                 .is_some_and(|what| what.starts_with("Mutatie "));
     match what {
         Some(what) if !ours => what,
-        _ => doing(one).what.to_lowercase(),
+        _ => doing(one).to_lowercase(),
     }
 }
 
@@ -1251,6 +1187,8 @@ pub fn voorstellen(all: &[Value], more: usize, place: &Place) -> Value {
             let mut card = voorstel(one, place);
             fit(&mut card);
             let stand = match (one["state"].as_str(), one["stopped"].is_object()) {
+                (Some("waiting"), _) if one["declined_here"] == true => "Geweigerd in de chat",
+                (Some("refused"), _) => "Geweigerd",
                 (Some("waiting"), true) => "Wacht, let op",
                 (Some("waiting"), false) if !list(&one["warnings"]).is_empty() => "Wacht, let op",
                 (Some("waiting"), false) => "Wacht op je akkoord",
@@ -1301,7 +1239,7 @@ pub fn voorstellen(all: &[Value], more: usize, place: &Place) -> Value {
         .collect();
     let one_kind = all
         .iter()
-        .all(|one| doing(one).what == doing(&all[0]).what && one["company"] == all[0]["company"]);
+        .all(|one| doing(one) == doing(&all[0]) && one["company"] == all[0]["company"]);
     if let Some(totals) =
         totals.filter(|totals| one_kind && left == 0 && totals.iter().all(|total| *total > 0))
     {

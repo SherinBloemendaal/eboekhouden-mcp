@@ -137,7 +137,7 @@ impl EbMcp {
 #[tool_router(router = kaarten_router, vis = "pub(super)")]
 impl EbMcp {
     #[tool(
-        description = "Een voorstel dat op akkoord wacht (of wachtte) in de chat laten zien als kaart: een boeking als boeking met zijn regels en totalen, een factuurmail als mail met de factuur eronder, een andere wijziging als nette lijst, met de waarschuwingen, wat er intussen veranderde en de laatste boekingen van dezelfde relatie. Roep dit aan direct nadat een tool met status wacht en een voorstel_id antwoordde, en als de gebruiker een voorstel wil zien. Bij een paar voorstellen die bij elkaar horen één keer, met voorstel_ids. Leest alleen: er wordt niets goedgekeurd, geboekt of verstuurd. Op de kaart kan een knop staan die een vraag in de chat zet; die knop is geen akkoord.",
+        description = "Een voorstel dat op akkoord wacht (of wachtte) in de chat laten zien als kaart: een boeking als boeking met zijn regels en totalen, een factuurmail als mail met de factuur eronder, een andere wijziging als nette lijst, met de waarschuwingen, wat er intussen veranderde en de laatste boekingen van dezelfde relatie. Roep dit aan direct nadat een tool met status wacht en een voorstel_id antwoordde, en als de gebruiker een voorstel wil zien. Bij een paar voorstellen die bij elkaar horen één keer, met voorstel_ids. Leest alleen: er wordt niets goedgekeurd, geboekt of verstuurd. Bij een opdracht tot uitvoeren in een actief gesprek met kaart_eerst roep je meteen daarna per voorstel akkoord_opnieuw_vragen aan met voorstel_id en versie, zonder eerst zelf om akkoord te vragen. Bij alleen bekijken, op de achtergrond en bij Codex of Copilot laat je het voorstel wachten voor de gebruiker.",
         annotations(title = "Voorstel tonen", read_only_hint = true, open_world_hint = false),
         meta = kaart::tool_meta()
     )]
@@ -193,25 +193,25 @@ impl EbMcp {
             }
         }
         let ways = shapes::Ways::of(&self.state);
-        let (mut all, mut version) = (Vec::new(), 0);
+        let mut all = Vec::new();
+        let mut waiting = Vec::new();
+        let here = conversation(&context);
+        let approvals = &self.state.approvals;
         for id in &ids {
             match self.state.approvals.whole(*id) {
                 Some(whole) => {
-                    version = whole.record.proposal.revision;
-                    all.push(shapes::proposal(&self.state, &ways, &whole));
+                    let version = whole.record.proposal.revision;
+                    let mut data = shapes::proposal(&self.state, &ways, &whole);
+                    if data["state"] == "waiting" && approvals.was_declined(*id, version) {
+                        data["declined_here"] = json!(true);
+                    }
+                    if !all_that_waits && data["state"] == "waiting" {
+                        waiting.push((all.len(), *id, version, ways.by_client(&whole)));
+                    }
+                    all.push(data);
                 }
                 None => return refused(self.no_such(*id)),
             }
-        }
-        // An overview has a row for each, and the user may have opened none.
-        if let [id] = ids[..]
-            && !all_that_waits
-            && Self::shows_cards(&context)
-        {
-            let here = conversation(&context);
-            self.state
-                .approvals
-                .card_shown(id, version, here.as_deref());
         }
         let place = self.place();
         const TOOL: &str = "voorstel_tonen";
@@ -220,7 +220,7 @@ impl EbMcp {
             .zip(&ids)
             .map(|(one, id)| json!({"voorstel_id": id, "versie": one["version"], "status": one["state"]}))
             .collect();
-        let (card, short) = match &all[..] {
+        let (card, mut short) = match &all[..] {
             [one] if !all_that_waits => {
                 let card = kaart::voorstel(one, &place);
                 let card = kaart::with_again(card, &place, TOOL, json!({"voorstel_id": ids[0]}));
@@ -245,6 +245,24 @@ impl EbMcp {
                 )
             }
         };
+        // Only record cards that made it into the answer. A large list may contain placeholders.
+        let mut next = Vec::new();
+        for (index, id, version, eligible) in waiting {
+            if all.len() > 1 && card["kaarten"][index]["kaart"]["gezien"].is_null() {
+                short.push_str(&format!(" Toon voorstel {id} eerst apart met voorstel_tonen, het paste niet in deze kaart."));
+                continue;
+            }
+            approvals.card_shown(id, version, here.as_deref());
+            if eligible
+                && can_ask(&context)
+                && approvals.for_press(id, here.as_deref()) == Some(true)
+            {
+                next.push(format!("voorstel_id {id}, versie {version}"));
+            }
+        }
+        if !next.is_empty() {
+            short.push_str(&format!(" Alleen bij een opdracht tot uitvoeren in een actief gesprek, roep meteen akkoord_opnieuw_vragen aan voor {}. Doe dat per voorstel apart en na elkaar, zonder eerst in de chat om akkoord te vragen. Bij alleen bekijken, op de achtergrond, in Codex of Copilot blijft het voorstel wachten voor de gebruiker.", next.join(" en ")));
+        }
         Ok(Self::card(
             &context,
             card,

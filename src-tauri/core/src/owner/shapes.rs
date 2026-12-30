@@ -135,6 +135,7 @@ impl Ways {
             times: u32::MAX,
             elsewhere: true,
             gideon: false,
+            at: self.now,
         };
         let fits = || crate::question::parts(proposal, most, self.now).is_some();
         let client = self.client.covers(proposal.danger) && fits();
@@ -150,7 +151,7 @@ impl Ways {
         waits && asks && Self { gideon, ..self }.for_one(whole).is_empty()
     }
 
-    /// Whether the AI client can put this one to the user, which is when its card has the button for that.
+    /// Whether the AI client can put this one to the user, including after its card.
     pub fn by_client(self, whole: &Whole) -> bool {
         self.for_one(whole).contains(&"client")
     }

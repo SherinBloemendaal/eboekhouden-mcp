@@ -1038,7 +1038,7 @@ pub struct Again {
     pub source: Option<Source>,
     /// Whose sign-in it is asked for (`proposals::identity`).
     pub identity: String,
-    /// The client puts it to the user in a question, at once or after a press on its card: known from the start, so that no word in the chat is
+    /// The client puts it to the user in a question, at once or after its card: known from the start, so that no word in the chat is
     /// ever first (`Waiting::by_question`).
     pub by_question: bool,
     /// How many calls to e-Boekhouden it took to build it.
@@ -1756,15 +1756,16 @@ struct Waiting {
     left: bool,
     /// What is surely not done under that yes (`Approvals::not_done_with`). When it waits again it is about these as well.
     not_done: Vec<Concern>,
-    /// Its question was put to the user by an AI client, or is left for a press on its card: only an answer to that question, or a
+    /// Its question was put to the user by an AI client, or is left for a call after its card: only an answer to that question, or a
     /// window, may approve it, and never the client's own word (`akkoord_geven`).
     by_question: bool,
-    /// Its question was left for a press on its card, and not put since.
+    /// Its question was left for a call after its card, and not put since.
     for_press: bool,
     /// How often its question was put to the user.
     asked: u32,
-    /// In which conversations a card of it alone was given to an app that draws them, and of which version. Not kept: after a restart it is not known any more.
+    /// In which conversations a card including it was given as a page or text, and of which version. Not kept: after a restart it is not known any more.
     shown: BTreeSet<(Option<String>, u64)>,
+    declined_version: Option<u64>,
     /// How many calls it takes to build it, as far as is known: a look after a yes begins when there is room for them (`EbApi::room_for`).
     calls: usize,
     identity: String,
@@ -2042,6 +2043,7 @@ impl Waiting {
             for_press: saved.for_press,
             asked: saved.asked,
             shown: BTreeSet::new(),
+            declined_version: None,
             calls: 0,
             identity: saved.identity,
             effective_login: saved.effective_login,
@@ -2155,6 +2157,9 @@ struct Inner {
     listeners: BTreeMap<u64, Vec<oneshot::Sender<Told>>>,
     /// The questions that are open for a proposal, and hear at once when it gets its yes another way.
     asking: BTreeMap<u64, Vec<oneshot::Sender<()>>>,
+    open_questions: BTreeMap<u64, Asker>,
+    /// How many of these there were, so that each has a number of its own.
+    places: u64,
     /// The numbers whose records were cleared: their files go once the history on the disk is without them (`save`).
     cleared: Vec<u64>,
     /// The looks the owner asked for that still go on (`look_only`).
@@ -2205,6 +2210,8 @@ pub struct Put {
     pub elsewhere: bool,
     /// He can answer in Gideon as well.
     pub gideon: bool,
+    /// When it was counted. The words say how long it waits by this moment.
+    pub at: u64,
 }
 
 /// A change that was on its way when EB MCP stopped: nobody knows whether it came through.
@@ -2431,6 +2438,68 @@ impl Inner {
     }
 }
 
+/// Which call has the question of a proposal.
+struct Asker {
+    number: u64,
+    conversation: Option<String>,
+    /// Taken when its answer is there: from then on nobody takes the question over.
+    over: Option<oneshot::Sender<()>>,
+}
+
+impl Asker {
+    /// Whether a call of this conversation can have the question now.
+    fn gives_way_to(&self, conversation: Option<&str>) -> bool {
+        self.over.is_some() && self.conversation.as_deref() == conversation
+    }
+}
+
+/// Held through the look and the whole question, including every part. Dropping a cancelled
+/// call releases its place without waiting for the client to disconnect.
+pub struct OpenQuestion<'a> {
+    approvals: &'a Approvals,
+    id: u64,
+    number: u64,
+    over: oneshot::Receiver<()>,
+}
+
+impl OpenQuestion<'_> {
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// Ends when a later call of the same conversation has the question now: this one asks no more, and what is answered to it does not count.
+    pub async fn taken_over(&mut self) {
+        if (&mut self.over).await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+
+    /// The answer is there, or this call ends the question itself, and from here on it is this one that counts. `false`: a later call has the question, and this one does nothing.
+    pub fn has_its_answer(&mut self) -> bool {
+        let mut inner = self.approvals.lock();
+        let mine = inner.open_questions.get_mut(&self.id);
+        let Some(asker) = mine.filter(|asker| asker.number == self.number) else {
+            return false;
+        };
+        asker.over = None;
+        true
+    }
+
+    pub fn is_taken_over(&self) -> bool {
+        let inner = self.approvals.lock();
+        inner.open_questions.get(&self.id).map(|a| a.number) != Some(self.number)
+    }
+}
+
+impl Drop for OpenQuestion<'_> {
+    fn drop(&mut self) {
+        let mut inner = self.approvals.lock();
+        if inner.open_questions.get(&self.id).map(|a| a.number) == Some(self.number) {
+            inner.open_questions.remove(&self.id);
+        }
+    }
+}
+
 pub struct Approvals {
     inner: Mutex<Inner>,
     /// Counts every change; `saved` holds the count the file on disk has.
@@ -2465,6 +2534,8 @@ impl Default for Approvals {
                 yeses: 0,
                 listeners: BTreeMap::new(),
                 asking: BTreeMap::new(),
+                open_questions: BTreeMap::new(),
+                places: 0,
                 cleared: Vec::new(),
                 looking: BTreeMap::new(),
                 questions: Vec::new(),
@@ -2749,6 +2820,7 @@ impl Approvals {
                 for_press: false,
                 asked: 0,
                 shown: BTreeSet::new(),
+                declined_version: None,
                 calls: again.calls,
                 identity: again.identity,
                 effective_login: true,
@@ -3776,6 +3848,46 @@ impl Approvals {
         inner.pending.get(&id).is_some_and(|w| w.unkept.is_some())
     }
 
+    pub fn question_is_open(&self, id: u64) -> bool {
+        self.lock().open_questions.contains_key(&id)
+    }
+
+    /// Whether its question is open and stays where it is: in another conversation, or answered at this moment.
+    pub fn question_is_taken(&self, id: u64, conversation: Option<&str>) -> bool {
+        let inner = self.lock();
+        let open = inner.open_questions.get(&id);
+        open.is_some_and(|asker| !asker.gives_way_to(conversation))
+    }
+
+    /// Takes the place of the one question a proposal can have open. In the same conversation a second call is a client that gave
+    /// up on the first, or went away in the middle of it, and nothing says so here: it takes the question over. `None`: it is open in
+    /// another conversation, or was answered (`question_is_taken`).
+    pub fn begin_question(&self, id: u64, conversation: Option<&str>) -> Option<OpenQuestion<'_>> {
+        let mut inner = self.lock();
+        let open = inner.open_questions.get(&id);
+        if open.is_some_and(|asker| !asker.gives_way_to(conversation)) {
+            return None;
+        }
+        inner.places += 1;
+        let number = inner.places;
+        let (sender, over) = oneshot::channel();
+        let asker = Asker {
+            number,
+            conversation: conversation.map(str::to_owned),
+            over: Some(sender),
+        };
+        let before = inner.open_questions.insert(id, asker);
+        if let Some(over) = before.and_then(|before| before.over) {
+            let _ = over.send(());
+        }
+        Some(OpenQuestion {
+            approvals: self,
+            id,
+            number,
+            over,
+        })
+    }
+
     /// How long a question rests after it was put for the `times`th time: twice as long each time.
     fn rest(&self, times: u32) -> std::time::Duration {
         let first = std::time::Duration::from_millis(self.rest_ms.load(Ordering::Relaxed));
@@ -3830,6 +3942,7 @@ impl Approvals {
                 _ => false,
             },
             gideon: false,
+            at: now_ms(),
         };
         if rest.is_none() {
             let last = std::time::Instant::now();
@@ -3891,7 +4004,7 @@ impl Approvals {
         }
     }
 
-    /// Its question waits for a press on its card. From now on only an answer to a question approves it, as if it was put.
+    /// Its question follows a separate call to show the card. From now on only an answer to a question approves it, as if it was put.
     pub fn leave_for_press(&self, id: u64) {
         let mut inner = self.lock();
         let inner = &mut *inner;
@@ -3906,7 +4019,33 @@ impl Approvals {
         }
     }
 
-    /// A card of this version of this one alone was given in this conversation, to an app that draws them.
+    /// A decline here leaves the proposal available to its owner. Only this version has that status.
+    pub fn declined_in_chat(&self, id: u64, version: u64) {
+        if let Some(waiting) = self.lock().pending.get_mut(&id) {
+            waiting.declined_version = Some(version);
+        }
+    }
+
+    pub fn was_declined(&self, id: u64, version: u64) -> bool {
+        self.lock()
+            .pending
+            .get(&id)
+            .is_some_and(|w| w.declined_version == Some(version))
+    }
+
+    pub fn shown_version(&self, id: u64, conversation: Option<&str>) -> Option<u64> {
+        let inner = self.lock();
+        inner
+            .pending
+            .get(&id)?
+            .shown
+            .iter()
+            .filter(|(here, _)| here.as_deref() == conversation)
+            .map(|(_, version)| *version)
+            .max()
+    }
+
+    /// The card included this version in this conversation.
     pub fn card_shown(&self, id: u64, version: u64, conversation: Option<&str>) {
         let mut inner = self.lock();
         if let Some(waiting) = inner.pending.get_mut(&id) {
@@ -3916,7 +4055,7 @@ impl Approvals {
         }
     }
 
-    /// Whether its question waits for a press on its card, and when it does whether that was given in this conversation as it is now, as far as is known.
+    /// Whether its question follows a card, and when it does whether that was given in this conversation as it is now, as far as is known.
     pub fn for_press(&self, id: u64, conversation: Option<&str>) -> Option<bool> {
         let inner = self.lock();
         let waiting = inner.pending.get(&id)?;
@@ -3927,7 +4066,7 @@ impl Approvals {
         waiting.for_press.then(|| waiting.shown.contains(&here))
     }
 
-    /// Whether only an answer to a question approves it: one was put by an AI client, or is left for a press on its card.
+    /// Whether only an answer to a question approves it: one was put by an AI client, or is left for a call after its card.
     pub fn by_question(&self, id: u64) -> bool {
         self.lock().pending.get(&id).is_some_and(|w| w.by_question)
     }
