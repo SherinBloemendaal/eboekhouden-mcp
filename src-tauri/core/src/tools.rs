@@ -1596,7 +1596,8 @@ fn card_goes_first(id: u64, shown: bool, cards: kaarten::Cards) -> String {
     )
 }
 
-const ALREADY_ASKING: &str = "De vraag voor dit voorstel staat al open. Wacht op het antwoord.";
+const ALREADY_ASKING: &str =
+    "De vraag voor dit voorstel staat al open, of is net beantwoord. Wacht op de uitkomst.";
 const TAKEN_OVER: &str = "Een latere aanroep in dit gesprek stelde de vraag opnieuw, dus alleen het antwoord daarop telt nog. Hier is niets gewijzigd. Vraag niet nog eens om akkoord.";
 const SHOW_AGAIN: &str = "Deze versie is niet getoond of het voorstel is intussen veranderd. Toon de actuele versie met voorstel_tonen en vraag daarna opnieuw akkoord voor die versie.";
 
@@ -2732,15 +2733,20 @@ impl EbMcp {
                 ));
             }
             let conversation = run.conversation.as_deref();
-            let Some(open) = self.state.approvals.begin_question(id, conversation) else {
-                return Ok(self.waiting(id, None, Some(ALREADY_ASKING.into())));
-            };
-            return Ok(match self.state.approvals.put_question(id, conversation) {
-                Ok(put) => {
-                    let progress = progress.of(id, Waits::ForTheUser);
-                    self.ask_client(progress, &run.client, open, put, told, Question::New)
-                        .await
-                }
+            let approvals = &self.state.approvals;
+            return Ok(match approvals.put_question(id, conversation) {
+                // The same call that came again meanwhile can have put it already.
+                Ok(put) => match approvals.begin_question(id, conversation) {
+                    Some(open) => {
+                        let progress = progress.of(id, Waits::ForTheUser);
+                        self.ask_client(progress, &run.client, open, put, told, Question::New)
+                            .await
+                    }
+                    None => {
+                        approvals.question_not_put(id, conversation);
+                        self.waiting(id, None, Some(ALREADY_ASKING.into()))
+                    }
+                },
                 // Withdrawn and asked anew: it is the same question.
                 Err(rest) => self.waiting(id, None, Some(rests(id, rest))),
             });
@@ -3051,7 +3057,7 @@ impl EbMcp {
         }
         let approvals = &self.state.approvals;
         let here = conversation(context);
-        if approvals.asked_elsewhere(id, here.as_deref()) {
+        if approvals.question_is_taken(id, here.as_deref()) {
             return refused(ALREADY_ASKING.into());
         }
         let card_first = account.card_first && Self::shows_cards(context);
@@ -3248,6 +3254,8 @@ impl EbMcp {
                 now_ms(),
             );
         }
+        let parts_in_all = parts.as_ref().map_or(0, Vec::len);
+        let mut part = 0;
         'questions: for message in parts.into_iter().flatten() {
             // While it looked, or between two parts.
             if open.is_taken_over() {
@@ -3292,6 +3300,12 @@ impl EbMcp {
                 matches!(&answered, Ok(answer) if answer.action == ElicitationAction::Accept);
             let answered = answered.map(|answer| in_time(answer.action, good, Now::here()));
             let too_late = said_yes && !matches!(answered, Ok(ElicitationAction::Accept));
+            part += 1;
+            // A yes to a part is followed by the next question, and that one can still be taken over.
+            let more = part < parts_in_all && matches!(answered, Ok(ElicitationAction::Accept));
+            if !more && !open.has_its_answer() {
+                return self.waiting(id, None, Some(TAKEN_OVER.into()));
+            }
             if matches!(source, Question::Card(_))
                 && !matches!(answered, Ok(ElicitationAction::Accept))
             {

@@ -2440,7 +2440,15 @@ impl Inner {
 struct Asker {
     number: u64,
     conversation: Option<String>,
-    over: oneshot::Sender<()>,
+    /// Taken when its answer is there: from then on nobody takes the question over.
+    over: Option<oneshot::Sender<()>>,
+}
+
+impl Asker {
+    /// Whether a call of this conversation can have the question now.
+    fn gives_way_to(&self, conversation: Option<&str>) -> bool {
+        self.over.is_some() && self.conversation.as_deref() == conversation
+    }
 }
 
 /// Held through the look and the whole question, including every part. Dropping a cancelled
@@ -2459,8 +2467,20 @@ impl OpenQuestion<'_> {
 
     /// Ends when a later call of the same conversation has the question now: this one asks no more, and what is answered to it does not count.
     pub async fn taken_over(&mut self) {
-        // Its sender goes with the place, and that is taken away by the next call or by `drop`.
-        let _ = (&mut self.over).await;
+        if (&mut self.over).await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+
+    /// The answer is there, and from here on it is this one that counts. `false`: a later call has the question, and this answer does nothing.
+    pub fn has_its_answer(&mut self) -> bool {
+        let mut inner = self.approvals.lock();
+        let mine = inner.open_questions.get_mut(&self.id);
+        let Some(asker) = mine.filter(|asker| asker.number == self.number) else {
+            return false;
+        };
+        asker.over = None;
+        true
     }
 
     pub fn is_taken_over(&self) -> bool {
@@ -3826,20 +3846,20 @@ impl Approvals {
         inner.pending.get(&id).is_some_and(|w| w.unkept.is_some())
     }
 
-    /// Whether its question is open in another conversation than this one.
-    pub fn asked_elsewhere(&self, id: u64, conversation: Option<&str>) -> bool {
+    /// Whether its question is open and stays where it is: in another conversation, or answered at this moment.
+    pub fn question_is_taken(&self, id: u64, conversation: Option<&str>) -> bool {
         let inner = self.lock();
         let open = inner.open_questions.get(&id);
-        open.is_some_and(|asker| asker.conversation.as_deref() != conversation)
+        open.is_some_and(|asker| !asker.gives_way_to(conversation))
     }
 
     /// Takes the place of the one question a proposal can have open. In the same conversation a second call is a client that gave
     /// up on the first, or went away in the middle of it, and nothing says so here: it takes the question over. `None`: it is open in
-    /// another conversation.
+    /// another conversation, or was answered (`question_is_taken`).
     pub fn begin_question(&self, id: u64, conversation: Option<&str>) -> Option<OpenQuestion<'_>> {
         let mut inner = self.lock();
         let open = inner.open_questions.get(&id);
-        if open.is_some_and(|asker| asker.conversation.as_deref() != conversation) {
+        if open.is_some_and(|asker| !asker.gives_way_to(conversation)) {
             return None;
         }
         inner.places += 1;
@@ -3848,10 +3868,11 @@ impl Approvals {
         let asker = Asker {
             number,
             conversation: conversation.map(str::to_owned),
-            over: sender,
+            over: Some(sender),
         };
-        if let Some(before) = inner.open_questions.insert(id, asker) {
-            let _ = before.over.send(());
+        let before = inner.open_questions.insert(id, asker);
+        if let Some(over) = before.and_then(|before| before.over) {
+            let _ = over.send(());
         }
         Some(OpenQuestion {
             approvals: self,

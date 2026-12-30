@@ -1331,3 +1331,27 @@ async fn a_call_that_comes_too_soon_takes_no_question_over() {
     assert!(!open.ends().await.0);
     assert_eq!(fake.sent().len(), 1);
 }
+
+/// The one lock says whose question it is: an answer that is there keeps the place, and one that was taken over has none to give.
+#[tokio::test]
+async fn an_answer_and_a_later_call_do_not_both_count() {
+    let fake = server().await;
+    let talk = fake.talk().await;
+    let id = talk.asked(BOOK, booking(), "cancel", || {}).await.id();
+    let approvals = &fake.state.approvals;
+    let mut first = approvals.begin_question(id, Some("a")).unwrap();
+    assert!(approvals.question_is_taken(id, Some("b")));
+    assert!(approvals.begin_question(id, Some("b")).is_none());
+    let mut second = approvals.begin_question(id, Some("a")).unwrap();
+    first.taken_over().await;
+    assert!(first.is_taken_over() && !first.has_its_answer());
+    // The end of the first leaves the place of the second.
+    drop(first);
+    assert!(!second.is_taken_over() && second.has_its_answer());
+    assert!(approvals.question_is_taken(id, Some("a")));
+    assert!(approvals.begin_question(id, Some("a")).is_none());
+    assert!(!second.is_taken_over());
+    drop(second);
+    assert!(!approvals.question_is_taken(id, Some("b")));
+    assert!(approvals.begin_question(id, Some("b")).is_some());
+}
