@@ -109,13 +109,7 @@ async fn a_proposal_is_shown_and_nothing_goes() {
     let (card, whole) = talk
         .card("voorstel_tonen", json!({"voorstel_id": id}))
         .await;
-    assert_eq!(card["knop"]["tekst"], "Boeken in de chat");
-    let sentence = card["knop"]["zin"].as_str().unwrap();
-    assert!(
-        sentence.contains(&format!("voorstel {id}, versie {revision}"))
-            && sentence.contains("e_boekhouden__akkoord_opnieuw_vragen"),
-        "{sentence}"
-    );
+    assert!(card["knop"].is_null());
     assert_eq!(
         card["opnieuw"],
         json!({"tool": "e_boekhouden__voorstel_tonen", "argumenten": {"voorstel_id": id}})
@@ -175,12 +169,7 @@ async fn several_that_wait_are_one_card() {
         let (card, _) = talk.card("voorstel_tonen", ids).await;
         assert_eq!(card["kaarten"].as_array().unwrap().len(), 2, "{card}");
         assert_eq!(card["knop"], Value::Null);
-        assert!(
-            card["kaarten"][1]["kaart"]["knop"]["zin"]
-                .as_str()
-                .unwrap()
-                .contains(&second.to_string())
-        );
+        assert!(card["kaarten"][1]["kaart"]["knop"].is_null());
     }
     let many: Vec<u64> = (1..=41).collect();
     assert!(
@@ -607,7 +596,7 @@ async fn card_first() -> Fake {
     fake
 }
 
-/// The card comes before the question: the call asks nothing and says that the user has not seen it, and after the press the question is put once.
+/// The card comes before the question: the call asks nothing and says that the user has not seen it, and after the card the question is put once.
 #[tokio::test]
 async fn the_card_can_go_before_the_question() {
     let fake = card_first().await;
@@ -646,14 +635,14 @@ async fn the_card_can_go_before_the_question() {
     let (card, _) = talk
         .card("voorstel_tonen", json!({"voorstel_id": id}))
         .await;
-    assert_eq!(card["knop"]["tekst"], "Boeken in de chat");
+    assert!(card["knop"].is_null());
     assert!(!status(id).await.text.contains("nog_niet_gezien"));
     let shown = ask().await;
     assert!(shown.questions.is_empty() && !shown.text.contains(NOT_SEEN));
     assert!(shown.text.contains("is al gegeven"), "{}", shown.text);
     assert!(fake.sent().is_empty());
 
-    let call = json!({"voorstel_id": id});
+    let call = json!({"voorstel_id": id, "versie":1});
     let done = talk
         .asked("akkoord_opnieuw_vragen", call, "accept", || {})
         .await;
@@ -715,9 +704,7 @@ async fn a_gateway_that_does_not_say_which_app_it_is() {
     let fake = card_first().await;
     let talk = fake.talk_as("hando", shows()).await;
     let said = talk.call("mutatie_toevoegen", booking()).await;
-    assert!(
-        said.text.contains(NOT_SEEN) && said.text.contains("zoals Codex, wacht dan nergens op")
-    );
+    assert!(said.text.contains(NOT_SEEN) && said.text.contains("Codex of Copilot"));
     let call = json!({"name": "voorstel_tonen", "arguments": {}});
     let card = talk.whole("tools/call", call.clone()).await["result"].clone();
     let text = card["content"][0]["text"].as_str().unwrap();
@@ -784,10 +771,8 @@ async fn a_card_is_seen_where_it_was_given() {
             .await;
         how.text.contains("nog_niet_gezien")
     };
-    for overview in [json!({}), json!({"voorstel_ids": [first, second]})] {
-        talk.card("voorstel_tonen", overview).await;
-        assert!(unseen(&talk, first).await && unseen(&talk, second).await);
-    }
+    talk.card("voorstel_tonen", json!({})).await;
+    assert!(unseen(&talk, first).await && unseen(&talk, second).await);
     let one = json!({"voorstel_id": second});
     talk.card("voorstel_tonen", one.clone()).await;
     assert!(unseen(&talk, first).await && !unseen(&talk, second).await);
@@ -799,6 +784,13 @@ async fn a_card_is_seen_where_it_was_given() {
     assert_eq!(asked.questions.len(), 1);
     assert!(!unseen(&elsewhere, second).await, "asked by now");
     assert!(unseen(&talk, first).await);
+    let (_, result) = talk
+        .card("voorstel_tonen", json!({"voorstel_ids":[first, second]}))
+        .await;
+    assert!(!unseen(&talk, first).await);
+    let words = result["content"][0]["text"].as_str().unwrap();
+    assert!(words.contains(&format!("voorstel_id {first}, versie 1")));
+    assert!(!words.contains(&format!("voorstel_id {second}, versie 1")));
 }
 
 /// It became another since its card was given: of this version nobody saw one.
@@ -838,7 +830,7 @@ async fn a_card_of_an_earlier_version_is_not_seen() {
     assert!(!unseen().await);
 }
 
-/// The setting goes off while one waits for its press: then the same call puts the question, as it does without.
+/// The setting goes off while one waits for its question: then the same call puts the question, as it does without.
 #[tokio::test]
 async fn off_again_the_question_comes_at_once() {
     let fake = card_first().await;
@@ -858,7 +850,7 @@ async fn off_again_the_question_comes_at_once() {
     assert_eq!(fake.sent().len(), 1);
 }
 
-/// One that was taken back and is asked anew while its question rests is none that waits for a press.
+/// One that was taken back and is asked anew while its question rests is none that waits for a question.
 #[tokio::test]
 async fn a_question_that_rests_is_no_card_that_waits() {
     let fake = Fake::new(Rights::ASK).await.serve(true).await;
@@ -876,9 +868,9 @@ async fn a_question_that_rests_is_no_card_that_waits() {
     assert!(!how.contains("nog_niet_gezien"), "{how}");
 }
 
-/// One that is too long for a question has no button on its card, so it goes the old way: refused at once, with what can be done.
+/// One that is too long for a question goes the old way: refused at once, with what can be done.
 #[tokio::test]
-async fn one_without_a_button_does_not_wait_for_it() {
+async fn one_too_long_for_a_question_does_not_wait_for_it() {
     let fake = card_first().await;
     let talk = fake.talk_of(shows()).await;
     let mut long = booking();
@@ -939,9 +931,9 @@ async fn no_word_in_the_chat_is_before_the_question() {
     }
 }
 
-/// What waits for a press is for the answer to a question only: the word of an agent in the chat is none, also after a restart.
+/// What waits for a question is for the answer to a question only: the word of an agent in the chat is none, also after a restart.
 #[tokio::test]
-async fn before_the_press_no_word_in_the_chat_counts() {
+async fn before_the_question_no_word_in_the_chat_counts() {
     let mut fake = Fake::new(Rights::ASK).await;
     fake.state.set_chat_approval(true);
     fake = fake.serve(true).await;
@@ -978,4 +970,281 @@ async fn what_needs_no_yes_has_no_card_first() {
     let said = talk.call("mutatie_toevoegen", booking()).await;
     assert!(!said.text.contains(NOT_SEEN), "{}", said.text);
     assert_eq!(fake.sent().len(), 1);
+}
+
+#[tokio::test]
+async fn the_card_precedes_a_separate_question_for_each_version() {
+    for action in ["cancel", "decline"] {
+        let fake = card_first().await;
+        let talk = fake.talk_of(shows()).await;
+        let id = talk.call("mutatie_toevoegen", booking()).await.id();
+        let args = json!({"voorstel_id": id, "versie": 1});
+        let early = talk
+            .asked("akkoord_opnieuw_vragen", args.clone(), "accept", || {})
+            .await;
+        assert!(early.questions.is_empty() && early.text.contains("voorstel_tonen"));
+        let (_, shown) = talk.card("voorstel_tonen", json!({"voorstel_id":id})).await;
+        let text = shown["content"][0]["text"].as_str().unwrap();
+        for word in ["meteen", "akkoord_opnieuw_vragen", "versie", "achtergrond"] {
+            assert!(text.contains(word), "{text}");
+        }
+        let answer = talk
+            .asked("akkoord_opnieuw_vragen", args, action, || {})
+            .await;
+        assert_eq!(answer.questions.len(), 1);
+        assert_eq!(answer.json()["status"], "wacht");
+        assert!(!answer.text.contains("in Gideon staan") && fake.sent().is_empty());
+        assert_eq!(fake.state.approvals.list().len(), 1);
+        let (_, again) = talk.card("voorstel_tonen", json!({"voorstel_id":id})).await;
+        assert!(
+            !again["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("roep meteen")
+        );
+        if action == "decline" {
+            assert!(
+                again["_meta"][kaart::META]
+                    .to_string()
+                    .contains("Geweigerd")
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_new_version_during_the_look_needs_a_new_card() {
+    let (mut fake, call) = super::goes_out::example("factuur_mailen", 0).await;
+    on(&fake, true);
+    fake = fake.serve(true).await;
+    let talk = fake.talk_of(shows()).await;
+    let id = talk.call("factuur_mailen", call).await.id();
+    let one = json!({"voorstel_id":id});
+    talk.card("voorstel_tonen", one.clone()).await;
+    fake.with("GET factuur/12", "totaal", json!(900.0));
+    for args in [json!({"voorstel_id":id,"versie":1}), one.clone()] {
+        let changed = talk
+            .asked("akkoord_opnieuw_vragen", args, "accept", || {})
+            .await;
+        assert!(changed.questions.is_empty() && changed.text.contains("voorstel_tonen"));
+        assert!(fake.sent().is_empty());
+    }
+    talk.card("voorstel_tonen", one).await;
+    let next = talk
+        .asked(
+            "akkoord_opnieuw_vragen",
+            json!({"voorstel_id":id,"versie":2}),
+            "cancel",
+            || {},
+        )
+        .await;
+    assert_eq!(next.questions.len(), 1, "{}", next.text);
+}
+
+#[tokio::test]
+async fn automatic_clients_cannot_answer_a_card_question() {
+    let fake = card_first().await;
+    let talk = fake.talk_of(shows()).await;
+    let id = talk.call("mutatie_toevoegen", booking()).await.id();
+    for name in ["Codex", "GitHub Copilot"] {
+        let other = fake.talk_as(name, shows()).await;
+        other
+            .card("voorstel_tonen", json!({"voorstel_id":id}))
+            .await;
+        let answer = other
+            .asked(
+                "akkoord_opnieuw_vragen",
+                json!({"voorstel_id":id,"versie":1}),
+                "accept",
+                || {},
+            )
+            .await;
+        assert!(answer.questions.is_empty() && fake.sent().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn an_automatic_client_can_leave_a_proposal_for_gideon() {
+    for name in ["Codex", "GitHub Copilot"] {
+        let fake = card_first().await;
+        let talk = fake.talk_as(name, shows()).await;
+        let result = talk
+            .asked("mutatie_toevoegen", booking(), "accept", || {})
+            .await;
+        assert!(result.questions.is_empty() && !result.error);
+        assert!(result.text.contains("wacht") && !result.text.contains("in Gideon"));
+        assert_eq!(fake.state.approvals.list().len(), 1);
+        assert!(fake.sent().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn the_version_changed_after_the_question() {
+    let (mut fake, call) = super::goes_out::example("factuur_mailen", 0).await;
+    on(&fake, true);
+    fake = fake.serve(true).await;
+    let talk = fake.talk_of(shows()).await;
+    let id = talk.call("factuur_mailen", call).await.id();
+    talk.card("voorstel_tonen", json!({"voorstel_id":id})).await;
+    let changed = talk
+        .asked(
+            "akkoord_opnieuw_vragen",
+            json!({"voorstel_id":id,"versie":1}),
+            "accept",
+            || {
+                fake.with("GET factuur/12", "totaal", json!(900.0));
+            },
+        )
+        .await;
+    assert_eq!(changed.questions.len(), 1);
+    assert!(fake.sent().is_empty() && changed.text.contains("voorstel_tonen"));
+}
+
+#[tokio::test]
+async fn a_late_card_answer_leaves_the_proposal_waiting() {
+    let fake = card_first().await;
+    let talk = fake.talk_of(shows()).await;
+    let id = talk.call("mutatie_toevoegen", booking()).await.id();
+    talk.card("voorstel_tonen", json!({"voorstel_id":id})).await;
+    *fake.state.answer_wait.lock().unwrap() = Some(Duration::ZERO);
+    let late = talk
+        .asked(
+            "akkoord_opnieuw_vragen",
+            json!({"voorstel_id":id,"versie":1}),
+            "accept",
+            || {},
+        )
+        .await;
+    assert_eq!(late.questions.len(), 1);
+    assert_eq!(late.json()["status"], "wacht");
+    assert!(!late.text.contains("in Gideon staan") && fake.sent().is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_group_has_shown_nothing() {
+    let fake = card_first().await;
+    let talk = fake.talk_of(shows()).await;
+    let id = talk.call("mutatie_toevoegen", booking()).await.id();
+    let result = talk
+        .call("voorstel_tonen", json!({"voorstel_ids":[id, id+1]}))
+        .await;
+    assert!(result.error);
+    assert_eq!(
+        fake.state.approvals.for_press(id, Some(&talk.session)),
+        Some(false)
+    );
+}
+
+#[tokio::test]
+async fn viewing_alone_does_not_change_an_ordinary_decline() {
+    for (caps, version) in [(shows(), false), (json!({"elicitation":{}}), true)] {
+        let fake = Fake::new(Rights::ASK).await.serve(true).await;
+        let talk = fake.talk_of(caps).await;
+        let id = talk
+            .asked("mutatie_toevoegen", booking(), "cancel", || {})
+            .await
+            .id();
+        let mut args = json!({"voorstel_id":id});
+        talk.card("voorstel_tonen", args.clone()).await;
+        if version {
+            args["versie"] = json!(1);
+        }
+        let no = talk
+            .asked("akkoord_opnieuw_vragen", args, "decline", || {})
+            .await;
+        assert_eq!(no.questions.len(), 1);
+        assert!(fake.state.approvals.list().is_empty() && fake.sent().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_repeated_write_does_not_reopen_a_closed_card_question() {
+    for action in ["decline", "cancel"] {
+        let fake = card_first().await;
+        fake.state.approvals.set_rest(Duration::ZERO);
+        let talk = fake.talk_of(shows()).await;
+        let id = talk.call("mutatie_toevoegen", booking()).await.id();
+        talk.card("voorstel_tonen", json!({"voorstel_id":id})).await;
+        let no = talk
+            .asked(
+                "akkoord_opnieuw_vragen",
+                json!({"voorstel_id":id,"versie":1}),
+                action,
+                || {},
+            )
+            .await;
+        assert_eq!(no.questions.len(), 1);
+        let again = talk
+            .asked("mutatie_toevoegen", booking(), "accept", || {})
+            .await;
+        assert!(again.questions.is_empty() && fake.sent().is_empty());
+        assert_eq!(again.id(), id);
+    }
+}
+
+#[tokio::test]
+async fn a_failed_check_after_a_card_yes_is_not_a_new_version() {
+    let (mut fake, call) = super::goes_out::example("factuur_mailen", 0).await;
+    on(&fake, true);
+    fake = fake.serve(true).await;
+    let talk = fake.talk_of(shows()).await;
+    let id = talk.call("factuur_mailen", call).await.id();
+    talk.card("voorstel_tonen", json!({"voorstel_id":id})).await;
+    let result = talk
+        .asked(
+            "akkoord_opnieuw_vragen",
+            json!({"voorstel_id":id,"versie":1}),
+            "accept",
+            || {
+                fake.answer("GET factuur/12", json!({"__status": 500}));
+            },
+        )
+        .await;
+    assert!(fake.sent().is_empty());
+    assert_eq!(result.json()["versie"], 1);
+    assert!(
+        result.text.contains("Dat akkoord is gebruikt") && !result.text.contains("voorstel_tonen")
+    );
+}
+
+#[tokio::test]
+async fn a_chat_only_server_does_not_request_a_yes_from_automatic_clients() {
+    let fake = Fake::new(Rights::ASK).await;
+    fake.state.set_chat_approval(true);
+    let fake = fake.serve(true).await;
+    fake.state.set_client_approval(ClientApproval::Off);
+    let talk = fake.talk_as("Codex", shows()).await;
+    let info = talk.call("status", json!({})).await.json();
+    assert!(!info["akkoord"].as_str().unwrap().contains("akkoord_geven"));
+    let result = talk.call("mutatie_toevoegen", booking()).await;
+    assert!(!result.text.contains("akkoord_geven") && result.text.contains("andere client"));
+    let said = talk
+        .call(
+            "akkoord_geven",
+            json!({"voorstel_id":result.id(),"antwoord_van_de_gebruiker":"ja"}),
+        )
+        .await;
+    assert!(said.error && fake.sent().is_empty());
+}
+
+#[tokio::test]
+async fn an_interactive_client_can_take_over_an_unasked_proposal() {
+    let fake = card_first().await;
+    let automatic = fake.talk_as("Codex", shows()).await;
+    let id = automatic.call("mutatie_toevoegen", booking()).await.id();
+    let talk = fake.talk_of(shows()).await;
+    let first = talk.call("mutatie_toevoegen", booking()).await;
+    assert_eq!(first.id(), id);
+    assert!(first.text.contains("voorstel_tonen"));
+    talk.card("voorstel_tonen", json!({"voorstel_id":id})).await;
+    let question = talk
+        .asked(
+            "akkoord_opnieuw_vragen",
+            json!({"voorstel_id":id,"versie":1}),
+            "cancel",
+            || {},
+        )
+        .await;
+    assert_eq!(question.questions.len(), 1);
+    assert!(fake.sent().is_empty());
 }

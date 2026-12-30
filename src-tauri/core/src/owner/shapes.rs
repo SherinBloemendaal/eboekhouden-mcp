@@ -150,7 +150,7 @@ impl Ways {
         waits && asks && Self { gideon, ..self }.for_one(whole).is_empty()
     }
 
-    /// Whether the AI client can put this one to the user, which is when its card has the button for that.
+    /// Whether the AI client can put this one to the user, including after its card.
     pub fn by_client(self, whole: &Whole) -> bool {
         self.for_one(whole).contains(&"client")
     }

@@ -169,9 +169,6 @@ const shown = async (kaart = booking(), can = ALL) => {
   return page
 }
 
-const CHANGED = 'Dit is intussen veranderd. Bekijk eerst hoe het nu is.'
-const ANSWER = 'Beantwoord de vraag in de chat.'
-
 test('holds itself shut, and has no way to write HTML or to make a link', () => {
   const policy = /http-equiv="Content-Security-Policy" content="([^"]*)"/.exec(HTML)[1]
   for (const part of ["default-src 'none'", "script-src 'sha256-__SCRIPT_HASH__'", "style-src 'sha256-__STYLE_HASH__'", "connect-src 'none'", "form-action 'none'", "base-uri 'none'", "frame-src 'none'", 'img-src data:']) assert.ok(policy.includes(part), part)
@@ -184,9 +181,9 @@ test('holds itself shut, and has no way to write HTML or to make a link', () => 
   assert.doesNotMatch(HTML, /[\u2013\u2014]/)
 })
 
-test('draws the facts, the notes, the button and what stands below it', async () => {
+test('draws the facts, the notes, ignoring legacy actions', async () => {
   const page = await shown()
-  assert.deepEqual(page.lines, ['Voorstel 4417', 'Bedrijf', 'Noordduin Verhuur', 'Houthandel De Eik', 'Factuur HE-26-4417', '€ 1.284,29', 'Gewoon.', 'Lees dit.', 'Boeken in de chat', 'Opnieuw kijken', 'Sluiten', 'Je krijgt één vraag.'])
+  assert.deepEqual(page.lines, ['Voorstel 4417', 'Bedrijf', 'Noordduin Verhuur', 'Houthandel De Eik', 'Factuur HE-26-4417', '€ 1.284,29', 'Gewoon.', 'Lees dit.'])
   assert.deepEqual(page.el('notes').look('read').map((one) => one.textContent), ['Lees dit.'])
   assert.equal(page.calls.length, 0, 'showing calls nothing')
   assert.equal(page.messages.length, 0)
@@ -219,7 +216,7 @@ test('draws every block', async () => {
     assert.ok(!page.lines.some((one) => one.includes('kan hier niet worden getoond')), soort)
     // Without any of its fields it stops nothing.
     const bare = await shown(booking({ vel: [{ soort }] }))
-    assert.ok(bare.el('do').usable, soort)
+    assert.ok(bare.el('whole').shown, soort)
   }
   const page = await shown(booking({ vel: Object.entries(blocks).map(([soort, [block]]) => ({ soort, ...block })) }))
   assert.deepEqual(page.sheet.lines, Object.values(blocks).flatMap(([, lines]) => lines), 'in the order they come')
@@ -273,9 +270,6 @@ test('fields of another kind draw as empty ones', async () => {
   for (const odd of [null, 7, 'x', {}, [null, 3, 'x', [], {}], true]) {
     const page = await shown({ vorm: 1, titel: odd, kop: odd, vel: odd, noten: odd, knop: odd, melding: odd, kaarten: odd, opnieuw: odd, gezien: odd })
     assert.equal(page.el('whole').hidden, false)
-    assert.equal(page.el('do').shown, false)
-    assert.equal(page.el('look').shown, false)
-    page.el('do').fire()
     assert.equal(page.messages.length + page.calls.length, 0)
   }
 })
@@ -290,233 +284,18 @@ test('says that something could not be shown', async () => {
   assert.deepEqual(page.sheet.lines, ['Wel.'])
 })
 
-test('a press reads again first, and puts one sentence in the chat', async () => {
-  const page = await shown()
-  const button = page.el('do')
-  button.focus()
-  button.click()
-  assert.deepEqual(page.calls.map((one) => one.params), [{ name: 'eb__voorstel_tonen', arguments: { voorstel_id: 4417 } }])
-  assert.equal(page.messages.length, 0, 'nothing goes before the answer')
-  button.click()
-  button.fire()
-  page.el('look').fire()
-  assert.equal(page.calls.length, 1)
-  await page.answer(page.calls[0], answerOf(booking()))
-  assert.deepEqual(page.messages, ['Boek voorstel 4417.'])
-  button.fire()
-  assert.equal(page.calls.length, 1)
-  await page.answer(page.asked('ui/message')[0], {})
-  assert.equal(page.status, ANSWER)
-  assert.equal(button.disabled, true)
-  assert.equal(page.document.activeElement, page.el('status'))
-  assert.ok(!page.lines.includes('Je krijgt één vraag.'))
-  button.fire()
-  await page.pass(60000)
-  assert.equal(page.messages.length, 1)
-  assert.equal(page.status, ANSWER)
-  // Another look says that it still waits: then it can be asked once more.
-  page.el('look').click()
-  await page.answer(page.calls[1], answerOf(booking()))
-  assert.equal(page.status, 'Er is niets veranderd.')
-  assert.equal(button.disabled, false)
-  button.click()
-  await page.answer(page.calls[2], answerOf(booking()))
-  assert.equal(page.messages.length, 2)
-})
-
-test('a press does not go to the chat when it changed', async () => {
-  const page = await shown()
-  page.el('do').focus()
-  page.el('do').click()
-  await page.answer(page.calls[0], answerOf(booking({ gezien: 'b'.repeat(64), vel: [{ soort: 'boven', titel: 'De Eik', rechts: '€ 9,00' }], knop: { tekst: 'Boeken in de chat', zin: 'Boek de nieuwe.' } })))
-  assert.equal(page.status, CHANGED)
-  assert.equal(page.messages.length, 0)
-  assert.deepEqual(page.sheet.lines, ['De Eik', '€ 9,00'])
-  assert.equal(page.document.activeElement, page.el('status'), 'a second Enter does not press the new card')
-  // The second click of a double click is none for the new card.
-  page.el('do').click({ detail: 2 })
-  assert.equal(page.calls.length, 1)
-  await page.pass(60000)
-  assert.equal(page.messages.length, 0)
-  // Looked at: now it goes, with the sentence of the new one.
-  page.el('do').click()
-  await page.answer(page.calls[1], answerOf(booking({ gezien: 'b'.repeat(64) })))
-  assert.deepEqual(page.messages, ['Boek de nieuwe.'])
-})
-
-test('the button goes when the new card has none', async () => {
-  const page = await shown()
-  page.el('do').click()
-  await page.answer(page.calls[0], answerOf(booking({ gezien: 'c'.repeat(64), knop: null, melding: { tekst: 'Dit voorstel wacht niet meer.', fout: true } })))
-  assert.equal(page.el('do').shown, false)
-  assert.equal(page.el('rest').textContent, 'Dit voorstel wacht niet meer.')
-  assert.ok(page.el('rest').className.includes('bad'))
-  page.el('do').fire()
-  assert.equal(page.calls.length, 1)
-  assert.equal(page.messages.length, 0)
-})
-
-test('a look before a press that does not get through or takes too long does not hold it up', async () => {
-  for (const how of ['error', 'late']) {
-    const page = await shown()
-    page.el('do').click()
-    if (how === 'error') await page.fail(page.calls[0], 'no')
-    if (how === 'late') {
-      await page.pass(9999)
-      assert.equal(page.messages.length, 0)
-      await page.pass(1)
-      // The answer that comes after that is not taken any more.
-      await page.answer(page.calls[0], answerOf(booking({ gezien: 'z' })))
+test('even a legacy card can only display data and receive status updates', async () => {
+  for (const can of [ALL, {}]) {
+    const page = await shown(booking(), can)
+    assert.equal(page.document.body.all(node => node.name === 'button').length, 0)
+    for (const tekst of ['Wacht op akkoord', 'Geweigerd', 'Intussen veranderd', 'Dit is uitgevoerd.']) {
+      await page.give(answerOf(booking({ melding: { tekst } })))
+      assert.equal(page.status, tekst)
     }
-    assert.deepEqual(page.messages, ['Boek voorstel 4417.'], how)
-    assert.notEqual(page.status, CHANGED)
-  }
-})
-
-test('an answer without a card stops a press: what stood there is not there any more', async () => {
-  const gone = { isError: true, content: [{ type: 'text', text: 'Voorstel 4417 is er niet.' }] }
-  for (const [answer, why] of [[gone, ': Voorstel 4417 is er niet.'], [{ content: [] }, '.']]) {
-    const page = await shown()
-    page.el('do').focus()
-    page.el('do').click()
-    await page.answer(page.calls[0], answer)
-    assert.equal(page.messages.length, 0)
-    assert.equal(page.status, `Dit is niet meer na te kijken, en er is niets gevraagd${why}`)
-    assert.equal(page.el('do').disabled, true)
-    assert.equal(page.document.activeElement, page.el('status'))
-  }
-})
-
-test('without a word over all of it the cards themselves are compared', async () => {
-  for (const [rechts, messages] of [['€ 1,00', 1], ['€ 2,00', 0]]) {
-    const card = (rechts) => booking({ gezien: null, vel: [{ soort: 'boven', titel: 'x', rechts }] })
-    const page = await shown(card('€ 1,00'))
-    page.el('do').click()
-    await page.answer(page.calls[0], answerOf(card(rechts)))
-    assert.equal(page.messages.length, messages)
-  }
-})
-
-test('an app that calls no tools or takes no messages', async () => {
-  let page = await shown(booking(), { message: {} })
-  assert.equal(page.el('look').shown, false)
-  page.el('do').click()
-  assert.equal(page.calls.length, 0)
-  assert.deepEqual(page.messages, ['Boek voorstel 4417.'])
-  // No messages: the sentence is there to type. One that takes images alone takes no text.
-  for (const can of [{}, { message: { image: {} } }]) {
-    page = await shown(booking(), can)
-    page.el('do').click()
-    await settle()
-    assert.equal(page.messages.length, 0)
-    assert.equal(page.el('type').textContent, 'Boek voorstel 4417.')
-    assert.equal(page.el('type').shown, true)
-    assert.equal(page.el('do').disabled, true)
-  }
-})
-
-test('a message that is refused, or of which the app says nothing, is shown to type', async () => {
-  const can = { message: {} }
-  let page = await shown(booking(), can)
-  page.el('do').click()
-  await page.fail(page.asked('ui/message')[0], 'Not allowed')
-  assert.equal(page.status, 'Het bericht is niet gegaan. Typ dit in de chat:')
-  assert.equal(page.el('type').textContent, 'Boek voorstel 4417.')
-  assert.equal(page.el('app').textContent, 'De app zei: Not allowed')
-  page = await shown(booking(), can)
-  page.el('do').click()
-  await page.answer(page.asked('ui/message')[0], { isError: true })
-  assert.equal(page.el('type').shown, true)
-  page = await shown(booking(), can)
-  page.el('do').click()
-  await page.pass(7999)
-  assert.equal(page.el('type').shown, false)
-  await page.pass(1)
-  assert.equal(page.el('type').shown, true)
-  // It went after all.
-  await page.answer(page.asked('ui/message')[0], {})
-  assert.equal(page.el('type').shown, false)
-  assert.equal(page.status, ANSWER)
-  assert.equal(page.messages.length, 1)
-})
-
-test('without a button or a sentence there is no message', async () => {
-  for (const knop of [null, undefined, {}, { tekst: 'Boeken' }, { tekst: 'Boeken', zin: '' }, { tekst: 'Boeken', zin: 5n }]) {
-    const page = await shown(booking({ knop }))
-    assert.equal(page.el('do').shown, false)
-    page.el('do').fire()
-    await page.pass(60000)
+    await page.pass(300000)
     assert.equal(page.messages.length + page.calls.length, 0)
+    assert.doesNotMatch(SCRIPT, /ui\/message|ui\/update-model-context|tools\/call/)
   }
-})
-
-test('looks again when that is asked for', async () => {
-  const page = await shown()
-  const look = page.el('look')
-  look.focus()
-  look.click()
-  assert.equal(look.disabled, true)
-  await page.answer(page.calls[0], answerOf(booking()))
-  assert.equal(page.status, 'Er is niets veranderd.')
-  assert.equal(page.document.activeElement, look)
-  assert.ok(page.el('do').usable)
-  look.click()
-  await page.answer(page.calls[1], answerOf(booking({ gezien: 'd', titel: 'Nieuw' })))
-  assert.equal(page.status, 'Dit is veranderd. Zo is het nu.')
-  assert.equal(page.el('title').textContent, 'Nieuw')
-  look.click()
-  await page.answer(page.calls[2], { isError: true, content: [{ type: 'text', text: 'Log eerst in.' }] })
-  assert.equal(page.status, 'Opnieuw kijken is niet gelukt: Log eerst in. Wat hier staat kan intussen veranderd zijn.')
-  look.click()
-  await page.pass(30000)
-  assert.equal(page.status, 'Opnieuw kijken is niet gelukt. Wat hier staat kan intussen veranderd zijn.')
-  assert.ok(look.usable)
-  assert.equal(page.messages.length, 0)
-})
-
-test('closing says nothing of the proposal, and what comes late does nothing', async () => {
-  for (const at of ['look', 'do']) {
-    const page = await shown()
-    page.el(at).click()
-    page.el('close').focus()
-    page.el('close').click()
-    const before = page.sent.length
-    await page.answer(page.calls[0], answerOf(at === 'do' ? booking() : booking({ gezien: 'new' })))
-    await page.pass(60000)
-    await page.give(answerOf(booking()))
-    for (const id of ['do', 'look', 'close']) page.el(id).fire()
-    assert.deepEqual(page.lines, ['Gesloten.'], at)
-    assert.equal(page.messages.length, 0)
-    assert.equal(page.sent.length, before)
-    assert.equal(page.document.activeElement, page.el('status'))
-    const told = page.asked('ui/update-model-context')
-    assert.deepEqual(told.map((one) => one.params.content[0].text), ['De gebruiker heeft de kaart gesloten: dat is geen ja en geen nee, en zegt niets over het voorstel.'])
-  }
-  // The answer to a message that was under way.
-  const page = await shown(booking(), { message: {} })
-  page.el('do').click()
-  page.el('close').click()
-  await page.fail(page.asked('ui/message')[0], 'late')
-  await page.pass(60000)
-  assert.deepEqual(page.lines, ['Gesloten.'])
-})
-
-test('the focus is not taken from the app', async () => {
-  for (const id of ['do', 'look', 'close']) {
-    const page = await shown()
-    page.el(id).focus()
-    page.document.here = false
-    page.el(id).click()
-    if (page.calls[0]) await page.answer(page.calls[0], answerOf(booking({ gezien: 'other' })))
-    assert.notEqual(page.document.activeElement, page.el('status'), id)
-  }
-  // Nor from another button that somebody went to meanwhile.
-  const page = await shown()
-  page.el('do').focus()
-  page.el('do').click()
-  page.el('close').focus()
-  await page.answer(page.calls[0], answerOf(booking()))
-  assert.equal(page.document.activeElement, page.el('close'))
 })
 
 const several = (more = {}, second = {}) => booking({
@@ -528,7 +307,7 @@ const several = (more = {}, second = {}) => booking({
   ...more,
 })
 
-test('several cards open one at a time, and each has its own sentence', async () => {
+test('several cards open one at a time, without any action', async () => {
   const page = await shown(several())
   const rows = [0, 1].map((at) => page.el(`row-${at}`))
   const cards = [0, 1].map((at) => page.el(`card-${at}`))
@@ -544,70 +323,10 @@ test('several cards open one at a time, and each has its own sentence', async ()
   assert.deepEqual(open(), ['false', 'true'])
   assert.deepEqual(cards.map((one) => one.shown), [false, true])
   assert.ok(cards[1].lines.includes('De tweede.'))
-  const button = cards[1].look('main')[0]
-  button.focus()
-  button.click()
-  assert.deepEqual(page.calls.map((one) => one.params.name), ['eb__voorstel_tonen'], 'the whole is read again')
-  await page.answer(page.calls[0], answerOf(several()))
-  await page.answer(page.asked('ui/message')[0], {})
-  assert.deepEqual(page.messages, ['Boek de tweede.'])
-  assert.ok(cards[1].lines.includes(ANSWER))
-  assert.equal(button.disabled, true)
-  // Closed and opened again it still is.
+  assert.deepEqual(page.document.body.all(node => node.name === 'button').map(node => node.id), ['row-0', 'row-1'])
   rows[1].click()
   assert.deepEqual(open(), ['false', 'false'])
-  rows[1].click()
-  assert.equal(cards[1].look('main')[0].disabled, true)
-  button.fire()
-  assert.equal(page.messages.length, 1)
-  // The other one can still be asked.
-  rows[0].click()
-  cards[0].look('main')[0].click()
-  await page.answer(page.calls[1], answerOf(several()))
-  assert.deepEqual(page.messages, ['Boek de tweede.', 'Boek de eerste.'])
-})
-
-test('a press on one of several looks at that one alone', async () => {
-  const page = await shown(several())
-  page.el('row-1').click()
-  page.el('card-1').look('main')[0].click()
-  const other = several({ gezien: 'other' })
-  other.kaarten[0].kaart.knop = null
-  await page.answer(page.calls[0], answerOf(other))
-  assert.deepEqual(page.messages, ['Boek de tweede.'], 'the first was booked meanwhile, and this one is as it was')
-  // Two rows of one name: which it is cannot be said, so nothing goes.
-  const twice = await shown(several())
-  twice.el('row-1').click()
-  twice.el('card-1').look('main')[0].click()
-  const same = several()
-  same.kaarten.push(same.kaarten[1])
-  await twice.answer(twice.calls[0], answerOf(same))
-  assert.equal(twice.messages.length, 0)
-})
-
-test('one of several that changed is opened again, and says so', async () => {
-  const page = await shown(several())
-  page.el('row-1').click()
-  const old = page.el('card-1').look('main')[0]
-  old.focus()
-  old.click()
-  await page.answer(page.calls[0], answerOf(several({ gezien: 'other' }, { knop: null, melding: { tekst: 'Geboekt.' } })))
-  assert.equal(page.messages.length, 0)
-  assert.equal(page.el('row-1').attributes['aria-expanded'], 'true')
-  const lines = page.el('card-1').lines
-  assert.ok(lines.includes(CHANGED))
-  assert.ok(lines.includes('Geboekt.'))
-  assert.equal(page.el('card-1').look('main')[0].shown, false)
-  assert.equal(page.document.activeElement.textContent, CHANGED)
-  // One that is gone: the whole says it.
-  const gone = await shown(several())
-  gone.el('row-1').click()
-  gone.el('card-1').look('main')[0].click()
-  const left = several({ gezien: 'other' })
-  left.kaarten.pop()
-  await gone.answer(gone.calls[0], answerOf(left))
-  assert.equal(gone.status, CHANGED)
-  assert.equal(gone.messages.length, 0)
+  assert.equal(page.messages.length + page.calls.length, 0)
 })
 
 test('an answer without a card is said plainly, and one that failed as an error', async () => {
@@ -618,8 +337,6 @@ test('an answer without a card is said plainly, and one that failed as an error'
   await page.give({ isError: true, content: [{ type: 'text', text: 'Voorstel 1 is er niet.' }], _meta: { 'eb-mcp/kaart': booking() } })
   assert.deepEqual(page.lines, ['Voorstel 1 is er niet.'])
   assert.ok(page.el('status').className.includes('bad'))
-  page.el('do').fire()
-  page.el('look').fire()
   assert.equal(page.messages.length + page.calls.length, 0)
   await page.give({ isError: true })
   assert.deepEqual(page.lines, ['Dit is niet gelukt. De reden is niet gegeven.'])

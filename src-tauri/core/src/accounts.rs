@@ -45,7 +45,7 @@ pub struct Account {
     /// to more is held against it, so taking something back ends every such yes that is on its way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub less: Option<String>,
-    /// A change that asks is first shown as a card in the chat, and its question comes after a press on that. It says only when the user is
+    /// A change that asks is first shown as a card in the chat, and its question comes in a separate call. It says only when the user is
     /// asked, so it is no right.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub card_first: bool,

@@ -42,7 +42,7 @@ const USAGE: &str = "Gebruik:
   eb-mcp-server account password <naam> [--username <gebruikersnaam>]
   eb-mcp-server account rights <naam> [--change <niveau>] [--delete <niveau>] [--send <niveau>] [--heavy <niveau>]
   eb-mcp-server account card <naam> on|off         bij een wijziging die akkoord vraagt eerst de kaart in de chat laten
-                                                   zien, en de vraag pas na een druk op de knop; alleen met
+                                                   zien en meteen daarna om akkoord vragen, alleen met
                                                    EB_MCP_CLIENT_APPROVAL, en in een app die kaarten toont
   eb-mcp-server account remove <naam>
   eb-mcp-server account import                     inloggegevens uit de instellingen overnemen in de opslag

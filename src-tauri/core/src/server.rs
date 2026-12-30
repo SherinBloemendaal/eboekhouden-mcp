@@ -40,7 +40,7 @@
 //!   refused as before. A question nobody answers is no no: the proposal waits a week, and
 //!   `akkoord_opnieuw_vragen` puts its question again. With this on, a call is answered as an event stream.
 //! - `EB_MCP_TOOL_PREFIX` (optional; `serve --tool-prefix` goes before it): what a gateway puts before the names of the tools, such as
-//!   `e_boekhouden__`. The cards in the chat (kaart.rs) name a tool as the app knows it, so without it their buttons reach nothing there.
+//!   `e_boekhouden__`. Older cards use this name for a read-only refresh.
 //! - `EB_MCP_FILES` (optional, an existing folder): the only folder a tool reads a file from by path (`pad`) or
 //!   saves a file in (`map`). Without it both are refused, and a file comes in the call or through the upload
 //!   service (upload.rs). A path is followed through its links first, so a link out of the folder is refused.

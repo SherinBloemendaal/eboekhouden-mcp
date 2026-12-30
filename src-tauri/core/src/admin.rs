@@ -319,7 +319,7 @@ pub fn set_card(accounts: &AccountStore, name: &str, on: bool) -> Result<String,
 fn card_line(on: bool) -> &'static str {
     match on {
         true => {
-            "eerst de kaart in de chat, en de vraag na een druk op de knop (in een app die geen kaarten toont komt de vraag meteen)"
+            "eerst de kaart in de chat, en meteen daarna de vraag om akkoord (in een app die geen kaarten toont komt de vraag meteen)"
         }
         false => "de vraag om akkoord komt meteen",
     }

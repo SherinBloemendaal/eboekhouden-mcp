@@ -146,9 +146,6 @@
   .status:empty { margin: 0; }
   #waiting, #whole[hidden] ~ .status:not(:empty) { margin-top: 2px; }
   .status.bad { color: var(--danger); }
-  .app { color: var(--muted); font-size: 12px; margin: 4px 0 0; }
-  .type { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; margin: 8px 0 0; font-size: 12.5px; user-select: all; -webkit-user-select: all; }
-  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; }
   button {
     font: inherit;
     padding: 7px 16px;
@@ -159,7 +156,6 @@
     cursor: pointer;
     max-width: 100%;
   }
-  button.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
   button:hover:enabled { border-color: var(--text); }
   button:focus-visible, .status:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   button:disabled { opacity: .55; cursor: default; }
@@ -186,56 +182,28 @@
     <div id="sheet" class="sheet"></div>
     <ul id="several" class="sheet several"></ul>
     <div id="notes"></div>
-    <div class="actions">
-      <button id="do" class="main d" type="button"></button>
-      <button id="look" type="button">Opnieuw kijken</button>
-      <button id="close" type="button">Sluiten</button>
-    </div>
   </div>
   <p id="status" class="status d" role="status" tabindex="-1"></p>
-  <p id="type" class="type d" hidden></p>
-  <p id="app" class="app d" hidden></p>
-  <p id="rest" class="status d" role="status"></p>
 </div>
 <script>
 (function () {
   'use strict';
 
-  /* This page draws what the server made: every word and every amount comes from there, in the form of
-     FORM.md. It calls one tool, the one that reads the same card again, by the name that came with the
-     card. It books, sends and changes nothing: a press puts a sentence in the chat. */
+  /* Only render the server's data. Older cards may still carry actions. */
   var KEY = 'eb-mcp/kaart';
   var FORM = 1;
 
   var waiting = {};
   var nextId = 1;
-  var canCall = false;
-  var takesMessage = false;
-  var over = false;
-  /* The card that is shown, and whether it is being read again at this moment. */
   var given = null;
-  var reading = false;
-  /* The number of the last time it was read: an answer to one before that is not taken. */
-  var readings = 0;
-
-  /* How long an app may take to say that a message went, before the sentence is shown to type. It is no
-     failure then: some apps ask the user first. */
-  var PATIENCE = 8000;
-  /* How long the look before a press may take. After that the sentence goes to the chat all the same: the
-     server looks once more before it asks. */
-  var READ_LATE = 10000;
-  /* How long a look that was asked for may take. An answer after either is not taken any more. */
-  var LOOK_LATE = 30000;
 
   function el(id) { return document.getElementById(id); }
 
   /* A card has a place on the page: the whole one, or one of several that was opened. */
   var whole = {
-    card: null, asked: false, turn: 0, said: null,
-    head: el('head'), sheet: el('sheet'), notes: el('notes'), button: el('do'),
-    status: el('status'), type: el('type'), app: el('app'), rest: el('rest')
+    head: el('head'), sheet: el('sheet'), notes: el('notes'), status: el('status')
   };
-  /* The rows of several cards: { of, button, holder, place }. */
+  /* The rows of several cards: { card, button, holder, place }. */
   var rows = [];
 
   function post(message) { window.parent.postMessage(message, '*'); }
@@ -506,10 +474,6 @@
 
   /* Draw a card in its place: all of it but the row of several, which only the whole one has. */
   function draw(place, card) {
-    place.card = card;
-    place.asked = false;
-    place.said = null;
-    place.turn++;
     empty(place.head);
     empty(place.sheet);
     empty(place.notes);
@@ -526,42 +490,8 @@
     if (!blocks.every(known) || (card.vorm !== undefined && card.vorm !== null && card.vorm !== FORM)) {
       put(place.notes, 'p', 'note read', 'Een deel van deze kaart kan hier niet worden getoond.');
     }
-    place.button.textContent = sentence(place) ? text(card.knop.tekst) || 'Verder in de chat' : '';
-    say(place, '');
-    typeIt(place, '');
-    appSays(place, null);
-  }
-
-  /* The sentence a press puts in the chat, made by the server. Without it there is nothing to press. */
-  function sentence(place) {
-    var button = place.card && thing(place.card.knop);
-    return button ? text(button.zin) : '';
-  }
-
-  function canLook() { var again = given && thing(given.opnieuw); return !!(canCall && again && text(again.tool)); }
-
-  /* Which buttons there are, and which can be pressed. */
-  function buttons() {
-    places().forEach(function (place) {
-      var is = !!sentence(place);
-      place.button.hidden = !is;
-      place.button.disabled = !is || place.asked || reading || over;
-      if (place.actions) place.actions.hidden = !is;
-      var told = thing(place.card && place.card.melding);
-      var under = is && !place.asked && !reading ? text(place.card.knop.onder) : '';
-      var words = told ? text(told.tekst) : under;
-      if (over) words = '';
-      place.rest.className = told && told.fout === true ? 'status d bad' : 'status d';
-      if (place.rest.textContent !== words) place.rest.textContent = words;
-    });
-    el('look').hidden = !canLook();
-    el('look').disabled = reading || over;
-    resize();
-  }
-
-  function places() {
-    return [whole].concat(rows.filter(function (row) { return row.place; }).map(function (row) { return row.place; }))
-      .filter(function (place) { return place.card; });
+    var told = thing(card.melding);
+    say(place, told && text(told.tekst), told && told.fout === true);
   }
 
   function say(place, words, bad) {
@@ -569,44 +499,6 @@
     place.status.className = bad ? 'status d bad' : 'status d';
   }
 
-  /* What stays to be said of a press, also after another look at the same card. */
-  function result(place, words, bad) {
-    place.said = { words: words, bad: !!bad };
-    say(place, words, bad);
-  }
-
-  function typeIt(place, words) {
-    place.type.textContent = words || '';
-    place.type.hidden = !words;
-  }
-
-  /* Words of the app itself, small below the words of this page. */
-  function appSays(place, error) {
-    var words = (error && typeof error.message === 'string') ? error.message.slice(0, 200) : '';
-    place.app.textContent = words ? 'De app zei: ' + words : '';
-    place.app.hidden = !words;
-  }
-
-  /* A button that is switched off loses the focus. So which one had it is kept at the press, and it goes
-     back there, or to what is said when the button cannot be pressed any more. Never when somebody went
-     on meanwhile, to another button here or in the app, such as in the chat: they would type here all at
-     once. */
-  var pressed = null;
-  /* A browser takes the focus from a button that was switched off a moment later, so one that is off
-     counts as nowhere. */
-  function nowhere() {
-    var at = document.activeElement;
-    return !at || at === document.body || at.disabled === true;
-  }
-  function press(button) { pressed = document.activeElement === button ? button : null; }
-  function giveBack(place, toWhatIsSaid) {
-    var button = pressed;
-    pressed = null;
-    if (!button || !document.hasFocus() || !nowhere()) return;
-    if (!toWhatIsSaid && !button.disabled && !button.hidden) button.focus(); else place.status.focus();
-  }
-
-  /* Several cards: a row for each, that opens and closes its own. One is open at a time. */
   function drawRows(cards) {
     var box = el('several');
     empty(box);
@@ -630,8 +522,8 @@
       item.appendChild(button);
       item.appendChild(holder);
       box.appendChild(item);
-      var row = { of: name(one), card: thing(one.kaart) || {}, button: button, holder: holder, place: null };
-      button.addEventListener('click', function () { if (!over) turnRow(row, holder.hidden); });
+      var row = { card: thing(one.kaart) || {}, button: button, holder: holder, place: null };
+      button.addEventListener('click', function () { turnRow(row, holder.hidden); });
       return row;
     });
     box.hidden = !rows.length;
@@ -644,11 +536,11 @@
       one.holder.hidden = !is;
       one.button.setAttribute('aria-expanded', is ? 'true' : 'false');
     });
-    buttons();
+    resize();
   }
 
   function innerPlace(row) {
-    var place = { card: null, asked: false, turn: 0, said: null };
+    var place = {};
     function add(name, parent, tag, look) {
       place[name] = make(tag, look);
       parent.appendChild(place[name]);
@@ -657,14 +549,7 @@
     add('head', row.holder, 'dl', 'head facts');
     add('sheet', row.holder, 'div', 'sheet');
     add('notes', row.holder, 'div');
-    var actions = add('actions', row.holder, 'div', 'actions');
-    add('button', actions, 'button', 'main d').type = 'button';
     add('status', row.holder, 'p', 'status d').setAttribute('role', 'status');
-    place.status.tabIndex = -1;
-    add('type', row.holder, 'p', 'type d');
-    add('app', row.holder, 'p', 'app d');
-    add('rest', row.holder, 'p', 'status d').setAttribute('role', 'status');
-    place.button.addEventListener('click', function (event) { toPress(place, event); });
     draw(place, row.card);
     return place;
   }
@@ -680,211 +565,24 @@
   }
 
   function show(answer) {
-    if (over) return;
-    var card = cardOf(answer);
+    given = cardOf(answer);
     el('waiting').hidden = true;
-    reading = false;
-    readings++;
-    if (!card) {
-      given = null;
-      whole.card = null;
-      whole.turn++;
+    if (!given) {
       rows = [];
       el('whole').hidden = true;
-      typeIt(whole, '');
-      appSays(whole, null);
-      whole.rest.textContent = '';
       var bad = !!(answer && answer.isError);
       say(whole, words(answer) || (bad ? 'Dit is niet gelukt. De reden is niet gegeven.' : 'Er is niets om te laten zien.'), bad);
       resize();
       return;
     }
-    drawAll(card);
-  }
-
-  function drawAll(card) {
-    given = card;
+    var card = given;
     el('title').textContent = text(card.titel);
     el('title').hidden = !text(card.titel);
     draw(whole, card);
     drawRows(card.kaarten);
     el('whole').hidden = false;
-    buttons();
-  }
-
-  /* Whether nothing of what is shown is another now. */
-  function same(one, other) {
-    if (text(one.gezien) && text(other.gezien)) return one.gezien === other.gezien;
-    return JSON.stringify(one) === JSON.stringify(other);
-  }
-
-  /* The card in the new answer that stands in this row, when there is exactly one. Only that one counts for a
-     press here: another of the list may have been booked meanwhile. */
-  function ofRow(card, place) {
-    var mine = rows.filter(function (row) { return row.place === place; })[0];
-    var now = list(card.kaarten).filter(function (one) { return mine && thing(one) && name(one) === mine.of; });
-    return now.length === 1 ? thing(now[0].kaart) : null;
-  }
-  function name(one) { return text(one.kop) + '\n' + text(one.onder); }
-
-  /* Read the card again. One of the two is called, once, and none after the page was closed or got
-     another card. */
-  function read(late, came, failed) {
-    var mine = ++readings;
-    var open = true;
-    function done(then, value) {
-      if (!open || mine !== readings) return;
-      open = false;
-      if (over) return;
-      reading = false;
-      then(value);
-    }
-    reading = true;
-    buttons();
-    window.setTimeout(function () { done(failed, null); }, late);
-    request('tools/call', { name: given.opnieuw.tool, arguments: thing(given.opnieuw.argumenten) || {} }).then(function (answer) {
-      var card = cardOf(answer);
-      if (card) done(came, card); else done(failed, { says: words(answer), answered: true });
-    }, function (error) { done(failed, error); });
-  }
-
-  /* Draw the new card. The row that was open is opened again when it is still there. Gives the place of
-     the card that `place` was. */
-  function redraw(card, place) {
-    var was = rows.filter(function (row) { return !row.holder.hidden; })[0];
-    var inner = place !== whole;
-    drawAll(card);
-    var now = was ? rows.filter(function (row) { return row.of === was.of; }) : [];
-    if (now.length === 1) turnRow(now[0], true);
-    return inner && now.length === 1 ? now[0].place : whole;
-  }
-
-  /* A press. What stands here can be old: a thing that is done already, or that is another one now, is
-     not asked for. */
-  function toPress(place, event) {
-    /* The second of a double click comes when the card may just have been drawn anew. */
-    if (event && event.detail > 1) return;
-    if (over || reading || place.asked || !sentence(place)) return;
-    press(place.button);
-    if (!canLook()) { toTheChat(place); return; }
-    typeIt(place, '');
-    appSays(place, null);
-    say(place, 'Even kijken of dit nog zo is.');
-    read(READ_LATE, function (card) {
-      var now = place === whole ? card : ofRow(card, place);
-      if (now && same(place === whole ? given : place.card, now)) { toTheChat(place); return; }
-      now = redraw(card, place);
-      say(now, 'Dit is intussen veranderd. Bekijk eerst hoe het nu is.', true);
-      giveBack(now, true);
-      resize();
-    }, function (error) {
-      /* No answer in time, or an app that does not let it through: the server looks once more before it asks. But an
-         answer without a card is one: what stood here is not there any more. */
-      if (!error || !error.answered) { toTheChat(place); return; }
-      place.asked = true;
-      buttons();
-      say(place, 'Dit is niet meer na te kijken, en er is niets gevraagd' + (error.says ? ': ' + error.says : '.'), true);
-      giveBack(place, true);
-      resize();
-    });
-  }
-
-  /* Put the sentence of this card in the chat, once. It is never the yes itself: the agent calls the
-     tool, and that asks. */
-  function toTheChat(place) {
-    if (over || place.asked || !sentence(place)) return;
-    var words = sentence(place);
-    var mine = ++place.turn;
-    place.asked = true;
-    typeIt(place, '');
-    appSays(place, null);
-    if (!takesMessage) {
-      result(place, 'Deze app zet van hier niets in de chat. Typ daar dit:');
-      typeIt(place, words);
-      buttons();
-      giveBack(place);
-      return;
-    }
-    say(place, 'De vraag gaat naar de chat.');
-    buttons();
-    giveBack(place);
-    window.setTimeout(function () {
-      if (mine !== place.turn || over) return;
-      result(place, 'De app heeft nog niet gezegd of het bericht is gegaan. Misschien vraagt de app je dat eerst. Komt er niets, typ dan dit in de chat:');
-      typeIt(place, words);
-      resize();
-    }, PATIENCE);
-    request('ui/message', { role: 'user', content: [{ type: 'text', text: words }] }).then(function (answer) {
-      if (mine !== place.turn || over) return;
-      place.turn++;
-      if (answer && answer.isError) { refused(null); return; }
-      typeIt(place, '');
-      result(place, 'Beantwoord de vraag in de chat.');
-      resize();
-    }, function (error) {
-      if (mine !== place.turn || over) return;
-      place.turn++;
-      refused(error);
-    });
-    function refused(error) {
-      result(place, 'Het bericht is niet gegaan. Typ dit in de chat:', true);
-      typeIt(place, words);
-      appSays(place, error);
-      resize();
-    }
-  }
-
-  el('do').addEventListener('click', function (event) { toPress(whole, event); });
-
-  el('look').addEventListener('click', function () {
-    if (over || reading || !canLook()) return;
-    press(el('look'));
-    appSays(whole, null);
-    say(whole, 'Er wordt opnieuw gekeken.');
-    read(LOOK_LATE, function (card) {
-      if (same(given, card)) {
-        /* It still waits: who closed the question without an answer can ask for it once more. */
-        places().forEach(function (place) {
-          place.turn++;
-          place.asked = false;
-          place.said = null;
-          say(place, '');
-          typeIt(place, '');
-          appSays(place, null);
-        });
-        say(whole, 'Er is niets veranderd.');
-      } else {
-        redraw(card, whole);
-        say(whole, 'Dit is veranderd. Zo is het nu.', true);
-      }
-      buttons();
-      giveBack(whole);
-    }, function (error) {
-      var why = error && text(error.says);
-      say(whole, 'Opnieuw kijken is niet gelukt' + (why ? ': ' + why : '.') + ' Wat hier staat kan intussen veranderd zijn.' + (whole.said ? ' ' + whole.said.words : ''), true);
-      appSays(whole, error);
-      buttons();
-      giveBack(whole);
-    });
-  });
-
-  el('close').addEventListener('click', function () {
-    if (over) return;
-    var held = pressed || !nowhere();
-    over = true;
-    whole.turn++;
-    typeIt(whole, '');
-    appSays(whole, null);
-    whole.rest.textContent = '';
-    el('whole').hidden = true;
-    say(whole, 'Gesloten.');
-    if (held && document.hasFocus()) whole.status.focus();
-    pressed = null;
     resize();
-    request('ui/update-model-context', { content: [{ type: 'text',
-      text: 'De gebruiker heeft de kaart gesloten: dat is geen ja en geen nee, en zegt niets over het voorstel.' }] })
-      .then(function () {}, function () {});
-  });
+  }
 
   function theme(context) {
     if (!context) return;
@@ -926,7 +624,7 @@
         show(message.params);
         break;
       case 'ui/notifications/tool-cancelled':
-        if (over || given) break;
+        if (given) break;
         el('waiting').hidden = true;
         say(whole, 'Het lezen van de kaart is gestopt.', true);
         resize();
@@ -952,13 +650,8 @@
     appInfo: { name: 'eboekhouden-mcp kaart', version: '1' },
     appCapabilities: { availableDisplayModes: ['inline'] }
   }).then(function (answer) {
-    var can = (answer && answer.hostCapabilities) || {};
-    canCall = !!can.serverTools;
-    /* An app that takes messages says of which kinds: this page has text alone. */
-    takesMessage = !!(can.message && typeof can.message === 'object' && (can.message.text || !Object.keys(can.message).length));
     theme(answer && answer.hostContext);
     notify('ui/notifications/initialized', {});
-    if (given) buttons();
     resize();
   }, function () {
     el('waiting').hidden = true;

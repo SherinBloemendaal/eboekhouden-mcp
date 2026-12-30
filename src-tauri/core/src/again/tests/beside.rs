@@ -1214,3 +1214,61 @@ async fn a_different_server_username_lapses_an_old_proposal() {
     let same = again.killed_and_started_as_server().await;
     assert_eq!(same.status(next), Status::Waiting);
 }
+
+#[tokio::test]
+async fn two_conversations_cannot_open_a_second_question() {
+    let fake = server().await;
+    let shows = || json!({"elicitation": {}, "extensions": {crate::kaart::EXTENSION: {"mimeTypes": [crate::kaart::MIME]}}});
+    let talk = fake.talk_of(shows()).await;
+    let other = fake.talk_of(shows()).await;
+    let id = talk
+        .asked("mutatie_toevoegen", booking(), "cancel", || {})
+        .await
+        .id();
+    for retry in [
+        json!({"voorstel_id":id}),
+        json!({"voorstel_id":id,"versie":1}),
+    ] {
+        let open = Put::of_waiting(&talk, id).await;
+        let chat = other
+            .asked("akkoord_opnieuw_vragen", retry.clone(), "accept", || {})
+            .await;
+        assert!(chat.questions.is_empty() && chat.text.contains("al open"));
+        open.answer(&talk, "cancel").await;
+        open.ends().await;
+    }
+    assert!(fake.sent().is_empty());
+}
+
+#[tokio::test]
+async fn a_card_names_gideon_only_while_available() {
+    for on in [false, true] {
+        let open = beside(server().await, on).await;
+        open.fake
+            .state
+            .accounts
+            .set_card_first(open.fake.account.id, true)
+            .unwrap();
+        let caps = json!({"elicitation": {}, "extensions": {crate::kaart::EXTENSION: {"mimeTypes": [crate::kaart::MIME]}}});
+        let talk = open.fake.talk_of(caps).await;
+        let id = talk.call(BOOK, booking()).await.id();
+        talk.call("voorstel_tonen", json!({"voorstel_id":id})).await;
+        let no = talk
+            .asked(
+                "akkoord_opnieuw_vragen",
+                json!({"voorstel_id":id,"versie":1}),
+                "decline",
+                || {},
+            )
+            .await;
+        assert_eq!(no.questions.len(), 1);
+        assert_eq!(
+            no.json()["let_op"]
+                .as_str()
+                .unwrap()
+                .contains("in Gideon staan"),
+            on
+        );
+        assert_eq!(open.waits(), id);
+    }
+}
