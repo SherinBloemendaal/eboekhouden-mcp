@@ -41,7 +41,7 @@ pub(super) fn refused(data: &Value) -> Option<String> {
 /// A file for the bank that was made and could not be fetched: whether it pays what was said yes to, nobody looked at.
 pub(super) fn unchecked(data: &Value) -> Option<String> {
     (data.get(NOT_CHECKED) == Some(&json!(false))).then(|| {
-        "Het bestand is gemaakt, maar EB MCP kon het niet ophalen en heeft dus niet nagekeken wat erin staat. Kijk zelf of de rekeningen en bedragen kloppen voordat het naar de bank gaat.".to_owned()
+        "Het bestand is gemaakt, maar EB MCP heeft niet kunnen nakijken wat erin staat. Kijk zelf of de rekeningen en bedragen kloppen voordat het naar de bank gaat.".to_owned()
     })
 }
 

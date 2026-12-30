@@ -592,7 +592,8 @@ impl Shape {
     }
 }
 
-/// Whether an answer that is done says of a part of what was asked that it was not. Each reader gives those under one of these names.
+/// Whether an answer that is done says of a part of what was asked that it was not. Each reader gives those under one of these names; a
+/// field for what was refused, skipped or left out that has another name has to be added here.
 pub fn in_part(done: &Value) -> bool {
     let some = |name: &str| done[name].as_array().is_some_and(|all| !all.is_empty());
     let count = |name: &str| done[name].as_u64().is_some_and(|many| many > 0);

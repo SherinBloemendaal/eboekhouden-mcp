@@ -1607,7 +1607,10 @@ mod end_to_end {
         assert!(state.approvals.decide(id, true, 1));
         assert_eq!(settled(&state, id).await, Status::Done);
         let note = state.approvals.get(id).unwrap().record.note.unwrap();
-        assert!(note.contains("niet nagekeken wat erin staat"), "{note}");
+        assert!(
+            note.contains("niet kunnen nakijken wat erin staat"),
+            "{note}"
+        );
         assert_eq!(stands(id), crate::yes::Ended::NOT_KNOWN);
 
         // Nobody knows whether this one was made: another file with the same invoice in it says so.
