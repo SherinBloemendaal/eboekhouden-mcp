@@ -1619,8 +1619,8 @@ impl Statement {
         // than that has others in their place, for they are as many as were read in.
         // Counted over the whole file, wherever it is chosen to start: else the second would be the first of a file that starts there.
         let mut same: BTreeMap<Key, Vec<usize>> = BTreeMap::new();
-        for i in 0..read.len() {
-            if let (Some(day), text, Some(cents)) = &read[i] {
+        for (i, one) in read.iter().enumerate() {
+            if let (Some(day), text, Some(cents)) = one {
                 same.entry(key_of(*day, text, *cents)).or_default().push(i);
             }
         }
