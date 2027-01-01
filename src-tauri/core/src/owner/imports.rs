@@ -5,6 +5,7 @@
 //! up to where it waits (`EbMcp::run_for_owner`), and after his yes that tool runs again as for everything else. What is chosen is held by
 //! the queue (`Approvals::statement_edit_shown`), so two screens and a phone see one.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -41,6 +42,8 @@ pub(super) fn has_a_file(path: &str) -> bool {
 
 /// How many lines of an import one answer has, and how many imports.
 const LINES: usize = 100;
+/// How many pages of lines of the bank are looked through at the most.
+const MOST_PAGES: u32 = 50;
 const IMPORTS: usize = 50;
 /// How long what is searched for can be, in characters.
 const SEARCH: usize = 200;
@@ -343,19 +346,20 @@ fn no_import() -> Refused {
 }
 
 fn import_of(state: &AppState, id: u64) -> Result<Import, Refused> {
-    let whole = state.approvals.whole(id).ok_or_else(no_import)?;
-    let open = state.approvals.open_statement(id);
+    let (whole, open, kept) = state.approvals.with_statement(id).ok_or_else(no_import)?;
     let sheet = match &open {
         Some(open) => open.sheet(),
-        None => {
-            let kept = state.approvals.get(id).and_then(|detail| detail.sheet);
-            *kept.ok_or_else(no_import)?
-        }
+        None => kept.ok_or_else(no_import)?,
     };
     Ok(Import { whole, sheet, open })
 }
 
 impl Import {
+    /// Whether it is still what was shown.
+    fn is(&self, version: u64, shown: &str) -> bool {
+        self.whole.record.proposal.revision == version && self.whole.word == shown
+    }
+
     fn told(&self, state: &AppState) -> Value {
         let Self { whole, sheet, open } = self;
         let record = &whole.record;
@@ -367,7 +371,7 @@ impl Import {
             json!({"column": column, "values": values})
         });
         let sample = open.as_ref().filter(|_| waits);
-        let sample = sample.map_or_else(Vec::new, |open| sample_of(open));
+        let sample = sample.map_or_else(Vec::new, sample_of);
         let found = state.found.lock().unwrap_or_else(|e| e.into_inner());
         let found = found.get(&proposal.id).filter(|_| record.to_settle());
         let found = found
@@ -490,8 +494,11 @@ fn outcome(result: &Value) -> Option<Value> {
         "maybe_double": count("mogelijk_dubbel"),
         "booked": booked,
         "open": count("onverwerkt"),
-        // It is only said when there are any.
-        "failed": booked.map(|_| count("importregels_mislukt").unwrap_or(0)),
+        "failed": match data.get("importregels_mislukt") {
+            Some(failed) => failed.as_u64(),
+            // It is only said when there are any.
+            None => booked.map(|_| 0),
+        },
     }))
 }
 
@@ -575,11 +582,14 @@ fn doubles() -> Refused {
 }
 
 fn cannot_know() -> Refused {
-    Refused::new(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "internal",
-        crate::approvals::NOT_KNOWN,
-    )
+    Refused {
+        reason: Some("not_known"),
+        ..Refused::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal",
+            crate::approvals::NOT_KNOWN,
+        )
+    }
 }
 
 /// What stands in a file. Nothing of it is kept.
@@ -723,39 +733,16 @@ pub(super) async fn make(
             return Err(Refused::bad("Er zijn twee rekeningen met die code."));
         }
         let (_, table) = table_of(&file)?;
-        let name = |column: usize| {
-            let name = table.header.get(column).cloned();
-            name.ok_or_else(|| Refused::bad("Die kolom staat niet in het bestand."))
-        };
-        // The same: a file can have two columns with one name, and the tool takes the first. What is chosen is set after that, by number.
         let chosen = columns.mapping();
-        let (day, text, amount) = (
-            name(chosen.date)?,
-            name(chosen.description)?,
-            name(chosen.amount)?,
-        );
+        chosen.fits(&table).map_err(Refused::bad)?;
+        // By number: a file can have two columns with one name.
         let args = json!({
             "naam": file.name,
             "inhoud_base64": file.content,
             "rekening": to.code,
-            "kolommen": {"datum": day, "omschrijving": text, "bedrag": amount},
-            "start_regel": chosen.start,
+            "kolomnummers": chosen,
             "ontdubbelen": dedupe,
         });
-        let twice = [chosen.date, chosen.description, chosen.amount]
-            .iter()
-            .any(|at| {
-                table
-                    .header
-                    .iter()
-                    .position(|one| one.trim().eq_ignore_ascii_case(table.header[*at].trim()))
-                    != Some(*at)
-            });
-        if twice {
-            return Err(Refused::bad(
-                "Twee kolommen in dit bestand heten hetzelfde. Geef ze in het bestand elk een eigen naam.",
-            ));
-        }
         let tools = EbMcp::new(state.clone());
         let made = async move {
             tools
@@ -772,10 +759,14 @@ pub(super) async fn make(
             Ok(id) => told(&state, id),
             Err(NotMade::SameFile(other)) => Err(already_there(&state, other)),
             Err(NotMade::NotLooked(why)) => Err(not_looked(why)),
-            Err(NotMade::Cannot(why)) if why.contains(crate::approvals::DOUBLES) => Err(doubles()),
-            Err(NotMade::Cannot(why)) if why.contains("geen regel met een datum en een bedrag") => {
-                Err(not_readable("no_lines", NO_LINES))
-            }
+            Err(NotMade::Doubles) => Err(doubles()),
+            Err(NotMade::NotKnown) => Err(cannot_know()),
+            Err(NotMade::NoLines) => Err(not_readable("no_lines", NO_LINES)),
+            Err(NotMade::TooMany) => Err(Refused::new(
+                StatusCode::CONFLICT,
+                "too_many",
+                "Voor dit bedrijf wacht er al te veel op akkoord. Handel daar eerst iets van af.",
+            )),
             Err(NotMade::Cannot(why)) => Err(Refused::bad(line(&why))),
         }
     };
@@ -843,17 +834,13 @@ pub(super) async fn lines(
         let [version, shown, which, search, after] = query(given.as_deref(), names)?;
         let id = number(id)?;
         let import = import_of(&state, id)?;
-        let is_now = (
-            import.whole.record.proposal.revision,
-            import.whole.word.as_str(),
-        );
         let seen = version
             .and_then(|version| version.parse::<u64>().ok())
             .zip(shown);
         let (version, shown) = seen.ok_or_else(|| {
             Refused::bad("Deze aanroep noemt version en shown van wat er getoond is.")
         })?;
-        if (version, shown.as_str()) != is_now {
+        if !import.is(version, &shown) {
             return Err(is_another(&state, id));
         }
         let which = which.as_deref().unwrap_or("all");
@@ -960,9 +947,8 @@ pub(super) async fn change(
             revision: version,
             word: &shown,
         };
-        let known = |account, statement: &_, went: crate::approvals::Went<'_>| {
-            state.read_before(account, statement, went)
-        };
+        let known =
+            |statement: &_, went: crate::approvals::Went<'_>| state.read_before(statement, went);
         let edited = state.approvals.statement_edit_shown(id, seen, edits, known);
         edited.map_err(|why| match why {
             NotEdited::Not(why) => not_done(&state, id, why),
@@ -993,11 +979,7 @@ pub(super) async fn try_rules(
             rules,
         } = body(bytes)?;
         let import = import_of(&state, id)?;
-        let is_now = (
-            import.whole.record.proposal.revision,
-            import.whole.word.as_str(),
-        );
-        if (version, shown.as_str()) != is_now {
+        if !import.is(version, &shown) {
             return Err(is_another(&state, id));
         }
         let open = import
@@ -1029,6 +1011,9 @@ pub(super) fn can_be_asked(
             "Vink minstens één regel aan om je iPhone om akkoord te vragen.",
         ));
     }
+    if let Some(other) = state.approvals.in_the_way(id) {
+        return Err(already_there(state, other));
+    }
     let given = state.approvals.give_out(id, seen);
     given.map_err(|why| not_done(state, id, why))
 }
@@ -1050,6 +1035,10 @@ pub(super) async fn hand_out(
         };
         can_be_asked(&state, id, seen)?;
         let import = import_of(&state, id)?;
+        // It can have been changed since. Then the phone is not asked for what nobody looked at.
+        if !import.is(version, &shown) {
+            return Err(is_another(&state, id));
+        }
         // What does not fit in a statement gets none, and that is said before the phone is asked.
         let fits = import.open.as_ref().is_some_and(|open| {
             let all = signed(&state, &import.whole, &"0".repeat(64), open);
@@ -1086,10 +1075,11 @@ pub(super) async fn look(
         }
         let company = import.whole.record.proposal.account_id;
         let account = import.sheet.account().map_or(0, |one| one.id);
-        let mut left: std::collections::HashMap<u64, usize> = Default::default();
+        let mut left: HashMap<u64, usize> = HashMap::new();
+        let mut anywhere: HashMap<u64, usize> = HashMap::new();
         const PAGE: u64 = 2000;
         let mut offset = 0;
-        loop {
+        for nth in 1.. {
             let of = [("offset", offset), ("limit", PAGE)];
             let mut of: Vec<(String, String)> = of
                 .iter()
@@ -1097,27 +1087,44 @@ pub(super) async fn look(
                 .collect();
             of.extend(["orderBy", "sortDirection"].map(|name| (name.to_owned(), String::new())));
             let page = asks(&state, company, "import/gridtable", &of).await?;
-            let (keys, rows, total) = crate::tools::bank_lines(&page, account);
-            for key in keys {
+            let page = crate::tools::bank_lines(&page, account);
+            for key in page.here {
                 *left.entry(key).or_default() += 1;
             }
-            offset += rows;
-            if rows == 0 || offset >= total {
+            for key in page.anywhere {
+                *anywhere.entry(key).or_default() += 1;
+            }
+            offset += page.rows;
+            // Without a number of all, a page that is not full is the last one.
+            let is_last = page.total.map_or(page.rows < PAGE, |total| offset >= total);
+            if page.rows == 0 || is_last {
                 break;
             }
+            // So many are not waiting to be booked anywhere: it gives the same page again and again.
+            if nth == MOST_PAGES {
+                return Err(not_looked(crate::ebapi::Unread::NoAnswer));
+            }
         }
+        let take = |from: &mut HashMap<u64, usize>, key: u64| {
+            let times = from.get_mut(&key).filter(|times| **times > 0);
+            times.map(|times| *times -= 1).is_some()
+        };
         let lines = &import.sheet.lines;
-        let there = lines.iter().filter(|one| {
+        let mut there = 0;
+        for one in lines {
             let key =
                 date(&one.date).map(|day| crate::statement::key_of(day, &one.text, one.cents));
-            let times = key
-                .and_then(|key| left.get_mut(&key))
-                .filter(|times| **times > 0);
-            times.map(|times| *times -= 1).is_some()
-        });
+            let Some(key) = key else { continue };
+            if take(&mut left, key) {
+                there += 1;
+            } else if take(&mut anywhere, key) {
+                // One just like it stands there without its account. Whether that is this one nobody can tell, so no number is given.
+                return Err(not_looked(crate::ebapi::Unread::NoAnswer));
+            }
+        }
         let found = Found {
             at: now_ms(),
-            there: there.count(),
+            there,
             of: lines.len(),
         };
         let mut all = state.found.lock().unwrap_or_else(|e| e.into_inner());

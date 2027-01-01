@@ -9,7 +9,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use crate::approvals::{Line, line};
 use crate::readable;
@@ -99,6 +99,20 @@ fn delimiter_of(text: &str) -> char {
 }
 
 impl Table {
+    /// A column by its name in the file.
+    pub fn column(&self, name: &str) -> Result<usize, String> {
+        self.header
+            .iter()
+            .position(|h| h.trim().eq_ignore_ascii_case(name.trim()))
+            .ok_or_else(|| {
+                format!(
+                    "Het bestand heeft geen kolom {name}; de kolommen zijn: {}",
+                    Words::join(self.header.iter().map(theirs), ", "),
+                    name = theirs(name)
+                )
+            })
+    }
+
     /// Reads a csv: quoted cells may hold the delimiter, a doubled quote and line breaks.
     pub fn parse(text: &str) -> Result<Self, String> {
         let delimiter = delimiter_of(text);
@@ -360,20 +374,45 @@ pub struct Guess {
 }
 
 impl Mapping {
+    /// Checks it against a file before it is taken over.
+    pub fn fits(&self, table: &Table) -> Result<(), String> {
+        let width = table.header.len();
+        if self.date >= width || self.description >= width || self.amount >= width {
+            return Err("Die kolom staat niet in het bestand".into());
+        }
+        if self.date == self.amount
+            || self.date == self.description
+            || self.amount == self.description
+        {
+            return Err("Datum, omschrijving en bedrag moeten elk een eigen kolom hebben".into());
+        }
+        let last = table.records.last().map_or(1, |r| r.line);
+        if self.start == 0 || self.start > last {
+            return Err(format!(
+                "Starten vanaf regel moet tussen 1 en {last} liggen"
+            ));
+        }
+        Ok(())
+    }
+
     /// The best guess from the names of the columns and what stands in them.
     pub fn guess(table: &Table) -> Result<Self, String> {
-        let guess = Guess::of(table);
-        let missing = |what| format!("EB MCP vindt in dit bestand geen kolom met een {what}");
-        Ok(Self {
-            date: guess.date.ok_or_else(|| missing("datum"))?,
-            amount: guess.amount.ok_or_else(|| missing("bedrag"))?,
-            description: guess.description.ok_or_else(|| missing("omschrijving"))?,
-            start: guess.start,
-        })
+        Guess::of(table).whole()
     }
 }
 
 impl Guess {
+    /// With a column for each. An error says which one is not found.
+    pub fn whole(self) -> Result<Mapping, String> {
+        let missing = |what| format!("EB MCP vindt in dit bestand geen kolom met een {what}");
+        Ok(Mapping {
+            date: self.date.ok_or_else(|| missing("datum"))?,
+            amount: self.amount.ok_or_else(|| missing("bedrag"))?,
+            description: self.description.ok_or_else(|| missing("omschrijving"))?,
+            start: self.start,
+        })
+    }
+
     pub fn of(table: &Table) -> Self {
         let start = match table.header_line {
             Some(header) => table
@@ -576,6 +615,9 @@ pub struct Row {
     /// It was read in on this account before, by what it says.
     #[serde(skip)]
     pub before: bool,
+    /// Which one it is of the lines here that say the same. 0 is one that cannot be read.
+    #[serde(skip)]
+    pub nth: u32,
 }
 
 /// What the sheet shows at its foot and the proposal in its lines.
@@ -634,10 +676,10 @@ pub type Key = u64;
 /// What was read in on an account before (`imported.rs`), held against one file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReadBefore {
-    /// How often each line was.
-    pub lines: BTreeMap<Key, u32>,
-    /// It was this very file, whatever columns were taken of it then.
-    pub same_file: bool,
+    /// Of each line that says the same which ones were: the first in its file is 1.
+    pub lines: BTreeMap<Key, BTreeSet<u32>>,
+    /// Of this very file the numbers of the lines that were, whatever columns were taken of it then.
+    pub of_this_file: BTreeSet<usize>,
 }
 
 /// A statement that waits on Akkoord: the file, how it is read and what stays out.
@@ -654,7 +696,7 @@ pub struct Statement {
     pub given_out: bool,
     /// What was read in on this account before. Not kept with it: it is looked up anew.
     pub known: Arc<ReadBefore>,
-    pub table: Table,
+    pub table: Arc<Table>,
     pub mapping: Mapping,
     pub rules: Vec<Rule>,
     /// What the user ticked or unticked by hand, by line: this goes above any rule.
@@ -664,7 +706,58 @@ pub struct Statement {
     /// The accounts e-Boekhouden offers for a statement, and the one it is read in on (an index into them).
     pub ledgers: Vec<Ledger>,
     pub ledger: usize,
+    worked: Worked,
 }
+
+/// The lines as they were worked out last, with all they were worked out from: the same once more is not worked out again. A file can have
+/// 20,000 of them, and the queue is held while somebody asks how one stands.
+#[derive(Debug, Default)]
+struct Worked(Mutex<Option<(WorkedFrom, Arc<Vec<Row>>)>>);
+
+#[derive(Clone, Debug)]
+struct WorkedFrom {
+    table: Arc<Table>,
+    mapping: Mapping,
+    rules: Vec<Rule>,
+    overrides: BTreeMap<usize, bool>,
+    known: Arc<ReadBefore>,
+}
+
+impl WorkedFrom {
+    fn of(statement: &Statement) -> Self {
+        Self {
+            table: statement.table.clone(),
+            mapping: statement.mapping.clone(),
+            rules: statement.rules.clone(),
+            overrides: statement.overrides.clone(),
+            known: statement.known.clone(),
+        }
+    }
+
+    fn is(&self, statement: &Statement) -> bool {
+        Arc::ptr_eq(&self.table, &statement.table)
+            && Arc::ptr_eq(&self.known, &statement.known)
+            && self.mapping == statement.mapping
+            && self.rules == statement.rules
+            && self.overrides == statement.overrides
+    }
+}
+
+impl Clone for Worked {
+    fn clone(&self) -> Self {
+        let last = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        Self(Mutex::new(last.clone()))
+    }
+}
+
+/// It says nothing that the rest of the statement does not say.
+impl PartialEq for Worked {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Worked {}
 
 /// A grootboekrekening a statement can be read in on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -964,7 +1057,7 @@ impl Statement {
             dedupe: self.dedupe,
             ledgers: self.ledgers.clone(),
             ledger: self.ledger,
-            rows,
+            rows: rows.to_vec(),
             totals,
             revision: 1,
         }
@@ -1229,10 +1322,12 @@ impl Statement {
                 let by_hand = std::mem::take(&mut self.overrides);
                 let rows = self.rows();
                 self.overrides = by_hand;
+                let by_number: BTreeMap<usize, &Row> =
+                    rows.iter().map(|row| (row.line, row)).collect();
                 for line in lines {
                     // Only a line that can be read in can be ticked; its tick is kept only where it differs
                     // from what the rules say.
-                    let Some(row) = rows.iter().find(|r| r.line == line) else {
+                    let Some(row) = by_number.get(&line) else {
                         continue;
                     };
                     if matches!(row.out, Some(Out::BeforeStart | Out::Unreadable { .. })) {
@@ -1419,18 +1514,31 @@ pub struct Chosen {
     pub date: Date,
     pub description: String,
     pub cents: i64,
+    /// As of its `Row`.
+    pub nth: u32,
 }
 
 impl Chosen {
-    pub fn key(&self) -> Key {
-        key_of(self.date, &self.description, self.cents)
+    /// By what it is known again: in another file by what it says with which one it is of those that say the same, and in this file by its number.
+    pub fn key(&self) -> (Key, u32, usize) {
+        let key = key_of(self.date, &self.description, self.cents);
+        (key, self.nth, self.line)
     }
 }
 
 impl Statement {
     pub fn new(file_name: &str, bytes: &[u8]) -> Result<Self, String> {
+        Self::with(file_name, bytes, Mapping::guess)
+    }
+
+    /// With columns of its own: a file can have a column that is not found by what stands in it.
+    pub fn with(
+        file_name: &str,
+        bytes: &[u8],
+        mapping: impl FnOnce(&Table) -> Result<Mapping, String>,
+    ) -> Result<Self, String> {
         let table = Table::parse(&decode(bytes))?;
-        let mapping = Mapping::guess(&table)?;
+        let mapping = mapping(&table)?;
         Ok(Self {
             file_name: file_name.to_owned(),
             bytes: bytes.len(),
@@ -1439,13 +1547,14 @@ impl Statement {
             edition: 1,
             given_out: false,
             known: Arc::default(),
-            table,
+            table: Arc::new(table),
             mapping,
             rules: Vec::new(),
             overrides: BTreeMap::new(),
             dedupe: true,
             ledgers: Vec::new(),
             ledger: 0,
+            worked: Worked::default(),
         })
     }
 
@@ -1464,7 +1573,17 @@ impl Statement {
     }
 
     /// Every line with whether it goes along and why not.
-    pub fn rows(&self) -> Vec<Row> {
+    pub fn rows(&self) -> Arc<Vec<Row>> {
+        let mut last = self.worked.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, rows)) = last.as_ref().filter(|(from, _)| from.is(self)) {
+            return rows.clone();
+        }
+        let rows = Arc::new(self.work_out());
+        *last = Some((WorkedFrom::of(self), rows.clone()));
+        rows
+    }
+
+    fn work_out(&self) -> Vec<Row> {
         let read: Vec<(Option<Date>, String, Option<i64>)> =
             self.table.records.iter().map(|r| self.read(r)).collect();
         let live = |i: usize| {
@@ -1496,18 +1615,30 @@ impl Statement {
                 }
             }
         }
-        // The first so many of a line that was read in before are those: one more of it is another.
-        let mut left = self.known.lines.clone();
-        let mut before = vec![false; read.len()];
+        // Of lines that say the same those that were read in before: by which one it is, and one more of it is another. A file with fewer of them
+        // than that has others in their place, for they are as many as were read in.
+        let mut same: BTreeMap<Key, Vec<usize>> = BTreeMap::new();
         for i in (0..read.len()).filter(|&i| live(i)) {
-            let (Some(day), text, Some(cents)) = &read[i] else {
-                continue;
-            };
-            let times = left.get_mut(&key_of(*day, text, *cents));
-            let times = times.filter(|times| **times > 0);
-            before[i] = self.known.same_file || times.is_some();
-            if let Some(times) = times {
-                *times -= 1;
+            if let (Some(day), text, Some(cents)) = &read[i] {
+                same.entry(key_of(*day, text, *cents)).or_default().push(i);
+            }
+        }
+        let mut before = vec![false; read.len()];
+        let mut nth = vec![0_u32; read.len()];
+        for (key, all) in same {
+            for (at, i) in (1..).zip(&all) {
+                nth[*i] = at;
+            }
+            let none = BTreeSet::new();
+            let were = self.known.lines.get(&key).unwrap_or(&none);
+            let mut elsewhere = were.iter().filter(|at| **at as usize > all.len()).count();
+            for i in all {
+                let number = self.table.records[i].line;
+                before[i] = self.known.of_this_file.contains(&number) || were.contains(&nth[i]);
+                if !before[i] && elsewhere > 0 {
+                    elsewhere -= 1;
+                    before[i] = true;
+                }
             }
         }
         self.table
@@ -1569,6 +1700,7 @@ impl Statement {
                     overruled,
                     pair: cancelled[i],
                     before: before[i],
+                    nth: nth[i],
                 }
             })
             .collect()
@@ -1628,14 +1760,15 @@ impl Statement {
     /// The lines that go to e-Boekhouden, in the order of the file.
     pub fn chosen(&self) -> Vec<Chosen> {
         self.rows()
-            .into_iter()
+            .iter()
             .filter(|row| row.included)
             .filter_map(|row| {
                 Some(Chosen {
                     line: row.line,
                     date: date(row.date.as_deref()?)?,
-                    description: row.description,
+                    description: row.description.clone(),
                     cents: row.cents?,
+                    nth: row.nth,
                 })
             })
             .collect()
@@ -1643,38 +1776,12 @@ impl Statement {
 
     /// Checks a mapping against this file before it is taken over.
     pub fn check(&self, mapping: &Mapping) -> Result<(), String> {
-        let width = self.table.header.len();
-        if mapping.date >= width || mapping.description >= width || mapping.amount >= width {
-            return Err("Die kolom staat niet in het bestand".into());
-        }
-        if mapping.date == mapping.amount
-            || mapping.date == mapping.description
-            || mapping.amount == mapping.description
-        {
-            return Err("Datum, omschrijving en bedrag moeten elk een eigen kolom hebben".into());
-        }
-        let last = self.table.records.last().map_or(1, |r| r.line);
-        if mapping.start == 0 || mapping.start > last {
-            return Err(format!(
-                "Starten vanaf regel moet tussen 1 en {last} liggen"
-            ));
-        }
-        Ok(())
+        mapping.fits(&self.table)
     }
 
     /// The column with this name, as the file's header has it, whatever the case.
     pub fn column(&self, name: &str) -> Result<usize, String> {
-        self.table
-            .header
-            .iter()
-            .position(|h| h.trim().eq_ignore_ascii_case(name.trim()))
-            .ok_or_else(|| {
-                format!(
-                    "Het bestand heeft geen kolom {name}; de kolommen zijn: {}",
-                    Words::join(self.table.header.iter().map(theirs), ", "),
-                    name = theirs(name)
-                )
-            })
+        self.table.column(name)
     }
 }
 
@@ -1907,7 +2014,8 @@ mod tests {
                 line: 7,
                 date: (2026, 10, 17),
                 description: "CURSOR, AI POWERED IDE SAN FRANCISCO".into(),
-                cents: -4826
+                cents: -4826,
+                nth: 1,
             }
         );
         assert_eq!(
@@ -2231,7 +2339,7 @@ mod tests {
         both.apply(tick(true)).unwrap();
         let row = |sheet: &Statement| {
             let rows = sheet.rows();
-            rows.into_iter().find(|row| row.line == line).unwrap()
+            rows.iter().find(|row| row.line == line).unwrap().clone()
         };
         assert!(row(&both).included && row(&both).overruled.is_some());
         both.apply(tick(false)).unwrap();

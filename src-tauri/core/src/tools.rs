@@ -1061,6 +1061,8 @@ struct Progress {
     told: Option<oneshot::Receiver<Told>>,
     /// Once it was built it turned out to be the very same as this one, which has not ended.
     same: Option<u64>,
+    /// Why nothing of it waits, as `Run::cannot_make` was told.
+    not_made: Option<NotMade>,
     /// `approve` let the change go: what kind it is.
     allowed: Option<Kind>,
     /// Why its first request did not leave after that: the right went down before its turn.
@@ -1295,8 +1297,22 @@ impl Run {
         }
     }
 
+    /// Says why nothing will wait, for who gave it in Gideon. An AI client reads the words.
+    fn cannot_make(&self, why: NotMade) {
+        if let Some(write) = &self.write {
+            write.progress().not_made = Some(why);
+        }
+    }
+
     /// Why there is no proposal, for who gave it in Gideon.
     fn not_made(&self, text: String) -> NotMade {
+        if let Some(why) = self
+            .write
+            .as_ref()
+            .and_then(|w| w.progress().not_made.take())
+        {
+            return why;
+        }
         let unread = self.write.as_ref().and_then(|write| write.unread());
         unread.map_or(NotMade::Cannot(text), |(what, _)| NotMade::NotLooked(what))
     }
@@ -1423,6 +1439,14 @@ pub(crate) enum NotMade {
     SameFile(u64),
     /// EB MCP could not look in e-Boekhouden.
     NotLooked(Unread),
+    /// A line goes along that was read in before, while the doubles are not left out.
+    Doubles,
+    /// What was read in before cannot be looked up.
+    NotKnown,
+    /// No line has a day and an amount in these columns.
+    NoLines,
+    /// Too much of this company waits already.
+    TooMany,
     /// In words for the owner.
     Cannot(String),
 }
@@ -1433,11 +1457,29 @@ impl ForOwner {
     }
 }
 
-/// What every tool calls the number of a proposal.
+/// What every tool calls the number of a proposal, and more of them.
 const PROPOSAL: &str = "voorstel_id";
+const PROPOSALS: &str = "voorstel_ids";
+
+/// The proposals a call is about.
+fn proposals_in(arguments: &serde_json::Map<String, Value>) -> Vec<u64> {
+    let more = arguments.get(PROPOSALS).and_then(Value::as_array);
+    let all = arguments
+        .get(PROPOSAL)
+        .into_iter()
+        .chain(more.into_iter().flatten());
+    all.filter_map(Value::as_u64).collect()
+}
 
 /// What an AI client hears of a statement the owner put up himself.
 const SAME_FILE: &str = "Dit afschrift is op deze rekening al door de gebruiker zelf in Gideon klaargezet, of het is niet zeker of het al is ingelezen. Er is niets voorgelegd en niets gewijzigd. Doe de aanroep niet opnieuw; de gebruiker handelt het in Gideon af.";
+
+/// What an AI client hears of a statement that it read in before, of which nobody knows yet whether it arrived.
+fn same_file_in_doubt(first: u64) -> String {
+    format!(
+        "Van voorstel {first}, met ditzelfde afschrift op deze rekening, is niet zeker of het al is ingelezen. Er is niets gewijzigd. Doe de aanroep niet opnieuw: de gebruiker kijkt eerst in e-Boekhouden wat er is gebeurd, en meldt dat bij dat voorstel."
+    )
+}
 
 /// What `call_tool` takes from a call before its tool reads the arguments.
 #[derive(Clone)]
@@ -3483,6 +3525,9 @@ impl EbMcp {
                 }
                 // Somebody else was first: what came of that follows.
                 Err(NotApproved::Gone | NotApproved::ByQuestion) => {}
+                Err(NotApproved::SameFile(first)) => {
+                    return self.waiting(id, None, Some(same_file_in_doubt(first)));
+                }
             }
         }
         let _ = self.state.events.send(AppEvent::ApprovalsChanged);
@@ -4187,11 +4232,20 @@ impl EbMcp {
                 return same(first);
             }
             Err(approvals::NotUp::SameFile(first)) if write.owner => return same(first),
+            Err(approvals::NotUp::SameFile(first))
+                if !self.state.approvals.is_of_the_owner(first) =>
+            {
+                return match self.state.approvals.waits_or_runs(first) {
+                    true => same(first),
+                    false => Err(Halt::Refused(same_file_in_doubt(first))),
+                };
+            }
             // What the owner gave himself is not for an AI client to read, to ask for or to take back. That it is there is.
             Err(approvals::NotUp::Same(_) | approvals::NotUp::SameFile(_)) => {
                 return Err(Halt::Refused(SAME_FILE.into()));
             }
             Err(approvals::NotUp::TooMany) => {
+                run.cannot_make(NotMade::TooMany);
                 return Err(Halt::Refused(format!(
                     "Voor {} wachten al {} wijzigingen op akkoord, en meer legt EB MCP niet tegelijk voor. Er is niets gewijzigd. Laat de gebruiker er eerst een aantal beantwoorden, of trek in wat niet meer nodig is.",
                     run.account.label,
@@ -4285,10 +4339,14 @@ impl EbMcp {
         // same lines, and the first of them went a moment ago.
         let mut seen = false;
         if let (Some(statement), Some(made)) = (&statement, &mut made) {
+            let this = (id, redo.job.proposal.asked_at);
             let went = |other: u64, asked_at: u64| {
-                other != id && self.state.approvals.may_have_gone(other, asked_at)
+                (other, asked_at) != this && self.state.approvals.may_have_gone(other, asked_at)
             };
-            match self.state.read_before(run.account.id, statement, &went) {
+            // On the account it goes to from here: the one on the sheet can be gone at e-Boekhouden.
+            let mut there = statement.clone();
+            there.renew(made);
+            match self.state.read_before(&there, &went) {
                 Ok(known) => {
                     seen = known != statement.known;
                     made.known = known;
@@ -7024,6 +7082,7 @@ impl EbMcp {
                 });
             }
             Err(NotApproved::ByQuestion) => return refused(by_question()),
+            Err(NotApproved::SameFile(first)) => return refused(same_file_in_doubt(first)),
             Err(NotApproved::Changed(is_now)) => {
                 return refused(format!(
                     "Voorstel {id} is nu versie {is_now} en niet meer wat de gebruiker zag; er is niets goedgekeurd. Laat de gebruiker zien wat er nu staat (akkoord_status met voorstel_id {id}), vraag opnieuw om akkoord en geef versie {is_now} mee."
@@ -10117,10 +10176,10 @@ impl ServerHandler for EbMcp {
         }
         // What the owner gave himself in Gideon is not for an AI client: not to read, to ask for, to take back or to say yes to. For every tool in
         // one place, so that a new one cannot forget it.
-        let about = request.arguments.as_ref().and_then(|all| all.get(PROPOSAL));
-        if let Some(id) = about.and_then(Value::as_u64)
-            && self.state.approvals.is_of_the_owner(id)
-        {
+        let about = request.arguments.as_ref();
+        let about = about.map_or_else(Vec::new, proposals_in);
+        let of_the_owner = |id: &u64| self.state.approvals.is_of_the_owner(*id);
+        if let Some(id) = about.into_iter().find(of_the_owner) {
             let none = CallToolResult::error(vec![ContentBlock::text(self.no_such(id))]);
             return Ok(none.into());
         }

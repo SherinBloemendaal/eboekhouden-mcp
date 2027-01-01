@@ -21,7 +21,9 @@
 
 use super::*;
 use crate::approvals::{DOUBLES, NOT_KNOWN};
-use crate::statement::{By, Chosen, Giver, Key, Ledger, Mapping, SkipArg, Statement, key_of};
+use crate::statement::{
+    By, Chosen, Giver, Guess, Key, Ledger, Mapping, SkipArg, Statement, key_of,
+};
 
 /// The tools of this part that only read.
 #[cfg(test)]
@@ -64,6 +66,9 @@ pub struct AfschriftInlezenArgs {
     pub kolommen: Option<KolommenArg>,
     /// De eerste regel van het bestand die telt (standaard de regel na de kopregel).
     pub start_regel: Option<usize>,
+    /// The columns by their number, as the owner chose them in Gideon: two can have one name. No client hears of it.
+    #[schemars(skip)]
+    pub(crate) kolomnummers: Option<Mapping>,
     /// Laat e-Boekhouden overslaan wat er al staat (standaard true).
     pub ontdubbelen: Option<bool>,
     /// Naam van het account in EB MCP, zoals status hem noemt. Verplicht zodra er meer dan één account in EB MCP staat.
@@ -95,25 +100,44 @@ fn checked(name: String, bytes: Vec<u8>) -> Result<(String, Vec<u8>), String> {
     Ok((name, bytes))
 }
 
-/// The lines of the bank on one page of `import/gridtable` that stand on this account, each by what it says; how many lines the page has
-/// of every account, and how many there are on all pages.
-pub(crate) fn bank_lines(page: &Value, ledger: u64) -> (Vec<Key>, u64, u64) {
+/// The lines of the bank on one page of `import/gridtable`, each by what it says.
+#[derive(Default)]
+pub(crate) struct BankLines {
+    /// Those on this account.
+    pub here: Vec<Key>,
+    /// Those of which it does not say on which account they stand.
+    pub anywhere: Vec<Key>,
+    /// How many lines the page has, of every account.
+    pub rows: u64,
+    /// How many there are on all pages, when it says so.
+    pub total: Option<u64>,
+}
+
+pub(crate) fn bank_lines(page: &Value, ledger: u64) -> BankLines {
     let page = named_rows(page.clone());
     let rows = page["data"].as_array().map_or(&[][..], Vec::as_slice);
-    let key = |row: &Value| {
-        let line = crate::write::Bankregel::from_row(row).ok()?;
-        // One that does not say where it stands is not held to be elsewhere.
-        if line.grootboek_id.is_some_and(|id| id != ledger) {
-            return None;
-        }
-        let day = line.datum?;
-        let cents = crate::cents::of(&json!(line.bedrag))?;
-        let text = row["mutOmschrijving"].as_str().unwrap_or_default();
-        Some(key_of(day, text, cents))
+    let mut all = BankLines {
+        rows: rows.len() as u64,
+        total: page["rowCount"].as_u64(),
+        ..BankLines::default()
     };
-    let many = rows.len() as u64;
-    let total = page["rowCount"].as_u64().unwrap_or(many);
-    (rows.iter().filter_map(key).collect(), many, total)
+    for row in rows {
+        let Ok(line) = crate::write::Bankregel::from_row(row) else {
+            continue;
+        };
+        let text = row["mutOmschrijving"].as_str().unwrap_or_default();
+        let cents = crate::cents::of(&json!(line.bedrag));
+        let key = line.datum.zip(cents);
+        let Some(key) = key.map(|(day, cents)| key_of(day, text, cents)) else {
+            continue;
+        };
+        match line.grootboek_id {
+            Some(id) if id == ledger => all.here.push(key),
+            Some(_) => {}
+            None => all.anywhere.push(key),
+        }
+    }
+    all
 }
 
 /// The accounts e-Boekhouden offers for a statement (`grootboekrekening/bankgiro`), without the inactive ones.
@@ -148,24 +172,27 @@ fn statement_of(
     bytes: &[u8],
     ledgers: Vec<Ledger>,
 ) -> Result<Statement, String> {
-    let mut statement = Statement::new(name, bytes)?;
-    let mut mapping: Mapping = statement.mapping.clone();
-    if let Some(kolommen) = &args.kolommen {
-        if let Some(name) = &kolommen.datum {
-            mapping.date = statement.column(name)?;
+    let mut statement = Statement::with(name, bytes, |table| {
+        // What is named is not guessed: whole numbers are taken for no amounts, and are when somebody says so.
+        let mut guess = Guess::of(table);
+        if let Some(kolommen) = &args.kolommen {
+            let named = [
+                (&kolommen.datum, &mut guess.date),
+                (&kolommen.omschrijving, &mut guess.description),
+                (&kolommen.bedrag, &mut guess.amount),
+            ];
+            for (name, column) in named {
+                if let Some(name) = name {
+                    *column = Some(table.column(name)?);
+                }
+            }
         }
-        if let Some(name) = &kolommen.omschrijving {
-            mapping.description = statement.column(name)?;
+        if let Some(start) = args.start_regel {
+            guess.start = start;
         }
-        if let Some(name) = &kolommen.bedrag {
-            mapping.amount = statement.column(name)?;
-        }
-    }
-    if let Some(start) = args.start_regel {
-        mapping.start = start;
-    }
-    statement.check(&mapping)?;
-    statement.mapping = mapping;
+        args.kolomnummers.clone().map_or_else(|| guess.whole(), Ok)
+    })?;
+    statement.check(&statement.mapping)?;
     for arg in args.overslaan.iter().flatten() {
         let rule = statement.rule_of(arg, By::Client)?;
         // The same rule twice says nothing new.
@@ -188,13 +215,6 @@ fn statement_of(
             }
         })?;
     statement.ledgers = ledgers;
-    let totals = statement.totals(&statement.rows());
-    if totals.lines == 0 {
-        return Err(format!(
-            "{name} heeft geen regel met een datum en een bedrag in de gekozen kolommen. Er is niets voorgelegd.",
-            name = theirs(name)
-        ));
-    }
     Ok(statement)
 }
 
@@ -283,11 +303,19 @@ fn outcome(
     let mut notes: Vec<String> = Vec::new();
     match rules {
         Ok(ran) => {
-            let booked = count(ran, "countMutatie");
+            // What it does not say is not 0. Without a new line no rule went over anything.
+            let said = |key: &str| match created {
+                0 => Some(0),
+                _ => ran.get(key).and_then(Value::as_u64),
+            };
+            let booked = said("countMutatie");
             answer["door_importregels_geboekt"] = json!(booked);
-            answer["onverwerkt"] = json!(created.saturating_sub(booked));
-            let failed = count(ran, "countErrors");
-            if failed > 0 {
+            answer["onverwerkt"] = json!(booked.map(|booked| created.saturating_sub(booked)));
+            let failed = said("countErrors");
+            if failed.is_none() {
+                answer["importregels_mislukt"] = Value::Null;
+            }
+            if let Some(failed) = failed.filter(|failed| *failed > 0) {
                 answer["importregels_mislukt"] = json!(failed);
                 notes.push(format!(
                     "Bij {failed} {} mislukte een automatische importregel; die staan nog bij de onverwerkte bankregels.",
@@ -397,6 +425,13 @@ impl EbMcp {
                 run.also("de rekeningen voor een afschrift", &rekeningen);
                 let ledgers = ledgers_of(&rekeningen);
                 let mut proposed = statement_of(&args, &name, &bytes, ledgers)?;
+                if proposed.totals(&proposed.rows()).lines == 0 {
+                    run.cannot_make(NotMade::NoLines);
+                    return Err(Halt::Error(format!(
+                        "{name} heeft geen regel met een datum en een bedrag in de gekozen kolommen. Er is niets voorgelegd.",
+                        name = theirs(&name)
+                    )));
+                }
                 let built = Built {
                     body: proposed.as_args(),
                     title: proposed.title(),
@@ -408,9 +443,13 @@ impl EbMcp {
                 // A look at one that waits does this itself, for the account the user chose (`still_as_shown`).
                 if !run.is_again() {
                     let went = |id, asked_at| this.state.approvals.may_have_gone(id, asked_at);
-                    let known = this.state.read_before(run.account.id, &proposed, &went);
-                    proposed.known = known.map_err(|_| Halt::Error(NOT_KNOWN.into()))?;
+                    let known = this.state.read_before(&proposed, &went);
+                    proposed.known = known.map_err(|_| {
+                        run.cannot_make(NotMade::NotKnown);
+                        Halt::Error(NOT_KNOWN.into())
+                    })?;
                     if proposed.doubles() {
+                        run.cannot_make(NotMade::Doubles);
                         return Err(Halt::Error(format!(
                             "{DOUBLES} Er is niets voorgelegd: laat ontdubbelen weg, of sla die regels over."
                         )));
@@ -440,10 +479,25 @@ impl EbMcp {
                     .ok_or_else(|| {
                         Halt::Error("De rekening is niet gekozen; er is niets ingelezen.".into())
                     })?;
-                this.read_in(&run, &statement, &chosen, ledger).await
+                let sent = this.read_in(&run, &statement, &chosen, ledger).await;
+                if sent.is_err()
+                    && !run.is_unclear()
+                    && let Some(which) = this.which(&run)
+                {
+                    // Surely nothing is in. When this cannot be written it stands there as one that went, and that only asks for more care.
+                    let _ = this.state.imported.did_not_go(ledger, which);
+                }
+                sent
             },
         )
         .await
+    }
+
+    /// The proposal of this run, as what was read in is written down by.
+    fn which(&self, run: &Run) -> Option<(u64, u64)> {
+        let id = run.proposal()?;
+        let detail = self.state.approvals.get(id)?;
+        Some((id, detail.record.proposal.asked_at))
     }
 
     /// Sends the chosen lines to e-Boekhouden the way its own upload screen does.
@@ -463,15 +517,13 @@ impl EbMcp {
         let upload_name = format!("eb-mcp-{stem}.csv");
         let nothing_in = "Er is niets ingelezen.";
         // Before anything of it leaves: what stands there counts unless it surely did not go.
-        let (place, lines) = ((run.account.id, ledger), chosen.iter().map(Chosen::key));
-        let which = run.proposal().and_then(|id| {
-            let detail = self.state.approvals.get(id)?;
-            Some((id, detail.record.proposal.asked_at))
-        });
-        let noted = which.ok_or_else(|| "a statement without a proposal".to_owned());
+        let lines = chosen.iter().map(Chosen::key);
+        let noted = self
+            .which(run)
+            .ok_or_else(|| "a statement without a proposal".to_owned());
         let noted = noted.and_then(|which| {
             let goes = &self.state.imported;
-            goes.goes(place, which, &statement.sha256, lines)
+            goes.goes(ledger, which, &statement.sha256, lines)
         });
         if let Err(why) = noted {
             log::error!("a statement was held back, since it could not be written down: {why}");
@@ -572,6 +624,7 @@ mod tests {
             overslaan: None,
             kolommen: None,
             start_regel: None,
+            kolomnummers: None,
             ontdubbelen: None,
             account: None,
         }
@@ -750,7 +803,8 @@ mod tests {
                 line: 1,
                 date: (2026, 1, 2),
                 description: "a\nb".into(),
-                cents: 5
+                cents: 5,
+                nth: 1,
             }]),
             "Datum;Omschrijving;Bedrag\r\n02-01-2026;\"a b\";0,05\r\n"
         );

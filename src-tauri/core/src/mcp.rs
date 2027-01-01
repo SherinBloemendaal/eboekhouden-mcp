@@ -2791,6 +2791,13 @@ mod tests {
             let record = settled(&state, id).await;
             let unknown = record.status == crate::approvals::Status::Unknown;
             assert_eq!(unknown, !sure, "{how}: {record:?}");
+            if unknown {
+                // The same file does not go a second time before the user looked what became of the first.
+                let (_, text) = read_in(call, "1820").await;
+                let says = format!("Van voorstel {id}, met ditzelfde afschrift");
+                assert!(text.contains(&says), "{how}: {text}");
+                state.approvals.settle(id, crate::state::now_ms()).unwrap();
+            }
             let said = record.error.or(record.note).unwrap();
             assert_eq!(
                 said.contains("Er is niets ingelezen"),

@@ -160,7 +160,9 @@ impl EbMcp {
         let all_that_waits = ids.is_empty();
         let mut more = 0;
         if all_that_waits {
-            let (open, _) = self.state.approvals.open_and_unsettled();
+            let (mut open, _) = self.state.approvals.open_and_unsettled();
+            // What the owner put up himself is not for an AI client.
+            open.retain(|one| !one.record.proposal.is_of_the_owner());
             ids = open.iter().map(|one| one.record.proposal.id).collect();
             more = ids.len().saturating_sub(MOST_ASKED);
             ids.truncate(MOST_ASKED);

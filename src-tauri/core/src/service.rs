@@ -586,6 +586,7 @@ impl Service {
             // The second is of the chat only.
             approvals::NotApproved::Gone | approvals::NotApproved::ByQuestion => NOT_WAITING.into(),
             approvals::NotApproved::Changed(_) => CHANGED_MEANWHILE.into(),
+            approvals::NotApproved::SameFile(_) => approvals::SAME_FILE.into(),
         })
     }
 
@@ -614,6 +615,7 @@ impl Service {
             // The second is of the chat only.
             approvals::NotApproved::Gone | approvals::NotApproved::ByQuestion => NOT_WAITING.into(),
             approvals::NotApproved::Changed(_) => REMARK_TOO_LATE.into(),
+            approvals::NotApproved::SameFile(_) => approvals::SAME_FILE.into(),
         })
     }
 
@@ -637,8 +639,8 @@ impl Service {
         let view = self
             .state
             .approvals
-            .statement_edit(id, revision, edit, |account, statement, went| {
-                self.state.read_before(account, statement, went)
+            .statement_edit(id, revision, edit, |statement, went| {
+                self.state.read_before(statement, went)
             })
             .ok_or_else(|| NO_STATEMENT.to_owned())??;
         let _ = self.state.events.send(AppEvent::ApprovalsChanged);

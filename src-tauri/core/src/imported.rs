@@ -15,7 +15,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 use crate::statement::{Key, ReadBefore};
 
@@ -31,8 +30,9 @@ pub struct Import {
     pub asked_at: u64,
     /// Of the file it came from.
     sha256: String,
-    /// In hexadecimal.
-    lines: Vec<String>,
+    /// Each in hexadecimal, with which one it was of the lines in that file that say the same: the first is 1. By how often a line was sent alone
+    /// nobody could tell the second of two that are the same, sent later, from the first once more. And the number it has in the file.
+    lines: Vec<(String, u32, usize)>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -42,14 +42,15 @@ struct OnDisk {
     imports: Vec<Import>,
 }
 
-/// An account of a company, as a statement is read in on it.
-type Place = (Uuid, u64);
+/// The account a statement is read in on, by its number at e-Boekhouden. That is its own over all administrations, and the number of a company here
+/// is not: one that was taken away and added again gets another, and one administration can stand here twice.
+type Place = u64;
 
 #[derive(Default)]
 pub struct Imported {
     /// Without one it is in memory alone, as in a test.
     folder: std::sync::OnceLock<PathBuf>,
-    memory: Mutex<Vec<(Place, Import)>>,
+    memory: Mutex<BTreeMap<Place, Vec<Import>>>,
 }
 
 impl Imported {
@@ -57,19 +58,17 @@ impl Imported {
         let _ = self.folder.set(data.join(FOLDER));
     }
 
-    fn memory(&self) -> MutexGuard<'_, Vec<(Place, Import)>> {
+    fn memory(&self) -> MutexGuard<'_, BTreeMap<Place, Vec<Import>>> {
         self.memory.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn file((account, ledger): Place, folder: &Path) -> PathBuf {
-        folder.join(format!("{account}-{ledger}.json"))
+    fn file(place: Place, folder: &Path) -> PathBuf {
+        folder.join(format!("{place}.json"))
     }
 
     fn read(&self, place: Place) -> Result<Vec<Import>, String> {
         let Some(folder) = self.folder.get() else {
-            let all = self.memory();
-            let here = all.iter().filter(|(at, _)| *at == place);
-            return Ok(here.map(|(_, one)| one.clone()).collect());
+            return Ok(self.memory().get(&place).cloned().unwrap_or_default());
         };
         let path = Self::file(place, folder);
         let text = match std::fs::read(&path) {
@@ -85,8 +84,8 @@ impl Imported {
         Ok(all.imports)
     }
 
-    /// What was read in there before, held against a file. `counts`: whether that one went, or can have gone. A line that stands in two of
-    /// those was read in as often as it stands in the one that has it most: the other time it was the same one.
+    /// What was read in there before, held against a file. `counts`: whether that one went, or can have gone. The first of some lines that are
+    /// the same is the same one in two files, and the second is another.
     pub fn known(
         &self,
         place: Place,
@@ -95,15 +94,12 @@ impl Imported {
     ) -> Result<Arc<ReadBefore>, String> {
         let mut known = ReadBefore::default();
         for one in self.read(place)?.iter().filter(|one| counts(one)) {
-            known.same_file |= one.sha256 == sha256;
-            let mut here: BTreeMap<Key, u32> = BTreeMap::new();
-            for line in &one.lines {
+            for (line, nth, number) in &one.lines {
+                if one.sha256 == sha256 {
+                    known.of_this_file.insert(*number);
+                }
                 let key = Key::from_str_radix(line, 16).map_err(|why| why.to_string())?;
-                *here.entry(key).or_default() += 1;
-            }
-            for (key, times) in here {
-                let most = known.lines.entry(key).or_default();
-                *most = (*most).max(times);
+                known.lines.entry(key).or_default().insert(*nth);
             }
         }
         Ok(Arc::new(known))
@@ -115,23 +111,38 @@ impl Imported {
         place: Place,
         (proposal, asked_at): (u64, u64),
         sha256: &str,
-        lines: impl Iterator<Item = Key>,
+        lines: impl Iterator<Item = (Key, u32, usize)>,
     ) -> Result<(), String> {
         let one = Import {
             proposal,
             asked_at,
             sha256: sha256.to_owned(),
-            lines: lines.map(|key| format!("{key:016x}")).collect(),
+            lines: lines
+                .map(|(key, nth, number)| (format!("{key:016x}"), nth, number))
+                .collect(),
         };
-        // Held over reading and writing: two of one company go one after the other, and another program has the folder locked.
+        self.change(place, |imports| {
+            imports.retain(|other| (other.proposal, other.asked_at) != (proposal, asked_at));
+            imports.push(one);
+        })
+    }
+
+    /// It surely did not go. Without this it would count as gone once the history does not have it any more.
+    pub fn did_not_go(&self, place: Place, which: (u64, u64)) -> Result<(), String> {
+        self.change(place, |imports| {
+            imports.retain(|one| (one.proposal, one.asked_at) != which);
+        })
+    }
+
+    /// The lock is held over reading and writing: two go one after the other, and another program has the folder locked.
+    fn change(&self, place: Place, change: impl FnOnce(&mut Vec<Import>)) -> Result<(), String> {
         let mut memory = self.memory();
         let Some(folder) = self.folder.get() else {
-            memory.push((place, one));
+            change(memory.entry(place).or_default());
             return Ok(());
         };
         let mut imports = self.read(place)?;
-        imports.retain(|other| (other.proposal, other.asked_at) != (proposal, asked_at));
-        imports.push(one);
+        change(&mut imports);
         let all = OnDisk {
             format: FORMAT,
             imports,
@@ -147,19 +158,21 @@ impl Imported {
 mod tests {
     use super::*;
 
-    const PLACE: Place = (Uuid::nil(), 1100);
+    const PLACE: Place = 1100;
 
-    fn lines(known: &ReadBefore) -> Vec<(Key, u32)> {
-        known
-            .lines
-            .iter()
-            .map(|(key, times)| (*key, *times))
+    fn lines(known: &ReadBefore) -> Vec<(Key, Vec<u32>)> {
+        let all = known.lines.iter();
+        all.map(|(key, which)| (*key, which.iter().copied().collect()))
             .collect()
+    }
+
+    fn numbers(known: &ReadBefore) -> Vec<usize> {
+        known.of_this_file.iter().copied().collect()
     }
 
     #[test]
     fn what_went_is_known_again_also_by_the_next_start_and_only_there() {
-        let data = std::env::temp_dir().join(format!("eb-imported-{}", Uuid::new_v4()));
+        let data = std::env::temp_dir().join(format!("eb-imported-{}", uuid::Uuid::new_v4()));
         let first = Imported::default();
         first.open_in(&data);
         assert_eq!(
@@ -167,43 +180,60 @@ mod tests {
             ReadBefore::default()
         );
         first
-            .goes(PLACE, (7, 100), "a", [1, u64::MAX].into_iter())
+            .goes(
+                PLACE,
+                (7, 100),
+                "a",
+                [(1, 1, 2), (u64::MAX, 1, 3)].into_iter(),
+            )
             .unwrap();
         first
-            .goes(PLACE, (8, 200), "b", [3, 3, 1].into_iter())
+            .goes(
+                PLACE,
+                (8, 200),
+                "b",
+                [(3, 1, 2), (3, 2, 3), (1, 1, 4)].into_iter(),
+            )
             .unwrap();
         // The same one tried once more stands there once.
         first
-            .goes(PLACE, (7, 100), "a", [1, 2].into_iter())
+            .goes(PLACE, (7, 100), "a", [(1, 1, 2), (2, 1, 5)].into_iter())
             .unwrap();
         let next = Imported::default();
         next.open_in(&data);
         let known = next.known(PLACE, "a", |_| true).unwrap();
         // One that stands in both was read in once, and two in one file are two.
         assert_eq!(
-            (lines(&known), known.same_file),
-            (vec![(1, 1), (2, 1), (3, 2)], true)
+            (lines(&known), numbers(&known)),
+            (
+                vec![(1, vec![1]), (2, vec![1]), (3, vec![1, 2])],
+                vec![2, 5]
+            )
         );
-        assert!(!next.known(PLACE, "c", |_| true).unwrap().same_file);
-        let elsewhere = next.known((PLACE.0, 1120), "a", |_| true).unwrap();
+        assert!(numbers(&next.known(PLACE, "c", |_| true).unwrap()).is_empty());
+        let elsewhere = next.known(1120, "a", |_| true).unwrap();
         assert_eq!(*elsewhere, ReadBefore::default());
         // One that surely did not go counts for nothing. Another proposal with its number is not that one.
         let known = next.known(PLACE, "a", |one| (one.proposal, one.asked_at) != (7, 100));
         let known = known.unwrap();
         assert_eq!(
-            (lines(&known), known.same_file),
-            (vec![(1, 1), (3, 2)], false)
+            (lines(&known), numbers(&known)),
+            (vec![(1, vec![1]), (3, vec![1, 2])], vec![])
         );
+        // What surely did not go is struck off, and the rest stays.
+        next.did_not_go(PLACE, (7, 100)).unwrap();
+        let known = next.known(PLACE, "a", |_| true).unwrap();
+        assert_eq!(lines(&known), vec![(1, vec![1]), (3, vec![1, 2])]);
         std::fs::remove_dir_all(data).unwrap();
     }
 
     #[test]
     fn what_cannot_be_read_is_not_nothing_and_is_not_written_over() {
-        let data = std::env::temp_dir().join(format!("eb-imported-{}", Uuid::new_v4()));
+        let data = std::env::temp_dir().join(format!("eb-imported-{}", uuid::Uuid::new_v4()));
         let imported = Imported::default();
         imported.open_in(&data);
         imported
-            .goes(PLACE, (7, 100), "a", [1].into_iter())
+            .goes(PLACE, (7, 100), "a", [(1, 1, 2)].into_iter())
             .unwrap();
         let path = Imported::file(PLACE, &data.join(FOLDER));
         for text in [
@@ -214,7 +244,11 @@ mod tests {
         ] {
             std::fs::write(&path, text).unwrap();
             assert!(imported.known(PLACE, "a", |_| true).is_err(), "{text}");
-            assert!(imported.goes(PLACE, (8, 1), "b", [2].into_iter()).is_err());
+            assert!(
+                imported
+                    .goes(PLACE, (8, 1), "b", [(2, 1, 2)].into_iter())
+                    .is_err()
+            );
             assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
         }
         std::fs::remove_dir_all(data).unwrap();

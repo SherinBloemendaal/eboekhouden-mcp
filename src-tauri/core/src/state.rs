@@ -715,16 +715,13 @@ impl AppState {
     /// What was read in before on the account of this statement, for the lines it has. `went`: whether the import of a proposal did.
     pub fn read_before(
         &self,
-        account: Uuid,
         statement: &crate::statement::Statement,
         went: crate::approvals::Went<'_>,
     ) -> Result<Arc<crate::statement::ReadBefore>, String> {
         let ledger = statement.account().map_or(0, |one| one.id);
-        let known = self
-            .imported
-            .known((account, ledger), &statement.sha256, |one| {
-                went(one.proposal, one.asked_at)
-            });
+        let known = self.imported.known(ledger, &statement.sha256, |one| {
+            went(one.proposal, one.asked_at)
+        });
         known.inspect_err(|why| log::error!("what was read in before cannot be read: {why}"))
     }
 
@@ -741,9 +738,8 @@ impl AppState {
 
     /// The same for a statement that waits, which says it from then on.
     pub fn know_again(&self, id: u64) -> Result<(), String> {
-        let known = |account, statement: &_, went: crate::approvals::Went<'_>| {
-            self.read_before(account, statement, went)
-        };
+        let known =
+            |statement: &_, went: crate::approvals::Went<'_>| self.read_before(statement, went);
         self.approvals.know_again(id, known)
     }
 

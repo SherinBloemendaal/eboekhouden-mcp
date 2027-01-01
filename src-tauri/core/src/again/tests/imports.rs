@@ -530,6 +530,218 @@ async fn what_nobody_knows_the_end_of_is_not_read_in_again_until_its_owner_looke
     assert_eq!(off.refused(), is(409, "doubles_stay_out"));
 }
 
+const TWO_COFFEES: &str = "Datum;Tekst;Bedrag\n\
+01-12-2026;Koffie;-5,00\n\
+01-12-2026;Koffie;-5,00\n";
+
+/// Two lines that say the same are two. When the second went by a file of its own it is known as the second, and not as the first once more.
+#[tokio::test]
+async fn of_lines_that_say_the_same_it_is_known_which_ones_went() {
+    let open = open().await;
+    let wanted = |name: &str, text: &str, dedupe: bool| {
+        let mut wanted = open.wanted(name, text);
+        wanted["columns"] = json!({"day": 0, "text": 1, "amount": 2, "start": 2});
+        wanted["dedupe"] = json!(dedupe);
+        wanted
+    };
+    let before = async |one: &Value| {
+        let lines = open.lines(one, "").await["lines"].clone();
+        let all = lines.as_array().unwrap().iter();
+        all.map(|one| one["before"] == true).collect::<Vec<_>>()
+    };
+    let one = "Datum;Tekst;Bedrag\n01-12-2026;Koffie;-5,00\n";
+    let first = open.good(open.made(&wanted("een.csv", one, true)).await);
+    assert_eq!(open.says_yes(&first).await.0, "done");
+    let both = open.good(open.made(&wanted("twee.csv", TWO_COFFEES, true)).await);
+    assert_eq!(before(&both).await, [true, false]);
+    let second = json!({"ticks": {"kind": "lines", "on": [], "off": [2]}, "dedupe": false});
+    let second = open.good(open.change(&both, second).await);
+    assert_eq!(open.says_yes(&second).await.0, "done");
+    // A third file with both of them and one more that says the same: that one is new.
+    let text = format!("{TWO_COFFEES}01-12-2026;Koffie;-5,00\n02-12-2026;Thee;-3,00\n");
+    let third = open.good(open.made(&wanted("drie.csv", &text, true)).await);
+    assert_eq!(before(&third).await, [true, true, false, false]);
+    let off = open.change(&third, json!({"dedupe": false})).await;
+    assert_eq!(off.refused(), is(409, "doubles_stay_out"));
+}
+
+/// A large file goes in parts. What is left of it was not read in, whatever column is taken for its text.
+#[tokio::test]
+async fn the_rest_of_a_file_that_went_in_part_was_not_read_in() {
+    let open = open().await;
+    let first = open.make("december.csv", FILE).await;
+    let one = json!({"ticks": {"kind": "none"}});
+    let one = open.good(open.change(&first, one).await);
+    let one_line = json!({"ticks": {"kind": "lines", "on": [3], "off": []}});
+    let one = open.good(open.change(&one, one_line).await);
+    assert_eq!(one["counts"]["chosen"], 1);
+    assert_eq!(open.says_yes(&one).await.0, "done");
+    for text in [1, 2] {
+        let mut wanted = open.wanted("december.csv", FILE);
+        wanted["columns"]["text"] = json!(text);
+        let rest = open.good(open.made(&wanted).await);
+        let lines = open.lines(&rest, "").await["lines"].clone();
+        let before = lines.as_array().unwrap().iter();
+        let before = before.filter(|one| one["before"] == true);
+        let before: Vec<Value> = before.map(|one| one["line"].clone()).collect();
+        assert_eq!(before, [json!(3)], "column {text}");
+        let warned = rest["warnings"][0]["text"].as_str().unwrap();
+        assert!(warned.starts_with("1 van de 6 regels"), "{warned}");
+        let id: u64 = rest["id"].as_str().unwrap().parse().unwrap();
+        assert!(open.fake.state.approvals.refuse(id, now_ms()));
+        // None of it went, so none of its lines are kept.
+        let over = open.import(&rest["id"]).await;
+        assert_eq!(over["counts"]["chosen"], 6);
+        assert_eq!(open.lines(&over, "").await["lines"], json!([]));
+    }
+}
+
+/// Two columns can have one name: they are chosen by their place.
+#[tokio::test]
+async fn of_two_columns_with_one_name_the_chosen_one_is_taken() {
+    let open = open().await;
+    let text = "Datum;Tekst;Bedrag;Bedrag\n01-12-2026;Koffie;1,00;-5,00\n";
+    let mut wanted = open.wanted("dubbel.csv", text);
+    wanted["columns"] = json!({"day": 0, "text": 1, "amount": 3, "start": 2});
+    let made = open.good(open.made(&wanted).await);
+    assert_eq!(
+        (&made["money_in"], &made["money_out"]),
+        (&json!("0"), &json!("-500"))
+    );
+    assert_eq!(open.says_yes(&made).await.0, "done");
+    assert_eq!(open.uploaded(), [["01-12-2026;\"Koffie\";-5,00"]]);
+}
+
+/// What the rules did is only said when e-Boekhouden says it.
+#[tokio::test]
+async fn a_number_that_is_not_said_is_not_0() {
+    let open = open().await;
+    open.fake.answer("POST import/verwerk", json!({}));
+    let first = open.make("december.csv", FILE).await;
+    open.says_yes(&first).await;
+    let outcome = open.import(&first["id"]).await["outcome"].clone();
+    let known = (&outcome["read_in"], &outcome["double"]);
+    assert_eq!(known, (&json!(5), &json!(1)), "{outcome}");
+    for name in ["booked", "open", "failed"] {
+        assert_eq!(outcome[name], Value::Null, "{name}: {outcome}");
+    }
+}
+
+/// After a history that was lost the numbers begin again. What the other one with this number read in was not read in by this one.
+#[tokio::test]
+async fn another_one_of_before_with_the_same_number_is_not_this_one() {
+    let open = open().await;
+    let first = open.make("december.csv", FILE).await;
+    assert_eq!(first["warnings"], json!([]));
+    let id: u64 = first["id"].as_str().unwrap().parse().unwrap();
+    let state = &open.fake.state;
+    let detail = state.approvals.get(id).unwrap();
+    let statement = state.approvals.open_statement(id).unwrap();
+    let lines = statement.chosen();
+    let lines = lines.iter().map(|one| one.key());
+    let place = 26852133;
+    let other = (id, detail.record.proposal.asked_at - 1);
+    state.imported.goes(place, other, "another", lines).unwrap();
+    let now = open.import(&first["id"]).await;
+    assert!(now["warnings"].to_string().contains("al eens ingelezen"));
+    let off = open.change(&now, json!({"dedupe": false})).await;
+    assert_eq!(off.refused(), is(409, "doubles_stay_out"));
+}
+
+/// The account of one that waits is gone at e-Boekhouden, and it comes to stand on the one where nobody knows what became of the same file.
+#[tokio::test]
+async fn an_account_that_goes_away_is_no_way_around_one_that_is_not_known() {
+    let open = open().await;
+    open.fake.answers.lock().unwrap().remove("HUB ImportFile");
+    let waits = open.make("december.csv", FILE).await;
+    let waits = open.good(open.change(&waits, json!({"ledger": "26852140"})).await);
+    let unknown = open.make("december.csv", FILE).await;
+    assert_eq!(open.says_yes(&unknown).await.0, "not_known");
+    open.fake.answer(
+        "GET grootboekrekening/bankgiro",
+        json!([{"id": 26852133, "code": "1100", "omschrijving": "Betaalrekening", "inactief": false}]),
+    );
+    // It says by now that the same can have gone already, on the other account.
+    let waits = open.import(&waits["id"]).await;
+    assert_eq!(open.says_yes(&waits).await.0, "not_done");
+    let now = open.import(&waits["id"]).await;
+    assert_eq!(now["ledger"]["id"], "26852133");
+    assert!(now["warnings"].to_string().contains("al eens ingelezen"));
+    assert_eq!(
+        open.hand_out(&now).await.refused(),
+        is(409, "already_there")
+    );
+    let id: u64 = now["id"].as_str().unwrap().parse().unwrap();
+    let other: u64 = unknown["id"].as_str().unwrap().parse().unwrap();
+    let version = now["version"].as_u64().unwrap();
+    let approvals = &open.fake.state.approvals;
+    assert_eq!(
+        approvals.approve_shown(id, version, now_ms()),
+        Err(crate::approvals::NotApproved::SameFile(other))
+    );
+    assert_eq!(open.read_in(), 1);
+    // Its owner looked, and then it can go.
+    approvals.settle(other, now_ms()).unwrap();
+    assert_eq!(open.hand_out(&now).await.status, 200);
+}
+
+/// One of before 0.19.0 does not say which file it was. Until somebody looked what became of it, it can be this one.
+#[tokio::test]
+async fn one_of_an_older_version_that_is_not_known_holds_back_every_statement() {
+    let open = open().await;
+    open.fake.answers.lock().unwrap().remove("HUB ImportFile");
+    let old = open.make("december.csv", FILE).await;
+    assert_eq!(open.says_yes(&old).await.0, "not_known");
+    let id: u64 = old["id"].as_str().unwrap().parse().unwrap();
+    let approvals = &open.fake.state.approvals;
+    approvals.as_before_the_sheets(id);
+    let wanted = open.wanted("kwartaal.csv", LONGER);
+    assert_eq!(open.made(&wanted).await.refused(), is(409, "already_there"));
+    approvals.settle(id, now_ms()).unwrap();
+    open.make("kwartaal.csv", LONGER).await;
+}
+
+/// Whole numbers can be amounts, and nothing in the file says so. Its owner does.
+#[tokio::test]
+async fn a_column_that_is_not_found_can_be_chosen() {
+    let open = open().await;
+    let text = "Datum;Tekst;Bedrag\n01-12-2026;Koffie;10\n02-12-2026;Thee;20\n";
+    let found = read(&open, "heel.csv", text).await;
+    assert_eq!(found["columns"]["amount"], Value::Null, "{found}");
+    let mut wanted = open.wanted("heel.csv", text);
+    wanted["columns"] = json!({"day": 0, "text": 1, "amount": 2, "start": 2});
+    let made = open.good(open.made(&wanted).await);
+    assert_eq!(made["money_in"], "3000");
+    assert_eq!(open.says_yes(&made).await.0, "done");
+}
+
+/// A line that does not say on which account it stands is not held to be here, and gives no number when it is one of these.
+#[tokio::test]
+async fn a_line_of_the_bank_without_its_account_gives_no_number() {
+    let open = open().await;
+    open.fake.answers.lock().unwrap().remove("HUB ImportFile");
+    let first = open.make("december.csv", FILE).await;
+    assert_eq!(open.says_yes(&first).await.0, "not_known");
+    let path = format!("/imports/{}/look", first["id"].as_str().unwrap());
+    let day = "2026-12-03T00:00:00";
+    let here = json!([1, day, -84.7, "Papierhandel West", 26852133]);
+    let nowhere = json!([2, day, -84.7, "Papierhandel West", null]);
+    let other = json!([3, day, -1.0, "Iets anders", null]);
+    for (rows, there) in [
+        (json!([here, other]), Some(1)),
+        (json!([here, nowhere]), Some(1)),
+        (json!([nowhere]), None),
+    ] {
+        open.fake
+            .answer("GET import/gridtable", bank_lines(rows.clone()));
+        let looked = open.call("POST", &path).await;
+        match there {
+            Some(there) => assert_eq!(open.good(looked)["found"]["there"], there, "{rows}"),
+            None => assert_eq!(looked.refused(), is(409, "not_looked"), "{rows}"),
+        }
+    }
+}
+
 /// Nothing surely went, so those lines were not read in.
 #[tokio::test]
 async fn what_surely_did_not_go_counts_for_nothing() {
@@ -539,6 +751,10 @@ async fn what_surely_did_not_go_counts_for_nothing() {
     let first = open.make("december.csv", FILE).await;
     assert_eq!(open.says_yes(&first).await.0, "not_done");
     assert_eq!(open.read_in(), 0);
+    // Nor once the history does not have it any more.
+    let id: u64 = first["id"].as_str().unwrap().parse().unwrap();
+    open.fake.state.approvals.clear().unwrap();
+    assert!(open.fake.state.approvals.get(id).is_none());
     let again = open.make("december.csv", FILE).await;
     assert_eq!(again["warnings"], json!([]));
 }
@@ -552,7 +768,7 @@ async fn without_its_memory_nothing_is_read_in() {
     let statement = open.statement(&first).await;
     let folder = open.fake.dir.join("imported");
     std::fs::create_dir_all(&folder).unwrap();
-    let file = folder.join(format!("{}-26852133.json", open.fake.account.id));
+    let file = folder.join("26852133.json");
     std::fs::write(&file, "kapot").unwrap();
     assert_eq!(
         open.gives_yes(&statement).await,
@@ -566,7 +782,7 @@ async fn without_its_memory_nothing_is_read_in() {
     );
     assert_eq!(
         open.made(&open.wanted("kwartaal.csv", LONGER)).await.status,
-        400
+        500
     );
     assert_eq!(
         (open.read_in(), std::fs::read_to_string(&file).unwrap()),
@@ -600,8 +816,24 @@ async fn an_agent_cannot_reach_what_the_owner_put_up() {
         assert!(said.error && said.questions.is_empty(), "{tool}");
         assert!(!said.text.contains("december"), "{tool}: {}", said.text);
     }
-    let all = talk.call("akkoord_status", json!({})).await.text;
-    assert!(!all.contains("december"), "{all}");
+    // Nor by the word for more of them, nor by asking for all that waits.
+    let more = json!({"voorstel_ids": [id]});
+    assert!(talk.call("voorstel_tonen", more).await.error);
+    for tool in ["akkoord_status", "voorstel_tonen"] {
+        let all = talk.call(tool, json!({})).await.text;
+        assert!(!all.contains("december"), "{tool}: {all}");
+    }
+    // One that came up right after the call was looked at is the owner's as well.
+    let approvals = &open.fake.state.approvals;
+    assert_eq!(
+        approvals.withdraw(id, "weg".into(), now_ms()),
+        Err(crate::approvals::NotWithdrawn::Unknown)
+    );
+    let in_chat = crate::approvals::Place::Chat;
+    assert_eq!(
+        approvals.approve_in_chat(id, None, in_chat, "ja".into(), now_ms()),
+        Err(crate::approvals::NotApproved::Gone)
+    );
     // The same file, with rules of its own: it hears that it is there, and no more.
     let content = file("x", FILE)["content"].clone();
     let asked = json!({"naam": "a.csv", "inhoud_base64": content, "rekening": "1100", "overslaan": [{"richting": "af"}]});
@@ -746,5 +978,88 @@ async fn nothing_goes_after_a_stop() {
         is(403, "stopped")
     );
     assert!(open.fake.sent().is_empty());
-    let _ = outcome;
+}
+
+/// More for agents has a switch of its own: that a booking takes a yes says nothing of it, nor the other way round.
+#[tokio::test]
+async fn a_yes_to_more_rights_has_its_own_switch() {
+    use crate::owner::switch::{BOOKINGS, RIGHTS, always_with};
+    let fake = Fake::new(Rights::OFF).await.serve(true).await;
+    let (sure, program) = (|_: &std::path::Path| Ok(()), checker(&fake, NO));
+    let the_same = || crate::yes::Checker {
+        program: program.program.clone(),
+        wait: program.wait,
+    };
+    let apart = vec![
+        BOOKINGS.apart_with(&fake.dir, the_same(), sure),
+        RIGHTS.apart_with(&fake.dir, the_same(), sure),
+        always_with(the_same(), sure),
+    ];
+    fake.state
+        .open_yeses_for(&fake.dir, None, apart, crate::yes::LIFE);
+    BOOKINGS.on_for_test(&fake.dir);
+    let open = Open::new(fake).await;
+    let more = json!({"draws": ["books/right/1"], "rights": {"change": "asks"}});
+    let says = async |open: &Open| open.get("/status").await["yes"]["rights"].clone();
+    assert_eq!(says(&open).await, false);
+    let statement = open.prepare(&open.path(), more).await;
+    assert_eq!(
+        open.confirm(&open.path(), &statement).await.refused(),
+        is(403, "confirm_off")
+    );
+    RIGHTS.on_for_test(&open.fake.dir);
+    BOOKINGS.off(&open.fake.dir).unwrap();
+    assert_eq!(says(&open).await, true);
+    assert_eq!(
+        outcome(&open.confirm(&open.path(), &statement).await).0,
+        "done"
+    );
+    assert_eq!(open.company().await["rights"]["change"], "asks");
+}
+
+/// What the dashboard counts: what surely went out, and null as soon as one of them has an end that nobody knows.
+#[tokio::test]
+async fn what_went_out_by_mail_is_counted_and_is_null_when_it_is_not_known() {
+    let fake = Fake::new(Rights::ASK).await.serve(true).await;
+    let checker = checker(&fake, NO);
+    let open = with_checker(fake, true, &checker).await;
+    let sent = async |since: &str, until: &str| {
+        let all = open
+            .get(&format!("/sent?since={since}&until={until}"))
+            .await;
+        (
+            all["invoices_mailed"].clone(),
+            all["reminders_sent"].clone(),
+        )
+    };
+    let (long_ago, later) = ("2020-01-01T00:00:00Z", "2090-01-01T00:00:00Z");
+    assert_eq!(sent(long_ago, later).await, (json!(0), json!(0)));
+    let talk = open.fake.talk().await;
+    let ends = async || {
+        let id = talk.call("factuur_mailen", mail()).await.id();
+        assert!(open.fake.state.approvals.decide(id, true, now_ms()));
+        open.fake.ended(id).await.status
+    };
+    assert_eq!(ends().await, Status::Done);
+    assert_eq!(sent(long_ago, later).await, (json!(1), json!(0)));
+    assert_eq!(
+        sent(long_ago, "2021-01-01T00:00:00Z").await,
+        (json!(0), json!(0))
+    );
+    // Of the next one nobody knows whether it went, so nobody knows how many did. Of the reminders it says nothing.
+    open.fake
+        .answer("POST factuur/mail", json!({"__status": 500}));
+    assert_eq!(ends().await, Status::Unknown);
+    assert_eq!(sent(long_ago, later).await, (Value::Null, json!(0)));
+    // After clearing nobody knows here how many that were. Of a time after it that is known.
+    open.fake.state.approvals.clear().unwrap();
+    assert_eq!(sent(long_ago, later).await, (Value::Null, Value::Null));
+    let soon = "2089-01-01T00:00:00Z";
+    assert_eq!(sent(soon, later).await, (json!(0), json!(0)));
+    for wrong in ["/sent", "/sent?since=gisteren&until=nu"] {
+        assert_eq!(
+            open.call("GET", wrong).await.refused(),
+            is(400, "bad_request")
+        );
+    }
 }

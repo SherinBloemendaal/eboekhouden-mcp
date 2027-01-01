@@ -159,9 +159,9 @@ impl SavedStatement {
     }
 
     pub fn whole(self, bytes: &[u8]) -> Result<Statement, String> {
-        let mut statement = Statement::new(&self.file_name, bytes)?;
-        statement.check(&self.mapping)?;
-        statement.mapping = self.mapping;
+        let mapping = self.mapping;
+        let mut statement = Statement::with(&self.file_name, bytes, |_| Ok(mapping))?;
+        statement.check(&statement.mapping)?;
         statement.rules = self.rules;
         statement.overrides = self.overrides.into_iter().collect();
         statement.dedupe = self.dedupe;

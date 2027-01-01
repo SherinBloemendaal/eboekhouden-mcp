@@ -1166,6 +1166,7 @@ impl From<statement::Row> for StatementRow {
             overruled,
             pair: _,
             before: _,
+            nth: _,
         } = row;
         Self {
             line: n(line),
