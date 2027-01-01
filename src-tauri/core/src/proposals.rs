@@ -125,6 +125,17 @@ pub struct SavedStatement {
     pub dedupe: bool,
     pub ledgers: Vec<crate::statement::Ledger>,
     pub ledger: usize,
+    /// This and the two below came with 0.19.0.
+    #[serde(default)]
+    pub giver: crate::statement::Giver,
+    #[serde(default = "first")]
+    pub edition: u32,
+    #[serde(default)]
+    pub given_out: bool,
+}
+
+fn first() -> u32 {
+    1
 }
 
 impl SavedStatement {
@@ -141,18 +152,23 @@ impl SavedStatement {
             dedupe: statement.dedupe,
             ledgers: statement.ledgers.clone(),
             ledger: statement.ledger,
+            giver: statement.giver,
+            edition: statement.edition,
+            given_out: statement.given_out,
         }
     }
 
     pub fn whole(self, bytes: &[u8]) -> Result<Statement, String> {
-        let mut statement = Statement::new(&self.file_name, bytes)?;
-        statement.check(&self.mapping)?;
-        statement.mapping = self.mapping;
+        let mapping = self.mapping;
+        let mut statement = Statement::with(&self.file_name, bytes, |_| Ok(mapping))?;
+        statement.check(&statement.mapping)?;
         statement.rules = self.rules;
         statement.overrides = self.overrides.into_iter().collect();
         statement.dedupe = self.dedupe;
         statement.ledgers = self.ledgers;
         statement.ledger = self.ledger;
+        (statement.giver, statement.edition) = (self.giver, self.edition);
+        statement.given_out = self.given_out;
         Ok(statement)
     }
 }

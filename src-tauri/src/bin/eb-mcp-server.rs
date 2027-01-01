@@ -54,18 +54,22 @@ const USAGE: &str = "Gebruik:
   eb-mcp-server yes on                             ook in Gideon op de telefoon goedkeuren wat wacht, naast de vraag in de chat
   eb-mcp-server yes off
   eb-mcp-server yes status
+  eb-mcp-server rights on                          in Gideon agents meer toestaan in een bedrijf, met een ja op de telefoon
+  eb-mcp-server rights off
+  eb-mcp-server rights status
   eb-mcp-server manage on                          in Gideon met het wachtwoord een bedrijf kunnen weghalen, en niets anders
   eb-mcp-server manage off
   eb-mcp-server manage status
   eb-mcp-server --version
 
-Een niveau is off (uit), ask (vragen) of auto. Elke opdracht met service socket, account, history, requests, yes of manage neemt ook
+Een niveau is off (uit), ask (vragen) of auto. Elke opdracht met service socket, account, history, requests, yes, rights of manage neemt ook
 --env-file; zonder leest hij het instellingenbestand van de dienst. Voor history en requests moet de server uit staan. Een wachtwoord wordt gevraagd, of gelezen van de standaardinvoer.";
 
 /// Which of the switches of a yes in Gideon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Which {
     Bookings,
+    Rights,
     Companies,
 }
 
@@ -274,7 +278,7 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Command, String> {
         ["service", ..] => {
             return Err("Kies service on, service off, service status of service socket.".into());
         }
-        [which @ ("yes" | "manage"), ref rest @ ..] => {
+        [which @ ("yes" | "rights" | "manage"), ref rest @ ..] => {
             let turn = match *rest {
                 ["on"] => Turn::On,
                 ["off"] => Turn::Off,
@@ -283,10 +287,10 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Command, String> {
             };
             Command::Switch {
                 env_file: options.env_file()?,
-                which: if which == "yes" {
-                    Which::Bookings
-                } else {
-                    Which::Companies
+                which: match which {
+                    "yes" => Which::Bookings,
+                    "rights" => Which::Rights,
+                    _ => Which::Companies,
                 },
                 turn,
             }
@@ -699,6 +703,7 @@ fn switch(env_file: Option<PathBuf>, which: Which, turn: Turn) -> Result<i32, St
     let data = data_of(&|name: &str| settings.var(name))?;
     let (switch, name) = match which {
         Which::Bookings => (&switch::BOOKINGS, "yes"),
+        Which::Rights => (&switch::RIGHTS, "rights"),
         Which::Companies => (&switch::COMPANIES, "manage"),
     };
     match (turn, which) {
@@ -716,6 +721,12 @@ fn switch(env_file: Option<PathBuf>, which: Which, turn: Turn) -> Result<i32, St
                 );
             }
         }
+        (Turn::On, Which::Rights) => {
+            switch.on(&data)?;
+            println!(
+                "Aan: in Gideon kan de eigenaar agents meer toestaan in een bedrijf, met een ja op de telefoon. Met zo'n ja kan boeken of verwijderen ook zonder vraag gaan, als hij dat kiest. Versturen en ingrijpend vragen altijd akkoord."
+            );
+        }
         (Turn::On, Which::Companies) => {
             switch.on(&data)?;
             println!(
@@ -725,6 +736,12 @@ fn switch(env_file: Option<PathBuf>, which: Which, turn: Turn) -> Result<i32, St
         (Turn::Off, Which::Bookings) => {
             switch.off(&data)?;
             println!("{BOOKINGS_OFF}");
+        }
+        (Turn::Off, Which::Rights) => {
+            switch.off(&data)?;
+            println!(
+                "Uit: in Gideon kan een recht alleen omlaag. Wat agents nu mogen blijft zoals het is."
+            );
         }
         (Turn::Off, Which::Companies) => {
             switch.off(&data)?;
@@ -1026,7 +1043,11 @@ mod tests {
             socket(SocketAction::Renew)
         );
         assert!(of(&["service", "socket", "on"]).is_err(), "for whom");
-        for (name, which) in [("yes", Which::Bookings), ("manage", Which::Companies)] {
+        for (name, which) in [
+            ("yes", Which::Bookings),
+            ("rights", Which::Rights),
+            ("manage", Which::Companies),
+        ] {
             for (word, turn) in [
                 ("on", Turn::On),
                 ("off", Turn::Off),
@@ -1047,6 +1068,8 @@ mod tests {
             &["yes", "ja"],
             &["yes", "on", "off"],
             &["yes", "on", "--owner-approval"],
+            &["rights"],
+            &["rights", "on", "off"],
             &["manage"],
             &["manage", "ja"],
             &["manage", "on", "off"],

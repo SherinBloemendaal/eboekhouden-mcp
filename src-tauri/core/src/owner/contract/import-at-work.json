@@ -1,0 +1,74 @@
+{
+  "imports": [
+    {
+      "id": "4468",
+      "edition": 1,
+      "state": "waiting",
+      "from": "agent",
+      "company": {
+        "id": "c-duinlicht",
+        "name": "Atelier Duinlicht"
+      },
+      "ledger": {
+        "id": "26852140",
+        "code": "1120",
+        "name": "Creditcard"
+      },
+      "file_name": "december.csv",
+      "counts": {
+        "all": 7,
+        "chosen": 2,
+        "left_out": 4,
+        "unreadable": 1
+      },
+      "made_at": "2026-12-24T12:05:00Z"
+    },
+    {
+      "id": "4471",
+      "edition": 1,
+      "state": "waiting",
+      "from": "owner",
+      "company": {
+        "id": "c-duinlicht",
+        "name": "Atelier Duinlicht"
+      },
+      "ledger": {
+        "id": "26852133",
+        "code": "1100",
+        "name": "Betaalrekening"
+      },
+      "file_name": "december.csv",
+      "counts": {
+        "all": 7,
+        "chosen": 4,
+        "left_out": 2,
+        "unreadable": 1
+      },
+      "made_at": "2026-12-24T13:41:00Z"
+    },
+    {
+      "id": "4459",
+      "edition": 1,
+      "state": "unknown",
+      "from": "owner",
+      "company": {
+        "id": "c-duinlicht",
+        "name": "Atelier Duinlicht"
+      },
+      "ledger": {
+        "id": "26852133",
+        "code": "1100",
+        "name": "Betaalrekening"
+      },
+      "file_name": "november.csv",
+      "counts": {
+        "all": 7,
+        "chosen": 4,
+        "left_out": 2,
+        "unreadable": 1
+      },
+      "made_at": "2026-12-23T09:00:00Z"
+    }
+  ],
+  "next": null
+}

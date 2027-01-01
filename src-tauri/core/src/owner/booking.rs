@@ -13,15 +13,22 @@ use serde_json::{Value, json};
 
 use super::api::{Refused, answer, body, query};
 use super::tries::{How, NOT_LOOKED, Part, Tries, Try, how_it_stands};
-use super::{shapes, yeses};
+use super::{imports, shapes, yeses};
 use crate::approvals::{AsShown, Good, Status, Told, Whole};
 use crate::ebapi::Unread;
 use crate::state::{AppEvent, AppState, now_ms};
+use crate::statement::Statement;
 use crate::yes::{CHANGED, EXPIRED, Ended, Form, STOPPED, Says, Taken};
 
 pub const BOOKING: Form = Form {
     action: "booking",
     form: 1,
+};
+
+/// One bank statement that is read in, with the lines that go along. The same right of the phone, and another thing to draw.
+pub const IMPORT: Form = Form {
+    action: "booking",
+    form: 2,
 };
 
 /// The most proposals in one yes: each takes about five calls, there are sixty a minute, and a statement lives five minutes.
@@ -48,7 +55,16 @@ struct Shown {
 
 /// All that has to be seen of one proposal before a yes to it. Its words say everything there is, but for the lines of an invoice that
 /// is mailed: those stand beside them.
-fn one(state: &AppState, whole: &Whole, mark: &str) -> Value {
+fn one(
+    state: &AppState,
+    form: Form,
+    whole: &Whole,
+    mark: &str,
+    statement: Option<&Statement>,
+) -> Option<Value> {
+    if form == IMPORT {
+        return Some(imports::signed(state, whole, mark, statement?));
+    }
     let all = shapes::shown(whole);
     // Only what a person reads of them: what they lead to is for a screen, and can become another without the proposal changing.
     let warnings: Vec<Value> = whole
@@ -59,7 +75,7 @@ fn one(state: &AppState, whole: &Whole, mark: &str) -> Value {
     let account = state.accounts.get(whole.record.proposal.account_id);
     let administration = account.and_then(|account| account.administration);
     let mail = &all["mail"]["invoice"];
-    json!({
+    Some(json!({
         "id": all["id"],
         "version": all["version"],
         "company": {
@@ -78,13 +94,16 @@ fn one(state: &AppState, whole: &Whole, mark: &str) -> Value {
         "invoice": mail,
         "file": all["paper"],
         "mark": mark,
-    })
+    }))
 }
 
-fn says(form: Form, proposals: Vec<Value>) -> Says {
+fn says(form: Form, mut proposals: Vec<Value>) -> Says {
     Says {
         form,
-        about: json!({"proposals": proposals}),
+        about: match form == IMPORT {
+            true => json!({"import": proposals.pop()}),
+            false => json!({"proposals": proposals}),
+        },
         // Each has its own.
         mark: None,
     }
@@ -100,7 +119,21 @@ pub(super) async fn prepare(
     let prepare = async {
         let [] = query(given.as_deref(), [])?;
         let Prepare { draws, proposals } = body(bytes)?;
-        let form = yeses::prepares_with(&state, &[BOOKING], draws).await?;
+        // A statement that is read in has a form of its own, and a finger of its own.
+        let is_import = |one: &Shown| {
+            let detail = state.approvals.get(one.id.parse().ok()?)?;
+            detail.record.proposal.statement
+        };
+        let imports = proposals.iter().filter_map(is_import).count();
+        if imports > 0 && proposals.len() > 1 {
+            return Err(Refused::new(
+                axum::http::StatusCode::FORBIDDEN,
+                "not_allowed",
+                "Een afschrift vraagt een akkoord van zichzelf.",
+            ));
+        }
+        let forms: &[Form] = if imports > 0 { &[IMPORT] } else { &[BOOKING] };
+        let form = yeses::prepares_with(&state, forms, draws).await?;
         if !(1..=MOST).contains(&proposals.len()) {
             return Err(Refused::bad(format!(
                 "Een akkoord is voor 1 tot {MOST} voorstellen."
@@ -123,12 +156,18 @@ pub(super) async fn prepare(
         }
         // A fixed order, so two statements of the same are the same.
         shown.sort_by_key(|(id, _)| *id);
+        if form == IMPORT {
+            for (id, seen) in &shown {
+                imports::can_be_asked(&state, *id, *seen)?;
+            }
+        }
         let whole = state.approvals.whole_marked(&shown);
         let whole = whole.map_err(|(id, why)| Refused::of(why, &state, id))?;
         let all = whole
             .iter()
-            .map(|(whole, mark)| one(&state, whole, mark))
-            .collect();
+            .map(|(whole, mark, open)| one(&state, form, whole, mark, open.as_ref()))
+            .collect::<Option<Vec<_>>>();
+        let all = all.ok_or_else(Refused::no_proposal)?;
         yeses::statement(&state, THING, says(form, all)).await
     };
     answer(prepare.await)
@@ -144,10 +183,14 @@ pub(super) async fn confirm(
 
 /// Gives each proposal its yes, hears what comes of it, and writes that down.
 async fn carry_out(state: Arc<AppState>, taken: Taken) -> Value {
-    let agreed = taken.about()["proposals"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
+    let form = taken.form();
+    let agreed = match form == IMPORT {
+        true => vec![taken.about()["import"].clone()],
+        false => taken.about()["proposals"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default(),
+    };
     let id_of = |one: &Value| one["id"].as_str().and_then(|id| id.parse::<u64>().ok());
     let ids: Vec<u64> = agreed.iter().filter_map(id_of).collect();
     let versions: Vec<u64> = agreed
@@ -184,12 +227,12 @@ async fn carry_out(state: Arc<AppState>, taken: Taken) -> Value {
     // It writes to the disk for each of them.
     let (all, to) = (state.clone(), ids.clone());
     let given = tokio::task::spawn_blocking(move || {
-        let same = |whole: &Whole, mark: &str| {
+        let same = |whole: &Whole, mark: &str, open: Option<&Statement>| {
             let id = whole.record.proposal.id;
-            let now = one(&all, whole, mark);
+            let now = one(&all, form, whole, mark, open);
             agreed
                 .iter()
-                .any(|one| id_of(one) == Some(id) && *one == now)
+                .any(|one| id_of(one) == Some(id) && now.as_ref() == Some(one))
         };
         all.approvals.approve_same(&to, &good, &same, now_ms())
     })

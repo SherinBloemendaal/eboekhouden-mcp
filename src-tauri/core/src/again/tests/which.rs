@@ -148,12 +148,15 @@ async fn the_sheet_of_a_statement_has_the_version_it_shows() {
     // Nor is a change made on that sheet done to what waits now: account 1 in its list was another one.
     let edit = || crate::statement::Edit::Ledger { index: 0 };
     let late = approvals
-        .statement_edit(id, sheet.revision, edit())
+        .statement_edit(id, sheet.revision, edit(), crate::approvals::nothing_before)
         .unwrap();
     assert!(late.unwrap_err().contains("intussen veranderd"));
     assert_eq!(approvals.statement(id).unwrap().revision, 2);
     // On the sheet as it is now both are done, each for its own version.
-    let next = approvals.statement_edit(id, 2, edit()).unwrap().unwrap();
+    let next = approvals
+        .statement_edit(id, 2, edit(), crate::approvals::nothing_before)
+        .unwrap()
+        .unwrap();
     assert_eq!(next.revision, 3);
     assert_eq!(approvals.approve_shown(id, 3, now_ms()), Ok(()));
 }

@@ -5,6 +5,7 @@
 
 use serde_json::{Value, json};
 
+use super::imports;
 use crate::accounts::{Account, Kind, Level};
 use crate::approvals::{
     Decision, Detail, Differs, Place, Put, Record, Status, Stopped, Whole, Why,
@@ -128,6 +129,10 @@ impl Ways {
         }
         let until = proposal.asked_at + crate::tools::CHAT_APPROVAL_MAX.as_millis() as u64;
         let in_time = self.now <= until && !whole.too_late_in_chat;
+        // What the owner gave in Gideon gets his yes there, and by no program of an AI client.
+        if proposal.is_of_the_owner() {
+            return Self::named(false, false, self.gideon);
+        }
         let chat = self.chat && !proposal.danger && !whole.by_question && in_time;
         // One that is too long for a question is not put as one (`question::too_long`). With the most that can stand above it, for how
         // often it will have been put by then is not known.
@@ -183,6 +188,13 @@ pub fn proposal(state: &AppState, ways: &Ways, whole: &Whole) -> Value {
     let administration = account.and_then(|account| account.administration);
     all["company"]["administration"] = json!(administration.as_deref().map(readable::one_line));
     all["settled_at"] = json!(record.settled_at.map(moment));
+    // A statement has a page of its own, with all its lines. They are not told every time somebody looks what waits.
+    if let Some(info) = &record.proposal.statement {
+        all["import"] = imports::told_short(info);
+        if let Some(words) = all["words"].as_array_mut() {
+            words.retain(|one| one["label"] != crate::statement::ALONG);
+        }
+    }
     all
 }
 
@@ -236,7 +248,7 @@ pub fn shown(whole: &Whole) -> Value {
 }
 
 /// Why it did not go, or where to look. That the owner said no himself needs no words.
-fn said(record: &Record) -> Option<String> {
+pub(super) fn said(record: &Record) -> Option<String> {
     let said = match record.status {
         Status::Refused if record.place.is_some() => None,
         Status::Refused | Status::Failed | Status::Lapsed => record.error.as_ref(),
@@ -251,6 +263,16 @@ fn said(record: &Record) -> Option<String> {
 fn known(text: Option<&String>) -> Option<String> {
     let text = text.map(|text| readable::one_line(text));
     text.filter(|text| !text.is_empty())
+}
+
+/// Where the answer was given.
+pub(super) fn place(place: Place) -> &'static str {
+    match place {
+        Place::Window => "window",
+        Place::Question => "question",
+        Place::Chat => "chat",
+        Place::Gideon => "gideon",
+    }
 }
 
 /// One change that ended, as a line of the history.
@@ -268,12 +290,7 @@ pub fn change(detail: &Detail) -> Value {
         (Some(Decision::Refused), Some(_)) => Some("owner"),
         _ => None,
     };
-    let place = record.place.map(|place| match place {
-        Place::Window => "window",
-        Place::Question => "question",
-        Place::Chat => "chat",
-        Place::Gideon => "gideon",
-    });
+    let place = record.place.map(place);
     let mutation = (record.status == Status::Done).then(|| detail.mutation());
     json!({
         "id": proposal.id.to_string(),

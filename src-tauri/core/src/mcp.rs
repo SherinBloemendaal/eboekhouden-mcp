@@ -2638,7 +2638,11 @@ mod tests {
             Some(crate::statement::Info {
                 file_name: "kaart.csv".into(),
                 lines: 4,
-                included: 2
+                included: 2,
+                skipped: 2,
+                unreadable: 0,
+                edition: 1,
+                giver: crate::statement::Giver::Client,
             })
         );
         assert!(paths().is_empty(), "nothing goes out before Goedkeuren");
@@ -2652,6 +2656,7 @@ mod tests {
                     lines: vec![2],
                     included: false,
                 },
+                crate::approvals::nothing_before,
             )
             .unwrap()
             .unwrap();
@@ -2665,6 +2670,7 @@ mod tests {
                     lines: vec![3],
                     included: true,
                 },
+                crate::approvals::nothing_before,
             )
             .unwrap()
             .unwrap();
@@ -2785,6 +2791,13 @@ mod tests {
             let record = settled(&state, id).await;
             let unknown = record.status == crate::approvals::Status::Unknown;
             assert_eq!(unknown, !sure, "{how}: {record:?}");
+            if unknown {
+                // The same file does not go a second time before the user looked what became of the first.
+                let (_, text) = read_in(call, "1820").await;
+                let says = format!("Van voorstel {id}, met ditzelfde afschrift");
+                assert!(text.contains(&says), "{how}: {text}");
+                state.approvals.settle(id, crate::state::now_ms()).unwrap();
+            }
             let said = record.error.or(record.note).unwrap();
             assert_eq!(
                 said.contains("Er is niets ingelezen"),

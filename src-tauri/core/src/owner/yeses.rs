@@ -281,6 +281,8 @@ pub(super) fn status(state: &AppState) -> Value {
     let by = yeses.map_or(ResumedBy::Server, |yeses| yeses.resumed_by());
     json!({
         "on": yeses.is_some_and(|yeses| yeses.on()),
+        // A yes to more for agents in a company, that has a switch of its own.
+        "rights": yeses.is_some_and(|yeses| yeses.takes(super::right::RIGHT).is_ok()),
         "stopped": stopped.holds(),
         "stopped_at": at,
         "kept": yeses.is_none_or(|yeses| yeses.is_kept()),

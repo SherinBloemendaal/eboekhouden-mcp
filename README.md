@@ -106,6 +106,24 @@ With this on, the owner can approve what waits in Gideon, on the phone, **beside
 - It takes `gideon-yes` of hub-setup, the program of root that checks the yes, as `manage on` does.
 - It holds against a mistake: what is booked is what stood on the phone. It is no guard against a program that runs as the user of the server.
 
+### Reading a bank statement in from Gideon
+
+With the socket on, the owner can give a csv of the bank or the card in Gideon, choose the columns and the lines, and say yes on the phone to exactly those (`yes on`). It goes by the same road as `afschrift_inlezen` of an agent, and what an agent proposes opens on the same page.
+
+- What agents may do in a company says nothing of it: the owner gave it. And no agent can read it, take it back or ask for it.
+- **No line is read in twice without a word.** EB MCP keeps of each account which lines it read in (`imported` in the data folder, as hashes). The same file waits once, lines that were read in before are marked, and for those e-Boekhouden always leaves out doubles. What came in another way, such as by the link of the bank, it does not know.
+- When that file cannot be read nothing is read in on that account until somebody looked at it.
+
+### Letting agents do more in Gideon
+
+```sh
+eb-mcp-server rights on
+eb-mcp-server rights status
+eb-mcp-server rights off
+```
+
+With this on, the owner can raise a right of a company in Gideon, with a yes on the phone. It is off until you type it, and apart from `yes on`: with such a yes agents can come to book or delete without a question, when the owner chooses that. What is mailed or reaches far always asks. Lowering a right needs no switch.
+
 ### Taking a company away in Gideon
 
 ```sh

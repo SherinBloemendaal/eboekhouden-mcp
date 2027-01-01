@@ -42,6 +42,7 @@ use crate::words::{self, Said, Words, figures, theirs, theirs_or};
 use crate::write::{self, Books, Built, Gezien};
 
 mod afschrift;
+pub(crate) use afschrift::{bank_lines, ledgers_of};
 mod artikelen;
 mod btw_aangifte;
 mod in_part;
@@ -1047,6 +1048,8 @@ struct WriteRun {
     /// The statement the change reads in: set by the tool before `approve` (`Run::attach_statement`), and
     /// after it the statement as the user left it on the sheet (`Run::approved_statement`).
     statement: Mutex<Option<crate::statement::Statement>>,
+    /// The owner gave it in Gideon, so what the account lets AI clients do says nothing of it.
+    owner: bool,
 }
 
 /// How far the change of a run is.
@@ -1058,6 +1061,8 @@ struct Progress {
     told: Option<oneshot::Receiver<Told>>,
     /// Once it was built it turned out to be the very same as this one, which has not ended.
     same: Option<u64>,
+    /// Why nothing of it waits, as `Run::cannot_make` was told.
+    not_made: Option<NotMade>,
     /// `approve` let the change go: what kind it is.
     allowed: Option<Kind>,
     /// Why its first request did not leave after that: the right went down before its turn.
@@ -1292,6 +1297,38 @@ impl Run {
         }
     }
 
+    /// Says why nothing will wait, for who gave it in Gideon. An AI client reads the words.
+    fn cannot_make(&self, why: NotMade) {
+        if let Some(write) = &self.write {
+            write.progress().not_made = Some(why);
+        }
+    }
+
+    /// Why there is no proposal, for who gave it in Gideon.
+    fn not_made(&self, text: String) -> NotMade {
+        if let Some(why) = self
+            .write
+            .as_ref()
+            .and_then(|w| w.progress().not_made.take())
+        {
+            return why;
+        }
+        let unread = self.write.as_ref().and_then(|write| write.unread());
+        unread.map_or(NotMade::Cannot(text), |(what, _)| NotMade::NotLooked(what))
+    }
+
+    /// Whether the owner gave it in Gideon.
+    fn is_of_the_owner(&self) -> bool {
+        self.write.as_ref().is_some_and(|write| write.owner)
+    }
+
+    /// Whether this run looks at a proposal that is there already.
+    fn is_again(&self) -> bool {
+        self.write
+            .as_ref()
+            .is_some_and(|write| write.redo.is_some())
+    }
+
     /// After `approve`: the statement as the user approved it. That is what goes out, not what the tool made.
     fn approved_statement(&self) -> Option<crate::statement::Statement> {
         self.write
@@ -1382,6 +1419,66 @@ fn conversation(context: &RequestContext<RoleServer>) -> Option<String> {
         .to_str()
         .ok()
         .map(str::to_owned)
+}
+
+/// What the owner gave in Gideon goes by the tool an AI client has for it, up to where it waits: one way to the books. This travels along in
+/// the context of that call, and says for which company it is.
+#[derive(Clone)]
+pub(crate) struct ForOwner {
+    account: uuid::Uuid,
+    heard: Arc<Mutex<Option<Result<u64, NotMade>>>>,
+}
+
+/// What is called the client of what the owner gives there.
+const FOR_OWNER: &str = "Gideon";
+
+/// Why nothing of it waits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum NotMade {
+    /// The same file is not over yet on that account, as this proposal.
+    SameFile(u64),
+    /// EB MCP could not look in e-Boekhouden.
+    NotLooked(Unread),
+    /// A line goes along that was read in before, while the doubles are not left out.
+    Doubles,
+    /// What was read in before cannot be looked up.
+    NotKnown,
+    /// No line has a day and an amount in these columns.
+    NoLines,
+    /// Too much of this company waits already.
+    TooMany,
+    /// In words for the owner.
+    Cannot(String),
+}
+
+impl ForOwner {
+    fn hears(&self, made: Result<u64, NotMade>) {
+        *self.heard.lock().unwrap_or_else(|e| e.into_inner()) = Some(made);
+    }
+}
+
+/// What every tool calls the number of a proposal, and more of them.
+const PROPOSAL: &str = "voorstel_id";
+const PROPOSALS: &str = "voorstel_ids";
+
+/// The proposals a call is about.
+fn proposals_in(arguments: &serde_json::Map<String, Value>) -> Vec<u64> {
+    let more = arguments.get(PROPOSALS).and_then(Value::as_array);
+    let all = arguments
+        .get(PROPOSAL)
+        .into_iter()
+        .chain(more.into_iter().flatten());
+    all.filter_map(Value::as_u64).collect()
+}
+
+/// What an AI client hears of a statement the owner put up himself.
+const SAME_FILE: &str = "Dit afschrift is op deze rekening al door de gebruiker zelf in Gideon klaargezet, of het is niet zeker of het al is ingelezen. Er is niets voorgelegd en niets gewijzigd. Doe de aanroep niet opnieuw; de gebruiker handelt het in Gideon af.";
+
+/// What an AI client hears of a statement that it read in before, of which nobody knows yet whether it arrived.
+fn same_file_in_doubt(first: u64) -> String {
+    format!(
+        "Van voorstel {first}, met ditzelfde afschrift op deze rekening, is niet zeker of het al is ingelezen. Er is niets gewijzigd. Doe de aanroep niet opnieuw: de gebruiker kijkt eerst in e-Boekhouden wat er is gebeurd, en meldt dat bij dat voorstel."
+    )
 }
 
 /// What `call_tool` takes from a call before its tool reads the arguments.
@@ -2056,7 +2153,8 @@ impl EbMcp {
         args: &impl Serialize,
         account: Option<&str>,
     ) -> Result<Run, CallToolResult> {
-        let client = client_name(context);
+        let owner = context.extensions.get::<ForOwner>();
+        let client = owner.map_or_else(|| client_name(context), |_| FOR_OWNER.to_owned());
         let args = serde_json::to_value(args).unwrap_or(Value::Null);
         if self.state.is_updating() {
             let message =
@@ -2069,7 +2167,11 @@ impl EbMcp {
             let _ = self.state.events.send(AppEvent::LogChanged);
             return Err(CallToolResult::error(vec![ContentBlock::text(message)]));
         }
-        let account = match pick_account(self.state.accounts.list(), account) {
+        // By its id: two companies can have one name.
+        let of_the_owner = owner.and_then(|owner| self.state.accounts.get(owner.account));
+        let picked =
+            of_the_owner.map_or_else(|| pick_account(self.state.accounts.list(), account), Ok);
+        let account = match picked {
             Ok(account) => account,
             Err(message) => {
                 let id = self.state.log.start_mcp(&client, tool, args, None);
@@ -2259,7 +2361,7 @@ pub(crate) fn allowed_now(
     account: uuid::Uuid,
     who: &str,
     kind: Kind,
-    had_yes: bool,
+    (had_yes, of_the_owner): (bool, bool),
 ) -> Result<(), String> {
     let session = state.signed_in_as(account);
     match state.accounts.get(account) {
@@ -2270,6 +2372,7 @@ pub(crate) fn allowed_now(
         {
             Err(approvals::REFUSED_ACCOUNT_CHANGED.into())
         }
+        Some(_) if of_the_owner && had_yes => Ok(()),
         Some(account) => match account.rights.level(kind) {
             Level::Off => Err(approvals::turned_off(account.rights, kind)),
             Level::Ask if !had_yes => Err(ASKS_BY_NOW.into()),
@@ -2586,6 +2689,9 @@ impl EbMcp {
         account: Option<&str>,
     ) -> Result<Run, CallToolResult> {
         let run = self.begin(context, tool, args, account)?;
+        if context.extensions.get::<ForOwner>().is_some() {
+            return Ok(run);
+        }
         // A tool is one kind of change, or one of two when a call can reach further than usual. Refused here
         // when the account allows neither; `approve` checks the kind the change turns out to be.
         let rights = run.account.rights;
@@ -2632,9 +2738,15 @@ impl EbMcp {
             self.look_again(redo.clone(), tool, args, done, work).await;
             return Ok(CallToolResult::success(Vec::new()));
         }
+        let owner = context.extensions.get::<ForOwner>().cloned();
         let mut run = match self.begin_write(context, tool, &args, account) {
             Ok(run) => run,
-            Err(answer) => return Ok(answer),
+            Err(answer) => {
+                if let Some(owner) = owner {
+                    owner.hears(Err(NotMade::Cannot(text_of_answer(&answer))));
+                }
+                return Ok(answer);
+            }
         };
         let called = context.extensions.get::<Called>().cloned();
         let beside = called.as_ref().and_then(|c| c.beside);
@@ -2644,7 +2756,10 @@ impl EbMcp {
             .unwrap_or_default();
         let raw = called.map_or(Value::Null, |c| c.raw);
         let known = approvals::Known::asked(run.account.id, tool, &raw);
-        if let Some(first) = self.state.approvals.open_as(&known, beside) {
+        if let Some(first) = self.state.approvals.open_as(&known, beside)
+            && owner.is_none()
+            && !self.state.approvals.is_of_the_owner(first)
+        {
             let progress = StillWaits::new(context);
             return Ok(self.waits_already(progress, &run, first).await);
         }
@@ -2666,6 +2781,7 @@ impl EbMcp {
             batch,
             concerns: Mutex::default(),
             statement: Mutex::new(None),
+            owner: owner.is_some(),
         });
         let run = Arc::new(run);
         let mut task = tokio::spawn({
@@ -2699,6 +2815,15 @@ impl EbMcp {
         let mut progress = StillWaits::new(context);
         let ended = progress.until(&mut task).await;
         stop.armed = false;
+        if let Some(owner) = owner {
+            owner.hears(match &ended {
+                Ok(Went::Up(_)) => run.proposal().ok_or(NotMade::Cannot(CUT_OFF.to_owned())),
+                Ok(Went::Same(first)) => Err(NotMade::SameFile(*first)),
+                Ok(Went::Ended(answer)) => Err(run.not_made(text_of_answer(answer))),
+                Err(_) => Err(NotMade::Cannot(CUT_OFF.to_owned())),
+            });
+            return Ok(CallToolResult::success(Vec::new()));
+        }
         let told = match ended {
             Ok(Went::Ended(answer)) => return Ok(answer),
             Ok(Went::Same(first)) => return Ok(self.waits_already(progress, &run, first).await),
@@ -2904,6 +3029,7 @@ impl EbMcp {
                 batch: None,
                 concerns: Mutex::default(),
                 statement: Mutex::new(None),
+                owner: job.proposal.is_of_the_owner(),
             }),
         });
         let result =
@@ -3399,6 +3525,9 @@ impl EbMcp {
                 }
                 // Somebody else was first: what came of that follows.
                 Err(NotApproved::Gone | NotApproved::ByQuestion) => {}
+                Err(NotApproved::SameFile(first)) => {
+                    return self.waiting(id, None, Some(same_file_in_doubt(first)));
+                }
             }
         }
         let _ = self.state.events.send(AppEvent::ApprovalsChanged);
@@ -3990,6 +4119,7 @@ impl EbMcp {
             }
         };
         if let Some(message) = refusal(&run.account.label, rights, kind, RightsAt::of(&self.state))
+            && !write.owner
         {
             return Err(Halt::Refused(message));
         }
@@ -4080,7 +4210,9 @@ impl EbMcp {
                 }
             }
         }
-        if let Some(message) = self.state.cannot_approve(danger, question_only) {
+        if let Some(message) = self.state.cannot_approve(danger, question_only)
+            && !write.owner
+        {
             return Err(Halt::Refused(message.into()));
         }
         technical.again = approvals::Again {
@@ -4088,14 +4220,32 @@ impl EbMcp {
             also: shown.also,
             source,
             identity: crate::proposals::identity(&run.account),
-            by_question: self.state.asks_client(danger, question_only),
+            by_question: !write.owner && self.state.asks_client(danger, question_only),
             calls: write.seen.calls.load(std::sync::atomic::Ordering::Relaxed),
         };
         let (proposal, told) = match self.state.approvals.ask(ask, technical, write.beside, now) {
             Ok(up) => up,
             // Written another way, or twice at one moment: the other one was first.
-            Err(approvals::NotUp::Same(first)) => return same(first),
+            Err(approvals::NotUp::Same(first))
+                if write.owner || !self.state.approvals.is_of_the_owner(first) =>
+            {
+                return same(first);
+            }
+            Err(approvals::NotUp::SameFile(first)) if write.owner => return same(first),
+            Err(approvals::NotUp::SameFile(first))
+                if !self.state.approvals.is_of_the_owner(first) =>
+            {
+                return match self.state.approvals.waits_or_runs(first) {
+                    true => same(first),
+                    false => Err(Halt::Refused(same_file_in_doubt(first))),
+                };
+            }
+            // What the owner gave himself is not for an AI client to read, to ask for or to take back. That it is there is.
+            Err(approvals::NotUp::Same(_) | approvals::NotUp::SameFile(_)) => {
+                return Err(Halt::Refused(SAME_FILE.into()));
+            }
             Err(approvals::NotUp::TooMany) => {
+                run.cannot_make(NotMade::TooMany);
                 return Err(Halt::Refused(format!(
                     "Voor {} wachten al {} wijzigingen op akkoord, en meer legt EB MCP niet tegelijk voor. Er is niets gewijzigd. Laat de gebruiker er eerst een aantal beantwoorden, of trek in wat niet meer nodig is.",
                     run.account.label,
@@ -4126,7 +4276,7 @@ impl EbMcp {
                     now,
                 );
             }
-            Some(account) if account.rights.level(kind) == Level::Off => {
+            Some(account) if account.rights.level(kind) == Level::Off && !write.owner => {
                 self.state.approvals.end(
                     proposal.id,
                     Answer::Refused(approvals::turned_off(account.rights, kind)),
@@ -4179,16 +4329,42 @@ impl EbMcp {
         );
         // What goes out of a statement is what the user left on the sheet, not what this run made. The accounts are those of
         // this run: the lines go where the account is that he reads, or nowhere.
-        let made = write
+        let mut made = write
             .statement
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take();
         let mut statement = redo.job.statement.clone();
+        // And what was read in before is that of the account on the sheet, at this moment: two that waited beside each other can have the
+        // same lines, and the first of them went a moment ago.
+        let mut seen = false;
+        if let (Some(statement), Some(made)) = (&statement, &mut made) {
+            let this = (id, redo.job.proposal.asked_at);
+            let went = |other: u64, asked_at: u64| {
+                (other, asked_at) != this && self.state.approvals.may_have_gone(other, asked_at)
+            };
+            // On the account it goes to from here: the one on the sheet can be gone at e-Boekhouden.
+            let mut there = statement.clone();
+            there.renew(made);
+            match self.state.read_before(&there, &went) {
+                Ok(known) => {
+                    seen = known != statement.known;
+                    made.known = known;
+                }
+                Err(_) => {
+                    return stop(Report::NotLooked(
+                        Unread::NoAnswer,
+                        approvals::NOT_KNOWN.into(),
+                    ));
+                }
+            }
+        }
         let moved = match (&mut statement, &made) {
             (Some(statement), Some(made)) => {
                 let name = statement.file_name.clone();
-                statement.renew(made).is_some() || name != statement.file_name
+                let was = (statement.lines(), statement.dedupe);
+                let moved = statement.renew(made).is_some() || name != statement.file_name;
+                moved || seen && was != (statement.lines(), statement.dedupe)
             }
             (None, None) => false,
             _ => true,
@@ -4208,7 +4384,14 @@ impl EbMcp {
     /// Whether the account allows this kind of change at this moment; otherwise the refusal.
     fn still_allowed(&self, run: &Run, kind: Kind) -> Result<(), String> {
         let had_yes = run.write.as_ref().is_some_and(|w| w.redo.is_some());
-        allowed_now(&self.state, run.account.id, &run.who(), kind, had_yes)
+        let owner = run.write.as_ref().is_some_and(|w| w.owner);
+        allowed_now(
+            &self.state,
+            run.account.id,
+            &run.who(),
+            kind,
+            (had_yes, owner),
+        )
     }
 
     /// Why a change that was let go did not leave after all: the right went down before its turn. A tool that cannot tell would call
@@ -4330,6 +4513,7 @@ impl EbMcp {
             let (state, account) = (self.state.clone(), run.account.id);
             let redo = run.write.as_ref().and_then(|w| w.redo.as_ref());
             let had_yes = redo.is_some();
+            let owner = run.is_of_the_owner();
             let who = run.who();
             let proposal = redo.map(|redo| redo.job.proposal.id);
             Arc::new(move || {
@@ -4352,7 +4536,7 @@ impl EbMcp {
                 }
                 // The right as well, of every request: the one before it can have taken minutes.
                 let Some(kind) = kind else { return Ok(()) };
-                let allowed = allowed_now(&state, account, &who, kind, had_yes);
+                let allowed = allowed_now(&state, account, &who, kind, (had_yes, owner));
                 let allowed = allowed.map_err(|why| match first {
                     true => why,
                     false => rest_not_allowed(&state, account, kind, &why),
@@ -4596,6 +4780,39 @@ impl EbMcp {
         let note = unknown_for_the_owner(&tool, CUT_OFF);
         approvals.finish_unknown(id, &value, note, now_ms());
         approvals.ended(id, true, value.to_string());
+    }
+
+    /// Runs a tool for what the owner gave in Gideon, up to where its proposal waits. It never signs in.
+    pub(crate) async fn run_for_owner(
+        &self,
+        account: uuid::Uuid,
+        tool: &'static str,
+        args: Value,
+        peer: rmcp::service::Peer<RoleServer>,
+    ) -> Result<u64, NotMade> {
+        let owner = ForOwner {
+            account,
+            heard: Arc::default(),
+        };
+        let mut request = rmcp::model::CallToolRequestParams::new(tool);
+        request.arguments = args.as_object().cloned();
+        let mut context = RequestContext::new(rmcp::model::NumberOrString::Number(0), peer);
+        context.extensions.insert(owner.clone());
+        context.extensions.insert(Called {
+            raw: args,
+            beside: None,
+            label: String::new(),
+            batch: None,
+        });
+        let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
+        let ran = crate::state::without_signing_in(self.tool_router.call(call)).await;
+        let heard = owner.heard.lock().unwrap_or_else(|e| e.into_inner()).take();
+        heard.unwrap_or_else(|| {
+            Err(NotMade::Cannot(match ran {
+                Ok(_) => CUT_OFF.to_owned(),
+                Err(e) => e.message.to_string(),
+            }))
+        })
     }
 
     /// Calls the tool of a proposal again with the arguments it was called with (again.rs).
@@ -6649,13 +6866,14 @@ impl EbMcp {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, McpError> {
         let value = match args.voorstel_id {
+            // Held against what was read, and not only at the door: the owner can have put it up since.
             Some(id) => match self.state.approvals.get(id) {
-                Some(detail) => {
+                Some(detail) if !detail.record.proposal.is_of_the_owner() => {
                     let mut value = self.status_for(&context, &detail, true);
                     value["uitleg_status"] = json!(STATUS_WORDS);
                     value
                 }
-                None => {
+                _ => {
                     return Ok(CallToolResult::error(vec![ContentBlock::text(
                         self.no_such(id),
                     )]));
@@ -6669,11 +6887,12 @@ impl EbMcp {
                     .approvals
                     .open_or_since(since)
                     .iter()
+                    .filter(|detail| !detail.record.proposal.is_of_the_owner())
                     .map(|detail| self.status_for(&context, detail, false))
                     .collect();
                 json!({
                     "voorstellen": list,
-                    "wachten": self.state.approvals.count(),
+                    "wachten": self.state.approvals.list().iter().filter(|one| !one.is_of_the_owner()).count(),
                     "uitleg_status": STATUS_WORDS,
                     "let_op": "Nieuwste eerst. Geef voorstel_id mee voor de regels en het resultaat van één voorstel.",
                 })
@@ -6864,6 +7083,7 @@ impl EbMcp {
                 });
             }
             Err(NotApproved::ByQuestion) => return refused(by_question()),
+            Err(NotApproved::SameFile(first)) => return refused(same_file_in_doubt(first)),
             Err(NotApproved::Changed(is_now)) => {
                 return refused(format!(
                     "Voorstel {id} is nu versie {is_now} en niet meer wat de gebruiker zag; er is niets goedgekeurd. Laat de gebruiker zien wat er nu staat (akkoord_status met voorstel_id {id}), vraag opnieuw om akkoord en geef versie {is_now} mee."
@@ -9955,6 +10175,16 @@ impl ServerHandler for EbMcp {
         {
             crate::lenient::fit(arguments, &route.attr.input_schema);
         }
+        // What the owner gave himself in Gideon is not for an AI client: not to read, to ask for, to take back or to say yes to. For every tool in
+        // one place, so that a new one cannot forget it.
+        let about = request.arguments.as_ref();
+        let about = about.map_or_else(Vec::new, proposals_in);
+        // Nor one that is not there yet: it can be the owner's by the time the tool looks. Whose one is never changes.
+        let not_for_it = |id: &u64| !self.state.approvals.is_for_a_client(*id);
+        if let Some(id) = about.into_iter().find(not_for_it) {
+            let none = CallToolResult::error(vec![ContentBlock::text(self.no_such(id))]);
+            return Ok(none.into());
+        }
         let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
         self.tool_router.call(call).await
     }
@@ -10223,6 +10453,7 @@ mod tests {
                 batch: None,
                 concerns: Mutex::default(),
                 statement: Mutex::default(),
+                owner: false,
             }),
         };
         (mcp, run)

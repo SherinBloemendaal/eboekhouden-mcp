@@ -1,0 +1,229 @@
+{
+  "days": [
+    [
+      "2026-12-02",
+      "2026-12-02"
+    ],
+    [
+      "02-12-2026",
+      "2026-12-02"
+    ],
+    [
+      "2-12-2026",
+      "2026-12-02"
+    ],
+    [
+      "02/12/2026",
+      "2026-12-02"
+    ],
+    [
+      "20261202",
+      "2026-12-02"
+    ],
+    [
+      " 02-12-2026 ",
+      "2026-12-02"
+    ],
+    [
+      "29-02-2028",
+      "2028-02-29"
+    ],
+    [
+      "",
+      null
+    ],
+    [
+      "Saldo",
+      null
+    ],
+    [
+      "2026-13-01",
+      null
+    ],
+    [
+      "31-02-2026",
+      null
+    ],
+    [
+      "29-02-2026",
+      null
+    ]
+  ],
+  "amounts": [
+    [
+      "-24,00",
+      "-2400"
+    ],
+    [
+      "2.000,04",
+      "200004"
+    ],
+    [
+      "1,234.56",
+      "123456"
+    ],
+    [
+      "1250,5",
+      "125050"
+    ],
+    [
+      "12.50",
+      "1250"
+    ],
+    [
+      "0,00",
+      "0"
+    ],
+    [
+      "-0,05",
+      "-5"
+    ],
+    [
+      "+5,00",
+      "500"
+    ],
+    [
+      "€ 3,10",
+      "310"
+    ],
+    [
+      "-84,70",
+      "-8470"
+    ],
+    [
+      "",
+      null
+    ],
+    [
+      "abc",
+      null
+    ],
+    [
+      "-",
+      null
+    ],
+    [
+      "1e3",
+      null
+    ]
+  ],
+  "bytes": [
+    {
+      "what": "UTF-8",
+      "hex": "636166c3a9",
+      "text": "café"
+    },
+    {
+      "what": "UTF-8 with a mark in front",
+      "hex": "efbbbf613b62",
+      "text": "a;b"
+    },
+    {
+      "what": "Windows-1252",
+      "hex": "636166e920802035",
+      "text": "café € 5"
+    }
+  ],
+  "files": [
+    {
+      "what": "semicolons, and a comma in an amount",
+      "text": "Datum;Naam;Bedrag\n02-12-2026;Papierhandel West;-84,70\n",
+      "separator": "semicolon",
+      "lines": [
+        {
+          "line": 1,
+          "cells": [
+            "Datum",
+            "Naam",
+            "Bedrag"
+          ]
+        },
+        {
+          "line": 2,
+          "cells": [
+            "02-12-2026",
+            "Papierhandel West",
+            "-84,70"
+          ]
+        }
+      ]
+    },
+    {
+      "what": "commas, quotes, a quote in quotes, and an empty line that counts for the numbers",
+      "text": "Datum,Naam,Bedrag\r\n2026-12-02,\"Cafe \"\"De Kade\"\", Haven\",\"-16,50\"\r\n\r\n2026-12-04,Borg,\"2.000,04\"\r\n",
+      "separator": "comma",
+      "lines": [
+        {
+          "line": 1,
+          "cells": [
+            "Datum",
+            "Naam",
+            "Bedrag"
+          ]
+        },
+        {
+          "line": 2,
+          "cells": [
+            "2026-12-02",
+            "Cafe \"De Kade\", Haven",
+            "-16,50"
+          ]
+        },
+        {
+          "line": 4,
+          "cells": [
+            "2026-12-04",
+            "Borg",
+            "2.000,04"
+          ]
+        }
+      ]
+    },
+    {
+      "what": "a line end within quotes, and no line end at the last",
+      "text": "Datum;Naam;Bedrag\n02-12-2026;\"Regel een\nregel twee\";1,50\n04-12-2026;Borg;-2,00",
+      "separator": "semicolon",
+      "lines": [
+        {
+          "line": 1,
+          "cells": [
+            "Datum",
+            "Naam",
+            "Bedrag"
+          ]
+        },
+        {
+          "line": 2,
+          "cells": [
+            "02-12-2026",
+            "Regel een\nregel twee",
+            "1,50"
+          ]
+        },
+        {
+          "line": 4,
+          "cells": [
+            "04-12-2026",
+            "Borg",
+            "-2,00"
+          ]
+        }
+      ]
+    },
+    {
+      "what": "tabs, without names",
+      "text": "02-12-2026\tBorg\t1,50\n",
+      "separator": "tab",
+      "lines": [
+        {
+          "line": 1,
+          "cells": [
+            "02-12-2026",
+            "Borg",
+            "1,50"
+          ]
+        }
+      ]
+    }
+  ]
+}

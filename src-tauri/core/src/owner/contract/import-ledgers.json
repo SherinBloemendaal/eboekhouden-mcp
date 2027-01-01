@@ -1,0 +1,14 @@
+{
+  "ledgers": [
+    {
+      "id": "26852133",
+      "code": "1100",
+      "name": "Betaalrekening"
+    },
+    {
+      "id": "26852140",
+      "code": "1120",
+      "name": "Creditcard"
+    }
+  ]
+}

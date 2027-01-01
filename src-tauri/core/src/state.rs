@@ -159,6 +159,10 @@ pub struct AppState {
     tries: OnceLock<Arc<crate::owner::tries::Tries>>,
     /// What was booked before for the relation of a proposal, for the owner in his own app.
     pub pasts: crate::owner::past::Pasts,
+    /// Which lines of a bank statement were read in before.
+    pub imported: crate::imported::Imported,
+    /// The last look for the lines of an import of which nobody knows what became (`owner/imports.rs`).
+    pub found: Mutex<HashMap<u64, crate::owner::imports::Found>>,
     /// The ledgers of each account as they were read last, for their names alone.
     books: Mutex<HashMap<Uuid, Arc<crate::write::Books>>>,
     /// Starts a sign-in the way the app's own button does. Set once the service runs.
@@ -293,6 +297,8 @@ impl AppState {
             yeses: OnceLock::new(),
             tries: OnceLock::new(),
             pasts: Default::default(),
+            imported: Default::default(),
+            found: Mutex::default(),
             books: Mutex::default(),
             revived: Mutex::default(),
             stays: Mutex::default(),
@@ -372,8 +378,13 @@ impl AppState {
     /// From here on a stop holds for everything that leaves, and yeses of the owner are kept. Once, before anything is taken up. Without
     /// a `checker` such a yes is taken only for what has a switch of its own that is on (`owner::switch`), and then the other ways to a yes stay.
     pub fn open_yeses(&self, data: &std::path::Path, checker: Option<crate::yes::Checker>) {
-        use crate::owner::switch::{BOOKINGS, COMPANIES, always};
-        let apart = vec![BOOKINGS.apart(data), COMPANIES.apart(data), always()];
+        use crate::owner::switch::{BOOKINGS, COMPANIES, RIGHTS, always};
+        let apart = vec![
+            BOOKINGS.apart(data),
+            COMPANIES.apart(data),
+            RIGHTS.apart(data),
+            always(),
+        ];
         self.open_yeses_for(data, checker, apart, crate::yes::LIFE);
     }
 
@@ -699,6 +710,37 @@ impl AppState {
     pub fn sign_out_for_owner(&self, account_id: Uuid) {
         self.signins.cancel(account_id);
         self.sign_out(account_id, "uitgelogd in Gideon");
+    }
+
+    /// What was read in before on the account of this statement, for the lines it has. `went`: whether the import of a proposal did.
+    pub fn read_before(
+        &self,
+        statement: &crate::statement::Statement,
+        went: crate::approvals::Went<'_>,
+    ) -> Result<Arc<crate::statement::ReadBefore>, String> {
+        let ledger = statement.account().map_or(0, |one| one.id);
+        let known = self.imported.known(ledger, &statement.sha256, |one| {
+            went(one.proposal, one.asked_at)
+        });
+        known.inspect_err(|why| log::error!("what was read in before cannot be read: {why}"))
+    }
+
+    /// Where what was read in is written down, and what waits says of it. Once, when the proposals are open.
+    pub fn open_imported(&self, data: &std::path::Path) {
+        self.imported.open_in(data);
+        for proposal in self.approvals.list() {
+            if proposal.statement.is_some() {
+                // One that cannot be looked up says so at every call that is about it, and nothing of it goes.
+                let _ = self.know_again(proposal.id);
+            }
+        }
+    }
+
+    /// The same for a statement that waits, which says it from then on.
+    pub fn know_again(&self, id: u64) -> Result<(), String> {
+        let known =
+            |statement: &_, went: crate::approvals::Went<'_>| self.read_before(statement, went);
+        self.approvals.know_again(id, known)
     }
 
     /// Changes the list of accounts, and ends what the list does not allow any more, whoever changed it: this program or another one that

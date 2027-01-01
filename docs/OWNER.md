@@ -282,7 +282,7 @@ It is built and stays off ("As which user it runs" above says why).
 
 `eb-mcp-server yes on` is the other switch, decided 29 December 2026: the server keeps running as the user of the agents, the question in the chat stays, and a yes in Gideon is a second way. **The first of the two counts.**
 
-- **It is for `booking` alone** (`owner/switch.rs`, `BOOKINGS`; `yes.json` in the data folder), and `Yeses::checker_of` is the one place that chooses, as for step F. `right` is not in it, so `confirm` of that stays `confirm_off`. It is no `--owner-approval`: `Yeses::alone` stays false, so nothing of the chat closes.
+- **It is for `booking` alone** (`owner/switch.rs`, `BOOKINGS`; `yes.json` in the data folder), and `Yeses::checker_of` is the one place that chooses, as for step F. `right` is not in it: that has a switch of its own (`RIGHTS`, `eb-mcp-server rights on`), since with such a yes agents can come to book without a question. It is no `--owner-approval`: `Yeses::alone` stays false, so nothing of the chat closes.
 - **Who can put it on.** The switch is a file in the data folder, so the user of the server can write it, and so can an agent that runs as that user. That gives nobody a yes: the signature is checked by `gideon-yes`, a program of root, and the switch counts only while nobody but root can change that program. That the list of keys is of root as well is looked at by `gideon-yes` itself, at each check.
 - **One lock.** A yes takes the proposal out of what waits, whoever gives it (`Approvals::approve`). The second does nothing, and hears what came of the first: a client that the proposal has its yes, given in Gideon and when (no error, for an agent tries those again), and Gideon the outcome itself. It waits for that when the other one is still on its way. **`not_done` is only for what surely did not go**: of another version than was signed that was carried out Gideon hears `not_known`.
 - **After a restart** a yes that broke off counts what was carried out for its own only when the history says that it was by that very yes (`Detail::yes`, its ticket) and to that version. Else that is `not_known`.
@@ -302,6 +302,23 @@ cd src-tauri && cargo test -p eb-mcp-core --lib -- --ignored --nocapture a_serve
 ```
 
 It says where its socket is, the file with its secret, and a folder. A file in that folder with a word for its name does something, and is gone when it is done: `on` and `off` (a yes to a booking), `cannot-write` (a stop that comes after it cannot be written down, so `kept` is false) and `can-write`, `damage`, `go-on` (as `eb-mcp-server resume`), `more` (a booking and a mail that wait) and `end`. With `EB_MCP_TRIAL_CHECKER=<path>` that program checks each yes, as `gideon-yes` does; without it a yes is good when its signature is the word `good`. The token of its MCP server is another one each time, and it reads no file of yours.
+
+## Step G: a bank statement the owner gives
+
+The contract is `contract/statement-import` of gideon-app, the reasons are in its `docs/STATEMENT-IMPORT.md`. Here it is `owner/imports.rs`.
+
+- **One road.** What the owner gives goes by the tool `afschrift_inlezen` up to where it waits (`EbMcp::run_for_owner`, with `ForOwner` in the context of the call), and after his yes that tool runs again as for everything else. `Statement::giver` says whose it is, and is kept with it.
+- **The rights are not about it.** `approve`, `allowed_now` and `check_accounts` pass it, all three by `Proposal::is_of_the_owner` or the same of the run. Another sign-in, a company that is gone and a stop count as ever. `ways` is `gideon` alone.
+- **No agent reaches it.** `call_tool` answers every tool that names its number as if there were none (`voorstel_id` and `voorstel_ids`), and every number that is not there yet, for it can be his a moment later, the lists of `akkoord_status` and `voorstel_tonen` leave it out, and an agent that proposes the same file hears that it is there and nothing of it. Taking back and a yes in a chat look at it once more under the lock: it can have come up since the call was looked at.
+- **The selection** is changed by `statement_edit_shown`, for the version and the word that were shown, all of a call or none. The window of the app goes by the same function.
+- **The same file on the same account** waits once (`same_file`): under the lock of the queue, at putting one up and at choosing another account. One that ended `onbekend` counts until the owner looked, and is in the way of every yes as well (`in_the_way`): an account that is gone at e-Boekhouden puts one that waits on another. One of before 0.19.0 that ended so does not say which file it was, so it counts for every file of its company.
+- **What was read in before** (`imported.rs`): a file for each account, by its number at e-Boekhouden and not by the company here, with of each import the SHA-256 of its file, and of each line that went its number in the file and a hash, with which one it was of the lines that say the same. Written right before the first request. An import that surely did not go counts for nothing (`Approvals::may_have_gone`) and is struck off. Which one it was is known by its number and its moment together, for after a lost history the numbers begin again. The last look and the writing down are one step (`goes_as_seen`), for two companies here can be one administration: who comes second does not go. It is looked up when one is put up, opened, asked for and at the look after the yes: what says more by then than what was signed waits again as another version, and with a line that was read in before `ontdubbelen` cannot be off.
+- **The edition** goes up with the first change after `hand-out` or `prepare`, whatever made the change. It is kept with the statement.
+- **The yes** is form 2 of `booking` (`booking::IMPORT`). It is made once more while the queue is held, so nothing in it may ask the queue for something (`approvals::Same`): that would wait for itself.
+- **After the end** the history keeps how it was, with the lines that went (`Detail::sheet`), for as long as its other contents. Of one that did not go it keeps the numbers and no lines.
+- **The lines are worked out once** for what the statement is (`Worked`), since the queue is held while somebody asks how one stands.
+
+`GET /sent` counts what surely went out by mail in a time, for the dashboard of Gideon. Null when one in it has an end that nobody knows, and for a time of which the history lost something (`lost`): it was cleared, or it was full.
 
 ## Step F: taking a company away
 

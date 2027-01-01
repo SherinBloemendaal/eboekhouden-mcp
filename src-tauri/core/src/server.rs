@@ -562,6 +562,7 @@ pub async fn run(mut config: Config, accounts: AccountStore) -> Result<(), Strin
     ));
     // The proposals first: the log then knows which of its calls still wait. The folder is this server's alone.
     open_approvals(&state.approvals, &config.data).await?;
+    state.open_imported(&config.data);
     // A call through a gateway may not stay open for minutes: a change that needs approval answers at once.
     state.set_approval_wait(None);
     state.set_headless();
