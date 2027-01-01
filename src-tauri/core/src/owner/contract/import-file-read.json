@@ -1,0 +1,110 @@
+{
+  "file": {
+    "name": "december.csv",
+    "bytes": 335,
+    "sha256": "26c83d6831a478b6b52eb522268f0fb218cfb5a192327a1196515e8e3c4e0d29"
+  },
+  "separator": "semicolon",
+  "columns": [
+    {
+      "letter": "A",
+      "name": "Boekdatum"
+    },
+    {
+      "letter": "B",
+      "name": "Mededeling"
+    },
+    {
+      "letter": "C",
+      "name": "Kaart"
+    },
+    {
+      "letter": "D",
+      "name": "Mutatie"
+    }
+  ],
+  "guessed": {
+    "day": 0,
+    "text": 1,
+    "amount": 3
+  },
+  "start": 2,
+  "lines": 7,
+  "first_day": "2026-12-02",
+  "last_day": "2026-12-08",
+  "sample": [
+    {
+      "line": 1,
+      "cells": [
+        "Boekdatum",
+        "Mededeling",
+        "Kaart",
+        "Mutatie"
+      ]
+    },
+    {
+      "line": 2,
+      "cells": [
+        "02-12-2026",
+        "Studio Plataan · factuur 1042",
+        "4821",
+        "1.250,00"
+      ]
+    },
+    {
+      "line": 3,
+      "cells": [
+        "03-12-2026",
+        "Papierhandel West",
+        "4821",
+        "-84,70"
+      ]
+    },
+    {
+      "line": 4,
+      "cells": [
+        "04-12-2026",
+        "Parkeren Haven",
+        "7360",
+        "-16,50"
+      ]
+    },
+    {
+      "line": 5,
+      "cells": [
+        "06-12-2026",
+        "Werkplaats Zuid · huur",
+        "4821",
+        "240,00"
+      ]
+    },
+    {
+      "line": 6,
+      "cells": [
+        "07-12-2026",
+        "Borg fiets",
+        "7360",
+        "-50,00"
+      ]
+    },
+    {
+      "line": 7,
+      "cells": [
+        "07-12-2026",
+        "Borg fiets retour",
+        "7360",
+        "50,00"
+      ]
+    },
+    {
+      "line": 8,
+      "cells": [
+        "08-12-2026",
+        "Koffie aan de kade",
+        "4821",
+        ""
+      ]
+    }
+  ],
+  "before": []
+}

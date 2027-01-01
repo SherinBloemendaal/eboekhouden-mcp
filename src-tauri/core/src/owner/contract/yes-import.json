@@ -1,0 +1,71 @@
+{
+  "format": 1,
+  "action": "booking",
+  "server": "books",
+  "form": 2,
+  "ticket": "7d20b6f1a94c4e0c8b3f5a1e6c9d2708",
+  "expires": "2026-12-24T14:05:00Z",
+  "about": {
+    "import": {
+      "id": "4471",
+      "version": 1,
+      "edition": 1,
+      "from": "owner",
+      "client": null,
+      "company": {
+        "id": "c-duinlicht",
+        "name": "Atelier Duinlicht",
+        "administration": "Atelier Duinlicht B.V."
+      },
+      "ledger": {
+        "id": "26852133",
+        "code": "1100",
+        "name": "Betaalrekening"
+      },
+      "file": {
+        "name": "december.csv",
+        "bytes": 335,
+        "sha256": "26c83d6831a478b6b52eb522268f0fb218cfb5a192327a1196515e8e3c4e0d29"
+      },
+      "dedupe": true,
+      "runs_rules": true,
+      "for_good": true,
+      "warnings": [],
+      "lines": [
+        {
+          "line": 2,
+          "day": "2026-12-02",
+          "text": "Studio Plataan · factuur 1042",
+          "amount": "125000"
+        },
+        {
+          "line": 3,
+          "day": "2026-12-03",
+          "text": "Papierhandel West",
+          "amount": "-8470"
+        },
+        {
+          "line": 4,
+          "day": "2026-12-04",
+          "text": "Parkeren Haven",
+          "amount": "-1650"
+        },
+        {
+          "line": 5,
+          "day": "2026-12-06",
+          "text": "Werkplaats Zuid · huur",
+          "amount": "24000"
+        }
+      ],
+      "money_in": "149000",
+      "money_out": "-10120",
+      "left_out": {
+        "by_rules": 2,
+        "by_hand": 0,
+        "unreadable": 1
+      },
+      "mark": "21b58127d8cfbef8a2234eac2ca55fdbd10c483b52d92e5d6e0c187920d9d070"
+    }
+  },
+  "mark": null
+}

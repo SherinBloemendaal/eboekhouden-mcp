@@ -20,7 +20,8 @@
 //!   `{countImport, countMutatie, countErrors}`.
 
 use super::*;
-use crate::statement::{By, Chosen, Ledger, Mapping, SkipArg, Statement};
+use crate::approvals::{DOUBLES, NOT_KNOWN};
+use crate::statement::{By, Chosen, Giver, Key, Ledger, Mapping, SkipArg, Statement, key_of};
 
 /// The tools of this part that only read.
 #[cfg(test)]
@@ -94,8 +95,29 @@ fn checked(name: String, bytes: Vec<u8>) -> Result<(String, Vec<u8>), String> {
     Ok((name, bytes))
 }
 
+/// The lines of the bank on one page of `import/gridtable` that stand on this account, each by what it says; how many lines the page has
+/// of every account, and how many there are on all pages.
+pub(crate) fn bank_lines(page: &Value, ledger: u64) -> (Vec<Key>, u64, u64) {
+    let page = named_rows(page.clone());
+    let rows = page["data"].as_array().map_or(&[][..], Vec::as_slice);
+    let key = |row: &Value| {
+        let line = crate::write::Bankregel::from_row(row).ok()?;
+        // One that does not say where it stands is not held to be elsewhere.
+        if line.grootboek_id.is_some_and(|id| id != ledger) {
+            return None;
+        }
+        let day = line.datum?;
+        let cents = crate::cents::of(&json!(line.bedrag))?;
+        let text = row["mutOmschrijving"].as_str().unwrap_or_default();
+        Some(key_of(day, text, cents))
+    };
+    let many = rows.len() as u64;
+    let total = page["rowCount"].as_u64().unwrap_or(many);
+    (rows.iter().filter_map(key).collect(), many, total)
+}
+
 /// The accounts e-Boekhouden offers for a statement (`grootboekrekening/bankgiro`), without the inactive ones.
-fn ledgers_of(answer: &Value) -> Vec<Ledger> {
+pub(crate) fn ledgers_of(answer: &Value) -> Vec<Ledger> {
     answer
         .as_array()
         .map(|rows| {
@@ -374,12 +396,26 @@ impl EbMcp {
                     .await?;
                 run.also("de rekeningen voor een afschrift", &rekeningen);
                 let ledgers = ledgers_of(&rekeningen);
-                let proposed = statement_of(&args, &name, &bytes, ledgers)?;
+                let mut proposed = statement_of(&args, &name, &bytes, ledgers)?;
                 let built = Built {
                     body: proposed.as_args(),
                     title: proposed.title(),
                     lines: proposed.lines(),
                 };
+                if run.is_of_the_owner() {
+                    proposed.giver = Giver::Owner;
+                }
+                // A look at one that waits does this itself, for the account the user chose (`still_as_shown`).
+                if !run.is_again() {
+                    let went = |id, asked_at| this.state.approvals.may_have_gone(id, asked_at);
+                    let known = this.state.read_before(run.account.id, &proposed, &went);
+                    proposed.known = known.map_err(|_| Halt::Error(NOT_KNOWN.into()))?;
+                    if proposed.doubles() {
+                        return Err(Halt::Error(format!(
+                            "{DOUBLES} Er is niets voorgelegd: laat ontdubbelen weg, of sla die regels over."
+                        )));
+                    }
+                }
                 run.attach_statement(proposed);
                 // Always with approval, whatever the account allows for a single booking: this brings in many
                 // lines at once, and which ones is the user's choice on the sheet.
@@ -426,6 +462,23 @@ impl EbMcp {
             .map_or(statement.file_name.as_str(), |(stem, _)| stem);
         let upload_name = format!("eb-mcp-{stem}.csv");
         let nothing_in = "Er is niets ingelezen.";
+        // Before anything of it leaves: what stands there counts unless it surely did not go.
+        let (place, lines) = ((run.account.id, ledger), chosen.iter().map(Chosen::key));
+        let which = run.proposal().and_then(|id| {
+            let detail = self.state.approvals.get(id)?;
+            Some((id, detail.record.proposal.asked_at))
+        });
+        let noted = which.ok_or_else(|| "a statement without a proposal".to_owned());
+        let noted = noted.and_then(|which| {
+            let goes = &self.state.imported;
+            goes.goes(place, which, &statement.sha256, lines)
+        });
+        if let Err(why) = noted {
+            log::error!("a statement was held back, since it could not be written down: {why}");
+            return Err(Halt::Error(format!(
+                "EB MCP kon niet opschrijven welke regels het gaat inlezen. {nothing_in}"
+            )));
+        }
         let uploaded = self
             .change(
                 run,

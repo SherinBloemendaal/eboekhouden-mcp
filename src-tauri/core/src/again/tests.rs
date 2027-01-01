@@ -68,6 +68,7 @@ mod clock;
 mod discount;
 /// What goes out, and to whom, stands in the words.
 mod goes_out;
+mod imports;
 mod kept;
 /// What is read last before a request leaves.
 mod last;
@@ -246,7 +247,17 @@ impl Fake {
         let go_on = Arc::new(tokio::sync::Semaphore::new(0));
         let meanwhile: Arc<Mutex<Vec<Meanwhile>>> = Arc::default();
         let from: Arc<Mutex<Vec<From>>> = Arc::default();
-        let app = axum::Router::new().fallback({
+        // The one job over the hub that a test plays: what is answered is `HUB ImportFile`, and without it the line breaks off.
+        let hub = {
+            let (answers, sent) = (answers.clone(), sent.clone());
+            axum::routing::get(
+                move |upgrade: axum::extract::ws::WebSocketUpgrade| async move {
+                    upgrade.on_upgrade(move |socket| read_in(socket, answers, sent))
+                },
+            )
+        };
+        let app = axum::Router::new().route("/v1/api/hub/ImportFile", hub);
+        let app = app.fallback({
             let (answers, asked, sent, go_on, meanwhile, from) = (
                 answers.clone(),
                 asked.clone(),
@@ -329,6 +340,14 @@ impl Fake {
                     };
                     if let Some(status) = answer["__status"].as_u64() {
                         return StatusCode::from_u16(status as u16).unwrap().into_response();
+                    }
+                    // The rules go over every line they are given, and book so many of them.
+                    if let Some(booked) = answer["__booked"].as_u64() {
+                        let given: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                        let all = given["importIds"].as_array().map_or(0, Vec::len);
+                        let said =
+                            json!({"countImport": all, "countMutatie": booked, "countErrors": 0});
+                        return axum::Json(said).into_response();
                     }
                     // A file and no JSON.
                     if let Some(raw) = answer["__raw"].as_str() {
@@ -499,6 +518,51 @@ impl Fake {
         }
         panic!("proposal {id} did not end");
     }
+}
+
+/// e-Boekhouden reading the lines of a statement in, over its hub.
+async fn read_in(
+    mut socket: axum::extract::ws::WebSocket,
+    answers: Answers,
+    sent: Arc<Mutex<Vec<(String, Value)>>>,
+) {
+    use axum::extract::ws::Message;
+    let end = '\u{1e}';
+    let Some(Ok(Message::Text(_))) = socket.recv().await else {
+        return;
+    };
+    let hello = Message::Text(format!("{{}}{end}").into());
+    socket.send(hello).await.unwrap();
+    let Some(Ok(Message::Text(call))) = socket.recv().await else {
+        return;
+    };
+    let call: Value = serde_json::from_str(call.as_str().trim_end_matches(end)).unwrap();
+    let asked = call["arguments"][0].clone();
+    sent.lock().unwrap().push(("HUB ImportFile".into(), asked));
+    let done = answers.lock().unwrap().get("HUB ImportFile").cloned();
+    let Some(mut done) = done else { return };
+    // So many of what was given are there already: the numbers have to be of the file that came just before.
+    if let Some(double) = done["__double"].as_u64() {
+        use base64::Engine;
+        let file = {
+            let sent = sent.lock().unwrap();
+            let last = sent.iter().rev();
+            let file = last
+                .clone()
+                .find(|(key, _)| key == "POST importfile/uploadfile");
+            file.unwrap().1["fileData"].as_str().unwrap().to_owned()
+        };
+        let csv = base64::engine::general_purpose::STANDARD
+            .decode(file)
+            .unwrap();
+        let lines = String::from_utf8(csv).unwrap().lines().count() as u64 - 1;
+        let new: Vec<u64> = (51..51 + lines - double).collect();
+        done = json!({"dubbel": double, "mogelijkDubbel": 0, "aangemaakt": new.len(), "createdImports": new});
+    }
+    let done = json!({"type": 1, "target": "done", "arguments": [done]});
+    let _ = socket
+        .send(Message::Text(format!("{done}{end}").into()))
+        .await;
 }
 
 struct Talk<'a> {
@@ -2049,7 +2113,7 @@ fn counts(call: &str) -> bool {
 /// with why the user still reads each of them; another one falls until it names them as well.
 #[test]
 fn no_proposal_says_only_how_many() {
-    const NAMED: [(&str, &str); 23] = [
+    const NAMED: [(&str, &str); 24] = [
         // Beside a line for each of them.
         ("write.rs", r#"line( "Abonnementen""#),
         ("importregels.rs", r#"line("Niet verwerkte bankregels nu""#),
@@ -2067,6 +2131,8 @@ fn no_proposal_says_only_how_many() {
         ("importregels.rs", r#""Vooraf te zien""#),
         // What the statement leaves out does not happen.
         ("statement.rs", r#""Herkend als""#),
+        // Every line of the sheet says it of itself.
+        ("statement.rs", "SEEN_BEFORE"),
         ("statement.rs", r#""Overgeslagen""#),
         ("statement.rs", r#""Niet te lezen""#),
         ("statement.rs", "zelf uitgezet"),

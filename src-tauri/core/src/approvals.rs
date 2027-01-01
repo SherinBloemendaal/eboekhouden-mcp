@@ -40,7 +40,7 @@ use crate::proposals::{self, Folder, NotOpen, Saved, State};
 use crate::readable;
 use crate::reqlog::{APP_VERSION, MASK, Outcome, RequestLog, shorten, without_pay_links};
 use crate::state::now_ms;
-use crate::statement::Statement;
+use crate::statement::{Giver, ReadBefore, Sheet, Statement};
 use crate::tools::CHAT_APPROVAL_MAX;
 use crate::until::{Now, Until};
 use crate::words::{Said, Words, figures, message, theirs};
@@ -183,6 +183,14 @@ pub struct Proposal {
     /// Until when it waits for the user. `None` for a change that asked nothing, and from before 0.10.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<u64>,
+}
+
+impl Proposal {
+    /// A statement the owner gave in Gideon, and no AI client.
+    pub fn is_of_the_owner(&self) -> bool {
+        let of = |statement: &crate::statement::Info| statement.giver == Giver::Owner;
+        self.statement.as_ref().is_some_and(of)
+    }
 }
 
 fn first_revision() -> u64 {
@@ -1057,6 +1065,8 @@ pub enum NotAlone {
 /// Why a proposal did not go up.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NotUp {
+    /// The same statement is not over yet on the same account, as this one: it waits, runs, or nobody knows what became of it.
+    SameFile(u64),
     /// The very same waits already, as this one.
     Same(u64),
     /// `MOST_WAITING` of this account wait already.
@@ -1281,6 +1291,9 @@ pub struct Detail {
     /// The ticket of the yes from Gideon that has or had it carried out. Without it that was another yes, or none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub yes: Option<String>,
+    /// The statement it read in, as it was when it stopped waiting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheet: Option<Box<Sheet>>,
 }
 
 impl Detail {
@@ -1476,6 +1489,7 @@ impl Detail {
             counts_from: self.counts_from,
             some_done: self.some_done,
             yes: self.yes.clone(),
+            sheet: None,
         }
     }
 
@@ -1556,6 +1570,54 @@ pub enum NotAnswered {
     /// It is on its way, or can be.
     Running,
 }
+
+/// A proposal whole, with its mark and its statement when it has one.
+pub type Marked = (Whole, String, Option<Statement>);
+
+/// Whether a proposal is what was said yes to: whole, with its mark and its statement. It is asked while the queue is held, so what answers asks the queue for
+/// nothing.
+pub type Same<'a> = &'a dyn Fn(&Whole, &str, Option<&Statement>) -> bool;
+
+/// Whether the import of this proposal, made at this moment, went or can have gone.
+pub type Went<'a> = &'a dyn Fn(u64, u64) -> bool;
+
+/// As if nothing was read in before.
+#[cfg(test)]
+pub fn nothing_before(_: Uuid, _: &Statement, _: Went<'_>) -> Result<Arc<ReadBefore>, String> {
+    Ok(Arc::default())
+}
+
+/// Why an edit of a statement was not made. Nothing of it was.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotEdited {
+    Not(NotAnswered),
+    /// The sheet does not take it, in words for the owner.
+    Cannot(String),
+    /// The same file is not over yet on the account it would go to, as this proposal.
+    SameFile(u64),
+    /// A line would go along that was read in before, and e-Boekhouden would not leave it out.
+    Doubles,
+    /// What was read in there before cannot be read.
+    NotKnown(String),
+}
+
+impl NotEdited {
+    pub fn says(&self) -> String {
+        match self {
+            NotEdited::Not(_) => SHEET_CHANGED.into(),
+            NotEdited::Cannot(why) => why.clone(),
+            NotEdited::SameFile(other) => format!(
+                "Dit afschrift staat op die rekening al in voorstel {other}. Handel dat eerst af."
+            ),
+            NotEdited::Doubles => DOUBLES.into(),
+            NotEdited::NotKnown(_) => NOT_KNOWN.into(),
+        }
+    }
+}
+
+pub const DOUBLES: &str =
+    "Regels hieruit zijn al eens ingelezen op deze rekening, dus ontdubbelen blijft aan.";
+pub const NOT_KNOWN: &str = "EB MCP kan niet lezen wat er op deze rekening al is ingelezen, dus leest het er niets in. Zeg de beheerder dat de map imported in de datamap nagekeken moet worden.";
 
 /// Why a change may not leave.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2068,6 +2130,13 @@ impl Waiting {
         )
     }
 
+    /// It is another version by something else than an edit. What the proposal says of its statement after that.
+    fn another_edition(&mut self) -> Option<crate::statement::Info> {
+        let statement = self.statement.as_mut()?;
+        statement.is_another();
+        Some(statement.info())
+    }
+
     /// The lines of the proposal as the user reads them: what the queue has to say first, then the tool's own.
     fn lines(&self, stopped: Option<&Stopped>) -> Vec<Line> {
         presented(
@@ -2291,6 +2360,7 @@ fn unreadable(id: u64, now: u64) -> Detail {
         counts_from: None,
         some_done: false,
         yes: None,
+        sheet: None,
     };
     stopped_while_running(&mut detail, now);
     detail.record.note = Some(format!(
@@ -2721,6 +2791,7 @@ impl Approvals {
             counts_from: None,
             some_done: false,
             yes: None,
+            sheet: None,
         }
     }
 
@@ -2771,6 +2842,11 @@ impl Approvals {
                 && !beside.is_some_and(|beside| same.iter().any(|(id, _)| *id == beside))
             {
                 return Err(NotUp::Same(*first));
+            }
+            if let Some(statement) = &ask.statement
+                && let Some(first) = Self::same_file(&inner, None, ask.account_id, statement)
+            {
+                return Err(NotUp::SameFile(first));
             }
             let of_account = inner.records.iter().filter(|d| {
                 d.record.status == Status::Waiting && d.record.proposal.account_id == ask.account_id
@@ -2867,6 +2943,183 @@ impl Approvals {
         };
         self.changed();
         Ok((proposal, receiver))
+    }
+
+    /// The other proposal that reads the same file in on the same account and is not over: it waits, runs, or ended without anybody knowing
+    /// how, until the owner looked.
+    fn same_file(
+        inner: &Inner,
+        id: Option<u64>,
+        account: Uuid,
+        statement: &Statement,
+    ) -> Option<u64> {
+        let place = |ledger: Option<&crate::statement::Ledger>| ledger.map(|one| one.id);
+        let here = (statement.sha256.as_str(), place(statement.account()));
+        let of = |detail: &&Detail| {
+            let proposal = &detail.record.proposal;
+            if proposal.account_id != account || id == Some(proposal.id) {
+                return false;
+            }
+            let open = inner.pending.get(&proposal.id);
+            let open = open.or_else(|| inner.running.get(&proposal.id));
+            match open.and_then(|waiting| waiting.statement.as_ref()) {
+                Some(other) => (other.sha256.as_str(), place(other.account())) == here,
+                None if detail.record.to_settle() => detail
+                    .sheet
+                    .as_ref()
+                    .is_some_and(|other| (other.sha256.as_str(), place(other.account())) == here),
+                None => false,
+            }
+        };
+        let found = inner.records.iter().find(of);
+        found.map(|detail| detail.record.proposal.id)
+    }
+
+    /// Whether what was written down of an import (`imported.rs`) went, or can have gone. One the history does not have any more counts.
+    pub fn may_have_gone(&self, id: u64, asked_at: u64) -> bool {
+        Self::went(&self.lock(), id, asked_at)
+    }
+
+    fn went(inner: &Inner, id: u64, asked_at: u64) -> bool {
+        let detail = inner.records.iter().find(|d| d.record.proposal.id == id);
+        detail.is_none_or(|detail| {
+            let status = detail.record.status;
+            detail.record.proposal.asked_at != asked_at
+                || matches!(status, Status::Done | Status::Running)
+                || Self::in_doubt(detail)
+        })
+    }
+
+    /// Looks up anew what was read in before on the account of a statement that waits. When it says something else by that it is another
+    /// version: whoever is asked for a yes reads it. An error is that it cannot be looked up, and then nothing may be asked.
+    pub fn know_again(
+        &self,
+        id: u64,
+        known: impl Fn(Uuid, &Statement, Went<'_>) -> Result<Arc<ReadBefore>, String>,
+    ) -> Result<(), String> {
+        let mut inner = self.lock();
+        let Some(at) = inner
+            .records
+            .iter()
+            .position(|d| d.record.proposal.id == id)
+        else {
+            return Ok(());
+        };
+        let account = inner.records[at].record.proposal.account_id;
+        let waiting = inner.pending.get(&id);
+        let Some(statement) = waiting.and_then(|waiting| waiting.statement.as_ref()) else {
+            return Ok(());
+        };
+        let went = |other: u64, asked_at: u64| other != id && Self::went(&inner, other, asked_at);
+        let now = known(account, statement, &went)?;
+        if now == statement.known {
+            return Ok(());
+        }
+        let stopped = inner.records[at].record.proposal.stopped.clone();
+        let Some(waiting) = inner.pending.get_mut(&id) else {
+            return Ok(());
+        };
+        if let Some(statement) = &mut waiting.statement {
+            statement.knows(now);
+        }
+        let lines = waiting.lines(stopped.as_ref());
+        // After a start it is looked up for the first time, and says what it said before.
+        if lines == inner.records[at].record.proposal.lines {
+            return Ok(());
+        }
+        let info = inner
+            .pending
+            .get_mut(&id)
+            .and_then(Waiting::another_edition);
+        let proposal = &mut inner.records[at].record.proposal;
+        (proposal.lines, proposal.statement) = (lines, info);
+        proposal.revision += 1;
+        self.keep_version(&mut inner, id, true);
+        drop(inner);
+        self.changed();
+        Ok(())
+    }
+
+    /// How many invoices surely went out by mail in this time, and how many reminders. `None` when that cannot be said: one of them has an end
+    /// that nobody knows, or went in part, or the history forgot what was in it.
+    pub fn sent_between(&self, since: u64, until: u64) -> (Option<u64>, Option<u64>) {
+        let inner = self.lock();
+        let of = |tools: &[&str], many: &dyn Fn(&Value) -> Option<u64>| {
+            let those = inner.records.iter().filter(|detail| {
+                let record = &detail.record;
+                tools.contains(&record.proposal.tool.as_str())
+                    && !record.status.open()
+                    && (since..until).contains(&detail.ended_at())
+            });
+            let one = |detail: &Detail| match detail.record.status {
+                Status::Done => many(&detail.result.as_ref()?["data"]),
+                _ if Self::in_doubt(detail) => None,
+                _ => Some(0),
+            };
+            those.map(one).try_fold(0_u64, |sum, one| Some(sum + one?))
+        };
+        let invoices = of(
+            &["factuur_mailen", "facturen_mailen"],
+            &|data| match data["verstuurd"].as_array() {
+                Some(all) => u64::try_from(all.len()).ok(),
+                None => data["verstuurd_aan"].as_str().map(|_| 1),
+            },
+        );
+        let reminders = of(&["aanmaning_versturen"], &|data| data["verstuurd"].as_u64());
+        (invoices, reminders)
+    }
+
+    /// Every statement that is not over, or ended within what the history keeps, the newest first: its number, whose it is, and how it
+    /// was. `same`: only this file.
+    pub fn statements(&self, same: Option<&str>) -> Vec<(u64, Uuid, Sheet)> {
+        let inner = self.lock();
+        let of = |detail: &Detail| {
+            let proposal = &detail.record.proposal;
+            let open = inner.pending.get(&proposal.id);
+            let open = open.or_else(|| inner.running.get(&proposal.id));
+            let is = |sha256: &str| same.is_none_or(|same| same == sha256);
+            let sheet = match open.and_then(|waiting| waiting.statement.as_ref()) {
+                Some(statement) => is(&statement.sha256).then(|| statement.sheet()),
+                None => detail
+                    .sheet
+                    .as_deref()
+                    .filter(|one| is(&one.sha256))
+                    .cloned(),
+            };
+            sheet.map(|sheet| (proposal.id, proposal.account_id, sheet))
+        };
+        let mut all: Vec<_> = inner.records.iter().filter_map(of).collect();
+        all.sort_by_key(|(id, ..)| std::cmp::Reverse(*id));
+        all
+    }
+
+    /// The statement of a proposal that has not ended, as it is now.
+    pub fn open_statement(&self, id: u64) -> Option<Statement> {
+        let inner = self.lock();
+        let open = inner.pending.get(&id).or_else(|| inner.running.get(&id));
+        open.and_then(|waiting| waiting.statement.clone())
+    }
+
+    /// Whether the owner gave it in Gideon. Nothing an AI client does or may do is about that one.
+    pub fn is_of_the_owner(&self, id: u64) -> bool {
+        let inner = self.lock();
+        let detail = inner.records.iter().find(|d| d.record.proposal.id == id);
+        detail.is_some_and(|detail| detail.record.proposal.is_of_the_owner())
+    }
+
+    /// What there is to say yes to is about to be shown to somebody: from here on a change makes another edition of it.
+    pub fn give_out(&self, id: u64, seen: AsShown<'_>) -> Result<(), NotAnswered> {
+        let mut inner = self.lock();
+        if !Self::answerable(&inner, id, seen)? {
+            return Err(NotAnswered::Running);
+        }
+        let waiting = inner.pending.get_mut(&id);
+        if let Some(statement) = waiting.and_then(|waiting| waiting.statement.as_mut())
+            && !std::mem::replace(&mut statement.given_out, true)
+        {
+            self.keep_version(&mut inner, id, true);
+        }
+        Ok(())
     }
 
     /// What waits as well and is the same, or does the same thing in other words. `named`: only those of these, that a proposal
@@ -3411,9 +3664,11 @@ impl Approvals {
         let Some(all) = all else { return };
         (waiting.waits, waiting.unbooked) = all;
         waiting.differed = true;
+        let info = waiting.another_edition();
         let waiting = waiting.clone();
         if let Some(detail) = inner.record_mut(id) {
             let proposal = &mut detail.record.proposal;
+            proposal.statement = info;
             proposal.revision += 1;
             proposal.lines = waiting.lines(proposal.stopped.as_ref());
         }
@@ -4291,7 +4546,7 @@ impl Approvals {
                 None => Some(Answer::Refused(REFUSED_ACCOUNT_GONE.into())),
                 Some(account) => {
                     proposal.account = readable::one_line(&account.label);
-                    if account.rights.level(kind) == Level::Off {
+                    if account.rights.level(kind) == Level::Off && !proposal.is_of_the_owner() {
                         Some(Answer::Refused(turned_off(account.rights, kind)))
                     } else if unverified {
                         Some(Answer::Lapsed(LAPSED_OLD_LOGIN.into()))
@@ -4375,9 +4630,11 @@ impl Approvals {
 
     /// `close`, for one of several: they are told together after the last one (`tell_of`).
     fn close_one(&self, inner: &mut Inner, id: u64, answer: Answer, now: u64, bulk: bool) -> bool {
-        if inner.running.remove(&id).is_none() && inner.pending.remove(&id).is_none() {
+        let was = inner.running.remove(&id);
+        let Some(was) = was.or_else(|| inner.pending.remove(&id)) else {
             return false;
-        }
+        };
+        let sheet = was.statement.as_ref().map(|one| Box::new(one.sheet()));
         let (mut place, mut remark) = (None, None);
         let (decision, status, message) = match answer {
             Answer::No(where_from) => {
@@ -4397,6 +4654,7 @@ impl Approvals {
             }
         };
         if let Some(detail) = inner.record_mut(id) {
+            detail.sheet = sheet;
             let record = &mut detail.record;
             record.decided_at = Some(now);
             record.bulk = bulk;
@@ -4482,6 +4740,10 @@ impl Approvals {
             };
             waiting.seen = waiting.kept.shown.clone();
             waiting.answered = true;
+            let sheet = waiting.statement.as_ref().map(|one| Box::new(one.sheet()));
+            if let Some(detail) = inner.record_mut(id) {
+                detail.sheet = sheet;
+            }
             inner.running.insert(id, waiting);
         }
         for asking in inner.asking.remove(&id).unwrap_or_default() {
@@ -4837,7 +5099,7 @@ impl Approvals {
     pub fn whole_marked(
         &self,
         shown: &[(u64, AsShown<'_>)],
-    ) -> Result<Vec<(Whole, String)>, (u64, NotAnswered)> {
+    ) -> Result<Vec<Marked>, (u64, NotAnswered)> {
         let inner = self.lock();
         let of = |(id, seen): &(u64, AsShown<'_>)| {
             match Self::answerable(&inner, *id, *seen) {
@@ -4846,9 +5108,16 @@ impl Approvals {
                 Err(why) => return Err((*id, why)),
             }
             let detail = inner.records.iter().find(|d| d.record.proposal.id == *id);
-            detail
-                .and_then(|d| Some((Self::whole_of(&inner, d), Self::mark_of(&inner, d)?)))
-                .ok_or((*id, NotAnswered::Unknown))
+            let open = inner.pending.get(id);
+            let statement = open.and_then(|waiting| waiting.statement.clone());
+            let marked = |d| {
+                Some((
+                    Self::whole_of(&inner, d),
+                    Self::mark_of(&inner, d)?,
+                    statement,
+                ))
+            };
+            detail.and_then(marked).ok_or((*id, NotAnswered::Unknown))
         };
         shown.iter().map(of).collect()
     }
@@ -4861,7 +5130,7 @@ impl Approvals {
         &self,
         ids: &[u64],
         good: &Good,
-        same: &dyn Fn(&Whole, &str) -> bool,
+        same: Same<'_>,
         now: u64,
     ) -> Vec<(u64, Option<oneshot::Receiver<Told>>)> {
         let mut inner = self.lock();
@@ -4875,7 +5144,11 @@ impl Approvals {
             let detail = inner.records.iter().find(|d| d.record.proposal.id == *id)?;
             let mark = Self::mark_of(&inner, detail)?;
             let revision = detail.record.proposal.revision;
-            same(&Self::whole_of(&inner, detail), &mark).then_some(revision)
+            let statement = inner
+                .pending
+                .get(id)
+                .and_then(|waiting| waiting.statement.as_ref());
+            same(&Self::whole_of(&inner, detail), &mark, statement).then_some(revision)
         };
         let mut held: Vec<(u64, Option<u64>)> = ids.iter().map(|id| (*id, held(id))).collect();
         Self::in_turn(&inner, &mut held);
@@ -4994,7 +5267,9 @@ impl Approvals {
             if another {
                 waiting.differed = true;
                 waiting.unbooked = unbooked;
+                let info = waiting.another_edition();
                 if let Some(detail) = inner.record_mut(id) {
+                    detail.record.proposal.statement = info;
                     detail.record.proposal.revision += 1;
                 }
                 waiting.waits = Self::waits_too(&inner, Some(id), &known, None);
@@ -5088,7 +5363,7 @@ impl Approvals {
                     },
                 );
             }
-            proposal.statement = waiting.statement.as_ref().map(Statement::info);
+            proposal.statement = waiting.another_edition();
             true
         });
     }
@@ -5348,43 +5623,96 @@ impl Approvals {
     }
 
     /// One change from the sheet to the statement of a waiting proposal. The proposal's lines follow, so the
-    /// queue and the history say what the user approved. `None` when it does not wait any more.
+    /// queue and the history say what the user approved. `None` when it does not wait any more. `known`: what was read in before on an account.
     pub fn statement_edit(
         &self,
         id: u64,
         revision: u64,
         edit: crate::statement::Edit,
+        known: impl Fn(Uuid, &Statement, Went<'_>) -> Result<Arc<ReadBefore>, String>,
     ) -> Option<Result<crate::statement::View, String>> {
         let mut inner = self.lock();
         let is_now = Self::revision_of(&inner, id);
-        let waiting = inner.pending.get_mut(&id)?;
-        let statement = waiting.statement.as_mut()?;
+        inner.pending.get(&id)?.statement.as_ref()?;
         if revision != is_now {
             return Some(Err(SHEET_CHANGED.to_owned()));
         }
-        if let Err(message) = statement.apply(edit) {
-            return Some(Err(message));
+        let edited = self.edit(&mut inner, id, vec![edit], known);
+        let view = inner.pending.get(&id)?.statement.as_ref()?.view();
+        let revision = Self::revision_of(&inner, id);
+        drop(inner);
+        if let Err(why) = edited {
+            return Some(Err(why.says()));
         }
-        let (mut view, info) = (statement.view(), statement.info());
-        let waiting = inner.pending.get(&id)?;
-        let plain = waiting.lines(None);
+        self.changed();
+        Some(Ok(crate::statement::View { revision, ..view }))
+    }
+
+    /// The same from Gideon, for what was shown there: all of these or none.
+    pub fn statement_edit_shown(
+        &self,
+        id: u64,
+        seen: AsShown<'_>,
+        edits: Vec<crate::statement::Edit>,
+        known: impl Fn(Uuid, &Statement, Went<'_>) -> Result<Arc<ReadBefore>, String>,
+    ) -> Result<(), NotEdited> {
+        let mut inner = self.lock();
+        match Self::answerable(&inner, id, seen) {
+            Ok(true) => {}
+            Ok(false) => return Err(NotEdited::Not(NotAnswered::Running)),
+            Err(why) => return Err(NotEdited::Not(why)),
+        }
+        self.edit(&mut inner, id, edits, known)?;
+        drop(inner);
+        self.changed();
+        Ok(())
+    }
+
+    fn edit(
+        &self,
+        inner: &mut Inner,
+        id: u64,
+        edits: Vec<crate::statement::Edit>,
+        known: impl Fn(Uuid, &Statement, Went<'_>) -> Result<Arc<ReadBefore>, String>,
+    ) -> Result<(), NotEdited> {
+        let gone = || NotEdited::Not(NotAnswered::Ended);
         let at = inner
             .records
             .iter()
-            .position(|d| d.record.proposal.id == id)?;
-        let lines = match &inner.records[at].record.proposal.stopped {
-            Some(stopped) => waiting.lines(Some(stopped)),
-            None => plain,
+            .position(|d| d.record.proposal.id == id);
+        let at = at.ok_or_else(gone)?;
+        let account = inner.records[at].record.proposal.account_id;
+        let was = inner.pending.get(&id).and_then(|one| one.statement.clone());
+        let mut statement = was.ok_or_else(gone)?;
+        let place = statement.account().map(|one| one.id);
+        for edit in edits {
+            statement.apply(edit).map_err(NotEdited::Cannot)?;
+        }
+        if statement.account().map(|one| one.id) != place {
+            if let Some(other) = Self::same_file(inner, Some(id), account, &statement) {
+                return Err(NotEdited::SameFile(other));
+            }
+            let went =
+                |other: u64, asked_at: u64| other != id && Self::went(inner, other, asked_at);
+            statement.known = known(account, &statement, &went).map_err(NotEdited::NotKnown)?;
+        }
+        if statement.doubles() {
+            return Err(NotEdited::Doubles);
+        }
+        statement.is_another();
+        let info = statement.info();
+        let Some(waiting) = inner.pending.get_mut(&id) else {
+            return Err(gone());
         };
+        waiting.statement = Some(statement);
+        let stopped = inner.records[at].record.proposal.stopped.clone();
+        let lines = waiting.lines(stopped.as_ref());
         let proposal = &mut inner.records[at].record.proposal;
         proposal.lines = lines;
         proposal.statement = Some(info);
         proposal.revision += 1;
-        view.revision = proposal.revision;
-        self.keep_version(&mut inner, id, true);
-        drop(inner);
-        self.changed();
-        Some(Ok(view))
+        self.keep_version(inner, id, true);
+        Ok(())
     }
 
     fn revision_of(inner: &Inner, id: u64) -> u64 {
@@ -6625,6 +6953,7 @@ mod tests {
             counts_from: None,
             some_done: false,
             yes: None,
+            sheet: None,
         })
         .unwrap();
         saved.as_object_mut().unwrap().remove("bulk");
@@ -6802,7 +7131,7 @@ mod tests {
                 until: Now::here().until(std::time::Duration::from_secs(60)),
                 stop_mark: asked_for.into(),
             };
-            let given = approvals.approve_same(&[proposal.id], &good, &|_, _| true, 2);
+            let given = approvals.approve_same(&[proposal.id], &good, &|_, _, _| true, 2);
             assert!(given[0].1.is_some());
             let yes = turn(&mut work);
             assert_eq!(
@@ -6870,7 +7199,7 @@ mod tests {
                 until,
                 stop_mark: approvals.stop_mark().unwrap(),
             };
-            let given = approvals.approve_same(&[proposal.id], &good, &|_, _| true, 2);
+            let given = approvals.approve_same(&[proposal.id], &good, &|_, _, _| true, 2);
             assert!(given[0].1.is_some());
             let yes = turn(&mut work);
             assert_eq!(approvals.is_over(proposal.id), leaves.is_err(), "{what}");
@@ -8093,7 +8422,11 @@ mod tests {
             Some(crate::statement::Info {
                 file_name: "kaart.csv".into(),
                 lines: 3,
-                included: 3
+                included: 3,
+                skipped: 0,
+                unreadable: 0,
+                edition: 1,
+                giver: Giver::Client,
             })
         );
         assert_eq!(approvals.statement(plain.id), None);
@@ -8108,6 +8441,7 @@ mod tests {
                         text: "betaling".into(),
                     },
                 },
+                nothing_before,
             )
             .unwrap()
             .unwrap();
@@ -8132,15 +8466,15 @@ mod tests {
         );
         // An edit that is refused changes nothing.
         let refused = approvals
-            .statement_edit(proposal.id, 2, Edit::Ledger { index: 5 })
+            .statement_edit(proposal.id, 2, Edit::Ledger { index: 5 }, nothing_before)
             .unwrap();
         assert!(refused.is_err());
         assert_eq!(
-            approvals.statement_edit(plain.id, 1, Edit::ClearTicks),
+            approvals.statement_edit(plain.id, 1, Edit::ClearTicks, nothing_before),
             None
         );
         // Nor does one made on the sheet as it was before: a line or an account can be another one by now.
-        let late = approvals.statement_edit(proposal.id, 1, Edit::ClearTicks);
+        let late = approvals.statement_edit(proposal.id, 1, Edit::ClearTicks, nothing_before);
         assert_eq!(late, Some(Err(SHEET_CHANGED.to_owned())));
         assert_eq!(approvals.statement(proposal.id).unwrap().revision, 2);
 
@@ -8154,7 +8488,7 @@ mod tests {
         // Answered: the sheet has nothing to show or change any more.
         assert_eq!(approvals.statement(proposal.id), None);
         assert_eq!(
-            approvals.statement_edit(proposal.id, 2, Edit::ClearTicks),
+            approvals.statement_edit(proposal.id, 2, Edit::ClearTicks, nothing_before),
             None
         );
         assert_eq!(

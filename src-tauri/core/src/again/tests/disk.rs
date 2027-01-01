@@ -978,7 +978,7 @@ async fn a_statement_comes_back_as_it_was_on_the_sheet() {
     let view = fake
         .state
         .approvals
-        .statement_edit(id, 1, edit)
+        .statement_edit(id, 1, edit, crate::approvals::nothing_before)
         .unwrap()
         .unwrap();
     let again = fake.killed_and_started().await;

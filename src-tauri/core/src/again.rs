@@ -247,7 +247,7 @@ pub(crate) async fn look(state: &AppState, id: u64) -> bool {
 }
 
 /// The other side of a call nobody made: a run for a proposal has no AI client to talk to.
-fn nobody() -> Peer<RoleServer> {
+pub(crate) fn nobody() -> Peer<RoleServer> {
     struct Silent;
     impl rmcp::ServerHandler for Silent {}
     let (ours, _) = tokio::io::duplex(1);

@@ -19,7 +19,7 @@ use futures_util::StreamExt;
 use serde_json::{Value, json};
 
 use super::shapes::Ways;
-use super::{away, booking, past, right, shapes, yeses};
+use super::{away, booking, imports, past, right, shapes, yeses};
 use crate::accounts::{Kind, Level, NotLess};
 use crate::approvals::{AsShown, Looked, NotAnswered, Place, Status, Whole};
 use crate::ebapi::Unread;
@@ -57,14 +57,16 @@ pub type Secret = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 /// Why a call did nothing.
 #[derive(Debug)]
 pub struct Refused {
-    status: StatusCode,
-    code: &'static str,
-    message: String,
+    pub(super) status: StatusCode,
+    pub(super) code: &'static str,
+    pub(super) message: String,
     pub(super) reason: Option<&'static str>,
     /// As it is now, where that is known.
-    proposal: Option<Value>,
+    pub(super) proposal: Option<Value>,
+    /// The same of a statement that is read in.
+    pub(super) import: Option<Box<Value>>,
     /// From when on it can be tried again.
-    not_before: Option<u64>,
+    pub(super) not_before: Option<u64>,
 }
 
 pub(super) type Answered = Result<Value, Refused>;
@@ -77,6 +79,7 @@ impl Refused {
             message: message.into(),
             reason: None,
             proposal: None,
+            import: None,
             not_before: None,
         }
     }
@@ -121,6 +124,10 @@ fn now(state: &AppState, id: u64) -> Option<Value> {
 }
 
 pub(super) fn answer(answered: Answered) -> Response {
+    let import = answered
+        .as_ref()
+        .err()
+        .and_then(|refused| refused.import.clone());
     let (status, mut body) = match answered {
         Ok(body) => (StatusCode::OK, body),
         Err(refused) => (
@@ -130,6 +137,9 @@ pub(super) fn answer(answered: Answered) -> Response {
             }),
         ),
     };
+    if let Some(import) = import {
+        body["import"] = *import;
+    }
     body["ok"] = json!(status == StatusCode::OK);
     body["api"] = json!(API);
     body["server"] = json!(env!("CARGO_PKG_VERSION"));
@@ -185,7 +195,13 @@ async fn allowed(State(secret): State<Secret>, request: Request, next: Next) -> 
         )));
     }
     let (head, body) = request.into_parts();
-    let whole = tokio::time::timeout(COMES_IN, axum::body::to_bytes(body, BODY));
+    // Two calls carry a file, and take longer to come in.
+    let (most, within) =
+        match head.method == axum::http::Method::POST && imports::has_a_file(head.uri.path()) {
+            true => (imports::BODY, imports::COMES_IN),
+            false => (BODY, COMES_IN),
+        };
+    let whole = tokio::time::timeout(within, axum::body::to_bytes(body, most));
     let Ok(Ok(body)) = whole.await else {
         return answer(Err(Refused::new(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -234,7 +250,7 @@ fn shown_in(given: Option<&str>) -> Result<(u64, String), Refused> {
 }
 
 /// The number of a proposal in a path. One that is no number is one no proposal has.
-fn number(id: Result<Path<String>, PathRejection>) -> Result<u64, Refused> {
+pub(super) fn number(id: Result<Path<String>, PathRejection>) -> Result<u64, Refused> {
     let Ok(Path(id)) = id else {
         return Err(Refused::no_proposal());
     };
@@ -519,27 +535,32 @@ async fn proposal(
     answer(found())
 }
 
+/// Why there was no look in e-Boekhouden, for a program and for the owner.
+pub(super) fn why_not_looked(why: Unread) -> (&'static str, &'static str) {
+    match why {
+        Unread::SignedOut => (
+            "signed_out",
+            "Dit bedrijf is niet ingelogd, dus of het nog klopt in e-Boekhouden is niet te zien.",
+        ),
+        Unread::Busy => (
+            "busy",
+            "EB MCP is nog bezig met nakijken of wacht op zijn beurt bij e-Boekhouden. Probeer het zo opnieuw.",
+        ),
+        // The others are of a yes, and this is none.
+        Unread::NoAnswer | Unread::Stopped | Unread::Expired | Unread::InvoiceFirst => (
+            "no_answer",
+            "e-Boekhouden gaf geen bruikbaar antwoord, dus of het nog klopt is niet te zien.",
+        ),
+    }
+}
+
 /// Looks in e-Boekhouden whether a proposal is still so. It never signs in, and says nothing of the proposal it did not look at.
 async fn look(State(state): State<Arc<AppState>>, id: Id, RawQuery(given): RawQuery) -> Response {
     let look = async {
         let [] = query(given.as_deref(), [])?;
         let id = number(id)?;
         let not_looked = |why: Unread| {
-            let (reason, message) = match why {
-                Unread::SignedOut => (
-                    "signed_out",
-                    "Dit bedrijf is niet ingelogd, dus of het nog klopt in e-Boekhouden is niet te zien.",
-                ),
-                Unread::Busy => (
-                    "busy",
-                    "EB MCP is nog bezig met nakijken of wacht op zijn beurt bij e-Boekhouden. Probeer het zo opnieuw.",
-                ),
-                // The others are of a yes, and this is none.
-                Unread::NoAnswer | Unread::Stopped | Unread::Expired | Unread::InvoiceFirst => (
-                    "no_answer",
-                    "e-Boekhouden gaf geen bruikbaar antwoord, dus of het nog klopt is niet te zien.",
-                ),
-            };
+            let (reason, message) = why_not_looked(why);
             Refused {
                 reason: Some(reason),
                 proposal: now(&state, id),
@@ -652,6 +673,14 @@ async fn give_back(
             revision: version,
             word: &shown,
         };
+        // It came from nobody it could go back to.
+        if state.approvals.is_of_the_owner(id) {
+            return Err(Refused::new(
+                StatusCode::FORBIDDEN,
+                "not_allowed",
+                "Dit heb je zelf klaargezet, dus er is geen agent om het aan terug te sturen. Weiger het, of pas het aan.",
+            ));
+        }
         let message = |remark: &str, statement: Option<&_>| {
             returned_message(Place::Gideon, remark, statement)
         };
@@ -776,6 +805,15 @@ pub fn calls(state: Arc<AppState>, secret: Secret) -> Router {
         .route("/manage/prepare", post(away::prepare))
         .route("/manage/confirm", post(away::confirm))
         .route("/manage/less", post(away::less))
+        .route("/companies/{id}/ledgers", get(imports::ledgers))
+        .route("/imports", get(imports::at_work).post(imports::make))
+        .route("/imports/read", post(imports::read))
+        .route("/imports/{id}", get(imports::one).patch(imports::change))
+        .route("/imports/{id}/lines", get(imports::lines))
+        .route("/imports/{id}/rules", post(imports::try_rules))
+        .route("/imports/{id}/hand-out", post(imports::hand_out))
+        .route("/imports/{id}/look", post(imports::look))
+        .route("/sent", get(imports::sent))
         .route("/history", get(history))
         .route("/stop", post(yeses::stop))
         .route("/test/prepare", post(yeses::prepare_test))
@@ -802,7 +840,8 @@ pub fn calls(state: Arc<AppState>, secret: Secret) -> Router {
         .nest("/api/v1", v1)
         .fallback(unknown)
         .method_not_allowed_fallback(wrong)
-        .layer(DefaultBodyLimit::max(BODY))
+        // By what each call may have (`allowed`), that took it in already.
+        .layer(DefaultBodyLimit::max(imports::BODY))
         // Around everything, also a path there is not: who does not know the secret hears nothing of what there is.
         .layer(axum::middleware::from_fn_with_state(secret, allowed))
         .layer(axum::middleware::from_fn(heard_out))

@@ -559,7 +559,7 @@ async fn the_server_has_the_switch() {
     let yeses = fake.state.yeses().unwrap();
     assert_eq!(
         yeses.has_apart(),
-        ["booking", "manage_books", "test", "resume"]
+        ["booking", "manage_books", "right", "test", "resume"]
     );
     assert!(!yeses.manages() && !yeses.on() && !yeses.alone());
 }

@@ -647,6 +647,11 @@ impl From<statement::Info> for StatementInfo {
             file_name,
             lines,
             included,
+            // What only Gideon shows.
+            skipped: _,
+            unreadable: _,
+            edition: _,
+            giver: _,
         } = info;
         Self {
             file_name,
@@ -871,6 +876,7 @@ impl From<approvals::Detail> for ApprovalDetail {
             some_done: _,
             // By which yes from Gideon it was carried out is for the server alone.
             yes: _,
+            sheet: _,
         } = detail;
         Self {
             record: record.into(),
@@ -1158,6 +1164,8 @@ impl From<statement::Row> for StatementRow {
             included,
             out,
             overruled,
+            pair: _,
+            before: _,
         } = row;
         Self {
             line: n(line),
@@ -1196,6 +1204,10 @@ impl From<statement::Totals> for StatementTotals {
             first,
             last,
             per_rule,
+            incoming: _,
+            outgoing: _,
+            all_first: _,
+            all_last: _,
         } = totals;
         Self {
             lines: n(lines),

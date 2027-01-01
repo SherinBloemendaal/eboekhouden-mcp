@@ -22,7 +22,7 @@ pub(super) fn checker(fake: &Fake, otherwise: &str) -> Checker {
 
 /// How the yeses stand in the status, with this stop.
 pub(super) fn yes_is(on: bool, stopped_at: Value, resumes: &str) -> Value {
-    json!({"on": on, "stopped": !stopped_at.is_null(), "stopped_at": stopped_at, "kept": true, "stops": "always", "resumes": resumes})
+    json!({"on": on, "rights": false, "stopped": !stopped_at.is_null(), "stopped_at": stopped_at, "kept": true, "stops": "always", "resumes": resumes})
 }
 
 pub(super) const NO: &str = "echo '{\"good\": false, \"why\": \"signature\"}'";
@@ -1123,7 +1123,7 @@ async fn a_damaged_stop_is_for_the_administrator() {
     let yes = open.get("/status").await["yes"].clone();
     assert_eq!(
         yes,
-        json!({"on": true, "stopped": true, "stopped_at": null, "kept": true, "stops": "always", "resumes": "server"})
+        json!({"on": true, "rights": false, "stopped": true, "stopped_at": null, "kept": true, "stops": "always", "resumes": "server"})
     );
     let said = open
         .give("/resume/prepare", &test_draws().to_string())

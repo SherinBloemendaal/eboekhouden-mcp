@@ -1,0 +1,93 @@
+{
+  "lines": [
+    {
+      "line": 2,
+      "day": "2026-12-02",
+      "text": "Studio Plataan · factuur 1042",
+      "amount": "125000",
+      "card": "4821",
+      "is": "chosen",
+      "why": null,
+      "overruled": null,
+      "before": false
+    },
+    {
+      "line": 3,
+      "day": "2026-12-03",
+      "text": "Papierhandel West",
+      "amount": "-8470",
+      "card": "4821",
+      "is": "chosen",
+      "why": null,
+      "overruled": null,
+      "before": false
+    },
+    {
+      "line": 4,
+      "day": "2026-12-04",
+      "text": "Parkeren Haven",
+      "amount": "-1650",
+      "card": "7360",
+      "is": "chosen",
+      "why": null,
+      "overruled": null,
+      "before": false
+    },
+    {
+      "line": 5,
+      "day": "2026-12-06",
+      "text": "Werkplaats Zuid · huur",
+      "amount": "24000",
+      "card": "4821",
+      "is": "chosen",
+      "why": null,
+      "overruled": null,
+      "before": false
+    },
+    {
+      "line": 6,
+      "day": "2026-12-07",
+      "text": "Borg fiets",
+      "amount": "-5000",
+      "card": "7360",
+      "is": "left_out",
+      "why": {
+        "kind": "pair",
+        "rule": 0,
+        "line": 7
+      },
+      "overruled": null,
+      "before": false
+    },
+    {
+      "line": 7,
+      "day": "2026-12-07",
+      "text": "Borg fiets retour",
+      "amount": "5000",
+      "card": "7360",
+      "is": "left_out",
+      "why": {
+        "kind": "pair",
+        "rule": 0,
+        "line": 6
+      },
+      "overruled": null,
+      "before": false
+    },
+    {
+      "line": 8,
+      "day": "2026-12-08",
+      "text": "Koffie aan de kade",
+      "amount": null,
+      "card": "4821",
+      "is": "unreadable",
+      "why": {
+        "kind": "no_amount"
+      },
+      "overruled": null,
+      "before": false
+    }
+  ],
+  "next": null,
+  "of": 7
+}

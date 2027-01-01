@@ -1,10 +1,10 @@
 //! The switches of what the owner says yes to in Gideon, each off until somebody types it in a terminal of the server:
 //!
 //! - [`BOOKINGS`], `eb-mcp-server yes on`: a yes to what waits is a second way beside the question in the chat, and the first of the two counts.
+//! - [`RIGHTS`], `eb-mcp-server rights on`: a yes to more for agents in a company.
 //! - [`COMPANIES`], `eb-mcp-server manage on`: taking a company away (`contract/manage`, `books`).
 //!
-//! Each is for its own actions alone (`Yeses::checker_of`), and neither is `serve --owner-approval`: with that only the yes of the owner counts. More rights
-//! for agents (`right`) has no switch here.
+//! Each is for its own actions alone (`Yeses::checker_of`), and neither is `serve --owner-approval`: with that only the yes of the owner counts.
 //!
 //! The end of a stop and a trial have none ([`always`]): a stop is always taken, so its end is taken wherever a yes can be checked.
 //!
@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::{booking, ground};
+use super::{booking, ground, right};
 use crate::yes::{Apart, Checker, MANAGE, RESUME, TEST};
 
 /// One of them: the file in the data folder that says it is on, and what it is for.
@@ -31,6 +31,12 @@ pub struct Switch {
 pub const BOOKINGS: Switch = Switch {
     file: "yes.json",
     actions: &[booking::BOOKING.action],
+};
+
+/// More for agents in a company, `eb-mcp-server rights on`. Apart from the yes to a booking: with this one agents can come to book without a question.
+pub const RIGHTS: Switch = Switch {
+    file: "rights.json",
+    actions: &[right::RIGHT.action],
 };
 
 pub const COMPANIES: Switch = Switch {

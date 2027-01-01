@@ -2638,7 +2638,11 @@ mod tests {
             Some(crate::statement::Info {
                 file_name: "kaart.csv".into(),
                 lines: 4,
-                included: 2
+                included: 2,
+                skipped: 2,
+                unreadable: 0,
+                edition: 1,
+                giver: crate::statement::Giver::Client,
             })
         );
         assert!(paths().is_empty(), "nothing goes out before Goedkeuren");
@@ -2652,6 +2656,7 @@ mod tests {
                     lines: vec![2],
                     included: false,
                 },
+                crate::approvals::nothing_before,
             )
             .unwrap()
             .unwrap();
@@ -2665,6 +2670,7 @@ mod tests {
                     lines: vec![3],
                     included: true,
                 },
+                crate::approvals::nothing_before,
             )
             .unwrap()
             .unwrap();

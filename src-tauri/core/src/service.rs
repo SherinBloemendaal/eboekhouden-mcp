@@ -197,6 +197,7 @@ impl Service {
         // What waits, the approval history, and the request log with its statistics of earlier runs, before the
         // server takes its first call. What still waited when EB MCP stopped goes on waiting.
         open_approvals(&app_state.approvals, &dir)?;
+        app_state.open_imported(&dir);
         app_state.take_up(&dir);
         app_state.set_approval_wait(approval_wait(&settings.get()));
         app_state.set_keep(settings.get().keep());
@@ -636,7 +637,9 @@ impl Service {
         let view = self
             .state
             .approvals
-            .statement_edit(id, revision, edit)
+            .statement_edit(id, revision, edit, |account, statement, went| {
+                self.state.read_before(account, statement, went)
+            })
             .ok_or_else(|| NO_STATEMENT.to_owned())??;
         let _ = self.state.events.send(AppEvent::ApprovalsChanged);
         Ok(view)

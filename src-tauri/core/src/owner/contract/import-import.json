@@ -1,0 +1,174 @@
+{
+  "id": "4471",
+  "version": 1,
+  "shown": "3ae7867ce5b94e9c6373e982d7679e85906dc8118c314d81dbd42bbd91de37a8",
+  "edition": 1,
+  "state": "waiting",
+  "from": "owner",
+  "client": null,
+  "company": {
+    "id": "c-duinlicht",
+    "name": "Atelier Duinlicht"
+  },
+  "ledger": {
+    "id": "26852133",
+    "code": "1100",
+    "name": "Betaalrekening"
+  },
+  "ledgers": [
+    {
+      "id": "26852133",
+      "code": "1100",
+      "name": "Betaalrekening"
+    },
+    {
+      "id": "26852140",
+      "code": "1120",
+      "name": "Creditcard"
+    }
+  ],
+  "file": {
+    "name": "december.csv",
+    "bytes": 335,
+    "sha256": "26c83d6831a478b6b52eb522268f0fb218cfb5a192327a1196515e8e3c4e0d29"
+  },
+  "columns": [
+    {
+      "letter": "A",
+      "name": "Boekdatum"
+    },
+    {
+      "letter": "B",
+      "name": "Mededeling"
+    },
+    {
+      "letter": "C",
+      "name": "Kaart"
+    },
+    {
+      "letter": "D",
+      "name": "Mutatie"
+    }
+  ],
+  "chosen": {
+    "day": 0,
+    "text": 1,
+    "amount": 3,
+    "start": 2
+  },
+  "sample": [
+    {
+      "line": 1,
+      "cells": [
+        "Boekdatum",
+        "Mededeling",
+        "Kaart",
+        "Mutatie"
+      ]
+    },
+    {
+      "line": 2,
+      "cells": [
+        "02-12-2026",
+        "Studio Plataan · factuur 1042",
+        "4821",
+        "1.250,00"
+      ]
+    },
+    {
+      "line": 3,
+      "cells": [
+        "03-12-2026",
+        "Papierhandel West",
+        "4821",
+        "-84,70"
+      ]
+    },
+    {
+      "line": 4,
+      "cells": [
+        "04-12-2026",
+        "Parkeren Haven",
+        "7360",
+        "-16,50"
+      ]
+    },
+    {
+      "line": 5,
+      "cells": [
+        "06-12-2026",
+        "Werkplaats Zuid · huur",
+        "4821",
+        "240,00"
+      ]
+    },
+    {
+      "line": 6,
+      "cells": [
+        "07-12-2026",
+        "Borg fiets",
+        "7360",
+        "-50,00"
+      ]
+    },
+    {
+      "line": 7,
+      "cells": [
+        "07-12-2026",
+        "Borg fiets retour",
+        "7360",
+        "50,00"
+      ]
+    },
+    {
+      "line": 8,
+      "cells": [
+        "08-12-2026",
+        "Koffie aan de kade",
+        "4821",
+        ""
+      ]
+    }
+  ],
+  "card": {
+    "column": 2,
+    "values": [
+      "4821",
+      "7360"
+    ]
+  },
+  "dedupe": true,
+  "rules": [
+    {
+      "test": {
+        "kind": "pair"
+      },
+      "on": true,
+      "by": "owner",
+      "why": null,
+      "lines": 2
+    }
+  ],
+  "counts": {
+    "all": 7,
+    "chosen": 4,
+    "left_out": 2,
+    "unreadable": 1
+  },
+  "money_in": "149000",
+  "money_out": "-10120",
+  "first_day": "2026-12-02",
+  "last_day": "2026-12-08",
+  "warnings": [],
+  "ways": [
+    "gideon"
+  ],
+  "made_at": "2026-12-24T13:41:00Z",
+  "expires_at": "2026-12-31T13:41:00Z",
+  "ended_at": null,
+  "place": null,
+  "said": null,
+  "settled_at": null,
+  "outcome": null,
+  "found": null
+}
