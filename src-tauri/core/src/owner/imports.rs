@@ -26,7 +26,7 @@ use crate::facts::Cents;
 use crate::readable;
 use crate::state::{AppEvent, AppState, now_ms};
 use crate::statement::{
-    By, Date, Edit, Giver, Guess, Info, Ledger, MAX_BYTES, Mapping, Out, Row, Rule, Sheet,
+    By, Date, Edit, Giver, Guess, Info, Ledger, MAX_BYTES, Mapping, Out, Raw, Row, Rule, Sheet,
     Statement, Table, Test, amount, date, iso,
 };
 use crate::tools::{EbMcp, NotMade};
@@ -624,13 +624,13 @@ fn what_it_has(state: &AppState, file: &GivenFile) -> Answered {
     let (bytes, table) = table_of(file)?;
     let guess = Guess::of(&table);
     // Any text with a comma in it has columns. Without a day and without an amount anywhere nothing can be read in of it, whatever is chosen.
-    let somewhere = |is: &dyn Fn(&str) -> bool| {
-        let mut all = table.records.iter();
-        all.any(|raw| raw.cells.iter().any(|cell| is(cell)))
+    // Held against every line: a guess asks for most of a column, and a file can have a part without a day. A letter has no line with both.
+    let has_both = |raw: &Raw| {
+        let days: Vec<bool> = raw.cells.iter().map(|cell| date(cell).is_some()).collect();
+        let mut others = raw.cells.iter().zip(&days).filter(|(_, is_day)| !**is_day);
+        days.contains(&true) && others.any(|(cell, _)| amount(cell).is_some())
     };
-    // Held against every cell: a guess asks for most of a column, and a file can have a part without a day.
-    let has_any =
-        || somewhere(&|cell| date(cell).is_some()) && somewhere(&|cell| amount(cell).is_some());
+    let has_any = || table.records.iter().any(has_both);
     if guess.date.is_none() && guess.amount.is_none() && !has_any() {
         return Err(not_readable("no_csv", NO_CSV));
     }
@@ -1108,6 +1108,7 @@ pub(super) async fn look(
             of.extend(["orderBy", "sortDirection"].map(|name| (name.to_owned(), String::new())));
             let page = asks(&state, company, "import/gridtable", &of).await?;
             let page = crate::tools::bank_lines(&page, account);
+            let page = page.ok_or_else(|| not_looked(crate::ebapi::Unread::NoAnswer))?;
             unread += page.unread;
             for key in page.here {
                 *left.entry(key).or_default() += 1;

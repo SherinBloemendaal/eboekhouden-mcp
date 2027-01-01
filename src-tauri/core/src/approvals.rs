@@ -3202,6 +3202,13 @@ impl Approvals {
         detail.is_some_and(|detail| detail.record.status.open())
     }
 
+    /// Whether there is one with this number that an AI client may hear of.
+    pub fn is_for_a_client(&self, id: u64) -> bool {
+        let inner = self.lock();
+        let detail = inner.records.iter().find(|d| d.record.proposal.id == id);
+        detail.is_some_and(|detail| !detail.record.proposal.is_of_the_owner())
+    }
+
     /// What there is to say yes to is about to be shown to somebody: from here on a change makes another edition of it.
     pub fn give_out(&self, id: u64, seen: AsShown<'_>) -> Result<(), NotAnswered> {
         let mut inner = self.lock();

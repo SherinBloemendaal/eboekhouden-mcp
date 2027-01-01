@@ -1633,13 +1633,14 @@ impl Statement {
             let none = BTreeSet::new();
             let were = self.known.lines.get(&key).unwrap_or(&none);
             let mut elsewhere = were.iter().filter(|at| **at as usize > all.len()).count();
-            for i in all.into_iter().filter(|&i| live(i)) {
+            for i in all {
                 let number = self.table.records[i].line;
-                before[i] = self.known.of_this_file.contains(&number) || were.contains(&nth[i]);
-                if !before[i] && elsewhere > 0 {
+                let mut was = self.known.of_this_file.contains(&number) || were.contains(&nth[i]);
+                if !was && elsewhere > 0 {
                     elsewhere -= 1;
-                    before[i] = true;
+                    was = true;
                 }
+                before[i] = was && live(i);
             }
         }
         self.table

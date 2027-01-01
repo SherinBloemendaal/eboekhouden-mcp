@@ -116,20 +116,21 @@ impl Imported {
         Ok(Arc::new(known))
     }
 
-    /// Writes down that these are about to go there, when what was read in before is still what `seen` says. It asks the queue by `counts`, so the
+    /// Writes down that these are about to go there, when what was read in before still says the same of the file. It asks the queue by `counts`, so the
     /// queue may not be held.
     pub fn goes_as_seen(
         &self,
         place: Place,
         which: (u64, u64),
-        (sha256, seen): (&str, &ReadBefore),
+        sha256: &str,
+        says_the_same: impl FnOnce(Arc<ReadBefore>) -> bool,
         lines: impl Iterator<Item = (Key, u32, usize)>,
         counts: impl Fn(&Import) -> bool,
     ) -> Result<(), MayNotGo> {
         let _going = self.going.lock().unwrap_or_else(|e| e.into_inner());
         let others = |one: &Import| (one.proposal, one.asked_at) != which && counts(one);
         let now = self.known(place, sha256, others);
-        if *now.map_err(MayNotGo::NotWritten)? != *seen {
+        if !says_the_same(now.map_err(MayNotGo::NotWritten)?) {
             return Err(MayNotGo::More);
         }
         self.goes(place, which, sha256, lines)
@@ -252,9 +253,9 @@ mod tests {
             (vec![(1, vec![1]), (3, vec![1, 2])], vec![])
         );
         // Of two that looked at the same moment only the first goes.
-        let (none, two) = (ReadBefore::default(), || [(9, 1, 2)].into_iter());
-        let all = |_: &Import| true;
-        let goes = |which| next.goes_as_seen(1130, which, ("z", &none), two(), all);
+        let none = |now: Arc<ReadBefore>| *now == ReadBefore::default();
+        let line = || [(9, 1, 2)].into_iter();
+        let goes = |which| next.goes_as_seen(1130, which, "z", none, line(), |_| true);
         assert_eq!(
             (goes((9, 300)), goes((10, 300))),
             (Ok(()), Err(MayNotGo::More))

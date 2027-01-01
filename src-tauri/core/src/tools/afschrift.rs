@@ -116,9 +116,10 @@ pub(crate) struct BankLines {
     pub total: Option<u64>,
 }
 
-pub(crate) fn bank_lines(page: &Value, ledger: u64) -> BankLines {
+/// None when it is no page of lines at all.
+pub(crate) fn bank_lines(page: &Value, ledger: u64) -> Option<BankLines> {
     let page = named_rows(page.clone());
-    let rows = page["data"].as_array().map_or(&[][..], Vec::as_slice);
+    let rows = page["data"].as_array()?;
     let mut all = BankLines {
         rows: rows.len() as u64,
         total: page["rowCount"].as_u64(),
@@ -142,7 +143,7 @@ pub(crate) fn bank_lines(page: &Value, ledger: u64) -> BankLines {
             None => all.anywhere.push(key),
         }
     }
-    all
+    Some(all)
 }
 
 /// The accounts e-Boekhouden offers for a statement (`grootboekrekening/bankgiro`), without the inactive ones.
@@ -530,7 +531,13 @@ impl EbMcp {
             Some(which) => self.state.imported.goes_as_seen(
                 ledger,
                 which,
-                (&statement.sha256, &statement.known),
+                &statement.sha256,
+                // Of other lines than these it can say what it likes.
+                |now| {
+                    let mut again = statement.clone();
+                    again.knows(now);
+                    again.dedupe == statement.dedupe && again.rows() == statement.rows()
+                },
                 lines,
                 |one| {
                     let went = &self.state.approvals;

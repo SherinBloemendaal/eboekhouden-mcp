@@ -10179,8 +10179,9 @@ impl ServerHandler for EbMcp {
         // one place, so that a new one cannot forget it.
         let about = request.arguments.as_ref();
         let about = about.map_or_else(Vec::new, proposals_in);
-        let of_the_owner = |id: &u64| self.state.approvals.is_of_the_owner(*id);
-        if let Some(id) = about.into_iter().find(of_the_owner) {
+        // Nor one that is not there yet: it can be the owner's by the time the tool looks. Whose one is never changes.
+        let not_for_it = |id: &u64| !self.state.approvals.is_for_a_client(*id);
+        if let Some(id) = about.into_iter().find(not_for_it) {
             let none = CallToolResult::error(vec![ContentBlock::text(self.no_such(id))]);
             return Ok(none.into());
         }

@@ -623,6 +623,11 @@ async fn a_file_of_which_a_part_has_no_day_is_shown() {
         found["guessed"],
         json!({"day": null, "text": found["guessed"]["text"], "amount": null})
     );
+    // A letter with a day in one line and a number in another is none.
+    let letter = "Beste klant, hierbij het afschrift\nDatum, 01-12-2026\nAantal, 3\n";
+    let given = file("brief.csv", letter);
+    let none = open.send("POST", "/imports/read", &given).await;
+    assert_eq!(none.refused(), is(400, "not_readable"));
 }
 
 /// Two columns can have one name: they are chosen by their place.
@@ -869,6 +874,15 @@ async fn an_agent_cannot_reach_what_the_owner_put_up() {
         let all = talk.call(tool, json!({})).await.text;
         assert!(!all.contains("december"), "{tool}: {all}");
     }
+    // Nor one that is not there yet: it can be the owner's by the time the tool looks.
+    for tool in ["akkoord_status", "akkoord_opnieuw_vragen", "voorstel_tonen"] {
+        let next = talk.call(tool, json!({"voorstel_id": id + 1})).await;
+        assert!(
+            next.error && next.questions.is_empty(),
+            "{tool}: {}",
+            next.text
+        );
+    }
     // One that came up right after the call was looked at is the owner's as well.
     let approvals = &open.fake.state.approvals;
     assert_eq!(
@@ -1080,6 +1094,7 @@ async fn what_went_out_by_mail_is_counted_and_is_null_when_it_is_not_known() {
     };
     // Before it began here nobody knows what went.
     let (ever, later) = ("2020-01-01T00:00:00Z", "2090-01-01T00:00:00Z");
+    assert_eq!(sent(ever, later).await, (Value::Null, Value::Null));
     open.fake.state.approvals.nothing_was_lost();
     assert_eq!(sent(ever, later).await, (json!(0), json!(0)));
     let long_ago = ever;
