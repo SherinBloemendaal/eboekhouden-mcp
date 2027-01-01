@@ -1617,8 +1617,9 @@ impl Statement {
         }
         // Of lines that say the same those that were read in before: by which one it is, and one more of it is another. A file with fewer of them
         // than that has others in their place, for they are as many as were read in.
+        // Counted over the whole file, wherever it is chosen to start: else the second would be the first of a file that starts there.
         let mut same: BTreeMap<Key, Vec<usize>> = BTreeMap::new();
-        for i in (0..read.len()).filter(|&i| live(i)) {
+        for i in 0..read.len() {
             if let (Some(day), text, Some(cents)) = &read[i] {
                 same.entry(key_of(*day, text, *cents)).or_default().push(i);
             }
@@ -1632,7 +1633,7 @@ impl Statement {
             let none = BTreeSet::new();
             let were = self.known.lines.get(&key).unwrap_or(&none);
             let mut elsewhere = were.iter().filter(|at| **at as usize > all.len()).count();
-            for i in all {
+            for i in all.into_iter().filter(|&i| live(i)) {
                 let number = self.table.records[i].line;
                 before[i] = self.known.of_this_file.contains(&number) || were.contains(&nth[i]);
                 if !before[i] && elsewhere > 0 {

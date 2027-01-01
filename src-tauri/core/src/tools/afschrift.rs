@@ -21,6 +21,7 @@
 
 use super::*;
 use crate::approvals::{DOUBLES, NOT_KNOWN};
+use crate::imported::MayNotGo;
 use crate::statement::{
     By, Chosen, Giver, Guess, Key, Ledger, Mapping, SkipArg, Statement, key_of,
 };
@@ -107,6 +108,8 @@ pub(crate) struct BankLines {
     pub here: Vec<Key>,
     /// Those of which it does not say on which account they stand.
     pub anywhere: Vec<Key>,
+    /// How many cannot be read. Each can be any line.
+    pub unread: usize,
     /// How many lines the page has, of every account.
     pub rows: u64,
     /// How many there are on all pages, when it says so.
@@ -123,12 +126,14 @@ pub(crate) fn bank_lines(page: &Value, ledger: u64) -> BankLines {
     };
     for row in rows {
         let Ok(line) = crate::write::Bankregel::from_row(row) else {
+            all.unread += 1;
             continue;
         };
         let text = row["mutOmschrijving"].as_str().unwrap_or_default();
         let cents = crate::cents::of(&json!(line.bedrag));
         let key = line.datum.zip(cents);
         let Some(key) = key.map(|(day, cents)| key_of(day, text, cents)) else {
+            all.unread += usize::from(line.grootboek_id.is_none_or(|id| id == ledger));
             continue;
         };
         match line.grootboek_id {
@@ -518,18 +523,34 @@ impl EbMcp {
         let nothing_in = "Er is niets ingelezen.";
         // Before anything of it leaves: what stands there counts unless it surely did not go.
         let lines = chosen.iter().map(Chosen::key);
-        let noted = self
-            .which(run)
-            .ok_or_else(|| "a statement without a proposal".to_owned());
-        let noted = noted.and_then(|which| {
-            let goes = &self.state.imported;
-            goes.goes(ledger, which, &statement.sha256, lines)
-        });
-        if let Err(why) = noted {
-            log::error!("a statement was held back, since it could not be written down: {why}");
-            return Err(Halt::Error(format!(
-                "EB MCP kon niet opschrijven welke regels het gaat inlezen. {nothing_in}"
-            )));
+        let noted = match self.which(run) {
+            None => Err(MayNotGo::NotWritten(
+                "a statement without a proposal".into(),
+            )),
+            Some(which) => self.state.imported.goes_as_seen(
+                ledger,
+                which,
+                (&statement.sha256, &statement.known),
+                lines,
+                |one| {
+                    let went = &self.state.approvals;
+                    went.may_have_gone(one.proposal, one.asked_at)
+                },
+            ),
+        };
+        match noted {
+            Ok(()) => {}
+            Err(MayNotGo::More) => {
+                return Err(Halt::Error(format!(
+                    "Op deze rekening is intussen een ander afschrift ingelezen, met misschien dezelfde regels. {nothing_in} Lees dit afschrift opnieuw in, dan zie je welke regels er al zijn."
+                )));
+            }
+            Err(MayNotGo::NotWritten(why)) => {
+                log::error!("a statement was held back, since it could not be written down: {why}");
+                return Err(Halt::Error(format!(
+                    "EB MCP kon niet opschrijven welke regels het gaat inlezen. {nothing_in}"
+                )));
+            }
         }
         let uploaded = self
             .change(

@@ -201,7 +201,8 @@ impl EbMcp {
         let approvals = &self.state.approvals;
         for id in &ids {
             match self.state.approvals.whole(*id) {
-                Some(whole) => {
+                // Held against what was read, and not only at the door: the owner can have put it up since.
+                Some(whole) if !whole.record.proposal.is_of_the_owner() => {
                     let version = whole.record.proposal.revision;
                     let mut data = shapes::proposal(&self.state, &ways, &whole);
                     if data["state"] == "waiting" && approvals.was_declined(*id, version) {
@@ -212,7 +213,7 @@ impl EbMcp {
                     }
                     all.push(data);
                 }
-                None => return refused(self.no_such(*id)),
+                _ => return refused(self.no_such(*id)),
             }
         }
         let place = self.place();

@@ -596,6 +596,35 @@ async fn the_rest_of_a_file_that_went_in_part_was_not_read_in() {
     }
 }
 
+/// Which one of two that say the same went does not change with the line the file is chosen to start at.
+#[tokio::test]
+async fn where_a_file_starts_does_not_change_which_line_went() {
+    let open = open().await;
+    let mut wanted = open.wanted("twee.csv", TWO_COFFEES);
+    wanted["columns"] = json!({"day": 0, "text": 1, "amount": 2, "start": 3});
+    let second = open.good(open.made(&wanted).await);
+    assert_eq!(second["counts"]["all"], 1);
+    assert_eq!(open.says_yes(&second).await.0, "done");
+    wanted["columns"]["start"] = json!(2);
+    let both = open.good(open.made(&wanted).await);
+    let lines = open.lines(&both, "").await["lines"].clone();
+    let before = lines.as_array().unwrap().iter();
+    let before: Vec<bool> = before.map(|one| one["before"] == true).collect();
+    assert_eq!(before, [false, true]);
+}
+
+/// A part of the lines without a day keeps no file from being shown: its owner can choose the columns.
+#[tokio::test]
+async fn a_file_of_which_a_part_has_no_day_is_shown() {
+    let open = open().await;
+    let text = "Datum;Tekst;Bedrag\n01-12-2026;Koffie;10\n;Thee;20\n;Taart;30\n";
+    let found = read(&open, "deels.csv", text).await;
+    assert_eq!(
+        found["guessed"],
+        json!({"day": null, "text": found["guessed"]["text"], "amount": null})
+    );
+}
+
 /// Two columns can have one name: they are chosen by their place.
 #[tokio::test]
 async fn of_two_columns_with_one_name_the_chosen_one_is_taken() {
@@ -739,6 +768,23 @@ async fn a_line_of_the_bank_without_its_account_gives_no_number() {
             Some(there) => assert_eq!(open.good(looked)["found"]["there"], there, "{rows}"),
             None => assert_eq!(looked.refused(), is(409, "not_looked"), "{rows}"),
         }
+    }
+    // It says that there are more lines and gives none, or a line that cannot be read: that is no number either.
+    let mut less = bank_lines(json!([]));
+    less["rowCount"] = json!(3);
+    for page in [
+        less,
+        bank_lines(json!([[
+            1,
+            "geen dag",
+            -84.7,
+            "Papierhandel West",
+            26852133
+        ]])),
+    ] {
+        open.fake.answer("GET import/gridtable", page.clone());
+        let looked = open.call("POST", &path).await;
+        assert_eq!(looked.refused(), is(409, "not_looked"), "{page}");
     }
 }
 
@@ -1032,7 +1078,11 @@ async fn what_went_out_by_mail_is_counted_and_is_null_when_it_is_not_known() {
             all["reminders_sent"].clone(),
         )
     };
-    let (long_ago, later) = ("2020-01-01T00:00:00Z", "2090-01-01T00:00:00Z");
+    // Before it began here nobody knows what went.
+    let (ever, later) = ("2020-01-01T00:00:00Z", "2090-01-01T00:00:00Z");
+    open.fake.state.approvals.nothing_was_lost();
+    assert_eq!(sent(ever, later).await, (json!(0), json!(0)));
+    let long_ago = ever;
     assert_eq!(sent(long_ago, later).await, (json!(0), json!(0)));
     let talk = open.fake.talk().await;
     let ends = async || {

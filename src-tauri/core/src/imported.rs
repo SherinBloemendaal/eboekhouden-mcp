@@ -51,6 +51,17 @@ pub struct Imported {
     /// Without one it is in memory alone, as in a test.
     folder: std::sync::OnceLock<PathBuf>,
     memory: Mutex<BTreeMap<Place, Vec<Import>>>,
+    /// Held from the last look until it is written down. Two companies here can be one administration, and each goes in a line of its own.
+    going: Mutex<()>,
+}
+
+/// Why what is about to go may not.
+#[derive(Debug, PartialEq, Eq)]
+pub enum MayNotGo {
+    /// By now there is more read in than was looked at.
+    More,
+    /// It could not be read or written down.
+    NotWritten(String),
 }
 
 impl Imported {
@@ -103,6 +114,26 @@ impl Imported {
             }
         }
         Ok(Arc::new(known))
+    }
+
+    /// Writes down that these are about to go there, when what was read in before is still what `seen` says. It asks the queue by `counts`, so the
+    /// queue may not be held.
+    pub fn goes_as_seen(
+        &self,
+        place: Place,
+        which: (u64, u64),
+        (sha256, seen): (&str, &ReadBefore),
+        lines: impl Iterator<Item = (Key, u32, usize)>,
+        counts: impl Fn(&Import) -> bool,
+    ) -> Result<(), MayNotGo> {
+        let _going = self.going.lock().unwrap_or_else(|e| e.into_inner());
+        let others = |one: &Import| (one.proposal, one.asked_at) != which && counts(one);
+        let now = self.known(place, sha256, others);
+        if *now.map_err(MayNotGo::NotWritten)? != *seen {
+            return Err(MayNotGo::More);
+        }
+        self.goes(place, which, sha256, lines)
+            .map_err(MayNotGo::NotWritten)
     }
 
     /// Writes down that these are about to go there. An error is that it does not stand there, and then nothing may go.
@@ -219,6 +250,14 @@ mod tests {
         assert_eq!(
             (lines(&known), numbers(&known)),
             (vec![(1, vec![1]), (3, vec![1, 2])], vec![])
+        );
+        // Of two that looked at the same moment only the first goes.
+        let (none, two) = (ReadBefore::default(), || [(9, 1, 2)].into_iter());
+        let all = |_: &Import| true;
+        let goes = |which| next.goes_as_seen(1130, which, ("z", &none), two(), all);
+        assert_eq!(
+            (goes((9, 300)), goes((10, 300))),
+            (Ok(()), Err(MayNotGo::More))
         );
         // What surely did not go is struck off, and the rest stays.
         next.did_not_go(PLACE, (7, 100)).unwrap();

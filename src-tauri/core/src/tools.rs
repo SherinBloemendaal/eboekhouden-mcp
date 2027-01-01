@@ -6866,13 +6866,14 @@ impl EbMcp {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, McpError> {
         let value = match args.voorstel_id {
+            // Held against what was read, and not only at the door: the owner can have put it up since.
             Some(id) => match self.state.approvals.get(id) {
-                Some(detail) => {
+                Some(detail) if !detail.record.proposal.is_of_the_owner() => {
                     let mut value = self.status_for(&context, &detail, true);
                     value["uitleg_status"] = json!(STATUS_WORDS);
                     value
                 }
-                None => {
+                _ => {
                     return Ok(CallToolResult::error(vec![ContentBlock::text(
                         self.no_such(id),
                     )]));

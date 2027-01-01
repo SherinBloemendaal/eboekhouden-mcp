@@ -27,7 +27,7 @@ use crate::readable;
 use crate::state::{AppEvent, AppState, now_ms};
 use crate::statement::{
     By, Date, Edit, Giver, Guess, Info, Ledger, MAX_BYTES, Mapping, Out, Row, Rule, Sheet,
-    Statement, Table, Test, date, iso,
+    Statement, Table, Test, amount, date, iso,
 };
 use crate::tools::{EbMcp, NotMade};
 
@@ -335,6 +335,8 @@ struct Import {
     whole: Whole,
     sheet: Sheet,
     open: Option<Statement>,
+    /// What came of it.
+    result: Option<Value>,
 }
 
 fn no_import() -> Refused {
@@ -346,12 +348,17 @@ fn no_import() -> Refused {
 }
 
 fn import_of(state: &AppState, id: u64) -> Result<Import, Refused> {
-    let (whole, open, kept) = state.approvals.with_statement(id).ok_or_else(no_import)?;
+    let (whole, open, kept, result) = state.approvals.with_statement(id).ok_or_else(no_import)?;
     let sheet = match &open {
         Some(open) => open.sheet(),
         None => kept.ok_or_else(no_import)?,
     };
-    Ok(Import { whole, sheet, open })
+    Ok(Import {
+        whole,
+        sheet,
+        open,
+        result,
+    })
 }
 
 impl Import {
@@ -361,7 +368,12 @@ impl Import {
     }
 
     fn told(&self, state: &AppState) -> Value {
-        let Self { whole, sheet, open } = self;
+        let Self {
+            whole,
+            sheet,
+            open,
+            result,
+        } = self;
         let record = &whole.record;
         let proposal = &record.proposal;
         let all = shapes::proposal(state, &Ways::of(state), whole);
@@ -410,7 +422,7 @@ impl Import {
             "place": record.place.map(shapes::place),
             "said": all["said"],
             "settled_at": all["settled_at"],
-            "outcome": state.approvals.get(proposal.id).and_then(|detail| outcome(detail.result.as_ref()?)),
+            "outcome": result.as_ref().and_then(outcome),
             "found": found,
         })
     }
@@ -612,7 +624,14 @@ fn what_it_has(state: &AppState, file: &GivenFile) -> Answered {
     let (bytes, table) = table_of(file)?;
     let guess = Guess::of(&table);
     // Any text with a comma in it has columns. Without a day and without an amount anywhere nothing can be read in of it, whatever is chosen.
-    if guess.date.is_none() && guess.amount.is_none() {
+    let somewhere = |is: &dyn Fn(&str) -> bool| {
+        let mut all = table.records.iter();
+        all.any(|raw| raw.cells.iter().any(|cell| is(cell)))
+    };
+    // Held against every cell: a guess asks for most of a column, and a file can have a part without a day.
+    let has_any =
+        || somewhere(&|cell| date(cell).is_some()) && somewhere(&|cell| amount(cell).is_some());
+    if guess.date.is_none() && guess.amount.is_none() && !has_any() {
         return Err(not_readable("no_csv", NO_CSV));
     }
     let counted = table.records.iter().filter(|raw| raw.line >= guess.start);
@@ -1077,6 +1096,7 @@ pub(super) async fn look(
         let account = import.sheet.account().map_or(0, |one| one.id);
         let mut left: HashMap<u64, usize> = HashMap::new();
         let mut anywhere: HashMap<u64, usize> = HashMap::new();
+        let mut unread = 0;
         const PAGE: u64 = 2000;
         let mut offset = 0;
         for nth in 1.. {
@@ -1088,6 +1108,7 @@ pub(super) async fn look(
             of.extend(["orderBy", "sortDirection"].map(|name| (name.to_owned(), String::new())));
             let page = asks(&state, company, "import/gridtable", &of).await?;
             let page = crate::tools::bank_lines(&page, account);
+            unread += page.unread;
             for key in page.here {
                 *left.entry(key).or_default() += 1;
             }
@@ -1097,11 +1118,11 @@ pub(super) async fn look(
             offset += page.rows;
             // Without a number of all, a page that is not full is the last one.
             let is_last = page.total.map_or(page.rows < PAGE, |total| offset >= total);
-            if page.rows == 0 || is_last {
+            if is_last {
                 break;
             }
-            // So many are not waiting to be booked anywhere: it gives the same page again and again.
-            if nth == MOST_PAGES {
+            // It says that there are more and gives none, or the same page again and again.
+            if page.rows == 0 || nth == MOST_PAGES {
                 return Err(not_looked(crate::ebapi::Unread::NoAnswer));
             }
         }
@@ -1121,6 +1142,9 @@ pub(super) async fn look(
                 // One just like it stands there without its account. Whether that is this one nobody can tell, so no number is given.
                 return Err(not_looked(crate::ebapi::Unread::NoAnswer));
             }
+        }
+        if unread > 0 && there < lines.len() {
+            return Err(not_looked(crate::ebapi::Unread::NoAnswer));
         }
         let found = Found {
             at: now_ms(),

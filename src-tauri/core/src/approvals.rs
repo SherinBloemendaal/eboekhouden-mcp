@@ -1748,6 +1748,9 @@ pub enum NotApproved {
 /// What a window says of `NotApproved::SameFile`.
 pub const SAME_FILE: &str = "Van een eerder voorstel met dit afschrift op deze rekening is niet zeker of het al is ingelezen. Kijk in e-Boekhouden wat er is gebeurd en meld dat eerst bij dat voorstel.";
 
+/// A proposal, its statement, how it was when it is over, and what came of it.
+pub type WithStatement = (Whole, Option<Statement>, Option<Sheet>, Option<Value>);
+
 /// Why `withdraw` did nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NotWithdrawn {
@@ -3157,12 +3160,20 @@ impl Approvals {
     }
 
     /// A proposal with its statement and, when that is over, how it was: of one moment, so that they are of one version.
-    pub fn with_statement(&self, id: u64) -> Option<(Whole, Option<Statement>, Option<Sheet>)> {
+    pub fn with_statement(&self, id: u64) -> Option<WithStatement> {
         let inner = self.lock();
         let detail = inner.records.iter().find(|d| d.record.proposal.id == id)?;
-        let sheet = detail.sheet.as_deref().cloned();
+        let mut sheet = detail.sheet.as_deref().cloned();
+        // Nothing of it surely went, so it has no lines that did.
+        if detail.record.status == Status::Failed && !Self::in_doubt(detail) {
+            sheet = sheet.map(|sheet| Sheet {
+                lines: Vec::new(),
+                ..sheet
+            });
+        }
         let open = Self::statement_in(&inner, id);
-        Some((Self::whole_of(&inner, detail), open, sheet))
+        let result = detail.result.clone();
+        Some((Self::whole_of(&inner, detail), open, sheet, result))
     }
 
     /// Whether the owner gave it in Gideon. Nothing an AI client does or may do is about that one.
@@ -3170,6 +3181,12 @@ impl Approvals {
         let inner = self.lock();
         let detail = inner.records.iter().find(|d| d.record.proposal.id == id);
         detail.is_some_and(|detail| detail.record.proposal.is_of_the_owner())
+    }
+
+    /// As a history that has all there ever was.
+    #[cfg(test)]
+    pub fn nothing_was_lost(&self) {
+        self.lock().lost = 0;
     }
 
     /// As one of before 0.19.0 stands in the history.
@@ -6463,10 +6480,14 @@ impl Approvals {
                     file.display()
                 );
             }
-            Ok(None) => log::info!(
-                "approvals: no history yet at {}, starting empty",
-                file.display()
-            ),
+            Ok(None) => {
+                // What was before this nobody knows here, whether there was a history or not.
+                self.lock().lost = now_ms();
+                log::info!(
+                    "approvals: no history yet at {}, starting empty",
+                    file.display()
+                );
+            }
             Err(e) => {
                 let aside = logstore::set_aside(&file);
                 self.lock().lost = now_ms();
