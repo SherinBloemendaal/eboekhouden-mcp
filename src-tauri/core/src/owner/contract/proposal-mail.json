@@ -102,5 +102,10 @@
   "stopped": null,
   "ended_at": null,
   "said": null,
-  "settled_at": null
+  "settled_at": null,
+  "mutation": null,
+  "by": null,
+  "place": null,
+  "answered_at": null,
+  "remark": null
 }

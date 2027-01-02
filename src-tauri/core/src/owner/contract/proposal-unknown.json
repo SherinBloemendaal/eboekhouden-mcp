@@ -86,5 +86,10 @@
   "stopped": null,
   "ended_at": "2026-12-23T08:52:00Z",
   "said": "De wijziging is naar e-Boekhouden gestuurd, maar er kwam geen duidelijk antwoord, dus of zij is uitgevoerd is onbekend (Geen verbinding met e-Boekhouden). Kijk eerst in e-Boekhouden bij de mutaties, op de datum en het bedrag, en of een bankregel die erbij hoorde nog openstaat, voordat iemand het opnieuw laat doen.",
-  "settled_at": null
+  "settled_at": null,
+  "mutation": null,
+  "by": "owner",
+  "place": "gideon",
+  "answered_at": "2026-12-23T08:52:00Z",
+  "remark": null
 }

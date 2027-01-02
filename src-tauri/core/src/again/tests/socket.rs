@@ -729,7 +729,7 @@ async fn the_owner_looked_what_became_of_it() {
         !said.contains("aanroep") && !said.contains("met mutaties"),
         "{said}"
     );
-    for field in ["said", "ended_at", "settled_at"] {
+    for field in ["said", "ended_at", "settled_at", "mutation", "by", "place"] {
         assert_eq!(one[field], line[field], "{field}");
         assert_eq!(all["proposals"][0][field], Value::Null, "{field}");
     }
@@ -747,6 +747,81 @@ async fn the_owner_looked_what_became_of_it() {
     let settled = open.proposal(id).await;
     assert_eq!(settled["settled_at"], line["settled_at"]);
     assert_eq!(settled["shown"], one["shown"]);
+}
+
+/// Who answered, how that came in, when, what was written with it, and what it was booked as: whoever opens one that ended reads it there.
+#[tokio::test]
+async fn one_that_ended_says_who_answered_and_what_came_of_it() {
+    let fake = Fake::new(Rights::ASK).await.serve(false).await;
+    let talk = fake.talk().await;
+    let mut ids = Vec::new();
+    for nr in 0..4 {
+        // Each another payment in cash, and none of them is the one of the bank line below.
+        let mut one = booking();
+        one.as_object_mut().unwrap().remove("bankregel_id");
+        one["regels"][0]["bedrag"] = json!(10 + nr);
+        ids.push(talk.call("mutatie_toevoegen", one).await.id());
+    }
+    let booked = talk.call("mutatie_toevoegen", booking()).await.id();
+    let open = Open::new(fake).await;
+    let how = |one: &Value| {
+        let answered = one["answered_at"].is_string();
+        let of = ["mutation", "by", "place", "remark"].map(|name| one[name].clone());
+        (of, answered)
+    };
+    let none = [Value::Null, Value::Null, Value::Null, Value::Null];
+    let waits = open.proposal(booked).await;
+    assert_eq!(how(&waits), (none.clone(), false));
+
+    let [refused, returned, withdrawn, lapsed] = ids[..] else {
+        panic!("{ids:?}")
+    };
+    open.call("DELETE", &Open::no(&open.proposal(refused).await))
+        .await;
+    let one = open.proposal(refused).await;
+    let no = [Value::Null, json!("owner"), json!("gideon"), Value::Null];
+    assert_eq!(how(&one), (no, true));
+    same_shape(&one, &example("proposal-refused"), "refused");
+
+    let seen = open.proposal(returned).await;
+    let wrote = "De vrachtkosten horen op 4600 Transport.\nDe rest klopt.";
+    let back = json!({"version": seen["version"], "shown": seen["shown"], "remark": wrote});
+    let path = format!("/proposals/{returned}/return");
+    assert_eq!(open.give(&path, &back.to_string()).await.status, 200);
+    let one = open.proposal(returned).await;
+    let went = [Value::Null, json!("owner"), json!("gideon"), json!(wrote)];
+    assert_eq!(how(&one), (went, true));
+    same_shape(&one, &example("proposal-returned"), "returned");
+
+    // Nobody answered these two, so there is no moment of an answer, however they ended.
+    let state = &open.fake.state.approvals;
+    assert_eq!(
+        state.withdraw(withdrawn, "Niet nodig".into(), now_ms()),
+        Ok(())
+    );
+    let one = open.proposal(withdrawn).await;
+    assert_eq!(how(&one).0[1], "agent");
+    assert!(!how(&one).1 && one["ended_at"].is_string());
+    let over = crate::approvals::Answer::Lapsed("Te lang gewacht.".into());
+    assert!(state.end(lapsed, over, now_ms()));
+    assert_eq!(how(&open.proposal(lapsed).await), (none, false));
+
+    assert!(state.decide(booked, true, now_ms()));
+    assert_eq!(open.fake.ended(booked).await.status, Status::Done);
+    let one = open.proposal(booked).await;
+    let done = [json!(3908), json!("owner"), json!("window"), Value::Null];
+    assert_eq!(how(&one), (done, true));
+    same_shape(&one, &example("proposal-done"), "done");
+    let history = open.get("/history").await;
+    let lines = history["items"].as_array().unwrap();
+    assert_eq!(lines.len(), 5);
+    for line in lines {
+        let id: u64 = line["id"].as_str().unwrap().parse().unwrap();
+        let one = open.proposal(id).await;
+        for name in ["mutation", "by", "place", "ended_at"] {
+            assert_eq!(one[name], line[name], "{id}: {name}");
+        }
+    }
 }
 
 /// However long ago it was, whatever came after it and was cleared, and also when only its number is left.

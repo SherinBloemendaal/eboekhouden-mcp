@@ -27,5 +27,10 @@
   "stopped": null,
   "ended_at": "2026-12-22T15:04:00Z",
   "said": "EB MCP stopte terwijl deze wijziging liep, en de bestanden ervan zijn niet meer te lezen. Er kan iets zijn veranderd. Kijk in e-Boekhouden wat er is gewijzigd rond het moment dat EB MCP stopte. Dat kan eerder zijn dan de tijd die erbij staat.",
-  "settled_at": null
+  "settled_at": null,
+  "mutation": null,
+  "by": null,
+  "place": null,
+  "answered_at": null,
+  "remark": null
 }

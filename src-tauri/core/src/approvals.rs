@@ -1896,6 +1896,8 @@ pub struct Whole {
     /// What kind of mutation it books, and which one it changes.
     pub soort: Option<Soort>,
     pub changes: Option<u64>,
+    /// The number of what it booked. Only of one that is done.
+    pub mutation: Option<u64>,
     pub word: String,
 }
 
@@ -5125,6 +5127,9 @@ impl Approvals {
             changes: detail.args["nr"]
                 .as_u64()
                 .filter(|_| proposal.tool == "mutatie_wijzigen"),
+            mutation: Some(detail)
+                .filter(|detail| detail.record.status == Status::Done)
+                .and_then(Detail::mutation),
             word: Self::word(inner, detail),
         }
     }
