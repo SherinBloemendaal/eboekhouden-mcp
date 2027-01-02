@@ -268,11 +268,14 @@ pub fn dutch((y, m, d): Date) -> Words {
 
 /// An amount in cents, as banks write it: "-24,00", "2.000,04", "1,234.56", "12.5", "€ 3,10", "3,10-", "+5".
 /// The last comma or point is the decimal mark when one or two digits follow it; the others group thousands.
+/// What can be read in two ways is no amount: "1.000" is a thousand to one and a single euro to another, and
+/// "12 50" is twelve fifty or two numbers. The reader of the finances in Gideon leaves out the same.
 pub fn amount(text: &str) -> Option<i64> {
-    let mut text = text
-        .trim()
-        .trim_start_matches('\'')
-        .replace(['€', ' ', '\u{a0}'], "");
+    let text = text.trim().trim_start_matches('\'');
+    if joins_figures(text) {
+        return None;
+    }
+    let mut text = text.replace(['€', ' ', '\u{a0}'], "");
     if text.is_empty() {
         return None;
     }
@@ -282,7 +285,11 @@ pub fn amount(text: &str) -> Option<i64> {
         text = rest.to_owned();
     }
     if let Some(rest) = text.strip_prefix('-') {
-        negative = !negative;
+        // A sign at both ends says nothing.
+        if negative {
+            return None;
+        }
+        negative = true;
         text = rest.to_owned();
     } else if let Some(rest) = text.strip_prefix('+') {
         text = rest.to_owned();
@@ -308,8 +315,11 @@ pub fn amount(text: &str) -> Option<i64> {
                 },
             )
         }
-        // A mark with three digits behind it groups thousands; with more, or none, it is no amount.
-        Some(i) if text.len() - i - 1 != 3 => return None,
+        // With three digits behind it, it groups thousands when the same mark is there before it too ("1.000.000").
+        // Else it can be either. With more digits, or none, it is no amount.
+        Some(i) if text.len() - i - 1 != 3 || !is_repeated(&text[..i], &text[i..=i]) => {
+            return None;
+        }
         _ => (text.as_str(), 0),
     };
     // The decimal mark is not also the mark between thousands: "12,345,6" is no amount.
@@ -336,6 +346,34 @@ pub fn amount(text: &str) -> Option<i64> {
     }
     let value = digits.parse::<i64>().ok()? * 100 + cents;
     Some(if negative { -value } else { value })
+}
+
+/// Whether this mark, and no other, stands in the text as well.
+fn is_repeated(text: &str, mark: &str) -> bool {
+    text.contains(mark) && text.matches([',', '.']).all(|one| one == mark)
+}
+
+/// Whether a "€" stands between two figures, or a blank does that is not the mark of a thousand.
+fn joins_figures(text: &str) -> bool {
+    let figure = |c: char| c.is_ascii_digit();
+    let blank = |c: char| matches!(c, ' ' | '\u{a0}');
+    let around = |text: &str, at: usize, end: usize| {
+        text[..at].trim_end_matches(blank).ends_with(figure)
+            && text[end..].trim_start_matches(blank).starts_with(figure)
+    };
+    let money = text.match_indices('€');
+    let mut money = money.map(|(at, sign)| (at, at + sign.len()));
+    if money.any(|(at, end)| around(text, at, end)) {
+        return true;
+    }
+    let blanks = text.char_indices().filter(|(_, c)| blank(*c));
+    blanks
+        .map(|(at, c)| (at, at + c.len_utf8()))
+        .filter(|(at, end)| around(text, *at, *end))
+        .any(|(_, end)| {
+            let rest = text[end..].trim_start_matches(blank);
+            rest.chars().take_while(|c| figure(*c)).count() != 3
+        })
 }
 
 /// Cents as "1.234,56" or "-24,00".
@@ -1814,12 +1852,29 @@ mod tests {
             ("€ 3,10", 310),
             ("3,10-", -310),
             ("+5", 500),
-            ("1.000", 100_000),
+            ("1.000.000", 100_000_000),
+            ("1 250,00", 125_000),
             ("'-7,5", -750),
         ] {
             assert_eq!(amount(text), Some(cents), "{text}");
         }
-        for text in ["", "abc", "1.093037712", "1.2,50", "12,345,6", "-", "1e3"] {
+        for text in [
+            "",
+            "abc",
+            "1.093037712",
+            "1.2,50",
+            "12,345,6",
+            "-",
+            "1e3",
+            "1.000",
+            "14,999",
+            "0.123",
+            "1,234.567",
+            "1.234,567",
+            "12 50",
+            "12€50",
+            "-5-",
+        ] {
             assert_eq!(amount(text), None, "{text}");
         }
         for (text, day) in [
