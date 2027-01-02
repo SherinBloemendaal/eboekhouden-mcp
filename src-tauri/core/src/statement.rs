@@ -377,6 +377,13 @@ fn joins_figures(text: &str) -> bool {
     })
 }
 
+/// Where a file says which way money went, and whether that is surely what the column is.
+#[derive(Clone, Copy, Debug)]
+struct Way {
+    column: usize,
+    sure: bool,
+}
+
 /// Which way money went, in the words of a bank that gives its amounts without a sign. True when it went off.
 fn went_off(text: &str) -> Option<bool> {
     match text.trim().to_lowercase().as_str() {
@@ -1217,7 +1224,14 @@ impl Statement {
         if let Some(way) = self.way() {
             lines.push(line(
                 "Af of bij",
-                ours!("volgens de kolom {}", theirs(&self.table.header[way])),
+                if way.sure {
+                    ours!("volgens de kolom {}", theirs(&self.table.header[way.column]))
+                } else {
+                    ours!(
+                        "niet zeker uit de kolom {}: wat daar anders staat dan in het bedrag, blijft eruit",
+                        theirs(&self.table.header[way.column])
+                    )
+                },
             ));
         }
         let period = match (&totals.first, &totals.last) {
@@ -1619,8 +1633,10 @@ impl Statement {
     }
 
     /// The column that says which way the money went, for a bank that gives its amounts without a sign ("Af Bij" of ING). It is found
-    /// by its name with at least one word of that kind in it, or by what stands in it when that is nothing else.
-    fn way(&self) -> Option<usize> {
+    /// by its name with at least one word of that kind in it, or by what stands in it when that is nothing else. Of the second it is
+    /// only sure when every line has a word and both ways are among them: a column of codes can hold "AF" as well.
+    /// Over the whole file, whatever is chosen: another start or another description turns no amount around.
+    fn way(&self) -> Option<Way> {
         const NAMES: [&str; 13] = [
             "afbij",
             "bijaf",
@@ -1637,32 +1653,40 @@ impl Statement {
             "direction",
         ];
         const WORDS: [&str; 7] = ["af", "bij", "debet", "debit", "credit", "dbit", "crdt"];
-        let mapping = &self.mapping;
-        let free = |c: &usize| ![mapping.date, mapping.description, mapping.amount].contains(c);
+        let free = |c: &usize| ![self.mapping.date, self.mapping.amount].contains(c);
+        let header = self.table.header_line.unwrap_or(0);
         // Each stops at the first cell that settles it: a file can have many lines.
         let cells = |c: usize| {
             let counts = self.table.records.iter();
-            let counts = counts.filter(|raw| raw.line >= self.mapping.start);
-            let cells = counts.filter_map(move |raw| raw.cells.get(c));
-            cells
-                .map(|cell| cell.trim())
-                .filter(|cell| !cell.is_empty())
+            let counts = counts.filter(|raw| raw.line > header);
+            counts.map(move |raw| raw.cells.get(c).map_or("", |cell| cell.trim()))
         };
+        let filled = |c: usize| cells(c).filter(|cell| !cell.is_empty());
         let named = |c: &usize| {
             NAMES.contains(&bare(&self.table.header[*c]).as_str())
-                && cells(*c).any(|cell| went_off(cell).is_some())
+                && filled(*c).any(|cell| went_off(cell).is_some())
         };
         let says = |c: &usize| {
             let is = |cell: &str| WORDS.contains(&cell.to_lowercase().as_str());
-            cells(*c).next().is_some() && cells(*c).all(is)
+            filled(*c).next().is_some() && filled(*c).all(is)
+        };
+        let both = |c: usize| {
+            [true, false]
+                .iter()
+                .all(|off| filled(c).any(|cell| went_off(cell) == Some(*off)))
         };
         let all = || (0..self.table.header.len()).filter(free);
-        all().find(named).or_else(|| all().find(says))
+        if let Some(column) = all().find(named) {
+            return Some(Way { column, sure: true });
+        }
+        let column = all().find(says)?;
+        let sure = both(column) && cells(column).all(|cell| !cell.is_empty());
+        Some(Way { column, sure })
     }
 
     /// The amount with the sign that the file says elsewhere. What does not say which way it went is no amount: it would come in as the
     /// opposite of what it is.
-    fn signed(&self, raw: &Raw, way: Option<usize>) -> Option<i64> {
+    fn signed(&self, raw: &Raw, way: Option<Way>) -> Option<i64> {
         const OFF: [&str; 7] = [
             "af",
             "debet",
@@ -1684,10 +1708,14 @@ impl Statement {
         let cell = |i: usize| raw.cells.get(i).map(String::as_str).unwrap_or("");
         let cents = amount(cell(self.mapping.amount))?;
         if let Some(way) = way {
-            return match went_off(cell(way)) {
+            return match went_off(cell(way.column)) {
+                // Maybe it is no such column, and then the amount is as it stands. Nobody can see which of the two.
+                Some(true) if !way.sure => (cents <= 0).then_some(cents),
                 Some(true) => Some(-cents.abs()),
                 // "Bij" with a minus says two things.
                 Some(false) => (cents >= 0).then_some(cents),
+                None if !way.sure => Some(cents),
+                // A minus says it by itself.
                 None => (cents < 0).then_some(cents),
             };
         }
@@ -1701,7 +1729,7 @@ impl Statement {
     }
 
     /// The date, description and amount of a record in the chosen columns.
-    fn read(&self, raw: &Raw, way: Option<usize>) -> (Option<Date>, String, Option<i64>) {
+    fn read(&self, raw: &Raw, way: Option<Way>) -> (Option<Date>, String, Option<i64>) {
         let cell = |i: usize| raw.cells.get(i).map(String::as_str).unwrap_or("");
         let description = cell(self.mapping.description)
             .split_whitespace()
@@ -2041,6 +2069,37 @@ mod tests {
         let code =
             "Datum;Omschrijving;Code;Bedrag\n02-12-2026;Koffie;C;-5,00\n03-12-2026;Retour;D;7,00\n";
         assert_eq!(cents_of(code), [Some(-500), Some(700)]);
+    }
+
+    /// What the owner chooses turns no amount around.
+    #[test]
+    fn another_start_or_description_leaves_every_sign_as_it_is() {
+        let file = "Datum;Omschrijving;Af Bij;Bedrag\n20261202;Koffie;Af;5,00\n20261203;Winkel;;10,00\n20261204;Lunch;;-8,00\n";
+        let mut statement = Statement::new("bank.csv", file.as_bytes()).unwrap();
+        let all = [Some(-500), None, Some(-800)];
+        for (description, start) in [(1, 2), (2, 2), (1, 3), (2, 4)] {
+            let mapping = Mapping {
+                description,
+                start,
+                ..statement.mapping.clone()
+            };
+            statement.check(&mapping).unwrap();
+            statement.mapping = mapping;
+            let cents: Vec<_> = statement
+                .rows()
+                .iter()
+                .skip(1)
+                .map(|row| row.cents)
+                .collect();
+            assert_eq!(cents, all, "{description} {start}");
+        }
+    }
+
+    /// "AF" can be a code. A line that says two things then stays out, and no amount is turned around.
+    #[test]
+    fn a_column_that_is_maybe_none_turns_nothing_around() {
+        let file = "Datum;Omschrijving;Code;Bedrag\n20261202;Retour;AF;25,00\n20261203;Terugbetaling;;10,00\n20261204;Koffie;AF;-3,00\n";
+        assert_eq!(cents_of(file), [None, Some(1000), Some(-300)]);
     }
 
     /// A column for each of the two ways: the one that is chosen says it, and the lines of the other stay out.
