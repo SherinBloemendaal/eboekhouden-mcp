@@ -281,14 +281,13 @@ pub fn amount(text: &str) -> Option<i64> {
     }
     let mut negative = false;
     if let Some(rest) = text.strip_suffix('-') {
-        negative = true;
-        text = rest.to_owned();
-    }
-    if let Some(rest) = text.strip_prefix('-') {
         // A sign at both ends says nothing.
-        if negative {
+        if rest.starts_with(['-', '+']) {
             return None;
         }
+        negative = true;
+        text = rest.to_owned();
+    } else if let Some(rest) = text.strip_prefix('-') {
         negative = true;
         text = rest.to_owned();
     } else if let Some(rest) = text.strip_prefix('+') {
@@ -336,7 +335,7 @@ pub fn amount(text: &str) -> Option<i64> {
     if whole.contains([',', '.'])
         && !whole.split([',', '.']).enumerate().all(|(i, part)| {
             if i == 0 {
-                (1..=3).contains(&part.len())
+                (1..=3).contains(&part.len()) && !part.starts_with('0')
             } else {
                 part.len() == 3
             }
@@ -353,27 +352,44 @@ fn is_repeated(text: &str, mark: &str) -> bool {
     text.contains(mark) && text.matches([',', '.']).all(|one| one == mark)
 }
 
-/// Whether a "€" stands between two figures, or a blank does that is not the mark of a thousand.
+/// Whether it could be a thousand as well as a part of one: "1.000", "14,999". No amount, and money all the same.
+fn in_two_ways(text: &str) -> bool {
+    let text = text.trim_matches(|c: char| matches!(c, ' ' | '\u{a0}' | '€' | '+' | '-' | '\''));
+    let figures = |part: &str| part.bytes().all(|b| b.is_ascii_digit());
+    text.split_once([',', '.']).is_some_and(|(whole, rest)| {
+        (1..=3).contains(&whole.len()) && figures(whole) && rest.len() == 3 && figures(rest)
+    })
+}
+
+/// Whether a "€" stands among the figures, or a blank does that is not the mark of a thousand.
 fn joins_figures(text: &str) -> bool {
     let figure = |c: char| c.is_ascii_digit();
     let blank = |c: char| matches!(c, ' ' | '\u{a0}');
-    let around = |text: &str, at: usize, end: usize| {
-        text[..at].trim_end_matches(blank).ends_with(figure)
-            && text[end..].trim_start_matches(blank).starts_with(figure)
-    };
-    let money = text.match_indices('€');
-    let mut money = money.map(|(at, sign)| (at, at + sign.len()));
-    if money.any(|(at, end)| around(text, at, end)) {
+    let mut money = text.match_indices('€');
+    if money.any(|(at, _)| text[..at].contains(figure) && text[at..].contains(figure)) {
         return true;
     }
-    let blanks = text.char_indices().filter(|(_, c)| blank(*c));
-    blanks
-        .map(|(at, c)| (at, at + c.len_utf8()))
-        .filter(|(at, end)| around(text, *at, *end))
-        .any(|(_, end)| {
-            let rest = text[end..].trim_start_matches(blank);
-            rest.chars().take_while(|c| figure(*c)).count() != 3
-        })
+    let parts = text.split(blank).filter(|part| !part.is_empty());
+    let parts: Vec<&str> = parts.collect();
+    parts.windows(2).any(|two| {
+        let figures = two[1].chars().take_while(|c| figure(*c)).count();
+        two[0].ends_with(figure) && figures > 0 && figures != 3
+    })
+}
+
+/// Which way money went, in the words of a bank that gives its amounts without a sign. True when it went off.
+fn went_off(text: &str) -> Option<bool> {
+    match text.trim().to_lowercase().as_str() {
+        "af" | "debet" | "debit" | "dbit" | "d" | "db" | "dr" | "uit" | "-" => Some(true),
+        "bij" | "credit" | "crdt" | "c" | "cr" | "in" | "+" => Some(false),
+        _ => None,
+    }
+}
+
+/// The name of a column with its letters and figures alone: "Af Bij" and "Af/Bij" are the same.
+fn bare(name: &str) -> String {
+    let name = name.chars().filter(|c| c.is_alphanumeric());
+    name.flat_map(char::to_lowercase).collect()
 }
 
 /// Cents as "1.234,56" or "-24,00".
@@ -503,11 +519,15 @@ impl Guess {
                 return 0.0;
             }
             // A column of whole numbers without a mark is more likely a number than money.
-            let money = share(c, &|t| amount(t).is_some() && t.contains([',', '.']));
-            if money < 0.8 {
+            // One that can be read in two ways is left out later, and tells what the column is all the same.
+            let money = share(c, &|t| {
+                amount(t).is_some() && t.contains([',', '.']) || in_two_ways(t)
+            });
+            let n = name(c);
+            // What was on the account after a line is never what the line is about: then somebody has to choose.
+            if money < 0.8 || n.contains("saldo") || n.contains("balance") {
                 return 0.0;
             }
-            let n = name(c);
             money
                 + if n.contains("eur") { 0.4 } else { 0.0 }
                 + if n.contains("bedrag") || n.contains("amount") {
@@ -515,11 +535,7 @@ impl Guess {
                 } else {
                     0.0
                 }
-                - if n.contains("koers")
-                    || n.contains("saldo")
-                    || n.contains("rate")
-                    || n.contains("balance")
-                {
+                - if n.contains("koers") || n.contains("rate") {
                     0.6
                 } else {
                     0.0
@@ -1198,6 +1214,12 @@ impl Statement {
                 ),
             ),
         ];
+        if let Some(way) = self.way() {
+            lines.push(line(
+                "Af of bij",
+                ours!("volgens de kolom {}", theirs(&self.table.header[way])),
+            ));
+        }
         let period = match (&totals.first, &totals.last) {
             (Some(first), Some(last)) => ours!(
                 ", {} t/m {}",
@@ -1596,8 +1618,90 @@ impl Statement {
         })
     }
 
+    /// The column that says which way the money went, for a bank that gives its amounts without a sign ("Af Bij" of ING). It is found
+    /// by its name with at least one word of that kind in it, or by what stands in it when that is nothing else.
+    fn way(&self) -> Option<usize> {
+        const NAMES: [&str; 13] = [
+            "afbij",
+            "bijaf",
+            "afofbij",
+            "bijofaf",
+            "debetcredit",
+            "creditdebet",
+            "debitcredit",
+            "creditdebit",
+            "creditdebitindicator",
+            "dc",
+            "cd",
+            "richting",
+            "direction",
+        ];
+        const WORDS: [&str; 7] = ["af", "bij", "debet", "debit", "credit", "dbit", "crdt"];
+        let mapping = &self.mapping;
+        let free = |c: &usize| ![mapping.date, mapping.description, mapping.amount].contains(c);
+        // Each stops at the first cell that settles it: a file can have many lines.
+        let cells = |c: usize| {
+            let counts = self.table.records.iter();
+            let counts = counts.filter(|raw| raw.line >= self.mapping.start);
+            let cells = counts.filter_map(move |raw| raw.cells.get(c));
+            cells
+                .map(|cell| cell.trim())
+                .filter(|cell| !cell.is_empty())
+        };
+        let named = |c: &usize| {
+            NAMES.contains(&bare(&self.table.header[*c]).as_str())
+                && cells(*c).any(|cell| went_off(cell).is_some())
+        };
+        let says = |c: &usize| {
+            let is = |cell: &str| WORDS.contains(&cell.to_lowercase().as_str());
+            cells(*c).next().is_some() && cells(*c).all(is)
+        };
+        let all = || (0..self.table.header.len()).filter(free);
+        all().find(named).or_else(|| all().find(says))
+    }
+
+    /// The amount with the sign that the file says elsewhere. What does not say which way it went is no amount: it would come in as the
+    /// opposite of what it is.
+    fn signed(&self, raw: &Raw, way: Option<usize>) -> Option<i64> {
+        const OFF: [&str; 7] = [
+            "af",
+            "debet",
+            "debit",
+            "uitgaven",
+            "bedragaf",
+            "bedragdebet",
+            "debetbedrag",
+        ];
+        const IN: [&str; 7] = [
+            "bij",
+            "credit",
+            "inkomsten",
+            "bedragbij",
+            "bedragcredit",
+            "creditbedrag",
+            "creditamount",
+        ];
+        let cell = |i: usize| raw.cells.get(i).map(String::as_str).unwrap_or("");
+        let cents = amount(cell(self.mapping.amount))?;
+        if let Some(way) = way {
+            return match went_off(cell(way)) {
+                Some(true) => Some(-cents.abs()),
+                // "Bij" with a minus says two things.
+                Some(false) => (cents >= 0).then_some(cents),
+                None => (cents < 0).then_some(cents),
+            };
+        }
+        // A column for each of the two: in the one that it is not stands nothing, or 0,00.
+        let name = bare(&self.table.header[self.mapping.amount]);
+        match (OFF.contains(&name.as_str()), IN.contains(&name.as_str())) {
+            (true, _) => (cents != 0).then_some(-cents.abs()),
+            (_, true) => (cents != 0).then_some(cents),
+            _ => Some(cents),
+        }
+    }
+
     /// The date, description and amount of a record in the chosen columns.
-    fn read(&self, raw: &Raw) -> (Option<Date>, String, Option<i64>) {
+    fn read(&self, raw: &Raw, way: Option<usize>) -> (Option<Date>, String, Option<i64>) {
         let cell = |i: usize| raw.cells.get(i).map(String::as_str).unwrap_or("");
         let description = cell(self.mapping.description)
             .split_whitespace()
@@ -1606,7 +1710,7 @@ impl Statement {
         (
             date(cell(self.mapping.date)),
             description,
-            amount(cell(self.mapping.amount)),
+            self.signed(raw, way),
         )
     }
 
@@ -1622,8 +1726,10 @@ impl Statement {
     }
 
     fn work_out(&self) -> Vec<Row> {
+        let way = self.way();
+        let records = self.table.records.iter();
         let read: Vec<(Option<Date>, String, Option<i64>)> =
-            self.table.records.iter().map(|r| self.read(r)).collect();
+            records.map(|r| self.read(r, way)).collect();
         let live = |i: usize| {
             self.table.records[i].line >= self.mapping.start
                 && read[i].0.is_some()
@@ -1873,7 +1979,11 @@ mod tests {
             "1.234,567",
             "12 50",
             "12€50",
+            "12€€50",
+            "12€,50",
             "-5-",
+            "+12,50-",
+            "0.123,45",
         ] {
             assert_eq!(amount(text), None, "{text}");
         }
@@ -1900,6 +2010,53 @@ mod tests {
         assert_eq!(euro(-941_237), "-9.412,37");
         assert_eq!(euro(5), "0,05");
         assert_eq!(euro(100_000_000), "1.000.000,00");
+    }
+
+    fn cents_of(file: &str) -> Vec<Option<i64>> {
+        let statement = Statement::new("bank.csv", file.as_bytes()).unwrap();
+        let rows = statement.rows();
+        let counts = rows.iter().filter(|row| row.out != Some(Out::BeforeStart));
+        counts.map(|row| row.cents).collect()
+    }
+
+    /// As ING gives it: every amount without a sign, and beside it whether it went off.
+    #[test]
+    fn money_that_went_off_is_below_zero_when_another_column_says_so() {
+        let ing = "\"Datum\";\"Naam / Omschrijving\";\"Rekening\";\"Tegenrekening\";\"Code\";\"Af Bij\";\"Bedrag (EUR)\";\"Mutatiesoort\";\"Mededelingen\";\"Saldo na mutatie\"\n\
+            \"20261202\";\"Papierhandel West\";\"NL00BANK0000000001\";\"\";\"BA\";\"Af\";\"84,70\";\"Betaalautomaat\";\"Pas 004\";\"1000,00\"\n\
+            \"20261203\";\"Studio Plataan\";\"NL00BANK0000000001\";\"\";\"OV\";\"Bij\";\"1250,00\";\"Overschrijving\";\"Factuur 1042\";\"2250,00\"\n\
+            \"20261204\";\"Borg\";\"NL00BANK0000000001\";\"\";\"OV\";\"\";\"50,00\";\"Overschrijving\";\"Onbekend\";\"2300,00\"\n";
+        assert_eq!(cents_of(ing), [Some(-8470), Some(125_000), None]);
+        let statement = Statement::new("ing.csv", ing.as_bytes()).unwrap();
+        let said = statement.lines();
+        let said = said.iter().find(|line| line.label == "Af of bij").unwrap();
+        assert_eq!(said.value.to_string(), "volgens de kolom «Af Bij»");
+
+        // By its name with a letter, and by its words without a name. A minus that is there already is not turned around.
+        let knab = "Transactiedatum;CreditDebet;Bedrag;Omschrijving\n02-12-2026;D;5,00;Koffie\n03-12-2026;C;7,00;Retour\n04-12-2026;C;-1,00;Zo niet\n";
+        assert_eq!(cents_of(knab), [Some(-500), Some(700), None]);
+        let bare = "02-12-2026;Koffie op de kade;Af;5,00\n03-12-2026;Retour van de kade;Bij;7,00\n04-12-2026;Terras op de kade;Af;-1,00\n";
+        assert_eq!(cents_of(bare), [Some(-500), Some(700), Some(-100)]);
+        // A letter in a column of another name says nothing of it.
+        let code =
+            "Datum;Omschrijving;Code;Bedrag\n02-12-2026;Koffie;C;-5,00\n03-12-2026;Retour;D;7,00\n";
+        assert_eq!(cents_of(code), [Some(-500), Some(700)]);
+    }
+
+    /// A column for each of the two ways: the one that is chosen says it, and the lines of the other stay out.
+    #[test]
+    fn a_column_of_what_went_off_is_below_zero() {
+        let file = "Datum;Omschrijving;Debet;Credit\n02-12-2026;Koffie;5,00;0,00\n03-12-2026;Retour;0,00;7,00\n";
+        assert_eq!(cents_of(file), [Some(-500), None]);
+    }
+
+    /// An amount in two ways tells which column it is, and what was left on the account is never taken for it.
+    #[test]
+    fn the_balance_is_never_guessed_to_be_the_amount() {
+        let file = "Datum;Omschrijving;Bedrag;Saldo\n01-12-2026;Winkel;1.000;2500,00\n02-12-2026;Bakker;-5,00;2495,00\n";
+        assert_eq!(cents_of(file), [None, Some(-500)]);
+        let table = Table::parse("Datum;Omschrijving;Saldo\n01-12-2026;Winkel;2500,00\n").unwrap();
+        assert_eq!(Guess::of(&table).amount, None);
     }
 
     /// What Gideon's own reader makes of the same (`contract/statement-import/reading.json` of gideon-app).
