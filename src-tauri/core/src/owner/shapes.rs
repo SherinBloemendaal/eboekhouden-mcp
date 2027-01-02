@@ -188,6 +188,13 @@ pub fn proposal(state: &AppState, ways: &Ways, whole: &Whole) -> Value {
     let administration = account.and_then(|account| account.administration);
     all["company"]["administration"] = json!(administration.as_deref().map(readable::one_line));
     all["settled_at"] = json!(record.settled_at.map(moment));
+    all["mutation"] = json!(whole.mutation);
+    all["by"] = json!(by(record));
+    all["place"] = json!(record.place.map(place));
+    // Of one without a place nobody answered, or nobody wrote down that somebody did: it is the end of it then.
+    let answered = record.decided_at.filter(|_| record.place.is_some());
+    all["answered_at"] = json!(answered.map(moment));
+    all["remark"] = json!(record.remark);
     // A statement has a page of its own, with all its lines. They are not told every time somebody looks what waits.
     if let Some(info) = &record.proposal.statement {
         all["import"] = imports::told_short(info);
@@ -275,6 +282,17 @@ pub(super) fn place(place: Place) -> &'static str {
     }
 }
 
+/// Who decided. Nobody's when EB MCP refused it by itself, and not known of what an older one wrote.
+fn by(record: &Record) -> Option<&'static str> {
+    match (record.decision, record.place) {
+        (Some(Decision::Auto), _) => Some("nobody"),
+        (Some(Decision::Withdrawn), _) => Some("agent"),
+        (Some(Decision::Approved | Decision::Returned), _) => Some("owner"),
+        (Some(Decision::Refused), Some(_)) => Some("owner"),
+        _ => None,
+    }
+}
+
 /// One change that ended, as a line of the history.
 pub fn change(detail: &Detail) -> Value {
     let record = &detail.record;
@@ -282,14 +300,6 @@ pub fn change(detail: &Detail) -> Value {
     let facts = detail.facts.as_ref();
     let line = |text: &str| readable::one_line(text);
     let title = line(&proposal.title);
-    // Nobody's when EB MCP refused it by itself, and not known of what an older one wrote.
-    let by = match (record.decision, record.place) {
-        (Some(Decision::Auto), _) => Some("nobody"),
-        (Some(Decision::Withdrawn), _) => Some("agent"),
-        (Some(Decision::Approved | Decision::Returned), _) => Some("owner"),
-        (Some(Decision::Refused), Some(_)) => Some("owner"),
-        _ => None,
-    };
     let place = record.place.map(place);
     let mutation = (record.status == Status::Done).then(|| detail.mutation());
     json!({
@@ -298,7 +308,7 @@ pub fn change(detail: &Detail) -> Value {
         "right": right(Kind::of(&proposal.tool, proposal.danger)),
         "company": {"id": proposal.account_id, "name": line(&proposal.account)},
         "outcome": state(record.status),
-        "by": by,
+        "by": by(record),
         "place": place,
         "about": if record.forgotten { String::new() } else { known(facts.and_then(|f| f.about.as_ref())).unwrap_or_else(|| bare(&title)) },
         "what": known(facts.and_then(|f| f.what.as_ref())).unwrap_or_else(|| title.clone()),
